@@ -29,6 +29,19 @@ Unreleased changes are tracked as individual files in the [news/](./news)
 directory, or view the [latest generated
 changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
+{#v2-5-2}
+## [2.5.2] - 2026-12-01
+
+[2.5.2]: https://github.com/bazel-contrib/rules_python/releases/tag/2.5.2
+
+{#v2-5-2-fixed}
+### Fixed
+* (bzlmod) Flattened and compacted {obj}`pip` extension facts in
+  `MODULE.bazel.lock` so Bazel's lockfile merge driver merges concurrent
+  dependency changes cleanly
+  ([#4162](https://github.com/bazel-contrib/rules_python/issues/4162)).
+
+
 {#v2-5-1}
 ## [2.5.1] - 2026-11-13
 
