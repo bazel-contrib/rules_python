@@ -36,10 +36,16 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
 {#v2-5-2-fixed}
 ### Fixed
+* (binaries/tests) (Windows) {obj}`py_binary` and {obj}`py_test` no longer need
+  the privilege to create symlinks to run on Windows 10 1809, Windows Server
+  2019 or later. If creating a symlink fails, the venv that is created at runtime
+  uses hard links, junctions or copies instead
+  ([#3792](https://github.com/bazel-contrib/rules_python/issues/3792)).
 * (bzlmod) Flattened and compacted {obj}`pip` extension facts in
   `MODULE.bazel.lock` so Bazel's lockfile merge driver merges concurrent
   dependency changes cleanly
   ([#4162](https://github.com/bazel-contrib/rules_python/issues/4162)).
+
 
 
 {#v2-5-1}
