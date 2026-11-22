@@ -50,6 +50,8 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
   `dynamic_deps`.
 * (pypi) The wheel `METADATA` files with CRLF line endings are now parsed
   correctly.
+* (zipapp) Zipapps clean up extracted files even if killed during extraction.
+
 
 
 
