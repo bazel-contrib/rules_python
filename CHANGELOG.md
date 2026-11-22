@@ -45,8 +45,12 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
   `MODULE.bazel.lock` so Bazel's lockfile merge driver merges concurrent
   dependency changes cleanly
   ([#4162](https://github.com/bazel-contrib/rules_python/issues/4162)).
+* (cc) {obj}`current_py_cc_headers` and {obj}`current_py_cc_headers_abi3` no
+  longer drop the Windows Python import libraries when used by a `cc_binary` with
+  `dynamic_deps`.
 * (pypi) The wheel `METADATA` files with CRLF line endings are now parsed
   correctly.
+
 
 
 
