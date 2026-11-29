@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("@package_metadata//licenses/rules:license.bzl", "license")
+load("@package_metadata//purl:purl.bzl", "purl")
+load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
+
 # Resolve rules_cc Starlark libraries to their correct targets
 # gazelle:resolve starlark @rules_cc//cc/common:cc_info.bzl @rules_cc//cc/common:common
 # gazelle:resolve starlark @rules_cc//cc/common:cc_common.bzl @rules_cc//cc/common:common
@@ -23,7 +27,8 @@
 # gazelle:resolve starlark @bazel_tools//tools/build_defs/repo:http.bzl //python/private:bazel_tools
 # gazelle:resolve starlark @bazel_tools//tools/build_defs/repo:utils.bzl //python/private:bazel_tools
 
-# Prevent Gazelle from incorrectly stripping the .bzl suffix from the toml.bzl repo name
+# Prevent Gazelle from incorrectly stripping the .bzl suffix from the repo names
+# gazelle:resolve starlark @pypackaging.bzl//:pypackaging.bzl @pypackaging.bzl//:pypackaging
 # gazelle:resolve starlark @toml.bzl//:toml.bzl @toml.bzl//:toml
 
 # Override Gazelle's incorrect default resolution for platforms host constraints Starlark library
@@ -51,6 +56,24 @@ package(default_visibility = ["//visibility:public"])
 
 licenses(["notice"])
 
+package_metadata(
+    name = "package_metadata",
+    attributes = [
+        ":license",
+    ],
+    purl = purl.bazel(
+        module_name() or "rules_python",
+        module_version(),
+    ),
+    visibility = ["//visibility:public"],
+)
+
+license(
+    name = "license",
+    kind = "@package_metadata//licenses/spdx:Apache-2.0",
+    text = ":LICENSE",
+)
+
 exports_files([
     ".clippy.toml",
     "LICENSE",
@@ -68,11 +91,14 @@ exports_files(
 )
 
 exports_files(
-    glob(["*.md"]),
+    glob(
+        ["*.md"],
+        # Not all files are present when used as an integration test fixture
+        allow_empty = True,
+    ),
     visibility = ["//docs:__subpackages__"],
 )
 
-# LINT.IfChange(synced_files)
 filegroup(
     name = "downloader_configs",
     srcs = [
@@ -88,19 +114,24 @@ filegroup(
 # gazelle/BUILD.bazel and treats gazelle/* as part of //.
 filegroup(
     name = "gazelle_downloader_configs",
-    srcs = [
-        "gazelle/downloader_cfg.bazelrc",
-        "gazelle/downloader_config.cfg",
-    ],
+    # Use a glob because //gazelle is a real package when rules_python is used
+    # as an external repository. Plain labels would be invalid there and fail
+    # loading of every target in the root package. The glob does not cross
+    # package boundaries, so it is empty in that case.
+    srcs = glob(
+        ["gazelle/downloader_*"],
+        allow_empty = True,
+    ),
     visibility = ["//tests:__subpackages__"],
 )
-# LINT.ThenChange(//dev/sync_downloader_configs.py:synced_files)
 
 filegroup(
     name = "distribution",
     srcs = [
         "BUILD.bazel",
+        "LICENSE",
         "MODULE.bazel",
+        "REPO.bazel",
         "WORKSPACE",
         "WORKSPACE.bzlmod",
         "internal_dev_deps.bzl",

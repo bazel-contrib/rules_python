@@ -33,6 +33,7 @@ import asyncio
 import contextlib
 import datetime
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -112,6 +113,22 @@ _MAX_CONVERSATION_TITLE_CHARS = 120
 _MAX_CONVERSATION_TITLE_WORDS = 5
 # Single-PR `gh pr view` lookups fetch one PR without pagination.
 _SINGLE_PR_VIEW_TIMEOUT_SECONDS = 15
+# Match missing-resource responses without matching CLI-missing ("not found on PATH") or DNS errors.
+_PR_NOT_FOUND_MARKERS = (
+    # keep-sorted start
+    "could not resolve to a pullrequest",
+    "http 404",
+    "no pull requests found",
+    "pull request not found",
+    # keep-sorted end
+)
+_ISSUE_NOT_FOUND_MARKERS = (
+    # keep-sorted start
+    "could not resolve to an issue",
+    "http 404",
+    '"status":"404"',
+    # keep-sorted end
+)
 # Cap interpolated PR metadata fields to limit prompt bloat and injection surface.
 _PROMPT_META_MAX_CHARS = 300
 # Allow longer URLs than generic fields so PR links with long slugs are preserved.
@@ -121,6 +138,9 @@ _REVIEW_SKILL_REL_PATH = ".agents/skills/review-code/SKILL.md"
 
 _TITLE_PUNCT_STRIP_CHARS = ".,:;!?()[]{}\"'`~*"
 _HAS_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
+_HOST_LABEL_RE = re.compile(
+    r"^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?)*\.?$"
+)
 _BRACKET_PREFIX_RE = re.compile(r"^(?:\[[^\]]+\]\s*)+")
 _CONVENTIONAL_COMMIT_RE = re.compile(
     r"^\s*(?P<ctype>[A-Za-z]+)(?:\((?P<scope>[^)]+)\))?!?:\s*(?P<rest>.+)$"
@@ -573,6 +593,211 @@ def _query_sqlite_pr_conversations(
     return matches
 
 
+def _matches_error_marker(exc: Exception, markers: Sequence[str]) -> bool:
+    lowered = str(exc).lower()
+    return any(marker in lowered for marker in markers)
+
+
+def _enrich_pr_item(
+    item: Mapping[str, object],
+    repo: str,
+    records_by_key: Mapping[str, TriggeredPrRecord],
+    now: datetime.datetime,
+) -> dict[str, object]:
+    """Attaches fresh age and tracked review metadata to a serialized PR item."""
+    copy_item: dict[str, object] = {str(k): v for k, v in item.items()}
+    copy_item["state"] = str(copy_item.get("state") or "OPEN").strip().upper() or "OPEN"
+    # Recompute from `updated_at` (or backfill legacy `stale_days`)
+    # so cached queues and lookups never serve missing or frozen PR ages.
+    updated_at = str(copy_item.get("updated_at") or "").strip()
+    if updated_at:
+        copy_item["days_since_update"] = compute_age_days(updated_at, now)
+    elif (
+        "days_since_update" not in copy_item
+        and isinstance(copy_item.get("stale_days"), int)
+        and not isinstance(copy_item.get("stale_days"), bool)
+    ):
+        copy_item["days_since_update"] = copy_item["stale_days"]
+    raw_num = copy_item.get("number")
+    pr_num = (
+        raw_num if isinstance(raw_num, int) and not isinstance(raw_num, bool) else 0
+    )
+    rec = records_by_key.get(StateStore.record_key(repo, pr_num))
+    if rec is not None:
+        copy_item["triggered_chat"] = {
+            "conversation_id": rec.conversation_id,
+            "title": rec.title,
+            "head_sha": rec.head_sha,
+            "worktree_path": rec.worktree_path,
+            "triggered_at": rec.triggered_at,
+            "stale_commit": bool(
+                copy_item.get("head_ref_oid")
+                and rec.head_sha
+                and copy_item.get("head_ref_oid") != rec.head_sha
+            ),
+        }
+    else:
+        copy_item["triggered_chat"] = None
+    return copy_item
+
+
+def _normalize_issue(
+    raw_issue: Mapping[str, object],
+    *,
+    repo: str,
+    issue_number: int,
+    now: datetime.datetime,
+) -> dict[str, object]:
+    """Converts a GitHub REST issue response into a JSON-serializable summary."""
+    user_obj = raw_issue.get("user")
+    user_dict = user_obj if isinstance(user_obj, dict) else {}
+    author_login = str(user_dict.get("login") or "ghost")
+    user_type = str(user_dict.get("type") or "").strip()
+    is_bot = (
+        user_type == "Bot"
+        or author_login.endswith("[bot]")
+        or author_login.startswith("app/")
+    )
+    raw_labels = raw_issue.get("labels")
+    labels = [
+        str(label["name"])
+        for label in (raw_labels if isinstance(raw_labels, list) else [])
+        if isinstance(label, dict) and label.get("name")
+    ]
+    created_at = str(raw_issue.get("created_at") or "")
+    updated_at = str(raw_issue.get("updated_at") or created_at)
+    num_val = raw_issue.get("number")
+    resolved_num = (
+        num_val
+        if isinstance(num_val, int) and not isinstance(num_val, bool)
+        else issue_number
+    )
+    return {
+        "repo": repo,
+        "number": resolved_num,
+        "title": str(raw_issue.get("title") or ""),
+        "url": str(
+            raw_issue.get("html_url")
+            or f"https://github.com/{repo}/issues/{issue_number}"
+        ),
+        "state": str(raw_issue.get("state") or "open").strip().upper() or "OPEN",
+        "state_reason": str(raw_issue.get("state_reason") or "").strip().lower(),
+        "author": author_login,
+        "is_bot": is_bot,
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "days_since_update": compute_age_days(updated_at, now),
+        "labels": labels,
+    }
+
+
+def _validate_positive_item_number(value: int, *, name: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise PrQueueError(f"`{name}` must be a positive integer.")
+
+
+async def _fetch_gh_json_object(
+    cmd: Sequence[str],
+    *,
+    label: str,
+    not_found_markers: Sequence[str],
+    runner: Callable[[Sequence[str], int], Awaitable[str]],
+) -> dict[str, object] | None:
+    """Runs a `gh` JSON command, returning `None` for missing resources.
+
+    Args:
+      cmd: Argument vector passed to `gh`.
+      label: Human-readable command label for JSON parse errors.
+      not_found_markers: Lowercased error substrings mapped to `None`.
+      runner: Async `gh` subprocess runner callable.
+
+    Returns:
+      Decoded JSON dict containing `"number"`, or `None` when not found.
+    """
+    try:
+        raw = await runner(cmd, _SINGLE_PR_VIEW_TIMEOUT_SECONDS)
+    except FetchError as exc:
+        if _matches_error_marker(exc, not_found_markers):
+            return None
+        raise
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise FetchError(f"Invalid JSON from `{label}`: {exc}") from exc
+    if not isinstance(parsed, dict) or "number" not in parsed:
+        return None
+    return parsed
+
+
+async def _fetch_pr_view_raw(
+    clean_repo: str,
+    pr_number: int,
+    *,
+    runner: Callable[[Sequence[str], int], Awaitable[str]],
+) -> dict[str, object] | None:
+    """Fetches raw `gh pr view` JSON metadata for `pr_number`.
+
+    Args:
+      clean_repo: Validated repository slug (`owner/name`).
+      pr_number: Positive GitHub pull request number.
+      runner: Async `gh` subprocess runner callable.
+
+    Returns:
+      Raw PR JSON dictionary, or `None` when not resolved as a PR.
+    """
+    return await _fetch_gh_json_object(
+        [
+            "pr",
+            "view",
+            f"--repo={clean_repo}",
+            "--json",
+            PR_JSON_FIELDS,
+            "--",
+            str(pr_number),
+        ],
+        label=f"gh pr view {pr_number}",
+        not_found_markers=_PR_NOT_FOUND_MARKERS,
+        runner=runner,
+    )
+
+
+async def _fetch_issue_summary(
+    clean_repo: str,
+    issue_number: int,
+    *,
+    runner: Callable[[Sequence[str], int], Awaitable[str]],
+) -> dict[str, object] | None:
+    """Fetches and normalizes REST issue metadata for `issue_number`.
+
+    Args:
+      clean_repo: Validated repository slug (`owner/name`).
+      issue_number: Positive GitHub issue number.
+      runner: Async `gh` subprocess runner callable.
+
+    Returns:
+      Normalized issue summary dictionary, or `None` on HTTP 404.
+    """
+    parsed = await _fetch_gh_json_object(
+        ["api", f"repos/{clean_repo}/issues/{issue_number}"],
+        label=f"gh api repos/{clean_repo}/issues/{issue_number}",
+        not_found_markers=_ISSUE_NOT_FOUND_MARKERS,
+        runner=runner,
+    )
+    if parsed is None:
+        return None
+    # Guard against misclassifying a PR if `gh pr view` transiently reported missing.
+    if "pull_request" in parsed:
+        raise FetchError(
+            f"Failed to load pull request #{issue_number} in `{clean_repo}`."
+        )
+    return _normalize_issue(
+        parsed,
+        repo=clean_repo,
+        issue_number=issue_number,
+        now=datetime.datetime.now(datetime.UTC),
+    )
+
+
 async def _fetch_single_pr(
     repo: str,
     pr_number: int,
@@ -591,34 +816,21 @@ async def _fetch_single_pr(
     Returns:
       Serialized PR summary dictionary from `PrSummary.to_dict()`.
     """
-    if isinstance(pr_number, bool) or pr_number <= 0:
-        raise PrQueueError("`pr_number` must be a positive integer.")
+    _validate_positive_item_number(pr_number, name="pr_number")
     clean_repo = validate_repo_slug(repo, error_cls=FetchError)
-    raw = await runner(
-        [
-            "pr",
-            "view",
-            str(pr_number),
-            f"--repo={clean_repo}",
-            "--json",
-            PR_JSON_FIELDS,
-        ],
-        _SINGLE_PR_VIEW_TIMEOUT_SECONDS,
-    )
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise FetchError(f"Invalid JSON from `gh pr view {pr_number}`: {exc}") from exc
-    if not isinstance(parsed, dict) or "number" not in parsed:
-        raise PrQueueError(f"PR #{pr_number} not found in `{clean_repo}`.")
-    summary = normalize_pr(
-        parsed,
-        repo=clean_repo,
-        viewer=viewer,
-        max_age_days=DEFAULT_MAX_AGE_DAYS,
-        now=datetime.datetime.now(datetime.UTC),
-    )
-    return summary.to_dict()
+    raw_pr = await _fetch_pr_view_raw(clean_repo, pr_number, runner=runner)
+    if raw_pr is not None:
+        summary = normalize_pr(
+            raw_pr,
+            repo=clean_repo,
+            viewer=viewer,
+            max_age_days=DEFAULT_MAX_AGE_DAYS,
+            now=datetime.datetime.now(datetime.UTC),
+        )
+        return summary.to_dict()
+    if await _fetch_issue_summary(clean_repo, pr_number, runner=runner) is not None:
+        raise PrQueueError(f"#{pr_number} is an issue in `{repo}`, not a pull request.")
+    raise PrQueueError(f"PR #{pr_number} not found in `{repo}`.")
 
 
 def _load_preload_js(candidates: Sequence[Path]) -> bytes | None:
@@ -635,9 +847,102 @@ def _load_preload_js(candidates: Sequence[Path]) -> bytes | None:
     return None
 
 
-def _inject_preload(html_text: str, *, nonce: str = "") -> str:
-    """Ensures index.html loads `/preload.js` once and attaches optional CSP nonce."""
+def _merge_int_dependencies(
+    live_deps: object, cached_deps: Sequence[object]
+) -> list[int]:
+    merged: list[int] = []
+    if isinstance(live_deps, list):
+        for dep in live_deps:
+            if isinstance(dep, int) and not isinstance(dep, bool):
+                merged.append(dep)
+    for dep in cached_deps:
+        if isinstance(dep, int) and not isinstance(dep, bool) and dep not in merged:
+            merged.append(dep)
+    return merged
+
+
+def _merge_cached_pr_fields(
+    live_pr: dict[str, object], cached: Mapping[str, object]
+) -> None:
+    """Preserves GraphQL-only role, stack, and parent fields from a cached PR item.
+
+    Args:
+      live_pr: Mutable normalized PR dictionary from `gh pr view` updated in place.
+      cached: Previously cached PR dictionary for the same pull request.
+
+    Returns:
+      None.
+    """
+    same_author = (
+        str(cached.get("author") or "").lower()
+        == str(live_pr.get("author") or "").lower()
+    )
+    if (
+        not live_pr.get("is_bot")
+        and not live_pr.get("author_association")
+        and same_author
+    ):
+        cached_assoc = str(cached.get("author_association") or "").strip().upper()
+        if cached_assoc:
+            live_pr["author_association"] = cached_assoc
+            live_pr["is_project_member"] = bool(cached.get("is_project_member"))
+
+    if not live_pr.get("stack_number") and cached.get("stack_number"):
+        live_pr["stack_number"] = cached["stack_number"]
+        live_pr["stack_position"] = cached.get("stack_position", 0)
+        live_pr["stack_size"] = cached.get("stack_size", 0)
+
+    cached_deps = cached.get("depends_on")
+    if isinstance(cached_deps, list) and cached_deps:
+        live_pr["depends_on"] = _merge_int_dependencies(
+            live_pr.get("depends_on"), cached_deps
+        )
+
+
+# LINT.IfChange(uptime_format)
+def _format_uptime_short(total_seconds: int) -> str:
+    """Formats non-negative seconds into a compact human-readable uptime string."""
+    secs = max(0, int(total_seconds))
+    if secs < 60:
+        return f"{secs}s"
+    mins = (secs // 60) % 60
+    if secs < 3600:
+        return f"{mins}m {secs % 60}s"
+    hours = (secs // 3600) % 24
+    days = secs // 86400
+    if days == 0:
+        return f"{hours}h {mins}m"
+    return f"{days}d {hours}h {mins}m"
+
+
+# LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/index.html:uptime_format)
+
+
+def _inject_preload(
+    html_text: str,
+    *,
+    nonce: str = "",
+    server_pid: int = 0,
+    server_uptime_seconds: int = 0,
+) -> str:
+    """Injects `/preload.js`, optional CSP nonces, and initial server PID/uptime."""
     result = html_text
+    if server_pid > 0:
+        safe_pid = int(server_pid)
+        safe_uptime = max(0, int(server_uptime_seconds))
+        pill_text = f"PID {safe_pid} · up {_format_uptime_short(safe_uptime)}"
+        # LINT.IfChange(server_pill_markup)
+        pill_html = (
+            f'<span id="server-pill" class="pill mono" '
+            f'data-server-pid="{safe_pid}" '
+            f'data-server-uptime="{safe_uptime}">{pill_text}</span>'
+        )
+        result = result.replace(
+            '<span id="server-pill" class="pill mono hidden"></span>',
+            pill_html,
+            1,
+        )
+        # LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/index.html:server_pill_markup)
     if "/preload.js" not in result:
         tag = '<script src="/preload.js"></script>'
         if "</head>" in result:
@@ -696,6 +1001,24 @@ class PrQueueService:
         self._launch_locks: dict[str, asyncio.Lock] = {}
         self._cached_queue: dict[str, object] | None = None
         self._config_generation = 0
+        self._started_monotonic = time.monotonic()
+        self._started_at = (
+            datetime.datetime.now(datetime.UTC).replace(microsecond=0).isoformat()
+        )
+
+    def server_runtime_snapshot(self) -> tuple[int, int, str]:
+        """Returns `(server_pid, uptime_seconds, started_at_iso)`."""
+        uptime_seconds = max(0, int(time.monotonic() - self._started_monotonic))
+        return (os.getpid(), uptime_seconds, self._started_at)
+
+    def server_runtime_info(self) -> dict[str, object]:
+        """Returns current server process PID, start timestamp, and uptime."""
+        pid, uptime_seconds, started_at = self.server_runtime_snapshot()
+        return {
+            "server_pid": pid,
+            "server_uptime_seconds": uptime_seconds,
+            "server_started_at": started_at,
+        }
 
     def _get_launch_lock(self, repo: str, pr_number: int) -> asyncio.Lock:
         key = StateStore.record_key(repo, pr_number)
@@ -721,6 +1044,7 @@ class PrQueueService:
                 )
             )
         payload["detected_base_repo"] = detected_repo
+        payload.update(self.server_runtime_info())
         return payload
 
     async def update_config(self, updates: Mapping[str, object]) -> dict[str, object]:
@@ -749,51 +1073,17 @@ class PrQueueService:
             items = enriched.get(list_key)
             if not isinstance(items, list):
                 continue
-            updated_items: list[dict[str, object]] = []
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                copy_item: dict[str, object] = {str(k): v for k, v in item.items()}
-                # Recompute from `updated_at` (or backfill legacy `stale_days`)
-                # so cached queues never serve missing or frozen PR ages.
-                updated_at = str(copy_item.get("updated_at") or "").strip()
-                if updated_at:
-                    copy_item["days_since_update"] = compute_age_days(updated_at, now)
-                elif (
-                    "days_since_update" not in copy_item
-                    and isinstance(copy_item.get("stale_days"), int)
-                    and not isinstance(copy_item.get("stale_days"), bool)
-                ):
-                    copy_item["days_since_update"] = copy_item["stale_days"]
-                raw_num = copy_item.get("number")
-                pr_num = (
-                    raw_num
-                    if isinstance(raw_num, int) and not isinstance(raw_num, bool)
-                    else 0
-                )
-                rec = records_by_key.get(StateStore.record_key(repo, pr_num))
-                if rec is not None:
-                    copy_item["triggered_chat"] = {
-                        "conversation_id": rec.conversation_id,
-                        "title": rec.title,
-                        "head_sha": rec.head_sha,
-                        "worktree_path": rec.worktree_path,
-                        "triggered_at": rec.triggered_at,
-                        "stale_commit": bool(
-                            copy_item.get("head_ref_oid")
-                            and rec.head_sha
-                            and copy_item.get("head_ref_oid") != rec.head_sha
-                        ),
-                    }
-                else:
-                    copy_item["triggered_chat"] = None
-                updated_items.append(copy_item)
-            enriched[list_key] = updated_items
+            enriched[list_key] = [
+                _enrich_pr_item(item, repo, records_by_key, now)
+                for item in items
+                if isinstance(item, dict)
+            ]
         return enriched
 
     def _cached_queue_response(self, cache: Mapping[str, object]) -> dict[str, object]:
         cached = self._attach_triggered_metadata(cache)
         cached["from_cache"] = True
+        cached.update(self.server_runtime_info())
         return cached
 
     async def get_queue(self, *, refresh: bool = False) -> dict[str, object]:
@@ -845,6 +1135,7 @@ class PrQueueService:
                 await asyncio.to_thread(self._store.save_disk_cache, payload)
             enriched = self._attach_triggered_metadata(payload)
             enriched["from_cache"] = False
+            enriched.update(self.server_runtime_info())
             return enriched
 
     def _build_fallback_queue_payload(
@@ -873,15 +1164,22 @@ class PrQueueService:
         empty_payload["from_cache"] = False
         empty_payload["stale_cache"] = False
         empty_payload["fetched_at"] = ""
+        empty_payload.update(self.server_runtime_info())
         return empty_payload
 
-    async def lookup_pr(self, pr_number: int) -> dict[str, object]:
-        """Finds tracked or historical review conversations for a PR number."""
-        cfg = self._store.get_config()
+    async def _resolve_viewer(self, cfg: PrQueueConfig) -> str:
+        viewer = cfg.user
+        if not viewer:
+            with contextlib.suppress(FetchError):
+                viewer = await get_current_gh_user_async(runner=self._gh_runner)
+        return viewer
+
+    async def _collect_pr_conversations(
+        self, repo: str, pr_number: int
+    ) -> list[dict[str, object]]:
         conversations: list[dict[str, object]] = []
         seen_ids: set[str] = set()
-
-        tracked = self._store.get_triggered_for_pr(cfg.repo, pr_number)
+        tracked = self._store.get_triggered_for_pr(repo, pr_number)
         if tracked is not None:
             seen_ids.add(tracked.conversation_id)
             conversations.append(
@@ -893,11 +1191,10 @@ class PrQueueService:
                     "source": "tracked",
                 }
             )
-
         history = await asyncio.to_thread(
             _query_sqlite_pr_conversations,
             self._conversations_db,
-            cfg.repo,
+            repo,
             pr_number,
         )
         for match in history:
@@ -905,11 +1202,134 @@ class PrQueueService:
             if cid not in seen_ids:
                 seen_ids.add(cid)
                 conversations.append(match)
+        return conversations
 
+    async def _lookup_github_details(
+        self, cfg: PrQueueConfig, pr_number: int
+    ) -> tuple[str, dict[str, object] | None, bool, str]:
+        """Fetches live PR metadata from GitHub with cached fallback on errors.
+
+        Args:
+          cfg: Active PR queue configuration.
+          pr_number: Positive GitHub pull request number.
+
+        Returns:
+          Four-tuple `(item_kind, pr_info, from_cache, pr_error)` where
+          `item_kind` is `"pull_request"`, `"not_found"`, or `"error"`.
+        """
+        records_by_key = self._store.get_triggered_prs()
+        now = datetime.datetime.now(datetime.UTC)
+        cached = self._find_cached_pr(cfg.repo, pr_number)
+        try:
+            clean_repo = validate_repo_slug(cfg.repo, error_cls=FetchError)
+            viewer, raw_pr = await asyncio.gather(
+                self._resolve_viewer(cfg),
+                _fetch_pr_view_raw(clean_repo, pr_number, runner=self._gh_runner),
+            )
+        except FetchError as exc:
+            _LOGGER.warning(
+                "GitHub PR lookup failed for %s#%d: %s",
+                sanitize_log_text(cfg.repo),
+                pr_number,
+                sanitize_log_text(exc),
+            )
+            if cached is not None:
+                enriched_cached = _enrich_pr_item(cached, cfg.repo, records_by_key, now)
+                return ("pull_request", enriched_cached, True, str(exc))
+            return ("error", None, False, str(exc))
+
+        if raw_pr is None:
+            return (
+                "not_found",
+                None,
+                False,
+                f"PR #{pr_number} was not found in {cfg.repo}.",
+            )
+
+        live_pr = normalize_pr(
+            raw_pr,
+            repo=clean_repo,
+            viewer=viewer,
+            max_age_days=DEFAULT_MAX_AGE_DAYS,
+            now=now,
+        ).to_dict()
+        # `gh pr view` omits GraphQL `authorAssociation` and `stack`; preserve cached fields.
+        if cached is not None:
+            _merge_cached_pr_fields(live_pr, cached)
+        return (
+            "pull_request",
+            _enrich_pr_item(live_pr, cfg.repo, records_by_key, now),
+            False,
+            "",
+        )
+
+    async def lookup_pr(self, pr_number: int) -> dict[str, object]:
+        """Finds GitHub PR details and matching review chats for `pr_number`."""
+        _validate_positive_item_number(pr_number, name="pr_number")
+        cfg = self._store.get_config()
+        conversations, details = await asyncio.gather(
+            self._collect_pr_conversations(cfg.repo, pr_number),
+            self._lookup_github_details(cfg, pr_number),
+        )
+        item_kind, pr_info, from_cache, pr_error = details
         return {
             "repo": cfg.repo,
             "pr_number": pr_number,
+            "item_kind": item_kind,
+            "pr": pr_info,
+            "from_cache": from_cache,
+            "pr_error": pr_error,
             "conversations": conversations,
+        }
+
+    async def lookup_issue(self, issue_number: int) -> dict[str, object]:
+        """Checks whether `issue_number` resolves to a GitHub issue.
+
+        Args:
+          issue_number: Positive GitHub issue number to verify.
+
+        Returns:
+          Response dict with `item_kind` (`"issue"`, `"not_found"`, or `"error"`),
+          normalized `issue` metadata if found, and `error` details.
+        """
+        _validate_positive_item_number(issue_number, name="issue_number")
+        cfg = self._store.get_config()
+        try:
+            clean_repo = validate_repo_slug(cfg.repo, error_cls=FetchError)
+            issue_meta = await _fetch_issue_summary(
+                clean_repo, issue_number, runner=self._gh_runner
+            )
+        except FetchError as exc:
+            _LOGGER.warning(
+                "GitHub issue lookup failed for %s#%d: %s",
+                sanitize_log_text(cfg.repo),
+                issue_number,
+                sanitize_log_text(exc),
+            )
+            return {
+                "repo": cfg.repo,
+                "number": issue_number,
+                "item_kind": "error",
+                "issue": None,
+                "error": str(exc),
+            }
+        if issue_meta is not None:
+            return {
+                "repo": cfg.repo,
+                "number": issue_number,
+                "item_kind": "issue",
+                "issue": issue_meta,
+                "error": "",
+            }
+        return {
+            "repo": cfg.repo,
+            "number": issue_number,
+            "item_kind": "not_found",
+            "issue": None,
+            "error": (
+                f"#{issue_number} was not found as a pull request or issue in "
+                f"{cfg.repo}."
+            ),
         }
 
     async def get_conversation_metadata(
@@ -950,10 +1370,7 @@ class PrQueueService:
         cached = self._find_cached_pr(cfg.repo, pr_number)
         if cached is not None:
             return cached
-        viewer = cfg.user
-        if not viewer:
-            with contextlib.suppress(FetchError):
-                viewer = await get_current_gh_user_async(runner=self._gh_runner)
+        viewer = await self._resolve_viewer(cfg)
         return await _fetch_single_pr(
             cfg.repo, pr_number, viewer, runner=self._gh_runner
         )
@@ -1055,8 +1472,7 @@ class PrQueueService:
         Returns:
           JSON-serializable dict describing the reused or newly launched review.
         """
-        if isinstance(pr_number, bool) or pr_number <= 0:
-            raise PrQueueError("`pr_number` must be a positive integer.")
+        _validate_positive_item_number(pr_number, name="pr_number")
 
         cfg = self._store.get_config()
         async with self._get_launch_lock(cfg.repo, pr_number):
@@ -1299,11 +1715,26 @@ class PrQueueHttpServer:
             raise PrQueueError("Expected JSON object request body.")
         return {str(k): v for k, v in parsed.items()}
 
+    def _has_valid_secret_token(self, headers: Mapping[str, str]) -> bool:
+        """Checks whether request headers carry a matching secret token.
+
+        Args:
+          headers: Lowercase HTTP request header mapping.
+
+        Returns:
+          `True` when `self.sidecar_token` is set and matches `x-sidecar-token`.
+        """
+        if not self.sidecar_token:
+            return False
+        provided = headers.get("x-sidecar-token", "").strip()
+        return bool(provided) and hmac.compare_digest(
+            provided.encode("utf-8"), self.sidecar_token.encode("utf-8")
+        )
+
     def _token_valid(self, headers: Mapping[str, str]) -> bool:
         if not self.sidecar_token:
             return self._allow_unauthenticated
-        provided = headers.get("x-sidecar-token", "").strip()
-        return bool(provided) and hmac.compare_digest(provided, self.sidecar_token)
+        return self._has_valid_secret_token(headers)
 
     def _allowed_http_hosts(self) -> frozenset[str]:
         bound = self._host.strip("[]").lower()
@@ -1313,43 +1744,114 @@ class PrQueueHttpServer:
             return LOOPBACK_HOSTS | frozenset({bound})
         return frozenset({bound})
 
-    def _is_allowed_host(self, headers: Mapping[str, str]) -> bool:
-        raw_host = headers.get("host", "").strip()
-        if not raw_host or any(ch in raw_host for ch in "@/\\?# \t"):
-            return False
+    @staticmethod
+    def _parse_http_host(raw_host: str) -> tuple[str, int | None] | None:
+        """Parses an HTTP Host or Origin authority into `(lowercase_host, port)`.
+
+        Args:
+          raw_host: Raw `Host` header or `Origin` netloc string.
+
+        Returns:
+          `(host, port)` when syntactically valid, or `None` when malformed.
+        """
+        cleaned = raw_host.strip()
+        if not cleaned or cleaned.endswith(":"):
+            return None
+        if any(not (0x21 <= ord(ch) <= 0x7E) or ch in "@/\\?#%" for ch in cleaned):
+            return None
         try:
-            parsed = urlsplit(f"//{raw_host}")
+            parsed = urlsplit(f"//{cleaned}")
             port = parsed.port
         except ValueError:
-            return False
+            return None
         if port is not None and not (1 <= port <= 65535):
+            return None
+        raw_hostname = parsed.hostname or ""
+        if cleaned.startswith("["):
+            try:
+                ipaddress.IPv6Address(raw_hostname)
+            except ValueError:
+                return None
+            return (raw_hostname.lower(), port)
+        host = raw_hostname.lower()
+        if not host or not _HOST_LABEL_RE.fullmatch(host):
+            return None
+        return (host, port)
+
+    def _is_allowed_host(self, headers: Mapping[str, str]) -> bool:
+        parsed_host = self._parse_http_host(headers.get("host", ""))
+        if parsed_host is None:
             return False
-        host = (parsed.hostname or "").strip("[]").lower()
-        return bool(host) and host in self._allowed_http_hosts()
+        host, _port = parsed_host
+        if host in self._allowed_http_hosts():
+            return True
+        # Authenticated IDE gateways reverse-proxy remote browser traffic to
+        # loopback while preserving the external Host and injecting the UI token.
+        return self._has_valid_secret_token(headers)
+
+    @staticmethod
+    def _ports_match_origin(
+        scheme: str, origin_port: int | None, req_port: int | None
+    ) -> bool:
+        """Checks whether Origin and Host ports represent the same endpoint.
+
+        Args:
+          scheme: Validated lowercase Origin scheme (`http` or `https`).
+          origin_port: Explicit TCP port from Origin, or `None` if omitted.
+          req_port: Explicit TCP port from Host, or `None` if omitted.
+
+        Returns:
+          `True` when ports match directly or via scheme default (`80`/`443`).
+        """
+        default_port = 443 if scheme == "https" else 80
+        effective_origin_port = origin_port if origin_port is not None else default_port
+        effective_req_port = req_port if req_port is not None else default_port
+        return effective_origin_port == effective_req_port
 
     def _is_cross_site_browser_request(self, headers: Mapping[str, str]) -> bool:
         sec_fetch = headers.get("sec-fetch-site", "").strip().lower()
         if sec_fetch == "cross-site":
             return True
         origin = headers.get("origin", "").strip()
-        if origin:
-            try:
-                parsed = urlsplit(origin)
-                _ = parsed.port
-            except ValueError:
-                return True
-            if parsed.scheme.lower() not in ("http", "https"):
-                return True
-            origin_host = (parsed.hostname or "").strip("[]").lower()
-            if origin_host not in self._allowed_http_hosts():
-                return True
-        return False
+        if not origin:
+            return False
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            return True
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https"):
+            return True
+        if parsed.path or parsed.query or parsed.fragment:
+            return True
+        parsed_origin_host = self._parse_http_host(parsed.netloc)
+        if parsed_origin_host is None:
+            return True
+        parsed_req_host = self._parse_http_host(headers.get("host", ""))
+        if parsed_req_host is None:
+            return True
+        origin_host, origin_port = parsed_origin_host
+        req_host, req_port = parsed_req_host
+        allowed_hosts = self._allowed_http_hosts()
+        if origin_host in allowed_hosts and req_host in allowed_hosts:
+            return False
+        if not self._has_valid_secret_token(headers):
+            return True
+        if origin_host != req_host:
+            return True
+        return not self._ports_match_origin(scheme, origin_port, req_port)
+
+    @staticmethod
+    def _parse_positive_int_query_param(
+        query: Mapping[str, list[str]], param: str
+    ) -> int:
+        raw = (query.get(param) or [""])[0].strip().lstrip("#")
+        return int(raw) if raw.isascii() and raw.isdigit() else 0
 
     async def _handle_lookup_pr(
         self, query: Mapping[str, list[str]]
     ) -> tuple[HTTPStatus, str, bytes, dict[str, str]]:
-        raw_pr = (query.get("pr") or [""])[0].strip().lstrip("#")
-        pr_num = int(raw_pr) if raw_pr.isascii() and raw_pr.isdigit() else 0
+        pr_num = self._parse_positive_int_query_param(query, "pr")
         if pr_num <= 0:
             return self._json_http_response(
                 HTTPStatus.BAD_REQUEST,
@@ -1360,6 +1862,22 @@ class PrQueueHttpServer:
             )
         return self._json_http_response(
             HTTPStatus.OK, await self.service.lookup_pr(pr_num)
+        )
+
+    async def _handle_lookup_issue(
+        self, query: Mapping[str, list[str]]
+    ) -> tuple[HTTPStatus, str, bytes, dict[str, str]]:
+        issue_num = self._parse_positive_int_query_param(query, "number")
+        if issue_num <= 0:
+            return self._json_http_response(
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "ok": False,
+                    "error": "Query parameter `number` must be a positive integer.",
+                },
+            )
+        return self._json_http_response(
+            HTTPStatus.OK, await self.service.lookup_issue(issue_num)
         )
 
     async def _handle_review(
@@ -1396,10 +1914,17 @@ class PrQueueHttpServer:
             "form-action 'self'; "
             "object-src 'none'"
         )
+        pid, uptime_seconds, _started_at = self.service.server_runtime_snapshot()
+        rendered = _inject_preload(
+            html_text,
+            nonce=nonce,
+            server_pid=pid,
+            server_uptime_seconds=uptime_seconds,
+        )
         return (
             HTTPStatus.OK,
             "text/html; charset=utf-8",
-            _inject_preload(html_text, nonce=nonce).encode("utf-8"),
+            rendered.encode("utf-8"),
             {"Content-Security-Policy": csp},
         )
 
@@ -1425,7 +1950,9 @@ class PrQueueHttpServer:
             )
 
         if path == "/healthz":
-            return self._json_http_response(HTTPStatus.OK, {"ok": True})
+            return self._json_http_response(
+                HTTPStatus.OK, {"ok": True, **self.service.server_runtime_info()}
+            )
 
         if path == "/api/config":
             return self._json_http_response(
@@ -1449,6 +1976,9 @@ class PrQueueHttpServer:
 
         if path == "/api/lookup-pr":
             return await self._handle_lookup_pr(query)
+
+        if path == "/api/lookup-issue":
+            return await self._handle_lookup_issue(query)
 
         return self._json_http_response(
             HTTPStatus.NOT_FOUND, {"error": f"Unknown route: {path}"}
