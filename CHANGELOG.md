@@ -48,9 +48,12 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 * (cc) {obj}`current_py_cc_headers` and {obj}`current_py_cc_headers_abi3` no
   longer drop the Windows Python import libraries when used by a `cc_binary` with
   `dynamic_deps`.
+* (pypi) Allow uv lockfiles with dynamic-version workspace members to resolve
+  their dependencies in {obj}`pip.parse` ([#4533](https://github.com/bazel-contrib/rules_python/issues/4533)).
 * (pypi) The wheel `METADATA` files with CRLF line endings are now parsed
   correctly.
 * (zipapp) Zipapps clean up extracted files even if killed during extraction.
+
 
 
 
