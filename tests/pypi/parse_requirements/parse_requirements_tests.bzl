@@ -101,6 +101,11 @@ foo[extra]==0.0.2 --hash=sha256:deadbeef
 bar==0.0.1 --hash=sha256:deadb00f
 """,
         "uv_lock_empty": """{"package":[]}""",
+        "uv_lock_dynamic_workspace": """{"package":[
+            {"name":"project","source":{"virtual":"."},"dependencies":[{"name":"member"}]},
+            {"name":"member","source":{"editable":"member"},"dependencies":[{"name":"foo"}]},
+            {"name":"foo","version":"0.0.1","source":{"registry":"https://pypi.org/simple"},"wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}
+        ]}""",
         "uv_lock_foo": """{"package":[{"dependencies":[{"extra":"extra","name":"bar"}],"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}]}""",
         "uv_lock_foo_bar": """{"package":[{"name":"bar","version":"0.0.1","source":{"registry":"https://pypi.org/simple"},"sdist":{"hash":"sha256:deadb00f","url":"https://files.pythonhosted.org/packages/bar-0.0.1.tar.gz"}},{"name":"foo","version":"0.0.1","source":{"registry":"https://pypi.org/simple"},"wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}]}""",
         "uv_lock_foo_dep_extra": """{"package":[{"name":"bar","version":"0.0.2","source":{"registry":"https://pypi.org/simple"},"wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/bar-0.0.2-py3-none-any.whl"}]},{"name":"foo","version":"0.0.1","source":{"registry":"https://pypi.org/simple"},"dependencies":[{"name":"bar","extra":["extra1"]}],"wheels":[{"hash":"sha256:baadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}]}""",
@@ -1290,6 +1295,17 @@ def _test_uv_lock_primary_source_includes_virtual(env):
     ])
 
 _tests.append(_test_uv_lock_primary_source_includes_virtual)
+
+def _test_uv_lock_dynamic_workspace_version(env):
+    """Resolve registry dependencies of workspace entries without locked versions."""
+    got = {pkg.name: pkg for pkg in parse_requirements(uv_lock = "uv_lock_dynamic_workspace")}
+    env.expect.that_bool(got["member"].is_exposed).equals(False)
+    env.expect.that_collection(got["member"].srcs).contains_exactly([])
+    env.expect.that_bool(got["project"].is_exposed).equals(False)
+    env.expect.that_bool(got["foo"].is_exposed).equals(True)
+    env.expect.that_collection([src.requirement_line for src in got["foo"].srcs]).contains_exactly(["foo==0.0.1"])
+
+_tests.append(_test_uv_lock_dynamic_workspace_version)
 
 def _test_uv_lock_cross_consistent(env):
     """Test that the uv.lock and requirements work together for cross-platform."""
