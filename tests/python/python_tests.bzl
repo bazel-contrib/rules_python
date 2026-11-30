@@ -1036,8 +1036,8 @@ def _test_host_repos_list_every_platform(env):
     # first. The host's runtime is picked when the repo is fetched.
     env.expect.that_collection(got[0]["platforms"]).contains_exactly([
         "x86_64-unknown-linux-gnu",
-        "1_aarch64-pc-windows-msvc",
-        "2_x86_64-unknown-linux-gnu",
+        "1:aarch64-pc-windows-msvc",
+        "2:x86_64-unknown-linux-gnu",
     ]).in_order()
     env.expect.that_dict(got[0]["os_names"]).contains_exactly({
         "0": "linux",
@@ -1054,6 +1054,39 @@ def _test_host_repos_list_every_platform(env):
     ])
 
 _tests.append(_test_host_repos_list_every_platform)
+
+def _test_host_repos_fallback_keys_do_not_replace_own(env):
+    linux = struct(os_name = "linux", arch = "x86_64")
+    windows = struct(os_name = "windows", arch = "x86_64")
+    got = host_repo_kwargs([
+        struct(
+            name = "python_3_9",
+            compatible_version = "3.9",
+            full_python_version = "3.9.25",
+            impl_repos = {
+                "python_3_9_1_custom": ("1_custom", linux),
+            },
+        ),
+        struct(
+            name = "python_3_9_5",
+            compatible_version = "3.9.5",
+            full_python_version = "3.9.5",
+            impl_repos = {
+                "python_3_9_5_custom": ("custom", windows),
+            },
+        ),
+    ])
+
+    env.expect.that_collection(got[0]["platforms"]).contains_exactly([
+        "1_custom",
+        "1:custom",
+    ]).in_order()
+    env.expect.that_dict(got[0]["impl_repo_names"]).contains_exactly({
+        "0": "python_3_9_1_custom",
+        "1": "python_3_9_5_custom",
+    })
+
+_tests.append(_test_host_repos_fallback_keys_do_not_replace_own)
 
 def python_test_suite(name):
     """Create the test suite.

@@ -17,7 +17,7 @@
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "subjects")
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:extension.bzl", "build_config", "parse_modules")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:extension.bzl", "build_config", "host_interpreters", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:platform.bzl", _plat = "platform")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:mocks.bzl", "mocks")
@@ -1050,6 +1050,26 @@ def _test_not_configured_exposes_all(env):
     pypi.configured_hubs().contains_exactly({})
 
 _tests.append(_test_not_configured_exposes_all)
+
+def _test_host_interpreters(env):
+    got = host_interpreters(
+        _pypi_mock_mctx(os_name = "windows", arch_name = "aarch64"),
+        {
+            "python_3_13_host": "@python_3_13_host//:python",
+            "python_3_9_host": "@python_3_9_host//:python",
+        },
+        {
+            "python_3_13_host": ["linux_x86_64", "windows_aarch64"],
+            "python_3_9_host": ["linux_x86_64", "windows_x86_64"],
+        },
+    )
+
+    # 3.9 has no runtime for windows aarch64, so pip.parse skips it there.
+    env.expect.that_dict(got).contains_exactly({
+        "python_3_13_host": "@python_3_13_host//:python",
+    })
+
+_tests.append(_test_host_interpreters)
 
 def extension_test_suite(name):
     """Create the test suite.

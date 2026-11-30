@@ -14,7 +14,7 @@
 
 "pip module extension for use with bzlmod"
 
-load("@pythons_hub//:interpreters.bzl", "INTERPRETER_LABELS")
+load("@pythons_hub//:interpreters.bzl", "INTERPRETER_LABELS", "INTERPRETER_PLATFORMS")
 load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("@toml.bzl", "toml")
@@ -173,6 +173,31 @@ def build_config(
         unified_hub_requirements_bzl = unified_hub_requirements_bzl,
     )
 
+def host_interpreters(module_ctx, labels, platforms):
+    """Returns the interpreters that have a runtime for the host.
+
+    The `python` extension lists every toolchain's interpreter, whether or
+    not it can run on the host, so that its result is the same on every host.
+
+    Args:
+        module_ctx: {type}`module_ctx` module context.
+        labels: {type}`dict[str, Label]` the interpreter labels by name.
+        platforms: {type}`dict[str, list[str]]` the `{os}_{arch}` platforms
+            of each interpreter, by name.
+
+    Returns:
+        {type}`dict[str, Label]` the entries of `labels` that run on the host.
+    """
+    host = "{}_{}".format(
+        repo_utils.get_platforms_os_name(module_ctx),
+        repo_utils.get_platforms_cpu_name(module_ctx),
+    )
+    return {
+        name: label
+        for name, label in labels.items()
+        if host in platforms[name]
+    }
+
 def parse_modules(
         module_ctx,
         _fail = fail,
@@ -269,6 +294,13 @@ You cannot use both the additive_build_content and additive_build_content_file a
     pip_hub_map = {}
     hub_pyproject = {}
     simpleapi_cache = pypi_cache(mctx = module_ctx)
+    available_interpreters = kwargs.get("available_interpreters")
+    if available_interpreters == None:
+        available_interpreters = host_interpreters(
+            module_ctx,
+            INTERPRETER_LABELS,
+            INTERPRETER_PLATFORMS,
+        )
 
     is_pypi_hub_reserved = module_ctx.getenv("RULES_PYTHON_PYPI_HUB_RESERVED", "0") == "1"
     renamed_default_hub = None
@@ -323,7 +355,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
                     simpleapi_cache = simpleapi_cache,
                     # TODO @aignas 2025-09-06: do not use kwargs
                     minor_mapping = kwargs.get("minor_mapping", MINOR_MAPPING),
-                    available_interpreters = kwargs.get("available_interpreters", INTERPRETER_LABELS),
+                    available_interpreters = available_interpreters,
                     logger = repo_utils.logger(module_ctx, "pypi:hub:" + hub_name, mod = mod),
                 )
                 pip_hub_map[hub_name] = builder
