@@ -238,7 +238,9 @@ class SdistWheelBuilderTest(unittest.TestCase):
             # hunk must carry that +1 shift and insert after 'b'.
             relocated_dir = tmp_path / "relocated"
             relocated_dir.mkdir()
-            (relocated_dir / "sample.txt").write_text("prefix\na\nb\n", encoding="utf-8")
+            (relocated_dir / "sample.txt").write_text(
+                "prefix\na\nb\n", encoding="utf-8"
+            )
             sdist_wheel_helpers.apply_unified_patch(relocated_dir, patch_file, strip=1)
             self.assertEqual(
                 (relocated_dir / "sample.txt").read_text(encoding="utf-8"),
