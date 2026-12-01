@@ -29,6 +29,43 @@ Unreleased changes are tracked as individual files in the [news/](./news)
 directory, or view the [latest generated
 changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
+{#v2-5-2}
+## [2.5.2] - 2026-12-01
+
+[2.5.2]: https://github.com/bazel-contrib/rules_python/releases/tag/2.5.2
+
+{#v2-5-2-fixed}
+### Fixed
+* (binaries/tests) (Windows) {obj}`py_binary` and {obj}`py_test` no longer need
+  the privilege to create symlinks to run on Windows 10 1809, Windows Server
+  2019 or later. If creating a symlink fails, the venv that is created at runtime
+  uses hard links, junctions or copies instead
+  ([#3792](https://github.com/bazel-contrib/rules_python/issues/3792)).
+* (binaries/tests) (Windows) {obj}`py_binary` and {obj}`py_test` work with
+  runfiles paths of 260 characters or more when `LongPathsEnabled` is off, which
+  is the default. Before, the venv created at runtime without the privilege to
+  create symlinks could be missing files, and the runfiles directory wasn't found,
+  so imports failed.
+* (bzlmod) Flattened and compacted {obj}`pip` extension facts in
+  `MODULE.bazel.lock` so Bazel's lockfile merge driver merges concurrent
+  dependency changes cleanly
+  ([#4162](https://github.com/bazel-contrib/rules_python/issues/4162)).
+* (cc) {obj}`current_py_cc_headers` and {obj}`current_py_cc_headers_abi3` no
+  longer drop the Windows Python import libraries when used by a `cc_binary` with
+  `dynamic_deps`.
+* (pypi) Allow uv lockfiles with dynamic-version workspace members to resolve
+  their dependencies in {obj}`pip.parse` ([#4533](https://github.com/bazel-contrib/rules_python/issues/4533)).
+* (pypi) The wheel `METADATA` files with CRLF line endings are now parsed
+  correctly.
+* (zipapp) Zipapps clean up extracted files even if killed during extraction.
+
+
+
+
+
+
+
+
 {#v2-5-1}
 ## [2.5.1] - 2026-11-13
 
