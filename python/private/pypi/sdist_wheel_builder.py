@@ -254,19 +254,17 @@ def _populate_scratch_bin_dir(
 
 def _get_macos_sysroot_cflag() -> str:
     """Query macOS SDK path via xcrun for python-build-standalone compatibility."""
-    if sys.platform != "darwin":
-        return ""
-    xcrun = shutil.which("xcrun")
-    if not xcrun:
-        return ""
-    proc = subprocess.run(
-        [xcrun, "--show-sdk-path"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode == 0 and proc.stdout.strip():
-        return f"-isysroot {proc.stdout.strip()}"
+    if sys.platform == "darwin":
+        xcrun = shutil.which("xcrun")
+        if xcrun:
+            proc = subprocess.run(
+                [xcrun, "--show-sdk-path"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return f"-isysroot {proc.stdout.strip()}"
     return ""
 
 
