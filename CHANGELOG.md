@@ -41,6 +41,11 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
   2019 or later. If creating a symlink fails, the venv that is created at runtime
   uses hard links, junctions or copies instead
   ([#3792](https://github.com/bazel-contrib/rules_python/issues/3792)).
+* (binaries/tests) (Windows) {obj}`py_binary` and {obj}`py_test` work with
+  runfiles paths of 260 characters or more when `LongPathsEnabled` is off, which
+  is the default. Before, the venv created at runtime without the privilege to
+  create symlinks could be missing files, and the runfiles directory wasn't found,
+  so imports failed.
 * (bzlmod) Flattened and compacted {obj}`pip` extension facts in
   `MODULE.bazel.lock` so Bazel's lockfile merge driver merges concurrent
   dependency changes cleanly
@@ -53,6 +58,7 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 * (pypi) The wheel `METADATA` files with CRLF line endings are now parsed
   correctly.
 * (zipapp) Zipapps clean up extracted files even if killed during extraction.
+
 
 
 
