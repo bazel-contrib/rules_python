@@ -18,7 +18,7 @@ load("//python:py_test.bzl", "py_test")
 load("//python:pytest_test.bzl", "pytest_test")
 load("//tests/support:py_reconfig.bzl", "py_reconfig_binary", "py_reconfig_test")
 load("//tests/support:sh_py_run_test.bzl", "sh_py_run_test")
-load("//tests/support:support.bzl", "SUPPORTS_BOOTSTRAP_SCRIPT")
+load("//tests/support:support.bzl", "NOT_WINDOWS", "SUPPORTS_BOOTSTRAP_SCRIPT")
 load(":venv_relative_path_tests.bzl", "relative_path_test_suite")
 
 py_reconfig_binary(
@@ -63,6 +63,25 @@ sh_py_run_test(
     build_python_zip = True,
     py_src = "bin.py",
     sh_src = "run_binary_zip_yes_test.sh",
+)
+
+sh_py_run_test(
+    name = "run_binary_zip_with_binary_data_test",
+    build_python_zip = True,
+    data = [":zip_data_bin"],
+    py_src = "call_data_binary.py",
+    sh_src = "run_binary_zip_with_binary_data_test.sh",
+    # --build_python_zip is ignored on Windows.
+    target_compatible_with = NOT_WINDOWS,
+)
+
+py_reconfig_binary(
+    name = "zip_data_bin",
+    srcs = ["bin.py"],
+    # Runs from the runfiles of the zip above, so its venv must be in the zip.
+    build_python_zip = False,
+    main = "bin.py",
+    tags = ["manual"],
 )
 
 sh_py_run_test(

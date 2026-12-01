@@ -280,6 +280,10 @@ accepting arbitrary Python versions.
             default = labels.VENVS_USE_DECLARE_SYMLINK,
             providers = [BuildSettingInfo],
         ),
+        "_zipapp_zipper": lambda: attrb.Label(
+            cfg = "exec",
+            default = "//tools/zipapp:zipper",
+        ),
         "_zipper": lambda: attrb.Label(
             cfg = "exec",
             executable = True,
@@ -1129,8 +1133,93 @@ def _create_stage1_bootstrap(
 def _map_runtime_venv_symlink(entry):
     return entry.venv_path + "|" + entry.link_to_path
 
+def _zip_is_symlink(file):
+    if hasattr(file, "is_symlink"):
+        return str(int(file.is_symlink))
+    else:
+        return "-1"
+
+def _map_zip_empty_filenames(list_paths_cb):
+    return ["rf-empty|" + path for path in list_paths_cb().to_list()]
+
+def _map_zip_runfiles(file):
+    # NOTE: Use "+" for performance
+    return "rf-file|" + _zip_is_symlink(file) + "|" + file.short_path + "|" + file.path
+
 def _create_zip_file(ctx, *, output, zip_main, runfiles):
     """Create a Python zipapp (zip with __main__.py entry point)."""
+    zipper = get_shrubbery_tool(ctx, "zipper", ctx.attr._zipapp_zipper)
+    if not zipper.from_shrubbery_toolchain:
+        exec_tools_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN_TYPE]
+        if exec_tools_toolchain == None or exec_tools_toolchain.exec_tools.exec_runtime == None:
+            # Bazel's zipper doesn't need an exec runtime, but fails on
+            # declared symlinks in the runfiles, such as the venv interpreter
+            # of a py_binary.
+            _create_zip_file_with_bazel_zipper(
+                ctx,
+                output = output,
+                zip_main = zip_main,
+                runfiles = runfiles,
+            )
+            return
+
+    manifest = ctx.actions.args()
+    manifest.use_param_file("%s", use_always = True)
+    manifest.set_param_file_format("multiline")
+
+    manifest.add(zip_main.path, format = "regular|0|__main__.py|%s")
+
+    # The zipper stores declared symlinks, such as the venv interpreter of a
+    # py_binary, as symlinks. It keeps the first entry for a path, so files
+    # come before the empty files that they may replace.
+    manifest.add_all(runfiles.files, map_each = _map_zip_runfiles)
+    manifest.add_all(
+        # NOTE: Accessing runfiles.empty_filenames implicitly flattens the runfiles.
+        # Smuggle a lambda in via a list to defer that flattening.
+        [lambda: runfiles.empty_filenames],
+        map_each = _map_zip_empty_filenames,
+        allow_closure = True,
+    )
+    manifest.add("rf-empty|" + _INIT_PY)
+
+    inputs = [zip_main]
+    zip_repo_mapping_manifest = maybe_create_repo_mapping(
+        ctx = ctx,
+        runfiles = runfiles,
+    )
+    if zip_repo_mapping_manifest:
+        manifest.add(
+            zip_repo_mapping_manifest.path,
+            format = "rf-root-symlink|0|_repo_mapping|%s",
+        )
+        inputs.append(zip_repo_mapping_manifest)
+
+    zipper_args = ctx.actions.args()
+    zipper_args.add(output)
+    zipper_args.add(ctx.workspace_name, format = "--workspace-name=%s")
+    zipper_args.add(
+        str(int(_py_builtins.get_legacy_external_runfiles(ctx))),
+        format = "--legacy-external-runfiles=%s",
+    )
+    zipper_args.add("--compression=6")
+    zipper_args.add("--runfiles-dir=" + _ZIP_RUNFILES_DIRECTORY_NAME)
+    zipper_args.add(
+        "\\" if is_windows_platform(ctx) else "/",
+        format = "--target-platform-pathsep=%s",
+    )
+
+    actions_run(
+        ctx,
+        executable = zipper.executable,
+        toolchain = zipper.toolchain,
+        arguments = zipper.prefix_args + [manifest, zipper_args],
+        inputs = depset(inputs, transitive = [runfiles.files]),
+        outputs = [output],
+        mnemonic = "PythonZipper",
+        progress_message = "Building Python zip: %{label}",
+    )
+
+def _create_zip_file_with_bazel_zipper(ctx, *, output, zip_main, runfiles):
     workspace_name = ctx.workspace_name
     legacy_external_runfiles = _py_builtins.get_legacy_external_runfiles(ctx)
 
