@@ -18,7 +18,7 @@ load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python:versions.bzl", "TOOL_VERSIONS")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
-load("//python/private:python.bzl", "parse_modules")  # buildifier: disable=bzl-visibility
+load("//python/private:python.bzl", "host_repo_kwargs", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:python_ext.bzl", "python_ext")
 
@@ -995,6 +995,98 @@ _tests.append(_test_single_version_platform_override_errors)
 # TODO @aignas 2024-09-03: add failure tests:
 # * incorrect platform failure
 # * missing python_version failure
+
+def _test_host_repos_list_every_platform(env):
+    linux = struct(os_name = "linux", arch = "x86_64")
+    windows = struct(os_name = "windows", arch = "aarch64")
+    got = host_repo_kwargs([
+        struct(
+            name = "python_3_9",
+            compatible_version = "3.9",
+            full_python_version = "3.9.25",
+            impl_repos = {
+                "python_3_9_x86_64-unknown-linux-gnu": ("x86_64-unknown-linux-gnu", linux),
+            },
+        ),
+        struct(
+            name = "python_3_9_5",
+            compatible_version = "3.9.5",
+            full_python_version = "3.9.5",
+            impl_repos = {
+                "python_3_9_5_x86_64-unknown-linux-gnu": ("x86_64-unknown-linux-gnu", linux),
+            },
+        ),
+        struct(
+            name = "python_3_9_10",
+            compatible_version = "3.9.10",
+            full_python_version = "3.9.10",
+            impl_repos = {
+                "python_3_9_10_aarch64-pc-windows-msvc": ("aarch64-pc-windows-msvc", windows),
+            },
+        ),
+    ])
+
+    env.expect.that_collection([kwargs["name"] for kwargs in got]).contains_exactly([
+        "python_3_9_host",
+        "python_3_9_5_host",
+        "python_3_9_10_host",
+    ]).in_order()
+
+    # The own runtime comes first, then the other 3.9 releases, newest
+    # first. The host's runtime is picked when the repo is fetched.
+    env.expect.that_collection(got[0]["platforms"]).contains_exactly([
+        "x86_64-unknown-linux-gnu",
+        "1:aarch64-pc-windows-msvc",
+        "2:x86_64-unknown-linux-gnu",
+    ]).in_order()
+    env.expect.that_dict(got[0]["os_names"]).contains_exactly({
+        "0": "linux",
+        "1": "windows",
+        "2": "linux",
+    })
+    env.expect.that_dict(got[0]["impl_repo_names"]).contains_exactly({
+        "0": "python_3_9_x86_64-unknown-linux-gnu",
+        "1": "python_3_9_10_aarch64-pc-windows-msvc",
+        "2": "python_3_9_5_x86_64-unknown-linux-gnu",
+    })
+    env.expect.that_collection(got[2]["platforms"]).contains_exactly([
+        "aarch64-pc-windows-msvc",
+    ])
+
+_tests.append(_test_host_repos_list_every_platform)
+
+def _test_host_repos_fallback_keys_do_not_replace_own(env):
+    linux = struct(os_name = "linux", arch = "x86_64")
+    windows = struct(os_name = "windows", arch = "x86_64")
+    got = host_repo_kwargs([
+        struct(
+            name = "python_3_9",
+            compatible_version = "3.9",
+            full_python_version = "3.9.25",
+            impl_repos = {
+                "python_3_9_1_custom": ("1_custom", linux),
+            },
+        ),
+        struct(
+            name = "python_3_9_5",
+            compatible_version = "3.9.5",
+            full_python_version = "3.9.5",
+            impl_repos = {
+                "python_3_9_5_custom": ("custom", windows),
+            },
+        ),
+    ])
+
+    env.expect.that_collection(got[0]["platforms"]).contains_exactly([
+        "1_custom",
+        "1:custom",
+    ]).in_order()
+    env.expect.that_dict(got[0]["impl_repo_names"]).contains_exactly({
+        "0": "python_3_9_1_custom",
+        "1": "python_3_9_5_custom",
+    })
+
+_tests.append(_test_host_repos_fallback_keys_do_not_replace_own)
 
 def python_test_suite(name):
     """Create the test suite.
