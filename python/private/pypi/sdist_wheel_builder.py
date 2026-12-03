@@ -278,16 +278,26 @@ def _absolutize_flag(prefix: Path, flag: str) -> str:
         parts = flag[4:].split(",")
         new_parts = []
         for p in parts:
-            if p.startswith("-L") and len(p) > 2 and not os.path.isabs(p[2:]) and (prefix / p[2:]).exists():
+            if (
+                p.startswith("-L")
+                and len(p) > 2
+                and not os.path.isabs(p[2:])
+                and (prefix / p[2:]).exists()
+            ):
                 new_parts.append("-L" + str((prefix / p[2:]).absolute()))
-            elif p and not p.startswith("-") and not os.path.isabs(p) and (prefix / p).exists():
+            elif (
+                p
+                and not p.startswith("-")
+                and not os.path.isabs(p)
+                and (prefix / p).exists()
+            ):
                 new_parts.append(str((prefix / p).absolute()))
             else:
                 new_parts.append(p)
         return "-Wl," + ",".join(new_parts)
     for opt in ("--sysroot=", "-resource-dir=", "-isystem", "-I", "-L", "-B"):
         if flag.startswith(opt) and len(flag) > len(opt):
-            rel = flag[len(opt):]
+            rel = flag[len(opt) :]
             if not os.path.isabs(rel) and (prefix / rel).exists():
                 return opt + str((prefix / rel).absolute())
             return flag
@@ -295,7 +305,12 @@ def _absolutize_flag(prefix: Path, flag: str) -> str:
         key, _, rel = flag.partition("=")
         if "/" in rel and not os.path.isabs(rel) and (prefix / rel).exists():
             return f"{key}={str((prefix / rel).absolute())}"
-    if flag and not flag.startswith("-") and not os.path.isabs(flag) and (prefix / flag).exists():
+    if (
+        flag
+        and not flag.startswith("-")
+        and not os.path.isabs(flag)
+        and (prefix / flag).exists()
+    ):
         return str((prefix / flag).absolute())
     return flag
 
@@ -307,8 +322,7 @@ def _sanitize_compile_flags(flags: list[str], ldflags: list[str]) -> list[str]:
     if not link_resource_dirs:
         return out
     return [
-        link_resource_dirs[-1] if f.startswith("-resource-dir=") else f
-        for f in out
+        link_resource_dirs[-1] if f.startswith("-resource-dir=") else f for f in out
     ]
 
 
@@ -392,8 +406,8 @@ def main() -> None:
     host_os = _detect_host_os()
     host_cpu = _detect_host_cpu()
     is_cross = bool(
-        (args.target_os and args.target_os != host_os) or
-        (args.target_cpu and args.target_cpu != host_cpu)
+        (args.target_os and args.target_os != host_os)
+        or (args.target_cpu and args.target_cpu != host_cpu)
     )
     if is_cross and not args.cc:
         raise RuntimeError(
@@ -517,7 +531,8 @@ def main() -> None:
             for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
                 env[var] = (
                     f"{env[var]} --sysroot={sysroot_abs}"
-                    if env.get(var) else f"--sysroot={sysroot_abs}"
+                    if env.get(var)
+                    else f"--sysroot={sysroot_abs}"
                 )
 
         # Because pip wheel runs with cwd=sdist_root (`scratch_dir/src/...`)
@@ -530,7 +545,9 @@ def main() -> None:
             ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
         ):
             if raw_flags:
-                resolved = " ".join(shlex.quote(_absolutize_flag(prefix, f)) for f in raw_flags)
+                resolved = " ".join(
+                    shlex.quote(_absolutize_flag(prefix, f)) for f in raw_flags
+                )
                 env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
 
         cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
@@ -579,8 +596,12 @@ def main() -> None:
                 ext = ".pyd" if args.target_os == "windows" else ".so"
                 env["SETUPTOOLS_EXT_SUFFIX"] = f".{args.target_soabi}{ext}"
             if args.target_python_bin and args.target_python_version:
-                target_py_root = (prefix / args.target_python_bin).absolute().parent.parent
-                target_stdlib = target_py_root / "lib" / f"python{args.target_python_version}"
+                target_py_root = (
+                    (prefix / args.target_python_bin).absolute().parent.parent
+                )
+                target_stdlib = (
+                    target_py_root / "lib" / f"python{args.target_python_version}"
+                )
                 sysconfig_files = sorted(target_stdlib.glob("_sysconfigdata_*.py"))
                 if sysconfig_files:
                     sc_src = sysconfig_files[0]
@@ -596,7 +617,9 @@ def main() -> None:
                         inc_abs = (
                             inc_dirs[0]
                             if inc_dirs
-                            else str((prefix / args.target_python_includes[-1]).absolute())
+                            else str(
+                                (prefix / args.target_python_includes[-1]).absolute()
+                            )
                         )
                         sc_text += (
                             f"\nbuild_time_vars['INCLUDEPY'] = {inc_abs!r}\n"
@@ -608,9 +631,8 @@ def main() -> None:
                     env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
 
         pyproject_file = sdist_root / "pyproject.toml"
-        is_meson = (
-            pyproject_file.is_file()
-            and "mesonpy" in pyproject_file.read_text(errors="ignore")
+        is_meson = pyproject_file.is_file() and "mesonpy" in pyproject_file.read_text(
+            errors="ignore"
         )
         if is_meson:
             # Prevent Meson from querying host pkg-config (e.g.
@@ -670,7 +692,9 @@ def main() -> None:
                     f"longdouble_format = {ld_fmt!r}",
                 ]
             cross_ini.write_text("\n".join(cross_lines) + "\n", encoding="utf-8")
-            pip_config_args.append(f"--config-settings=setup-args=--cross-file={cross_ini}")
+            pip_config_args.append(
+                f"--config-settings=setup-args=--cross-file={cross_ini}"
+            )
 
         cmd = [
             build_python,
