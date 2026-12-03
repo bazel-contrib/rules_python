@@ -7,6 +7,7 @@ load("//python:py_runtime.bzl", "py_runtime")
 load("//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("//python/private:toolchain_types.bzl", "TARGET_TOOLCHAIN_TYPE")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:py_sdist_wheel.bzl", "py_sdist_wheel")  # buildifier: disable=bzl-visibility
+load("//tests/support:support.bzl", "CC_TOOLCHAIN")
 
 _tests = []
 
@@ -43,7 +44,7 @@ def _test_unrecognized_target_cpu_fails(name):
     )
     py_sdist_wheel(
         name = name + "_subject",
-        sdist = ":gen_demo_sdist",
+        sdist = "make_test_sdist.py",
         tags = ["manual"],
     )
     analysis_test(
@@ -51,8 +52,11 @@ def _test_unrecognized_target_cpu_fails(name):
         config_settings = {
             "//command_line_option:extra_toolchains": [
                 str(native.package_relative_label(name + "_ppc32_py_toolchain")),
+                CC_TOOLCHAIN,
             ],
-            "//command_line_option:platforms": str(native.package_relative_label(name + "_ppc32_platform")),
+            "//command_line_option:platforms": [
+                str(native.package_relative_label(name + "_ppc32_platform")),
+            ],
         },
         expect_failure = True,
         impl = _test_unrecognized_target_cpu_fails_impl,
