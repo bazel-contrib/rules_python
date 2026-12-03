@@ -143,6 +143,19 @@ def test_recognized_all_nonstandard_module_types(env):
 
 _tests.append(test_recognized_all_nonstandard_module_types)
 
+def test_bytecode_initializer_file_labels(env):
+    srcs = [
+        "site-packages/relative/module.py",
+        ":site-packages/relative/__init__.pyc",
+        "site-packages/absolute/module.py",
+        "//:site-packages/absolute/__init__.pyc",
+        "site-packages/namespace/module.py",
+    ]
+    got = get_files(srcs = srcs, root = "site-packages")
+    env.expect.that_collection(got).contains_exactly(["site-packages/namespace"])
+
+_tests.append(test_bytecode_initializer_file_labels)
+
 def test_skips_ignored_directories(env):
     srcs = [
         "root/foo/boo/my_module.py",
