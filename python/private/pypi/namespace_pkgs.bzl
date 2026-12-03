@@ -36,9 +36,12 @@ def get_files(*, srcs, ignored_dirnames = [], root = None):
         _add_all(root, ignored)
 
     for file in srcs:
-        dirname, _, filename = file.rpartition("/")
+        # The wheel BUILD file is at the repository root. Compare both label
+        # forms and glob results as paths relative to that root.
+        path = file.removeprefix("//:").removeprefix(":")
+        dirname, _, filename = path.rpartition("/")
 
-        if filename == "__init__.py":
+        if filename in ("__init__.py", "__init__.pyc"):
             ignored[dirname] = None
             dirname, _, _ = dirname.rpartition("/")
         elif filename.endswith(_ext.py):
