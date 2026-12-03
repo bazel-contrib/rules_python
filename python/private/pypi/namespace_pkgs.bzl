@@ -36,8 +36,8 @@ def get_files(*, srcs, ignored_dirnames = [], root = None):
         _add_all(root, ignored)
 
     for file in srcs:
-        # The wheel's BUILD file is at the repository root, so both label
-        # prefixes refer to the same files returned by glob().
+        # The wheel BUILD file is at the repository root. Compare both label
+        # forms and glob results as paths relative to that root.
         path = file.removeprefix("//:").removeprefix(":")
         dirname, _, filename = path.rpartition("/")
 
