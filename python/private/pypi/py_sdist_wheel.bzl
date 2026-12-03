@@ -15,33 +15,7 @@ load(
     "TARGET_TOOLCHAIN_TYPE",
 )
 load("//python/private:version.bzl", "version")
-
-PyBuiltWheelInfo = provider(
-    doc = """
-Information about a wheel built in a build action.
-
-:::{versionadded} VERSION_NEXT_FEATURE
-:::
-""",
-    fields = {
-        "directory": """
-:type: File
-
-The `.whldir` directory artifact (`TreeArtifact`) containing the built `.whl` file
-with its canonical PEP 427 filename.
-""",
-        "distribution": """
-:type: str
-
-The normalized Python distribution name (e.g. `foo_bar`).
-""",
-        "version": """
-:type: str
-
-The normalized PEP 440 version string (e.g. `1.2.3`).
-""",
-    },
-)
+load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
 
 BOOTSTRAP_BUILD_PACKAGES = {
     "build": True,
