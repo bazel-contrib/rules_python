@@ -38,7 +38,7 @@ def get_files(*, srcs, ignored_dirnames = [], root = None):
     for file in srcs:
         dirname, _, filename = file.rpartition("/")
 
-        if filename == "__init__.py":
+        if filename in ("__init__.py", "__init__.pyc"):
             ignored[dirname] = None
             dirname, _, _ = dirname.rpartition("/")
         elif filename.endswith(_ext.py):

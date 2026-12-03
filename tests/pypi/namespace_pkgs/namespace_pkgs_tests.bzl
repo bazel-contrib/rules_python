@@ -124,6 +124,8 @@ _tests.append(test_parent_child_relationship_of_namespace_and_nested_standard_pk
 def test_recognized_all_nonstandard_module_types(env):
     srcs = [
         "ayy/my_module.pyc",
+        "ayy/regular/__init__.pyc",
+        "ayy/regular/other.pyc",
         "bee/ccc/dee/eee.so",
         "eff/jee/aych.pyd",
     ]
