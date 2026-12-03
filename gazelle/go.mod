@@ -11,9 +11,8 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.9.1
 	github.com/emirpasic/gods v1.18.1
 	github.com/ghodss/yaml v1.0.0
+	github.com/odvcencio/gotreesitter v1.0.0-rc.1
 	github.com/stretchr/testify v1.9.0
-	github.com/tree-sitter/go-tree-sitter v0.24.1-0.20251112183152-c9492002f76e
-	github.com/tree-sitter/tree-sitter-python v0.25.0
 	golang.org/x/sync v0.11.0
 	gopkg.in/yaml.v2 v2.4.0
 )
@@ -21,7 +20,7 @@ require (
 require (
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/google/go-cmp v0.6.0 // indirect
-	github.com/mattn/go-pointer v0.0.1 // indirect
+	github.com/kr/text v0.1.0 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
 	golang.org/x/mod v0.23.0 // indirect
 	golang.org/x/sys v0.30.0 // indirect

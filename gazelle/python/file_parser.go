@@ -24,8 +24,13 @@ import (
 	"strings"
 
 	bzl "github.com/bazelbuild/buildtools/build"
-	sitter "github.com/tree-sitter/go-tree-sitter"
-	tree_sitter_python "github.com/tree-sitter/tree-sitter-python/bindings/go"
+	sitter "github.com/odvcencio/gotreesitter"
+	pythonGrammar "github.com/odvcencio/gotreesitter/grammars/python"
+)
+
+var (
+	pythonLanguage = pythonGrammar.Language()
+	pythonParsers  = sitter.NewParserPool(pythonLanguage)
 )
 
 const (
@@ -60,20 +65,15 @@ func NewFileParser() *FileParser {
 	return &FileParser{}
 }
 
-// parseCodeToTree instantiates a new tree-sitter Parser and parses the Python code,
-// returning the parsed tree-sitter Tree. Callers are responsible for calling Close()
-// on the returned Tree to release its underlying C resources when finished.
+// ParseCode parses Python source. Callers must release the tree after using its nodes.
 // It logs a warning if the syntax tree contains parse errors.
-func parseCodeToTree(code []byte, path string) (*sitter.Tree, error) {
-	parser := sitter.NewParser()
-	defer parser.Close()
-	if err := parser.SetLanguage(sitter.NewLanguage(tree_sitter_python.Language())); err != nil {
-		return nil, err
-	}
-
-	tree := parser.ParseCtx(context.Background(), code, nil)
-	if tree == nil {
-		return nil, fmt.Errorf("failed to parse %q", path)
+func ParseCode(code []byte, path string) (*sitter.Tree, error) {
+	tree, err := pythonParsers.ParseStrict(code)
+	if err != nil {
+		if tree != nil {
+			tree.Release()
+		}
+		return nil, fmt.Errorf("failed to parse %q: %w", path, err)
 	}
 
 	root := tree.RootNode()
@@ -90,51 +90,40 @@ func parseCodeToTree(code []byte, path string) (*sitter.Tree, error) {
 		return tree, nil
 	}
 
-	for i := uint(0); i < root.ChildCount(); i++ {
+	for i := 0; i < root.ChildCount(); i++ {
 		child := root.Child(i)
 		if child.IsError() {
 			// Example logs:
 			// gazelle: Parse error at {Row:1 Column:0}:
 			// def search_one_more_level[T]():
-			log.Printf("Parse error at %+v:\n%+v", child.StartPosition(), child.Utf8Text(code))
+			log.Printf("Parse error at %+v:\n%+v", child.StartPoint(), child.Text(code))
 			// Log the internal tree-sitter representation of what was parsed. Eg:
 			// gazelle: The above was parsed as: (ERROR (identifier) (call function: (list (identifier)) arguments: (argument_list)))
-			log.Printf("The above was parsed as: %v", child.ToSexp())
+			log.Printf("The above was parsed as: %v", child.SExpr(pythonLanguage))
 		}
 	}
 
 	return tree, nil
 }
 
-// ParseCode instantiates a new tree-sitter Parser and parses the python code, returning
-// the tree-sitter RootNode.
-// It prints a warning if parsing fails.
-func ParseCode(code []byte, path string) (*sitter.Node, error) {
-	tree, err := parseCodeToTree(code, path)
-	if err != nil {
-		return nil, err
-	}
-	return tree.RootNode(), nil
-}
-
 // parseMain returns true if the python file has an `if __name__ == "__main__":` block,
 // which is a common idiom for python scripts/binaries.
 func (p *FileParser) parseMain(ctx context.Context, node *sitter.Node) bool {
-	for i := uint(0); i < node.ChildCount(); i++ {
+	for i := 0; i < node.ChildCount(); i++ {
 		if err := ctx.Err(); err != nil {
 			return false
 		}
 		child := node.Child(i)
-		if child.Kind() == sitterNodeTypeIfStatement &&
-			child.Child(1).Kind() == sitterNodeTypeComparisonOperator && child.Child(1).Child(1).Kind() == "==" {
+		if child.Type(pythonLanguage) == sitterNodeTypeIfStatement &&
+			child.Child(1).Type(pythonLanguage) == sitterNodeTypeComparisonOperator && child.Child(1).Child(1).Type(pythonLanguage) == "==" {
 			statement := child.Child(1)
 			a, b := statement.Child(0), statement.Child(2)
 			// convert "'__main__' == __name__" to "__name__ == '__main__'"
-			if b.Kind() == sitterNodeTypeIdentifier {
+			if b.Type(pythonLanguage) == sitterNodeTypeIdentifier {
 				a, b = b, a
 			}
-			if a.Kind() == sitterNodeTypeIdentifier && a.Utf8Text(p.code) == "__name__" &&
-				b.Kind() == sitterNodeTypeString && string(p.code[b.StartByte()+1:b.EndByte()-1]) == "__main__" {
+			if a.Type(pythonLanguage) == sitterNodeTypeIdentifier && a.Text(p.code) == "__name__" &&
+				b.Type(pythonLanguage) == sitterNodeTypeString && string(p.code[b.StartByte()+1:b.EndByte()-1]) == "__main__" {
 				return true
 			}
 		}
@@ -145,18 +134,18 @@ func (p *FileParser) parseMain(ctx context.Context, node *sitter.Node) bool {
 // parseImportStatement parses a node for an import statement, returning a `Module` and a boolean
 // representing if the parse was OK or not.
 func parseImportStatement(node *sitter.Node, code []byte) (Module, bool) {
-	switch node.Kind() {
+	switch node.Type(pythonLanguage) {
 	case sitterNodeTypeDottedName:
 		return Module{
-			Name:       node.Utf8Text(code),
-			LineNumber: uint32(node.StartPosition().Row) + 1,
+			Name:       node.Text(code),
+			LineNumber: node.StartPoint().Row + 1,
 		}, true
 	case sitterNodeTypeAliasedImport:
 		return parseImportStatement(node.Child(0), code)
 	case sitterNodeTypeWildcardImport:
 		return Module{
 			Name:       "*",
-			LineNumber: uint32(node.StartPosition().Row) + 1,
+			LineNumber: node.StartPoint().Row + 1,
 		}, true
 	}
 	return Module{}, false
@@ -176,8 +165,8 @@ func cleanImportString(s string) string {
 // an import statement. It updates FileParser.output.Modules with the `module` that the
 // import represents.
 func (p *FileParser) parseImportStatements(node *sitter.Node) bool {
-	if node.Kind() == sitterNodeTypeImportStatement {
-		for j := uint(1); j < node.ChildCount(); j++ {
+	if node.Type(pythonLanguage) == sitterNodeTypeImportStatement {
+		for j := 1; j < node.ChildCount(); j++ {
 			m, ok := parseImportStatement(node.Child(j), p.code)
 			if !ok {
 				continue
@@ -191,15 +180,15 @@ func (p *FileParser) parseImportStatements(node *sitter.Node) bool {
 			}
 			p.output.Modules = append(p.output.Modules, m)
 		}
-	} else if node.Kind() == sitterNodeTypeImportFromStatement {
-		from := node.Child(1).Utf8Text(p.code)
+	} else if node.Type(pythonLanguage) == sitterNodeTypeImportFromStatement {
+		from := node.Child(1).Text(p.code)
 		from = cleanImportString(from)
 		// If the import is from the current package, we don't need to add it to the modules i.e. from . import Class1.
 		// If the import is from a different relative package i.e. from .package1 import foo, we need to add it to the modules.
 		if from == "." {
 			return true
 		}
-		for j := uint(3); j < node.ChildCount(); j++ {
+		for j := 3; j < node.ChildCount(); j++ {
 			m, ok := parseImportStatement(node.Child(j), p.code)
 			if !ok {
 				continue
@@ -220,8 +209,8 @@ func (p *FileParser) parseImportStatements(node *sitter.Node) bool {
 // parseComments parses a node for comments, returning true if the node is a comment.
 // It updates FileParser.output.Comments with the parsed comment.
 func (p *FileParser) parseComments(node *sitter.Node) bool {
-	if node.Kind() == sitterNodeTypeComment {
-		p.output.Comments = append(p.output.Comments, Comment(node.Utf8Text(p.code)))
+	if node.Type(pythonLanguage) == sitterNodeTypeComment {
+		p.output.Comments = append(p.output.Comments, Comment(node.Text(p.code)))
 		return true
 	}
 	return false
@@ -235,23 +224,23 @@ func (p *FileParser) SetCodeAndFile(code []byte, relPackagePath, filename string
 
 // isTypeCheckingBlock returns true if the given node is an `if TYPE_CHECKING:` block.
 func (p *FileParser) isTypeCheckingBlock(node *sitter.Node) bool {
-	if node.Kind() != sitterNodeTypeIfStatement || node.ChildCount() < 2 {
+	if node.Type(pythonLanguage) != sitterNodeTypeIfStatement || node.ChildCount() < 2 {
 		return false
 	}
 
 	condition := node.Child(1)
 
 	// Handle `if TYPE_CHECKING:`
-	if condition.Kind() == sitterNodeTypeIdentifier && condition.Utf8Text(p.code) == "TYPE_CHECKING" {
+	if condition.Type(pythonLanguage) == sitterNodeTypeIdentifier && condition.Text(p.code) == "TYPE_CHECKING" {
 		return true
 	}
 
 	// Handle `if typing.TYPE_CHECKING:`
-	if condition.Kind() == "attribute" && condition.ChildCount() >= 3 {
+	if condition.Type(pythonLanguage) == "attribute" && condition.ChildCount() >= 3 {
 		object := condition.Child(0)
 		attr := condition.Child(2)
-		if object.Kind() == sitterNodeTypeIdentifier && object.Utf8Text(p.code) == "typing" &&
-			attr.Kind() == sitterNodeTypeIdentifier && attr.Utf8Text(p.code) == "TYPE_CHECKING" {
+		if object.Type(pythonLanguage) == sitterNodeTypeIdentifier && object.Text(p.code) == "typing" &&
+			attr.Type(pythonLanguage) == sitterNodeTypeIdentifier && attr.Text(p.code) == "TYPE_CHECKING" {
 			return true
 		}
 	}
@@ -261,11 +250,11 @@ func (p *FileParser) isTypeCheckingBlock(node *sitter.Node) bool {
 
 // pytestPluginExpression unwraps parentheses, ignoring comments before the value.
 func pytestPluginExpression(node *sitter.Node) *sitter.Node {
-	for node != nil && node.Kind() == "parenthesized_expression" {
+	for node != nil && node.Type(pythonLanguage) == "parenthesized_expression" {
 		var expression *sitter.Node
-		for i := uint(0); i < node.NamedChildCount(); i++ {
+		for i := 0; i < node.NamedChildCount(); i++ {
 			child := node.NamedChild(i)
-			if child.Kind() != sitterNodeTypeComment {
+			if child.Type(pythonLanguage) != sitterNodeTypeComment {
 				expression = child
 				break
 			}
@@ -282,11 +271,11 @@ func pytestPluginString(node *sitter.Node, code []byte) (string, bool) {
 	if node == nil {
 		return "", false
 	}
-	if node.Kind() == "concatenated_string" {
+	if node.Type(pythonLanguage) == "concatenated_string" {
 		var value strings.Builder
-		for i := uint(0); i < node.NamedChildCount(); i++ {
+		for i := 0; i < node.NamedChildCount(); i++ {
 			child := node.NamedChild(i)
-			if child.Kind() == sitterNodeTypeComment {
+			if child.Type(pythonLanguage) == sitterNodeTypeComment {
 				continue
 			}
 			part, ok := pytestPluginString(child, code)
@@ -297,10 +286,10 @@ func pytestPluginString(node *sitter.Node, code []byte) (string, bool) {
 		}
 		return value.String(), true
 	}
-	if node.Kind() != sitterNodeTypeString || node.HasError() {
+	if node.Type(pythonLanguage) != sitterNodeTypeString || node.HasError() {
 		return "", false
 	}
-	literal := node.Utf8Text(code)
+	literal := node.Text(code)
 	quote := strings.IndexAny(literal, "\"'")
 	if quote < 0 {
 		return "", false
@@ -369,16 +358,16 @@ func pytestPluginString(node *sitter.Node, code []byte) (string, bool) {
 // imports. As with conditional imports, all statically declared alternatives are
 // included; Python code is never executed to determine the active branch.
 func (p *FileParser) parsePytestPlugins(node *sitter.Node) {
-	if p.inLocalScope || node.Kind() != "assignment" {
+	if p.inLocalScope || node.Type(pythonLanguage) != "assignment" {
 		return
 	}
-	left := node.ChildByFieldName("left")
-	if left == nil || left.Kind() != sitterNodeTypeIdentifier || left.Utf8Text(p.code) != "pytest_plugins" {
+	left := node.ChildByFieldName("left", pythonLanguage)
+	if left == nil || left.Type(pythonLanguage) != sitterNodeTypeIdentifier || left.Text(p.code) != "pytest_plugins" {
 		return
 	}
-	right := node.ChildByFieldName("right")
-	for right != nil && right.Kind() == "assignment" {
-		right = right.ChildByFieldName("right")
+	right := node.ChildByFieldName("right", pythonLanguage)
+	for right != nil && right.Type(pythonLanguage) == "assignment" {
+		right = right.ChildByFieldName("right", pythonLanguage)
 	}
 	right = pytestPluginExpression(right)
 	if right == nil || right.HasError() {
@@ -388,17 +377,17 @@ func (p *FileParser) parsePytestPlugins(node *sitter.Node) {
 		if value != "" {
 			p.output.Modules = append(p.output.Modules, Module{
 				Name:             value,
-				LineNumber:       uint32(node.StartPosition().Row) + 1,
+				LineNumber:       node.StartPoint().Row + 1,
 				Filepath:         p.relFilepath,
 				TypeCheckingOnly: p.inTypeCheckingBlock,
 				PytestPlugin:     true,
 			})
 		}
 	}
-	if right.Kind() == "list" || right.Kind() == "tuple" || right.Kind() == "expression_list" {
-		for i := uint(0); i < right.NamedChildCount(); i++ {
+	if right.Type(pythonLanguage) == "list" || right.Type(pythonLanguage) == "tuple" || right.Type(pythonLanguage) == "expression_list" {
+		for i := 0; i < right.NamedChildCount(); i++ {
 			child := right.NamedChild(i)
-			if child.Kind() == sitterNodeTypeComment {
+			if child.Type(pythonLanguage) == sitterNodeTypeComment {
 				continue
 			}
 			value, ok := pytestPluginString(child, p.code)
@@ -431,14 +420,14 @@ func (p *FileParser) parse(ctx context.Context, node *sitter.Node) {
 		p.inTypeCheckingBlock = wasInTypeCheckingBlock
 		p.inLocalScope = wasInLocalScope
 	}()
-	if node.Kind() == "function_definition" || node.Kind() == "class_definition" || node.Kind() == "lambda" {
+	if node.Type(pythonLanguage) == "function_definition" || node.Type(pythonLanguage) == "class_definition" || node.Type(pythonLanguage) == "lambda" {
 		p.inLocalScope = true
 	}
 	if p.isTypeCheckingBlock(node) {
 		p.inTypeCheckingBlock = true
 	}
 
-	for i := uint(0); i < node.ChildCount(); i++ {
+	for i := 0; i < node.ChildCount(); i++ {
 		if err := ctx.Err(); err != nil {
 			return
 		}
@@ -456,11 +445,11 @@ func (p *FileParser) parse(ctx context.Context, node *sitter.Node) {
 }
 
 func (p *FileParser) Parse(ctx context.Context) (*ParserOutput, error) {
-	tree, err := parseCodeToTree(p.code, p.relFilepath)
+	tree, err := ParseCode(p.code, p.relFilepath)
 	if err != nil {
 		return nil, err
 	}
-	defer tree.Close()
+	defer tree.Release()
 	rootNode := tree.RootNode()
 
 	p.output.HasMain = p.parseMain(ctx, rootNode)
