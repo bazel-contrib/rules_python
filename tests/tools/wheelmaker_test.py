@@ -170,6 +170,38 @@ class GetNewRequirementLineTest(unittest.TestCase):
             "Requires-Dist: requests>=2.0; (python_version >= \"3.6\") and extra=='dev'",
         )
 
+    # PEP 508 requires whitespace between a URL and the `;` that starts the
+    # marker, because `;` is a valid URL character.
+    def test_requirement_with_url_and_marker(self):
+        result = wheelmaker.get_new_requirement_line(
+            "somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; sys_platform == 'linux'",
+            "",
+        )
+        self.assertEqual(
+            result,
+            'Requires-Dist: somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; sys_platform == "linux"',
+        )
+
+    def test_requirement_with_url_and_extra(self):
+        result = wheelmaker.get_new_requirement_line(
+            "somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl",
+            "extra == 'cuda'",
+        )
+        self.assertEqual(
+            result,
+            "Requires-Dist: somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; extra == 'cuda'",
+        )
+
+    def test_requirement_with_url_marker_and_extra(self):
+        result = wheelmaker.get_new_requirement_line(
+            "somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; sys_platform == 'linux'",
+            "extra == 'cuda'",
+        )
+        self.assertEqual(
+            result,
+            'Requires-Dist: somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; (sys_platform == "linux") and extra == \'cuda\'',
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
