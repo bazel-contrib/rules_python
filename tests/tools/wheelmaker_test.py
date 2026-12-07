@@ -199,7 +199,7 @@ class GetNewRequirementLineTest(unittest.TestCase):
         )
         self.assertEqual(
             result,
-            'Requires-Dist: somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; (sys_platform == "linux") and extra == \'cuda\'',
+            "Requires-Dist: somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; (sys_platform == \"linux\") and extra == 'cuda'",
         )
 
 
