@@ -249,6 +249,10 @@ def _python_impl(module_ctx):
     # list[str] of the repo names for host compatible repos
     all_host_compatible_repo_names = []
 
+    # dict[str repo name, list[str]] of the `{os}_{arch}` platforms each host
+    # compatible repo has a runtime for.
+    host_compatible_repo_platforms = {}
+
     # Create the underlying python_repository repos that contain the
     # python runtimes and their toolchain implementation definitions.
     for i, toolchain_info in enumerate(py.toolchains):
@@ -314,6 +318,10 @@ def _python_impl(module_ctx):
 
     for kwargs in host_repo_kwargs(host_toolchains):
         all_host_compatible_repo_names.append(kwargs["name"])
+        host_compatible_repo_platforms[kwargs["name"]] = sorted({
+            "{}_{}".format(os_name, kwargs["arch_names"][key]): None
+            for key, os_name in kwargs["os_names"].items()
+        })
         host_compatible_python_repo(**kwargs)
 
     # list[str] The infix to use for the resulting toolchain() `name` arg.
@@ -381,6 +389,7 @@ def _python_impl(module_ctx):
         toolchain_python_versions = toolchain_python_versions,
         toolchain_set_python_version_constraints = toolchain_set_python_version_constraints,
         host_compatible_repo_names = sorted(all_host_compatible_repo_names),
+        host_compatible_repo_platforms = host_compatible_repo_platforms,
         default_python_version = py.default_python_version,
         minor_mapping = py.config.minor_mapping,
         python_versions = list(py.config.default["tool_versions"].keys()),
@@ -457,8 +466,10 @@ def host_repo_kwargs(toolchains):
         # toolchain has no runtime for.
         fallbacks = {
             # We have to prepend the offset because the same platform
-            # name might occur across different versions
-            "{}_{}".format(i, entry.platform_name): entry
+            # name might occur across different versions. The `:` keeps the
+            # key apart from this toolchain's own platform names, which are
+            # part of repo names and so can't contain it.
+            "{}:{}".format(i, entry.platform_name): entry
             for i, entry in enumerate(all_impls.get(toolchain.compatible_version, []))
             if entry.full_python_version != toolchain.full_python_version
         }
