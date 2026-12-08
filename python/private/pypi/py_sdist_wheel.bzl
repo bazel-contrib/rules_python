@@ -66,6 +66,7 @@ If True, adds `-L<exec_prefix>/lib` for the build Python interpreter to `LDFLAGS
     "build_deps": lambda: attrb.LabelList(
         cfg = "exec",
         default = [],
+        providers = [[PyInfo]] + ([[BuiltinPyInfo]] if BuiltinPyInfo != None else []),
         doc = """
 Additional build-time Python package dependencies (PEP 517 `build-system.requires`),
 evaluated in the `exec` configuration. To satisfy version constraints that conflict
