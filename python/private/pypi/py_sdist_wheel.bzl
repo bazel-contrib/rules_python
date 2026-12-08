@@ -1,5 +1,6 @@
 """Rule for building a Python wheel (.whl) from an sdist archive in a Bazel build action."""
 
+load("@pypackaging.bzl", "pypackaging")
 load("//python/private:attr_builders.bzl", "attrb")
 load("//python/private:attributes.bzl", "REQUIRED_EXEC_GROUP_BUILDERS")
 load("//python/private:builders.bzl", "builders")
@@ -147,18 +148,6 @@ Distribution", or legacy `.zip` as accepted by upstream `packaging`).
 # also accepted for legacy sdist compatibility matching upstream `packaging`.
 _SDIST_EXTS = (".tar.gz", ".zip")
 
-def _parse_sdist_filename(filename):
-    stem = filename
-    for ext in _SDIST_EXTS:
-        if stem.endswith(ext):
-            stem = stem[:-len(ext)]
-            break
-    dist, sep, ver = stem.rpartition("-")
-    if not sep or not dist or not ver:
-        return "", ""
-    parsed_ver = version.parse(ver, strict = False)
-    return normalize_name(dist), (parsed_ver.string if parsed_ver else "")
-
 def _collect_deps(deps):
     files = builders.DepsetBuilder()
     sources = builders.DepsetBuilder()
@@ -253,7 +242,9 @@ def _py_sdist_wheel_impl(ctx):
     _validate_sdist_toolchains(exec_runtime, target_runtime)
 
     if not ctx.attr.distribution or not ctx.attr.version:
-        parsed_dist, parsed_ver = _parse_sdist_filename(ctx.file.sdist.basename)
+        parsed = pypackaging.utils.parse_sdist_filename(ctx.file.sdist.basename)
+        parsed_dist = normalize_name(parsed.name)
+        parsed_ver = pypackaging.version.to_string(parsed.version)
     else:
         parsed_dist, parsed_ver = "", ""
     dist = normalize_name(ctx.attr.distribution) if ctx.attr.distribution else parsed_dist
