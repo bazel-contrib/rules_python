@@ -17,7 +17,9 @@ with its canonical PEP 427 filename.
         "distribution": """
 :type: str
 
-The normalized Python distribution name (e.g. `foo_bar`).
+The underscore-normalized Python distribution name produced by
+`normalize_name()` (lowercase, runs of `-`/`.`/`_` collapsed to `_`,
+matching PEP 427/625 filename prefixes, e.g. `foo_bar`).
 """,
         "version": """
 :type: str
