@@ -119,9 +119,12 @@ Note that git-formatted patches with `a/` and `b/` path prefixes require strip `
 """,
     ),
     "sdist": lambda: attrb.Label(
-        allow_single_file = True,
+        allow_single_file = list(_SDIST_EXTS),
         mandatory = True,
-        doc = "The source distribution archive (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, or `.zip`).",
+        doc = """
+The source distribution archive (`.tar.gz` per PEP 625, "Filename of a Source
+Distribution", or legacy `.zip` as accepted by upstream `packaging`).
+""",
     ),
     "version": lambda: attrb.String(
         default = "",
@@ -140,7 +143,9 @@ Note that git-formatted patches with `a/` and `b/` path prefixes require strip `
     ),
 }
 
-_SDIST_EXTS = (".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".zip")
+# PEP 625 ("Filename of a Source Distribution") specifies `.tar.gz`; `.zip` is
+# also accepted for legacy sdist compatibility matching upstream `packaging`.
+_SDIST_EXTS = (".tar.gz", ".zip")
 
 def _parse_sdist_filename(filename):
     stem = filename

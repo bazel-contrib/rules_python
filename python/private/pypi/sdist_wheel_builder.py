@@ -1,6 +1,7 @@
 """Build a Python wheel (.whl) from an sdist archive in a Bazel build action.
 
-Extracts an input `.tar.gz`/`.tgz`/`.zip` sdist archive, applies optional
+Extracts an input `.tar.gz` (PEP 625, "Filename of a Source Distribution") or
+legacy `.zip` sdist archive, applies optional
 unified-diff patches, stages `build_deps` and PEP 517 bootstrap wheels onto
 `PYTHONPATH`, builds the wheel in `--out-wheel-dir`, and copies it to
 `--out-wheel-file`.
@@ -59,8 +60,10 @@ def _detect_host_cpu() -> str:
 
 
 def _extract_sdist(sdist_path: Path, extract_dir: Path) -> Path:
+    """Extract a `.tar.gz` (PEP 625) or legacy `.zip` sdist archive."""
     extract_dir.mkdir(parents=True, exist_ok=True)
-    if zipfile.is_zipfile(sdist_path):
+    name = sdist_path.name
+    if name.endswith(".zip"):
         with zipfile.ZipFile(sdist_path) as zf:
             for info in zf.infolist():
                 parts = sanitize_wheel_entry_path(info.filename)
@@ -73,8 +76,8 @@ def _extract_sdist(sdist_path: Path, extract_dir: Path) -> Path:
                 unix_mode = (info.external_attr >> 16) & 0o777
                 if unix_mode:
                     os.chmod(target_path, unix_mode | 0o600)
-    else:
-        with tarfile.open(sdist_path, "r:*") as tf:
+    elif name.endswith(".tar.gz"):
+        with tarfile.open(sdist_path, "r:gz") as tf:
             try:
                 tf.extractall(extract_dir, filter="data")
             except TypeError as exc:
@@ -82,6 +85,11 @@ def _extract_sdist(sdist_path: Path, extract_dir: Path) -> Path:
                     "Python interpreter does not support tarfile.extractall(filter='data'); "
                     "Python 3.11.4+ / 3.10.12+ is required"
                 ) from exc
+    else:
+        raise ValueError(
+            "Unsupported sdist archive format (expected '.tar.gz' per PEP 625 "
+            f"or legacy '.zip'): {name!r}"
+        )
 
     children = [p for p in extract_dir.iterdir() if not p.name.startswith(".")]
     if len(children) == 1 and children[0].is_dir():

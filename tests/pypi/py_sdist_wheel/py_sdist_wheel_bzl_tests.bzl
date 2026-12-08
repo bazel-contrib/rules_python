@@ -44,7 +44,7 @@ def _test_unrecognized_target_cpu_fails(name):
     )
     py_sdist_wheel(
         name = name + "_subject",
-        sdist = "make_test_sdist.py",
+        sdist = ":gen_demo_sdist",
         tags = ["manual"],
     )
     analysis_test(
