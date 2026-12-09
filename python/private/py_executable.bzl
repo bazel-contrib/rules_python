@@ -415,6 +415,7 @@ def _create_executable(
         _create_stage1_bootstrap(
             ctx,
             output = zip_main,
+            coverage = coverage,
             main_py = main_py,
             imports = imports,
             is_for_zip = True,
@@ -497,6 +498,7 @@ WARNING: Target: {}
         _create_executable_zip_file(
             ctx,
             output = executable,
+            coverage = coverage,
             zip_file = zip_file,
             stage2_bootstrap = stage2_bootstrap,
             runtime_details = runtime_details,
@@ -506,6 +508,7 @@ WARNING: Target: {}
         _create_stage1_bootstrap(
             ctx,
             output = bootstrap_output,
+            coverage = coverage,
             stage2_bootstrap = stage2_bootstrap,
             runtime_details = runtime_details,
             is_for_zip = False,
@@ -1054,6 +1057,7 @@ def _create_stage1_bootstrap(
         ctx,
         *,
         output,
+        coverage,
         main_py = None,
         stage2_bootstrap = None,
         imports = None,
@@ -1113,7 +1117,11 @@ def _create_stage1_bootstrap(
     else:
         subs["%shebang%"] = runtime.stub_shebang
         template = runtime.bootstrap_template
-        subs["%coverage_tool%"] = _get_coverage_tool_runfiles_path(ctx, runtime)
+        subs["%coverage_tool%"] = _get_coverage_tool_runfiles_path(
+            ctx,
+            runtime,
+            coverage = coverage,
+        )
         subs["%import_all%"] = ("True" if read_possibly_native_flag(ctx, "python_import_all_repositories") else "False")
         subs["%imports%"] = ":".join(imports.to_list())
         subs["%main%"] = runfiles_root_path(ctx, main_py.short_path)
@@ -1222,6 +1230,7 @@ def _create_executable_zip_file(
         ctx,
         *,
         output,
+        coverage,
         zip_file,
         stage2_bootstrap,
         runtime_details,
@@ -1234,6 +1243,7 @@ def _create_executable_zip_file(
         _create_stage1_bootstrap(
             ctx,
             output = prelude,
+            coverage = coverage,
             stage2_bootstrap = stage2_bootstrap,
             runtime_details = runtime_details,
             is_for_zip = True,
