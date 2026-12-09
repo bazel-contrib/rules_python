@@ -65,7 +65,11 @@ def _test_unrecognized_target_cpu_fails(name):
 
 def _test_unrecognized_target_cpu_fails_impl(env, target):
     env.expect.that_target(target).failures().contains_predicate(
-        matching.contains("recognized OS and CPU constraints"),
+        matching.contains(
+            "Unrecognized OS and CPU platform (got os='linux', cpu=''). " +
+            "See documentation for supported platforms: " +
+            "https://rules-python.readthedocs.io/en/latest/support.html#supported-platforms",
+        ),
     )
 
 _tests.append(_test_unrecognized_target_cpu_fails)

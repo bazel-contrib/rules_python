@@ -311,8 +311,10 @@ def _py_sdist_wheel_impl(ctx):
     if not target_os or not target_cpu:
         docs_url = "https://rules-python.readthedocs.io/en/latest/support.html#supported-platforms"
         fail(
-            "Unrecognized OS and CPU platform (got os='{}', cpu='{}'). " +
-            "See documentation for supported platforms: {}".format(target_os, target_cpu, docs_url),
+            (
+                "Unrecognized OS and CPU platform (got os='{}', cpu='{}'). " +
+                "See documentation for supported platforms: {}"
+            ).format(target_os, target_cpu, docs_url),
         )
     args.add("--target-os", target_os)
     args.add("--target-cpu", target_cpu)
