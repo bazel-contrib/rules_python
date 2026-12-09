@@ -185,6 +185,7 @@ sphinx_stardoc(
 sphinx_docs_library(
     name = "py_api_srcs",
     srcs = [
+        "//python/bazel_runfiles",
         "//python/runfiles",
     ],
     strip_prefix = "python/",

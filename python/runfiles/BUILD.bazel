@@ -43,6 +43,7 @@ py_library(
     ],
     pyi_srcs = [":py_typed"],
     visibility = ["//visibility:public"],
+    deps = ["//python/bazel_runfiles"],
 )
 
 # This can be manually tested by running tests/runfiles/runfiles_wheel_integration_test.sh
@@ -68,5 +69,7 @@ py_wheel(
     deps = [
         ":py_typed",
         ":runfiles",
+        "//python/bazel_runfiles",
+        "//python/bazel_runfiles:py_typed",
     ],
 )

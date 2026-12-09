@@ -37,6 +37,21 @@ pytest_test(
     deps = ["//python/runfiles"],
 )
 
+pytest_test(
+    name = "bazel_runfiles_test",
+    srcs = ["bazel_runfiles_test.py"],
+    data = ["//python/runfiles:wheel"],
+    python_versions = [
+        "3.10",
+        "3.14",
+    ],
+    target_compatible_with = SUPPORTS_BZLMOD,
+    deps = [
+        "//python/bazel_runfiles",
+        "//python/runfiles",
+    ],
+)
+
 build_test(
     name = "publishing",
     targets = [

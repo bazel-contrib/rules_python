@@ -1,0 +1,30 @@
+load("//python:py_library.bzl", "py_library")
+load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
+
+package(default_visibility = ["//:__subpackages__"])
+
+distribution_filegroup(
+    name = "distribution",
+)
+
+filegroup(
+    name = "py_typed",
+    # See PEP 561: py.typed is a special file that indicates the code supports type checking
+    srcs = ["py.typed"],
+)
+
+py_library(
+    name = "bazel_runfiles",
+    srcs = [
+        "__init__.py",
+        "runfiles.py",
+    ],
+    data = [":py_typed"],
+    imports = [
+        # Add the repo root so `import python.bazel_runfiles` works. This makes it agnostic
+        # to the --experimental_python_import_all_repositories setting.
+        "../..",
+    ],
+    pyi_srcs = [":py_typed"],
+    visibility = ["//visibility:public"],
+)
