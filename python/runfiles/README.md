@@ -24,10 +24,8 @@ The Runfiles API is available from two sources, a direct Bazel target, and a [py
 2. Import the runfiles library:
 
     ```python
-        from python.bazel_runfiles import Runfiles
+        from python.runfiles import Runfiles
     ```
-
-    `from python.runfiles import Runfiles` keeps working as an alias.
 
 ## Pypi imports
 

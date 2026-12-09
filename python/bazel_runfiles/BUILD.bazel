@@ -1,6 +1,8 @@
 load("//python:py_library.bzl", "py_library")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 
+# Bazel users depend on //python/runfiles and import `python.runfiles`, which
+# can't clash; this package exists for the `bazel-runfiles` wheel.
 package(default_visibility = ["//:__subpackages__"])
 
 distribution_filegroup(
@@ -26,5 +28,4 @@ py_library(
         "../..",
     ],
     pyi_srcs = [":py_typed"],
-    visibility = ["//visibility:public"],
 )

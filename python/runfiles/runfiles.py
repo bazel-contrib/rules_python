@@ -19,20 +19,23 @@ clash with other top-level `runfiles` modules (such as the one PyCharm puts
 on `sys.path`). New code should import from `bazel_runfiles`.
 """
 
-# The relative import works for the Bazel target (`python.runfiles`); the
-# absolute one works for the `bazel-runfiles` wheel, where `runfiles` and
-# `bazel_runfiles` are both top-level packages.
-try:
-    from ..bazel_runfiles.runfiles import *  # noqa: F403
-    from ..bazel_runfiles.runfiles import (  # noqa: F401
+# Pick the import by where this module lives rather than by trying one and
+# falling back: a fallback would hide a real import error behind an unrelated
+# top-level `bazel_runfiles` (for example an older wheel in site-packages).
+if __package__ == "runfiles":
+    # The `bazel-runfiles` wheel: `runfiles` and `bazel_runfiles` are both
+    # top-level packages.
+    from bazel_runfiles.runfiles import *  # noqa: F403
+    from bazel_runfiles.runfiles import (  # noqa: F401
         _DirectoryBased,
         _ManifestBased,
         _RepositoryMapping,
         _Runfiles,
     )
-except ImportError:
-    from bazel_runfiles.runfiles import *  # noqa: F403
-    from bazel_runfiles.runfiles import (  # noqa: F401
+else:
+    # The Bazel target: `python.runfiles` or `rules_python.python.runfiles`.
+    from ..bazel_runfiles.runfiles import *  # noqa: F403
+    from ..bazel_runfiles.runfiles import (  # noqa: F401
         _DirectoryBased,
         _ManifestBased,
         _RepositoryMapping,

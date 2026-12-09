@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
+import zipfile
 
 from python import bazel_runfiles, runfiles
 from python.bazel_runfiles import runfiles as bazel_runfiles_impl
@@ -33,6 +35,81 @@ class BazelTargetTest(unittest.TestCase):
                     getattr(runfiles_alias, name),
                     getattr(bazel_runfiles_impl, name),
                 )
+
+
+def _run_isolated(code: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-I", "-c", textwrap.dedent(code)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+class SourceLayoutTest(unittest.TestCase):
+    """Imports copies of the sources, laid out as other import paths see them."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name)
+        self.src = pathlib.Path(bazel_runfiles.__file__).resolve().parents[1]
+
+    def _copy(self, package: str, dest: pathlib.Path) -> None:
+        shutil.copytree(
+            self.src / package,
+            dest / package,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+
+    def test_legacy_rules_python_prefix_still_imports(self) -> None:
+        python_dir = self.tmp / "rules_python" / "python"
+        self._copy("runfiles", python_dir)
+        self._copy("bazel_runfiles", python_dir)
+        result = _run_isolated(
+            f"""
+            import sys
+            sys.path.insert(0, {str(self.tmp)!r})
+            from rules_python.python.runfiles import Runfiles
+            from rules_python.python.runfiles.runfiles import _RepositoryMapping
+            from rules_python.python import bazel_runfiles
+            assert Runfiles is bazel_runfiles.Runfiles
+            print(Runfiles.__module__)
+            """
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.strip(), "rules_python.python.bazel_runfiles.runfiles"
+        )
+
+    def test_bazel_target_does_not_fall_back_to_top_level_bazel_runfiles(
+        self,
+    ) -> None:
+        # `python.runfiles` without its sibling `python.bazel_runfiles` is
+        # broken. It must say so rather than pick up whatever top-level
+        # `bazel_runfiles` is importable, e.g. another version from PyPI.
+        self._copy("runfiles", self.tmp / "tree" / "python")
+        decoy = self.tmp / "decoy" / "bazel_runfiles"
+        decoy.mkdir(parents=True)
+        (decoy / "__init__.py").write_text("")
+        (decoy / "runfiles.py").write_text(
+            "DECOY = True\n"
+            "Runfiles = _Runfiles = _DirectoryBased = _ManifestBased = "
+            "_RepositoryMapping = object\n"
+        )
+        result = _run_isolated(
+            f"""
+            import sys
+            sys.path[:0] = [{str(self.tmp / "tree")!r}, {str(self.tmp / "decoy")!r}]
+            import bazel_runfiles.runfiles
+            assert bazel_runfiles.runfiles.DECOY
+            from python.runfiles import runfiles
+            print("imported decoy:", getattr(runfiles, "DECOY", None))
+            """
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ModuleNotFoundError", result.stderr)
+        self.assertIn("python.bazel_runfiles", result.stderr)
 
 
 class WheelTest(unittest.TestCase):
@@ -63,6 +140,21 @@ class WheelTest(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
+
+    def test_wheel_ships_both_packages_typed(self) -> None:
+        with zipfile.ZipFile(self.wheel) as whl:
+            names = {n for n in whl.namelist() if ".dist-info/" not in n}
+        self.assertEqual(
+            names,
+            {
+                "bazel_runfiles/__init__.py",
+                "bazel_runfiles/py.typed",
+                "bazel_runfiles/runfiles.py",
+                "runfiles/__init__.py",
+                "runfiles/py.typed",
+                "runfiles/runfiles.py",
+            },
+        )
 
     def test_bazel_runfiles_imports_when_runfiles_is_shadowed(self) -> None:
         out = self._run(
