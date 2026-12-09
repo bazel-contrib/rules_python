@@ -1,6 +1,7 @@
 ""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
+load("//python/private/pypi:parse_requirements.bzl", "host_platform")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pip_repository.bzl", "PIP_PARSE_PLATFORMS")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:requirements_files_by_platform.bzl", "requirements_files_by_platform")  # buildifier: disable=bzl-visibility
 
@@ -8,11 +9,16 @@ _tests = []
 
 def _test_lock_file_covers_windows_arm64(env):
     """Verify that a `pip_parse` lock file is used on Windows ARM64 hosts."""
+
+    # The values that Bazel reports on a Windows ARM64 host.
+    host = host_platform(struct(
+        os = struct(name = "windows 11", arch = "aarch64"),
+    ))
     got = requirements_files_by_platform(
         requirements_lock = "requirements_lock",
         platforms = PIP_PARSE_PLATFORMS,
     )
-    env.expect.that_collection(got["requirements_lock"]).contains("windows_aarch64")
+    env.expect.that_collection(got["requirements_lock"]).contains(host)
 
 _tests.append(_test_lock_file_covers_windows_arm64)
 
