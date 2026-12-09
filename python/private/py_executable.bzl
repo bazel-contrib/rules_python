@@ -70,6 +70,7 @@ load(":py_internal.bzl", "py_internal")
 load(":reexports.bzl", "BuiltinPyInfo", "BuiltinPyRuntimeInfo")
 load(":rule_builders.bzl", "ruleb")
 load(":sentinel_impl.bzl", "SentinelInfo")
+load(":stamp_impl.bzl", "StampSettingInfo")
 load(
     ":toolchain_types.bzl",
     "CC_TOOLCHAIN_TYPE",
@@ -93,21 +94,6 @@ _LABEL_SETTINGS = [
     labels.DEBUGGER,
     # keep-sorted end
 ]
-
-def _build_data_stamp_transition_impl(settings, attr):
-    # stamp = 1 reads the real version file even in --nostamp builds. stamp = 0
-    # never reads it, and stamp = -1 follows --stamp, so both keep the config.
-    if attr.stamp == 1:
-        return {"//command_line_option:stamp": True}
-    return {"//command_line_option:stamp": settings["//command_line_option:stamp"]}
-
-# Applies the `stamp` attribute to the build data inputs only. Transitioning
-# the whole executable would rebuild its deps in a separate configuration.
-_build_data_stamp_transition = transition(
-    implementation = _build_data_stamp_transition_impl,
-    inputs = ["//command_line_option:stamp"],
-    outputs = ["//command_line_option:stamp"],
-)
 
 # Non-Google-specific attributes for executables
 # These attributes are for rules that accept Python sources.
@@ -244,11 +230,6 @@ accepting arbitrary Python versions.
             default = labels.BOOTSTRAP_IMPL,
             providers = [BuildSettingInfo],
         ),
-        "_build_data_writer": lambda: attrb.Label(
-            default = "//python/private:build_data_writer",
-            allow_files = True,
-            cfg = "exec",
-        ),
         "_coverage_flag": lambda: attrb.Label(
             default = "//python/private:coverage_if_target_config",
             providers = [PyInfo],
@@ -271,10 +252,9 @@ accepting arbitrary Python versions.
         "_python_version_flag": lambda: attrb.Label(
             default = labels.PYTHON_VERSION,
         ),
-        "_uncachable_version_file": lambda: attrb.Label(
-            default = "//python/private:uncachable_version_file",
-            allow_files = True,
-            cfg = _build_data_stamp_transition,
+        "_stamp_flag": lambda: attrb.Label(
+            default = "//python/private:stamp",
+            providers = [StampSettingInfo],
         ),
         "_venvs_use_declare_symlink_flag": lambda: attrb.Label(
             default = labels.VENVS_USE_DECLARE_SYMLINK,
@@ -397,7 +377,7 @@ def _create_executable(
             imports = imports,
             runtime_details = runtime_details,
             venv = venv,
-            build_data_file = runfiles_details.build_data_file,
+            build_data = runfiles_details.build_data,
         )
         venv_runfiles = ctx.runfiles(venv.files_without_interpreter).merge(venv.lib_runfiles)
         extra_runfiles = ctx.runfiles([stage2_bootstrap]).merge(venv_runfiles)
@@ -998,7 +978,7 @@ def _create_stage2_bootstrap(
         main_py,
         imports,
         runtime_details,
-        build_data_file,
+        build_data,
         venv):
     output = ctx.actions.declare_file(
         # Prepend with underscore to prevent pytest from trying to
@@ -1029,7 +1009,7 @@ def _create_stage2_bootstrap(
         template = template,
         output = output,
         substitutions = {
-            "%build_data_file%": runfiles_root_path(ctx, build_data_file.short_path),
+            "%build_data_file%": runfiles_root_path(ctx, build_data.build_data_file.short_path),
             "%coverage_instrumented%": str(int(ctx.configuration.coverage_enabled and ctx.coverage_instrumented())),
             "%coverage_tool%": _get_coverage_tool_runfiles_path(
                 ctx,
@@ -1040,9 +1020,11 @@ def _create_stage2_bootstrap(
             "%imports%": ":".join(imports.to_list()),
             "%main%": main_py_path,
             "%main_module%": ctx.attr.main_module,
+            "%stable_status_file%": _status_file_runfiles_path(ctx, build_data.stable_status_file),
             "%target%": str(ctx.label),
             "%venv_rel_site_packages%": venv.venv_site_packages,
             "%venv_root%": venv.venv_root,
+            "%volatile_status_file%": _status_file_runfiles_path(ctx, build_data.volatile_status_file),
             "%workspace_name%": ctx.workspace_name,
         },
         computed_substitutions = computed_subs,
@@ -1443,7 +1425,7 @@ def py_executable_base_impl(ctx, *, semantics, is_test, inherited_environment = 
     _add_provider_py_executable_info(
         providers,
         app_runfiles = exec_result.app_runfiles,
-        build_data_file = runfiles_details.build_data_file,
+        build_data_file = runfiles_details.build_data.build_data_file,
         interpreter_args = ctx.attr.interpreter_args,
         interpreter_path = runtime_details.executable_interpreter_path,
         main_py = main_py,
@@ -1702,8 +1684,7 @@ def _get_base_runfiles_for_binary(
         * data_runfiles: The data runfiles
         * runfiles_without_exe: The default runfiles, but without the executable
           or files specific to the original program/executable.
-        * build_data_file: A file with build stamp information if stamping is
-          enabled, otherwise None.
+        * build_data: struct returned by `_write_build_data`.
         * app_runfiles: Runfiles for user-space dependencies (doesn't
           include the runtime or build data files)
     """
@@ -1765,8 +1746,8 @@ WARNING: Target {} is using implicit __init__.py creation.
     runfiles_without_exe = builders.RunfilesBuilder()
     runfiles_without_exe.add(app_runfiles)
     runfiles_without_exe.add(runtime_runfiles)
-    build_data_file = _write_build_data(ctx)
-    runfiles_without_exe.add(build_data_file)
+    build_data = _write_build_data(ctx)
+    runfiles_without_exe.add(build_data.files)
 
     runfiles_without_exe = runfiles_without_exe.build(ctx)
 
@@ -1779,118 +1760,62 @@ WARNING: Target {} is using implicit __init__.py creation.
     # 3. binary (default/data runfiles): (2) + main executable
     return struct(
         app_runfiles = app_runfiles,
-        build_data_file = build_data_file,
+        build_data = build_data,
         data_runfiles = runfiles_with_exe,
         default_runfiles = runfiles_with_exe,
         runfiles_without_exe = runfiles_without_exe,
     )
 
 def _write_build_data(ctx):
-    build_data_name = ctx.label.name + ".build_data.txt"
+    """Writes the build data file and collects the workspace status files.
 
-    if not is_stamping_enabled(ctx):
-        # Without stamping there are no volatile inputs, so the content is known
-        # at analysis time. Write it directly. This skips a spawn per executable.
-        # It also skips the constant metadata output below, which never reports
-        # as up to date.
-        build_data = ctx.actions.declare_file(build_data_name)
+    Args:
+        ctx: The rule ctx.
 
-        ctx.actions.write(
-            output = build_data,
-            content = ctx.actions.args()
-                .set_param_file_format("multiline")
-                .add(str(ctx.label), format = "TARGET %s")
-                .add("STAMPED FALSE"),
+    Returns:
+        struct with attributes:
+        * build_data_file: File; the `TARGET` and `STAMPED` lines of the build
+          data.
+        * volatile_status_file: File | None; `ctx.version_file` if stamping is
+          enabled, otherwise None.
+        * stable_status_file: File | None; `ctx.info_file` if stamping is
+          enabled, otherwise None.
+        * files: list[File]; the files above that exist, to add to the
+          runfiles.
+    """
+    stamped = is_stamping_enabled(ctx)
+    build_data_file = ctx.actions.declare_file(ctx.label.name + ".build_data.txt")
+    ctx.actions.write(
+        output = build_data_file,
+        content = ctx.actions.args()
+            .set_param_file_format("multiline")
+            .add(str(ctx.label), format = "TARGET %s")
+            .add("STAMPED TRUE" if stamped else "STAMPED FALSE"),
+    )
+    if not stamped:
+        return struct(
+            build_data_file = build_data_file,
+            volatile_status_file = None,
+            stable_status_file = None,
+            files = [build_data_file],
         )
 
-        return build_data
-
-    info_file = ctx.info_file
-    version_file = ctx.files._uncachable_version_file[0]
-
-    inputs = builders.DepsetBuilder()
-    inputs.add(info_file)
-    inputs.add(version_file)
-
-    # A "constant metadata" file is basically a special file that doesn't
-    # support change detection logic and reports that it is unchanged. i.e., it
-    # behaves like ctx.version_file and is ignored when computing "what inputs
-    # changed" (see https://bazel.build/docs/user-manual#workspace-status).
-    #
-    # We do this so that consumers of the final build data file don't have
-    # to transitively rebuild everything -- the `uncachable_version_file` file
-    # isn't cachable, which causes the build data action to always re-run.
-    #
-    # While this technically means a binary could have stale build info,
-    # it ends up not mattering in practice because the volatile information
-    # doesn't meaningfully effect other outputs.
-    #
-    # This is also done for performance and Make It work reasons:
-    #   * Passing the transitive dependencies into the action requires passing
-    #     the runfiles, but actions don't directly accept runfiles. While
-    #     flattening the depsets can be deferred, accessing the
-    #     `runfiles.empty_filenames` attribute will will invoke the empty
-    #     file supplier a second time, which is too much of a memory and CPU
-    #     performance hit.
-    #   * Some targets specify a directory in `data`, which is unsound, but
-    #     mostly works. Google's RBE, unfortunately, rejects it.
-    #   * A binary's transitive closure may be so large that it exceeds
-    #     Google RBE limits for action inputs.
-    #
-    # The cost is that this action never reports as up to date. Constant
-    # metadata cannot be restored from the action cache, so ActionCacheChecker
-    # stats the output instead. That stat fails when outputs are not downloaded,
-    # and the action re-runs. The trade is worth it here, because the inputs do
-    # really change every build.
-    build_data = _py_builtins.declare_constant_metadata_file(
-        ctx = ctx,
-        name = build_data_name,
-        root = ctx.bin_dir,
+    # The workspace status files are read at runtime, so the executable always
+    # sees the values of the latest build. Bazel ignores changes to
+    # `ctx.version_file` when checking whether actions are up to date, so
+    # volatile keys never invalidate the executable or its consumers. Changes
+    # to `ctx.info_file` invalidate them like any other runfile.
+    return struct(
+        build_data_file = build_data_file,
+        volatile_status_file = ctx.version_file,
+        stable_status_file = ctx.info_file,
+        files = [build_data_file, ctx.version_file, ctx.info_file],
     )
 
-    action_args = ctx.actions.args()
-    writer = get_shrubbery_tool(
-        ctx,
-        "build_data_writer",
-        ctx.attr._build_data_writer,
-    )
-    action_exe = writer.executable[DefaultInfo].files_to_run
-    action_args.add_all(writer.prefix_args)
-    if not writer.from_shrubbery_toolchain:
-        writer_file = ctx.files._build_data_writer[0]
-        if writer_file.path.endswith(".ps1"):
-            # powershell.exe is used for broader compatibility
-            # It is installed by default on most Windows versions
-            action_exe = "powershell.exe"
-            action_args.add_all([
-                # Bypass execution policy is needed because,
-                # by default, Windows blocks ps1 scripts.
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                writer_file,
-            ])
-            inputs.add(writer_file)
-
-    ctx.actions.run(
-        executable = action_exe,
-        arguments = [action_args],
-        env = {
-            "INFO_FILE": info_file.path,
-            "OUTPUT": build_data.path,
-            # Include this so it's explicit, otherwise, one has to detect
-            # this by looking for the absense of info_file keys.
-            "STAMPED": "TRUE",
-            "TARGET": str(ctx.label),
-            "VERSION_FILE": version_file.path,
-        },
-        inputs = inputs.build(),
-        outputs = [build_data],
-        mnemonic = "PyWriteBuildData",
-        progress_message = "Reticulating %{label} build data",
-        toolchain = writer.toolchain,
-    )
-    return build_data
+def _status_file_runfiles_path(ctx, status_file):
+    if not status_file:
+        return ""
+    return runfiles_root_path(ctx, status_file.short_path)
 
 def _get_native_deps_details(ctx, *, semantics, cc_details, is_test):
     if not semantics.should_build_native_deps_dso(ctx):
@@ -2095,9 +2020,7 @@ def is_stamping_enabled(ctx):
     elif stamp == 0:
         return False
     elif stamp == -1:
-        # NOTE: ctx.configuration.stamp_binaries() exposes this, but that's
-        # a private API. To workaround, it'd been eposed via py_internal.
-        return py_internal.stamp_binaries(ctx)
+        return ctx.attr._stamp_flag[StampSettingInfo].value
     else:
         fail("Unsupported `stamp` value: {}".format(stamp))
 
