@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 import zipfile
 
@@ -37,9 +36,13 @@ class BazelTargetTest(unittest.TestCase):
                 )
 
 
-def _run_isolated(code: str) -> subprocess.CompletedProcess[str]:
+_IMPORTER = str(pathlib.Path(__file__).resolve().parent / "bazel_runfiles_importer.py")
+
+
+def _run_check(check: str, *paths: object) -> subprocess.CompletedProcess[str]:
+    """Runs a check of `bazel_runfiles_importer.py` with `paths` on sys.path."""
     return subprocess.run(
-        [sys.executable, "-I", "-c", textwrap.dedent(code)],
+        [sys.executable, "-I", _IMPORTER, check, *map(str, paths)],
         capture_output=True,
         text=True,
         check=False,
@@ -66,21 +69,8 @@ class SourceLayoutTest(unittest.TestCase):
         python_dir = self.tmp / "rules_python" / "python"
         self._copy("runfiles", python_dir)
         self._copy("bazel_runfiles", python_dir)
-        result = _run_isolated(
-            f"""
-            import sys
-            sys.path.insert(0, {str(self.tmp)!r})
-            from rules_python.python.runfiles import Runfiles
-            from rules_python.python.runfiles.runfiles import _RepositoryMapping
-            from rules_python.python import bazel_runfiles
-            assert Runfiles is bazel_runfiles.Runfiles
-            print(Runfiles.__module__)
-            """
-        )
+        result = _run_check("rules_python_prefix", self.tmp)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            result.stdout.strip(), "rules_python.python.bazel_runfiles.runfiles"
-        )
 
     def test_bazel_target_does_not_fall_back_to_top_level_bazel_runfiles(
         self,
@@ -88,7 +78,11 @@ class SourceLayoutTest(unittest.TestCase):
         # `python.runfiles` without its sibling `python.bazel_runfiles` is
         # broken. It must say so rather than pick up whatever top-level
         # `bazel_runfiles` is importable, e.g. another version from PyPI.
-        self._copy("runfiles", self.tmp / "tree" / "python")
+        python_dir = self.tmp / "tree" / "python"
+        self._copy("runfiles", python_dir)
+        # A regular package, so that it isn't merged with the `python`
+        # namespace package of this test's own runfiles.
+        (python_dir / "__init__.py").write_text("")
         decoy = self.tmp / "decoy" / "bazel_runfiles"
         decoy.mkdir(parents=True)
         (decoy / "__init__.py").write_text("")
@@ -97,16 +91,7 @@ class SourceLayoutTest(unittest.TestCase):
             "Runfiles = _Runfiles = _DirectoryBased = _ManifestBased = "
             "_RepositoryMapping = object\n"
         )
-        result = _run_isolated(
-            f"""
-            import sys
-            sys.path[:0] = [{str(self.tmp / "tree")!r}, {str(self.tmp / "decoy")!r}]
-            import bazel_runfiles.runfiles
-            assert bazel_runfiles.runfiles.DECOY
-            from python.runfiles import runfiles
-            print("imported decoy:", getattr(runfiles, "DECOY", None))
-            """
-        )
+        result = _run_check("missing_sibling", self.tmp / "tree", self.tmp / "decoy")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("ModuleNotFoundError", result.stderr)
         self.assertIn("python.bazel_runfiles", result.stderr)
@@ -122,7 +107,7 @@ class WheelTest(unittest.TestCase):
         self.assertEqual(len(wheels), 1, wheels)
         self.wheel = str(wheels[0].resolve())
 
-    def _run(self, code: str, *, shadow: bool) -> str:
+    def _check_wheel(self, check: str, *, shadow: bool) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             paths = []
             if shadow:
@@ -131,15 +116,8 @@ class WheelTest(unittest.TestCase):
                 pathlib.Path(tmp, "runfiles.py").write_text("SHADOW = True\n")
                 paths.append(tmp)
             paths.append(self.wheel)
-            prelude = f"import sys\nsys.path[:0] = {paths!r}\n"
-            result = subprocess.run(
-                [sys.executable, "-I", "-c", prelude + textwrap.dedent(code)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            result = _run_check(check, *paths)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.strip()
 
     def test_wheel_ships_both_packages_typed(self) -> None:
         with zipfile.ZipFile(self.wheel) as whl:
@@ -157,34 +135,10 @@ class WheelTest(unittest.TestCase):
         )
 
     def test_bazel_runfiles_imports_when_runfiles_is_shadowed(self) -> None:
-        out = self._run(
-            """
-            import runfiles
-            assert getattr(runfiles, "SHADOW", False), runfiles
-            from bazel_runfiles import Runfiles
-            from bazel_runfiles.runfiles import _RepositoryMapping
-            print(Runfiles.__module__)
-            """,
-            shadow=True,
-        )
-        self.assertEqual(out, "bazel_runfiles.runfiles")
+        self._check_wheel("wheel_shadowed", shadow=True)
 
     def test_runfiles_still_imports_from_wheel(self) -> None:
-        out = self._run(
-            """
-            import bazel_runfiles
-            import bazel_runfiles.runfiles
-            from runfiles import Runfiles, Create
-            from runfiles.runfiles import _RepositoryMapping, _Runfiles
-            assert Runfiles is bazel_runfiles.Runfiles
-            assert Create is bazel_runfiles.Create
-            assert _RepositoryMapping is bazel_runfiles.runfiles._RepositoryMapping
-            assert _Runfiles is Runfiles
-            print("ok")
-            """,
-            shadow=False,
-        )
-        self.assertEqual(out, "ok")
+        self._check_wheel("wheel_plain", shadow=False)
 
 
 if __name__ == "__main__":

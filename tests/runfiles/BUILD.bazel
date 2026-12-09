@@ -40,7 +40,10 @@ pytest_test(
 pytest_test(
     name = "bazel_runfiles_test",
     srcs = ["bazel_runfiles_test.py"],
-    data = ["//python/runfiles:wheel"],
+    data = [
+        "bazel_runfiles_importer.py",
+        "//python/runfiles:wheel",
+    ],
     python_versions = [
         "3.10",
         "3.14",
