@@ -1115,6 +1115,14 @@ def _create_stage1_bootstrap(
     elif not ctx.files.srcs:
         fail("mandatory 'srcs' files have not been provided")
     else:
+        # Legacy runtimes use Bazel's bootstrap template, which can only run
+        # the runtime's coverage_tool and can't load coverage from a dep.
+        if coverage.dep:
+            fail((
+                "{}: the --coverage flag ({}) isn't supported with legacy " +
+                "Python runtimes that lack stage2_bootstrap_template. Use a " +
+                "rules_python toolchain, or unset the flag."
+            ).format(ctx.label, labels.COVERAGE))
         subs["%shebang%"] = runtime.stub_shebang
         template = runtime.bootstrap_template
         subs["%coverage_tool%"] = _get_coverage_tool_runfiles_path(

@@ -43,8 +43,6 @@ config_setting(
     },
 )
 
-exports_files(["legacy_bootstrap.tpl"])
-
 legacy_py_runtime_toolchain(
     name = "legacy_py_runtime_toolchain_impl",
 )
