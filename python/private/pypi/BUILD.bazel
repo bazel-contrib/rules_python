@@ -99,6 +99,12 @@ filegroup(
 )
 
 bzl_library(
+    name = "closure_key",
+    srcs = ["closure_key.bzl"],
+    deps = ["//python/private:normalize_name"],
+)
+
+bzl_library(
     name = "config_settings",
     srcs = ["config_settings.bzl"],
     deps = ["@bazel_skylib//lib:selects"],
@@ -137,6 +143,7 @@ bzl_library(
     name = "extension",
     srcs = ["extension.bzl"],
     deps = [
+        ":closure_key",
         ":default_platforms",
         ":hub_builder",
         ":hub_exposure",
@@ -362,6 +369,7 @@ bzl_library(
     srcs = ["pkg_aliases.bzl"],
     deps = [
         ":labels",
+        ":venv_reset",
         ":whl_library_deps_targets",
         "//python/private:common_labels",
         "//python/private:text_util",
@@ -449,6 +457,18 @@ bzl_library(
         "//python/private:attributes",
         "//python/private:common",
         "//python/private:rule_builders",
+    ],
+)
+
+bzl_library(
+    name = "venv_reset",
+    srcs = ["venv_reset.bzl"],
+    deps = [
+        "//python/private:common_labels",
+        "//python/private:py_cc_link_params_info",
+        "//python/private:py_info",
+        "//python/private:py_wheel",
+        "//python/private:reexports",
     ],
 )
 

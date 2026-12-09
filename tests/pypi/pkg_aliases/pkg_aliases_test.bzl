@@ -521,6 +521,82 @@ def _test_config_settings_exist_legacy(env):
 
 _tests.append(_test_config_settings_exist_legacy)
 
+def _test_mixed_shared_and_unshared_platform_aliases(env):
+    got = {}
+    shared_calls = []
+
+    def mock_select(value, no_match_error = None):
+        _ = no_match_error  # @unused
+        return value
+
+    shared_repo = "pypi_shared_312_b_0123456789abcdef"
+    win_repo = "pypi_ab_312_b_win_sdist"
+
+    pkg_aliases(
+        name = "b",
+        actual = {
+            whl_config_setting(
+                version = "3.12",
+                target_platforms = ["cp312_linux_x86_64"],
+            ): shared_repo,
+            whl_config_setting(
+                version = "3.12",
+                target_platforms = ["cp312_windows_x86_64"],
+            ): win_repo,
+        },
+        extra_aliases = ["bin/entry"],
+        shared_repos = [shared_repo],
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: (
+                got.update({name: actual})
+            ),
+        ),
+        rules = struct(
+            shared_spoke_alias = lambda **kwargs: shared_calls.append(kwargs),
+            whl_library_deps_targets = whl_library_deps_targets,
+        ),
+        select = mock_select,
+    )
+
+    want_targets = [
+        "pkg",
+        "whl",
+        "data",
+        "dist_info",
+        "extracted_whl_files",
+        "srcs",
+        "whl_file",
+    ]
+    env.expect.that_collection(shared_calls).has_size(len(want_targets))
+    got_shared_by_name = {call["name"]: call for call in shared_calls}
+    want_shared_by_name = {
+        "_{}_shared_0".format(target): {
+            "dep": "@{}//:{}".format(shared_repo, target),
+            "name": "_{}_shared_0".format(target),
+            "tags": ["manual"],
+            "visibility": ["//visibility:private"],
+        }
+        for target in want_targets
+    }
+    env.expect.that_dict(got_shared_by_name).contains_exactly(
+        want_shared_by_name,
+    )
+
+    env.expect.that_dict(got["pkg"]).contains_exactly({
+        "//_config:is_cp312_linux_x86_64": ":_pkg_shared_0",
+        "//_config:is_cp312_windows_x86_64": "@{}//:pkg".format(win_repo),
+        "//conditions:default": "_no_matching_repository",
+    })
+    env.expect.that_dict(got["bin/entry"]).contains_exactly({
+        "//_config:is_cp312_linux_x86_64": "@{}//:bin/entry".format(
+            shared_repo,
+        ),
+        "//_config:is_cp312_windows_x86_64": "@{}//:bin/entry".format(win_repo),
+        "//conditions:default": "_no_matching_repository",
+    })
+
+_tests.append(_test_mixed_shared_and_unshared_platform_aliases)
+
 def pkg_aliases_test_suite(name):
     """Create the test suite.
 

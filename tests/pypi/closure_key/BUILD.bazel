@@ -1,0 +1,3 @@
+load(":closure_key_tests.bzl", "closure_key_test_suite")
+
+closure_key_test_suite(name = "closure_key_tests")

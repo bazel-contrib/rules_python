@@ -31,7 +31,8 @@ def hub_builder(
         available_interpreters,
         simpleapi_download_fn,
         logger,
-        simpleapi_cache):
+        simpleapi_cache,
+        enable_shared_spokes = False):
     """Return a hub builder instance
 
     Args:
@@ -47,6 +48,8 @@ def hub_builder(
         simpleapi_download_fn: the function used to download from SimpleAPI.
         simpleapi_cache: the cache for the download results.
         logger: the logger for this builder.
+        enable_shared_spokes: {type}`bool` whether cross-hub `uv.lock` wheel
+            spoke deduplication is active.
     """
 
     # buildifier: disable=uninitialized
@@ -55,8 +58,9 @@ def hub_builder(
         module_name = module_name,
 
         # public methods, keep sorted and to minimum
-        build = lambda: _build(self),
+        build = lambda shared_eligible_repos = {}: _build(self, shared_eligible_repos),
         pip_parse = lambda *a, **k: _pip_parse(self, *a, **k),
+        uv_slices = lambda: self._uv_slices,
 
         # Build output related
 
@@ -92,9 +96,14 @@ def hub_builder(
         # dict[str python_version, dict[str package_name, bool use_downloader]]
         _use_downloader = {},
         _simpleapi_cache = simpleapi_cache,
+        # list[struct]: deferred pip_parse wheel materialization entries.
+        _pending_parses = [],
+        # list[struct]: uv.lock slices for cross-hub closure computation.
+        _uv_slices = [],
 
         # Instance constants passed in by callers
         _config = config,
+        _enable_shared_spokes = enable_shared_spokes,
         _whl_overrides = whl_overrides,
         _logger = logger,
         _minor_mapping = minor_mapping,
@@ -107,7 +116,11 @@ def hub_builder(
 
 ### PUBLIC methods
 
-def _build(self):
+def _build(self, shared_eligible_repos = {}):
+    for entry in self._pending_parses:
+        _materialize_parse_entry(self, entry, shared_eligible_repos)
+    self._pending_parses.clear()
+
     ret = struct(
         whl_map = {},
         group_map = {},
@@ -556,6 +569,14 @@ def _create_whl_repos(
     """
     logger = self._logger
     platforms = self._platforms[python_version]
+    toml_decode = self._config.toml_decode if pip_attr.uv_lock else None
+    collect_uv = bool(
+        self._enable_shared_spokes and
+        pip_attr.uv_lock and
+        toml_decode and
+        "*" not in pip_attr.simpleapi_skip,
+    )
+    uv_packages_by_platform = {} if collect_uv else None
     requirements_by_platform = parse_requirements(
         module_ctx,
         requirements_by_platform = requirements_files_by_platform(
@@ -574,7 +595,8 @@ def _create_whl_repos(
         platforms = platforms,
         extra_pip_args = pip_attr.extra_pip_args,
         get_index_urls = self._get_index_urls.get(python_version),
-        toml_decode = getattr(self._config, "toml_decode", None),
+        toml_decode = toml_decode,
+        uv_packages_by_platform = uv_packages_by_platform,
         logger = logger,
     )
 
@@ -589,45 +611,184 @@ def _create_whl_repos(
         for mod, whl_name in pip_attr.whl_modifications.items():
             whl_modifications[normalize_name(whl_name)] = mod
 
-    common_args = _common_args(
-        self,
-        module_ctx,
-        pip_attr = pip_attr,
-    )
+    netrc = self._config.netrc or pip_attr.netrc
+    auth_patterns = self._config.auth_patterns or pip_attr.auth_patterns
+    major_minor = _major_minor_version(python_version)
+    closures_by_plat = {}
+    if uv_packages_by_platform:
+        closures_by_plat = _record_uv_slices(
+            self,
+            uv_packages_by_platform = uv_packages_by_platform,
+            platforms = platforms,
+            python_version = python_version,
+            whl_modifications = whl_modifications,
+            pip_attr = pip_attr,
+            netrc = netrc,
+            auth_patterns = auth_patterns,
+        )
 
-    interpreter = _detect_interpreter(
-        self,
-        pip_attr,
-        python_version,
-        full_python_version,
-    )
+    self._pending_parses.append(struct(
+        auth_patterns = auth_patterns,
+        closures_by_plat = closures_by_plat,
+        common_args = _common_args(self, module_ctx, pip_attr = pip_attr),
+        download_only = pip_attr.download_only,
+        enable_pipstar_extract = enable_pipstar_extract,
+        group_map = dict(self._group_map),
+        group_name_by_whl = dict(self._group_name_by_whl),
+        interpreter = _detect_interpreter(
+            self,
+            pip_attr,
+            python_version,
+            full_python_version,
+        ),
+        major_minor = major_minor,
+        netrc = netrc,
+        python_version = python_version,
+        requirements_by_platform = requirements_by_platform,
+        whl_modifications = whl_modifications,
+    ))
 
-    for whl in requirements_by_platform:
-        whl_library_args = common_args | _whl_library_args(
+def _materialize_parse_entry(self, entry, shared_eligible_repos):
+    """Emit shared or per-hub `whl_library` repos and `whl_map` entries."""
+    for whl in entry.requirements_by_platform:
+        whl_library_args = entry.common_args | _whl_library_args(
             self,
             whl = whl,
-            whl_modifications = whl_modifications,
+            whl_modifications = entry.whl_modifications,
+            group_name_by_whl = entry.group_name_by_whl,
+            group_map = entry.group_map,
         )
         for src in whl.srcs:
-            repo = _whl_repo(
-                src = src,
-                index_url = whl.index_url,
-                whl_library_args = whl_library_args,
-                download_only = pip_attr.download_only,
-                netrc = self._config.netrc or pip_attr.netrc,
-                use_downloader = src.url and _use_downloader(self, python_version, whl.name),
-                auth_patterns = self._config.auth_patterns or pip_attr.auth_patterns,
-                python_version = _major_minor_version(python_version),
-                is_multiple_versions = whl.is_multiple_versions,
-                interpreter = interpreter,
-                enable_pipstar_extract = enable_pipstar_extract,
-            )
-            _add_whl_library(
-                self,
-                python_version = python_version,
-                whl = whl,
-                repo = repo,
-            )
+            use_dl = src.url and _use_downloader(self, entry.python_version, whl.name)
+            shared_by_repo = {}
+            unshared_plats = []
+            if shared_eligible_repos and entry.closures_by_plat:
+                for p in src.target_platforms:
+                    cinfo = entry.closures_by_plat.get(p, {}).get(whl.name)
+                    if cinfo != None and cinfo.repo_name in shared_eligible_repos:
+                        shared_by_repo.setdefault(cinfo.repo_name, (cinfo, []))[1].append(p)
+                    else:
+                        unshared_plats.append(p)
+            else:
+                unshared_plats = src.target_platforms
+
+            if shared_by_repo:
+                base_repo = _whl_repo(
+                    src = src,
+                    index_url = whl.index_url,
+                    whl_library_args = whl_library_args,
+                    download_only = entry.download_only,
+                    netrc = entry.netrc,
+                    use_downloader = use_dl,
+                    auth_patterns = entry.auth_patterns,
+                    python_version = entry.major_minor,
+                    is_multiple_versions = whl.is_multiple_versions,
+                    interpreter = entry.interpreter,
+                    enable_pipstar_extract = entry.enable_pipstar_extract,
+                )
+                for spoke_repo, (cinfo, plats) in shared_by_repo.items():
+                    shared_args = dict(base_repo.args)
+                    shared_args.pop("config_load", None)
+                    shared_args.pop("python_interpreter", None)
+                    shared_args.pop("python_interpreter_target", None)
+                    shared_args["dep_template"] = ""
+                    shared_args["dep_map"] = cinfo.dep_map
+                    shared_args["is_shared_spoke"] = True
+                    self._whl_libraries[spoke_repo] = shared_args
+                    cs = whl_config_setting(
+                        version = entry.major_minor,
+                        target_platforms = plats,
+                    )
+                    self._whl_map.setdefault(whl.name, {})[cs] = spoke_repo
+
+            if unshared_plats or not src.target_platforms:
+                unshared_src = src
+                if len(unshared_plats) != len(src.target_platforms):
+                    unshared_src = struct(
+                        digest = src.digest,
+                        distribution = src.distribution,
+                        extra_pip_args = src.extra_pip_args,
+                        filename = src.filename,
+                        requirement_line = src.requirement_line,
+                        target_platforms = unshared_plats,
+                        url = src.url,
+                        yanked = src.yanked,
+                    )
+                repo = _whl_repo(
+                    src = unshared_src,
+                    index_url = whl.index_url,
+                    whl_library_args = whl_library_args,
+                    download_only = entry.download_only,
+                    netrc = entry.netrc,
+                    use_downloader = use_dl,
+                    auth_patterns = entry.auth_patterns,
+                    python_version = entry.major_minor,
+                    is_multiple_versions = whl.is_multiple_versions,
+                    interpreter = entry.interpreter,
+                    enable_pipstar_extract = entry.enable_pipstar_extract,
+                )
+                _add_whl_library(
+                    self,
+                    python_version = entry.python_version,
+                    whl = whl,
+                    repo = repo,
+                )
+
+def _record_uv_slices(
+        self,
+        *,
+        uv_packages_by_platform,
+        platforms,
+        python_version,
+        whl_modifications,
+        pip_attr,
+        netrc,
+        auth_patterns):
+    """Record per-platform `uv.lock` wheel graph slices for closure hashing."""
+    opts = {
+        k: v
+        for k, v in {
+            "auth": auth_patterns,
+            "de": pip_attr.pip_data_exclude,
+            "env": pip_attr.envsubst,
+            "netrc": str(netrc) if netrc else "",
+            "ns": pip_attr.enable_implicit_namespace_pkgs,
+        }.items()
+        if v
+    }
+    options_salt = ":" + json.encode(opts) if opts else ""
+    tainted_mods = (
+        whl_modifications |
+        {w: True for w in self._group_name_by_whl} |
+        {normalize_name(s): True for s in pip_attr.simpleapi_skip}
+    )
+    py_tag = version_label(python_version)
+
+    closures_by_plat = {}
+    for p, slice_pkgs in sorted(uv_packages_by_platform.items()):
+        norm_plat = whl_config_setting(target_platforms = [p]).target_platforms[0]
+        _, _, plat_tail = p.partition("_")
+        freethreaded = plat_tail.endswith("_freethreaded") or any([
+            t.endswith("t")
+            for t in platforms[p].whl_abi_tags
+        ])
+        closures = {}
+        closures_by_plat[p] = closures
+        self._uv_slices.append(struct(
+            # dict[str, struct]: populated in place by compute_hub_closure_keys.
+            closures = closures,
+            # bool: whether free-threaded Python ABI is enabled.
+            freethreaded = freethreaded,
+            # dict[str, struct]: untainted candidate wheel metadata on `p`.
+            packages = slice_pkgs,
+            # str: compact Python minor version tag (e.g. "315").
+            python_version_tag = py_tag,
+            # str: target platform key (with optional extraction/auth salt).
+            target_platform = norm_plat + options_salt,
+            # dict[str, object]: package modifications and cycle groups.
+            whl_modifications = tainted_mods,
+        ))
+    return closures_by_plat
 
 def _common_args(self, module_ctx, *, pip_attr):
     # Construct args separately so that the lock file can be smaller and does not include unused
@@ -660,9 +821,15 @@ def _common_args(self, module_ctx, *, pip_attr):
     })
     return whl_library_args
 
-def _whl_library_args(self, *, whl, whl_modifications):
-    group_name = self._group_name_by_whl.get(whl.name)
-    group_deps = self._group_map.get(group_name, [])
+def _whl_library_args(
+        self,
+        *,
+        whl,
+        whl_modifications,
+        group_name_by_whl,
+        group_map):
+    group_name = group_name_by_whl.get(whl.name)
+    group_deps = group_map.get(group_name, [])
 
     # Construct args separately so that the lock file can be smaller and does not include unused
     # attrs.

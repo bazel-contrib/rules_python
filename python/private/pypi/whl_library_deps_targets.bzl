@@ -29,6 +29,8 @@ def whl_library_deps_targets(
         group_deps = [],
         group_name = None,
         dep_template,
+        dep_map = {},
+        is_shared_spoke = False,
         tags = [],
         visibility = ["//visibility:public"],
         native = native,
@@ -55,6 +57,10 @@ def whl_library_deps_targets(
         include: {type}`list[str]` The list of packages to include.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
+        dep_map: {type}`dict[str, str]` Direct dependency label templates keyed
+            by normalized package name.
+        is_shared_spoke: {type}`bool` Whether unmapped dependencies must be
+            omitted instead of falling back to `dep_template`.
         tags: {type}`list[str]` The tags set on the targets.
         repo: {type}`str | Label | None` The BUILD.bazel label to the parent
             repo that has the sources. If none, then will take the targets from
@@ -134,16 +140,28 @@ def whl_library_deps_targets(
         # If there are extras, then they will be visible in requires_dist.
         return
 
+    norm_dep_map = {normalize_name(k): v for k, v in (dep_map or {}).items()}
     package_deps = _parse_requires_dist(
         name = metadata_name,
         requires_dist = requires_dist,
         excludes = group_deps,
         extras = extras,
-        include = include,
+        include = norm_dep_map.keys() if (is_shared_spoke and norm_dep_map) else include,
     )
+    dep_tmpls = {}
+    for d in package_deps.deps + package_deps.deps_select.keys():
+        if d in norm_dep_map:
+            dep_tmpls[d] = norm_dep_map[d]
+        elif not is_shared_spoke:
+            dep_tmpls[d] = dep_template
+    deps_select = {
+        d: expr
+        for d, expr in package_deps.deps_select.items()
+        if d in dep_tmpls
+    }
 
     _config_settings(
-        dependencies_with_markers = package_deps.deps_select,
+        dependencies_with_markers = deps_select,
         rules = rules,
         visibility = ["//visibility:private"],
     )
@@ -156,8 +174,10 @@ def whl_library_deps_targets(
             srcs = [repo_label(WHEEL_FILE)],
             data = _deps(
                 deps = [],
-                package_deps = package_deps,
-                tmpl = dep_template.format(name = "{}", target = WHEEL_FILE_PUBLIC_LABEL),
+                unconditional_deps = package_deps.deps,
+                deps_select = deps_select,
+                dep_tmpls = dep_tmpls,
+                target = WHEEL_FILE_PUBLIC_LABEL,
             ),
             visibility = impl_vis,
         )
@@ -172,8 +192,10 @@ def whl_library_deps_targets(
                 # propagated. Just passing the target as `srcs` is not enough to propagate
                 # `pyi_srcs`, see `tests/base_rules/py_library`.
                 deps = [repo_label(PY_SRCS_LABEL)],
-                package_deps = package_deps,
-                tmpl = dep_template.format(name = "{}", target = PY_LIBRARY_PUBLIC_LABEL),
+                unconditional_deps = package_deps.deps,
+                deps_select = deps_select,
+                dep_tmpls = dep_tmpls,
+                target = PY_LIBRARY_PUBLIC_LABEL,
             ),
             # Disable precompilation on this wrapper target to prevent duplicate
             # pyc generation; the underlying PY_SRCS_LABEL target handles it.
@@ -213,12 +235,33 @@ def _config_settings(dependencies_with_markers, rules, **kwargs):
             **kwargs
         )
 
-def _deps(deps, package_deps, tmpl):
-    deps = [] + deps + [tmpl.format(d) for d in sorted(package_deps.deps)]
+def _deps(*, deps, unconditional_deps, deps_select, dep_tmpls, target):
+    """Build the formatted `deps` / `data` list and conditional `select`s.
 
-    for dep in package_deps.deps_select:
+    Args:
+        deps: {type}`list[str]` initial target labels (e.g. `["srcs"]`).
+        unconditional_deps: {type}`list[str]` sorted normalized unconditional
+            dependency package names.
+        deps_select: {type}`dict[str, str]` normalized conditional dependency
+            names mapped to their marker expressions.
+        dep_tmpls: {type}`dict[str, str]` normalized dependency name to label
+            format template (`{name}`, `{target}`).
+        target: {type}`str` target kind to format (e.g. `"pkg"` or `"whl"`).
+
+    Returns:
+        `list[str] | select` combined dependency expression for the target.
+    """
+    deps = [] + deps + [
+        dep_tmpls[d].format(name = d, target = target)
+        for d in unconditional_deps
+        if d in dep_tmpls
+    ]
+
+    for dep in deps_select:
         deps = deps + select({
-            ":is_include_{}_true".format(dep): [tmpl.format(dep)],
+            ":is_include_{}_true".format(dep): [
+                dep_tmpls[dep].format(name = dep, target = target),
+            ],
             "//conditions:default": [],
         })
 

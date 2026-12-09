@@ -47,6 +47,7 @@ def parse_requirements(
         extract_url_srcs = True,
         uv_lock = None,
         toml_decode = None,
+        uv_packages_by_platform = None,
         logger):
     """Get the requirements with platforms that the requirements apply to.
 
@@ -71,6 +72,8 @@ def parse_requirements(
             requirements files if both are provided.
         toml_decode: {type}`callable | None` A function to decode TOML
             content (e.g. `toml.decode`). Required when `uv_lock` is provided.
+        uv_packages_by_platform: {type}`dict | None` Optional output dict
+            populated with `platform -> norm_pkg_name -> struct` wheel metadata.
         logger: repo_utils.logger, a simple struct to log diagnostic messages.
 
     Returns:
@@ -87,17 +90,19 @@ def parse_requirements(
            is a `<algo>:<digest>` string or empty if the artifact digest is unknown.
     """
     if uv_lock and toml_decode:
-        uv_lock = toml_decode(ctx.read(uv_lock))
-        return _parse_requirements_with_uv_lock(
-            ctx = ctx,
-            requirements_by_platform = requirements_by_platform,
-            extra_pip_args = extra_pip_args,
-            platforms = platforms,
-            get_index_urls = get_index_urls,
-            extract_url_srcs = extract_url_srcs,
-            uv_lock = uv_lock,
-            logger = logger,
-        )
+        decoded = toml_decode(ctx.read(uv_lock))
+        if decoded:
+            all_platforms = (
+                _get_all_platforms(requirements_by_platform) if requirements_by_platform else sorted(platforms.keys())
+            )
+            return _parse_uv_lock_json(
+                uv_lock = decoded,
+                all_platforms = all_platforms,
+                platforms = platforms,
+                extra_pip_args = extra_pip_args,
+                uv_packages_by_platform = uv_packages_by_platform,
+                logger = logger,
+            )
 
     return _parse_requirements_from_req_files(
         ctx = ctx,
@@ -117,110 +122,223 @@ def _get_all_platforms(requirements_by_platform):
             all_platforms[p] = None
     return sorted(all_platforms)
 
-def _parse_requirements_with_uv_lock(
-        ctx,
-        *,
-        requirements_by_platform,
-        extra_pip_args,
-        platforms,
-        get_index_urls,
-        extract_url_srcs,
-        uv_lock,
-        logger):
-    """Parse requirements using uv.lock as the primary source."""
-    if uv_lock:
-        return _parse_uv_lock_json(
-            uv_lock = uv_lock,
-            all_platforms = _get_all_platforms(requirements_by_platform) if requirements_by_platform else sorted(platforms.keys()),
-            platforms = platforms,
-            extra_pip_args = extra_pip_args,
-            logger = logger,
-        )
+def _uv_dep_matches(dep, pkg):
+    """Return True if a `uv.lock` dependency table entry matches `pkg`.
 
-    return _parse_requirements_from_req_files(
-        ctx = ctx,
-        requirements_by_platform = requirements_by_platform,
-        extra_pip_args = extra_pip_args,
-        platforms = platforms,
-        get_index_urls = get_index_urls,
-        extract_url_srcs = extract_url_srcs,
-        logger = logger,
+    Args:
+        dep: {type}`dict` dependency entry from `dependencies` /
+            `optional-dependencies` / `dev-dependencies`.
+        pkg: {type}`dict` candidate `[[package]]` entry from `uv.lock`.
+
+    Returns:
+        {type}`bool` True if `version` and `source` constraints (when present)
+        match `pkg`.
+    """
+    return (
+        ("version" not in dep or dep["version"] == pkg.get("version")) and
+        ("source" not in dep or dep["source"] == pkg.get("source", {}))
     )
 
-def _uv_lock_package_dependencies(pkg):
-    """Collect regular, optional, and development dependency edges."""
-    deps = list(pkg.get("dependencies", []))
-    for table in ["optional-dependencies", "dev-dependencies"]:
-        for group in pkg.get(table, {}).values():
-            deps.extend(group)
-    return deps
+def _eval_marker_cached(marker, marker_env, cache):
+    """Evaluate a PEP 508 `marker` with `strict = False`, memoized in `cache`.
 
-def _uv_lock_package_platforms(packages, all_platforms, platforms):
+    Args:
+        marker: {type}`str` PEP 508 marker expression.
+        marker_env: {type}`dict[str, str]` platform PEP 508 environment.
+        cache: {type}`dict[str, bool | str]` per-platform memoization cache.
+
+    Returns:
+        {type}`bool | str` `True`, `False`, or a residual marker expression
+        referencing unbound variables such as `extra`.
+    """
+    if marker not in cache:
+        cache[marker] = evaluate(marker, env = marker_env, strict = False)
+    return cache[marker]
+
+def _uv_lock_package_platforms(
+        packages,
+        all_platforms,
+        platforms,
+        extras_map = {},
+        uv_deps_by_platform = None):
     """Find each lock entry's platforms by walking dependency edges from roots.
 
     Follow all optional dependencies because uv_lock_extras_map enables every
     recorded extra. Development dependency groups must also remain available.
+
+    Args:
+        packages: {type}`list[dict]` `uv.lock` package entries.
+        all_platforms: {type}`list[str]` platform names to evaluate.
+        platforms: {type}`dict[str, struct]` platform name to platform info.
+        extras_map: {type}`dict[str, list[str]]` enabled extras per package name.
+        uv_deps_by_platform: {type}`dict | None` optional output dict populated
+            with `platform -> norm_pkg_name -> list[str]` active runtime deps.
+
+    Returns:
+        {type}`list[dict[str, None]]` mapping each package index to its set of
+        active platform keys.
     """
     by_name = {}
+    norm_names = []
     roots = []
+    runtime_deps = []
     dependencies = []
     for i, pkg in enumerate(packages):
-        by_name.setdefault(normalize_name(pkg["name"]), []).append(i)
-        dependencies.append(_uv_lock_package_dependencies(pkg))
+        norm_name = normalize_name(pkg["name"])
+        norm_names.append(norm_name)
+        by_name.setdefault(norm_name, []).append(i)
+        runtime = list(pkg.get("dependencies", []))
+        for group in pkg.get("optional-dependencies", {}).values():
+            runtime.extend(group)
+        dev = []
+        for group in pkg.get("dev-dependencies", {}).values():
+            dev.extend(group)
+        runtime_deps.append(runtime)
+        dependencies.append(runtime + dev)
         source = pkg.get("source", {})
         if "virtual" in source or "editable" in source:
             roots.append(i)
 
-    result = [[] for _ in packages]
+    result = [{} for _ in packages]
     for p in all_platforms:
         marker_env = platforms[p].env
+        mcache = {}
         compatible = {
             i: None
             for i, pkg in enumerate(packages)
-            if not pkg.get("resolution-markers") or evaluate(
+            if not pkg.get("resolution-markers") or _eval_marker_cached(
                 " or ".join(pkg["resolution-markers"]),
-                env = marker_env,
-                strict = False,
+                marker_env,
+                mcache,
             ) != False
         }
         if not roots:
             # Exported/synthetic locks without workspace roots retain the
             # package-level resolution-marker behavior.
             for i in compatible:
-                result[i].append(p)
-            continue
+                result[i][p] = None
+        else:
+            visited = {i: None for i in roots if i in compatible}
+            queue = list(visited)
 
-        visited = {i: None for i in roots if i in compatible}
-        queue = list(visited)
+            # Mark packages when enqueuing so cycles and diamonds cannot exceed
+            # the number of packages. Starlark has no while loops.
+            for _ in range(len(packages)):
+                if not queue:
+                    break
+                i = queue.pop()
+                result[i][p] = None
+                for dep in dependencies[i]:
+                    # Unknown values (notably `extra`) may remain as expressions;
+                    # only a definitively false platform marker excludes an edge.
+                    marker = dep.get("marker", "")
+                    if marker and _eval_marker_cached(marker, marker_env, mcache) == False:
+                        continue
+                    for target in by_name.get(normalize_name(dep["name"]), []):
+                        if target not in compatible or target in visited:
+                            continue
 
-        # Mark packages when enqueuing so cycles and diamonds cannot exceed
-        # the number of packages. Starlark has no while loops.
-        for _ in range(len(packages)):
-            if not queue:
-                break
-            i = queue.pop()
-            result[i].append(p)
-            for dep in dependencies[i]:
-                # Unknown values (notably `extra`) may remain as expressions;
-                # only a definitively false platform marker excludes an edge.
-                marker = dep.get("marker", "")
-                if marker and evaluate(marker, env = marker_env, strict = False) == False:
-                    continue
-                for target in by_name.get(normalize_name(dep["name"]), []):
-                    if target not in compatible or target in visited:
-                        continue
+                        # Forked entries can share a name but differ in identity.
+                        if not _uv_dep_matches(dep, packages[target]):
+                            continue
+                        visited[target] = None
+                        queue.append(target)
 
-                    # Forked entries can share a name but differ in identity.
-                    pkg = packages[target]
-                    if "version" in dep and dep["version"] != pkg["version"]:
-                        continue
-                    if "source" in dep and dep["source"] != pkg.get("source", {}):
-                        continue
-                    visited[target] = None
-                    queue.append(target)
+        if uv_deps_by_platform != None:
+            uv_deps_by_platform[p] = _collect_platform_runtime_deps(
+                packages = packages,
+                norm_names = norm_names,
+                runtime_deps = runtime_deps,
+                by_name = by_name,
+                package_platforms = result,
+                platform_name = p,
+                marker_env = marker_env,
+                marker_cache = mcache,
+                extras_map = extras_map,
+            )
     return result
 
-def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, platforms = {}):
+def _collect_platform_runtime_deps(
+        *,
+        packages,
+        norm_names,
+        runtime_deps,
+        by_name,
+        package_platforms,
+        platform_name,
+        marker_env,
+        marker_cache,
+        extras_map):
+    """Map each unique active package on `platform_name` to its active runtime deps.
+
+    Workspace (`virtual` / `editable`) entries are skipped, and packages with
+    more than one active `[[package]]` entry on `platform_name` are omitted so
+    callers treat multi-version collisions as tainted.
+
+    Args:
+        packages: {type}`list[dict]` `uv.lock` package entries.
+        norm_names: {type}`list[str]` normalized package name for each index.
+        runtime_deps: {type}`list[list[dict]]` regular and optional dependency
+            entries for each package index.
+        by_name: {type}`dict[str, list[int]]` normalized package name to indices.
+        package_platforms: {type}`list[dict[str, None]]` active platform sets per
+            package index.
+        platform_name: {type}`str` platform key being evaluated.
+        marker_env: {type}`dict[str, str]` PEP 508 environment for `platform_name`.
+        marker_cache: {type}`dict[str, bool | str]` memoized marker evaluations
+            for `platform_name`.
+        extras_map: {type}`dict[str, list[str]]` enabled extras per package name.
+
+    Returns:
+        {type}`dict[str, list[str]]` normalized package name to sorted active
+        dependency names on `platform_name`.
+    """
+    plat_deps = {}
+    seen = {}
+    for i, pkg in enumerate(packages):
+        if platform_name not in package_platforms[i]:
+            continue
+        source = pkg.get("source") or {}
+        if "editable" in source or "virtual" in source:
+            continue
+        norm_name = norm_names[i]
+        if norm_name in seen:
+            plat_deps.pop(norm_name, None)
+            continue
+        seen[norm_name] = True
+
+        extra_candidates = sorted(extras_map.get(pkg["name"], [])) or [""]
+        active = {}
+        for dep in runtime_deps[i]:
+            dep_norm = normalize_name(dep["name"])
+            if dep_norm == norm_name:
+                continue
+            marker = dep.get("marker", "")
+            if marker:
+                res = _eval_marker_cached(marker, marker_env, marker_cache)
+                if res == False:
+                    continue
+                if res != True and not any([
+                    evaluate(res, env = {"extra": x}, strict = False) != False
+                    for x in extra_candidates
+                ]):
+                    continue
+            targets = by_name.get(dep_norm)
+            if targets == None or any([
+                platform_name in package_platforms[t] and _uv_dep_matches(dep, packages[t])
+                for t in targets
+            ]):
+                active[dep_norm] = True
+        plat_deps[norm_name] = sorted(active)
+    return plat_deps
+
+def _parse_uv_lock_json(
+        uv_lock,
+        all_platforms,
+        logger,
+        extra_pip_args = None,
+        platforms = {},
+        uv_packages_by_platform = None):
     """Parse uv.lock JSON and build the same return structs as parse_requirements.
 
     Args:
@@ -230,19 +348,29 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
         extra_pip_args: {type}`list[str] | None` Extra pip arguments to pass through.
         platforms: {type}`dict[str, struct]` A dict of platform name to platform info
             (containing `.env` with PEP 508 marker environment).
+        uv_packages_by_platform: {type}`dict | None` Optional dict populated
+            with `platform -> norm_pkg_name -> struct` wheel metadata.
 
     Returns:
         {type}`list[struct]` The same format as {func}`parse_requirements`.
     """
     extras_map = uv_lock_extras_map(uv_lock)
-
     uv_packages = {}
 
     if not platforms:
         fail("BUG: platforms must be configured")
 
-    package_platforms = _uv_lock_package_platforms(uv_lock["package"], all_platforms, platforms)
-    for i, pkg in enumerate(uv_lock["package"]):
+    packages = uv_lock["package"]
+    active_deps = {} if uv_packages_by_platform != None else None
+    package_platforms = _uv_lock_package_platforms(
+        packages,
+        all_platforms,
+        platforms,
+        extras_map = extras_map,
+        uv_deps_by_platform = active_deps,
+    )
+
+    for i, pkg in enumerate(packages):
         name = pkg["name"]
         norm_name = normalize_name(name)
         source = pkg.get("source") or {}
@@ -268,7 +396,7 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
         pkg_extras = sorted(extras_map.get(name, []))
         extra_str = "[{}]".format(",".join(pkg_extras)) if pkg_extras else ""
 
-        pkg_platforms = package_platforms[i]
+        pkg_platforms = sorted(package_platforms[i])
 
         # Prepare candidates
         candidates = []
@@ -328,6 +456,23 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
 
             if best_wheel:
                 plat_to_src[p] = best_wheel
+                if (
+                    uv_packages_by_platform != None and
+                    norm_name in active_deps.get(p, {}) and
+                    best_wheel.url and
+                    best_wheel.filename.endswith(".whl") and
+                    hash.integrity(best_wheel.digest)
+                ):
+                    uv_packages_by_platform.setdefault(p, {})[norm_name] = struct(
+                        # list[str]: active direct wheel dependencies.
+                        deps = active_deps[p][norm_name],
+                        # list[str]: enabled extras for this wheel.
+                        extras = pkg_extras,
+                        # str: wheel filename.
+                        filename = best_wheel.filename,
+                        # str: canonical wheel digest.
+                        whl_sha256 = best_wheel.digest,
+                    )
             elif sdist_struct:
                 plat_to_src[p] = sdist_struct
             elif git_struct:

@@ -1051,6 +1051,192 @@ def _test_not_configured_exposes_all(env):
 
 _tests.append(_test_not_configured_exposes_all)
 
+_UV_SHARED_PACKAGES = """\
+[[package]]
+name = "b"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [{ name = "leaf-same" }]
+wheels = [{ url = "https://files.pythonhosted.org/packages/b-1.0.0-py3-none-any.whl", hash = "sha256:bbbb1111" }]
+
+[[package]]
+name = "leaf-same"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [{ url = "https://files.pythonhosted.org/packages/leaf_same-1.0.0-py3-none-any.whl", hash = "sha256:eeee1111" }]
+"""
+
+def _uv_test_lock(top_name, top_hash, x_ver, x_hash):
+    """Build a synthetic `uv.lock` TOML string for multi-hub extension tests."""
+    return """\
+version = 1
+requires-python = ">=3.15"
+
+[[package]]
+name = "{top_name}"
+version = "1.0.0"
+source = {{ registry = "https://pypi.org/simple" }}
+dependencies = [{{ name = "b" }}, {{ name = "conflict-x" }}]
+wheels = [{{ url = "https://files.pythonhosted.org/packages/{top_name}-1.0.0-py3-none-any.whl", hash = "sha256:{top_hash}" }}]
+
+{shared}
+[[package]]
+name = "conflict-x"
+version = "{x_ver}"
+source = {{ registry = "https://pypi.org/simple" }}
+wheels = [{{ url = "https://files.pythonhosted.org/packages/conflict_x-{x_ver}-py3-none-any.whl", hash = "sha256:{x_hash}" }}]
+
+[[package]]
+name = "sdist-only"
+version = "1.0.0"
+source = {{ registry = "https://pypi.org/simple" }}
+sdist = {{ url = "https://files.pythonhosted.org/packages/sdist_only-1.0.0.tar.gz", hash = "sha256:dddd1111" }}
+
+[[package]]
+name = "depends-on-sdist"
+version = "1.0.0"
+source = {{ registry = "https://pypi.org/simple" }}
+dependencies = [{{ name = "leaf-same" }}, {{ name = "sdist-only" }}]
+wheels = [{{ url = "https://files.pythonhosted.org/packages/depends_on_sdist-1.0.0-py3-none-any.whl", hash = "sha256:ffff1111" }}]
+""".format(
+        shared = _UV_SHARED_PACKAGES,
+        top_hash = top_hash,
+        top_name = top_name,
+        x_hash = x_hash,
+        x_ver = x_ver,
+    )
+
+def _test_multi_hub_uv_lock_deduplicates_shared_closure(env):
+    mods = parse_modules(
+        module_ctx = _pypi_mock_mctx(
+            _mod(
+                name = "rules_python",
+                parse = [
+                    _parse(
+                        hub_name = "pypi_ab",
+                        python_version = "3.15",
+                        target_platforms = ["linux_x86_64"],
+                        uv_lock = "uv_ab.lock",
+                    ),
+                    _parse(
+                        hub_name = "pypi_bc",
+                        python_version = "3.15",
+                        target_platforms = ["linux_x86_64"],
+                        uv_lock = "uv_bc.lock",
+                    ),
+                ],
+            ),
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv_ab.lock": _uv_test_lock("a", "aaaa1111", "1.0.0", "11111111"),
+                "uv_bc.lock": _uv_test_lock("c", "cccc1111", "2.0.0", "22222222"),
+            },
+        ),
+        available_interpreters = {
+            "python_3_15_host": "unit_test_interpreter_target",
+        },
+        enable_pipstar_extract = True,
+        minor_mapping = {"3.15": "3.15.19"},
+    )
+
+    whl_libraries = mods.whl_libraries
+    shared_repos = sorted([
+        k
+        for k in whl_libraries
+        if k.startswith("pypi_shared_315_")
+    ])
+    env.expect.that_collection(shared_repos).has_size(2)
+
+    shared_b = [k for k in shared_repos if k.startswith("pypi_shared_315_b_")][0]
+    shared_leaf = [
+        k
+        for k in shared_repos
+        if k.startswith("pypi_shared_315_leaf_same_")
+    ][0]
+
+    per_hub_shared_leaks = [
+        k
+        for k in whl_libraries
+        if "_315_b_" in k or "_315_leaf_same" in k
+        if not k.startswith("pypi_shared_")
+    ]
+    env.expect.that_collection(per_hub_shared_leaks).contains_exactly([])
+
+    b_args = whl_libraries[shared_b]
+    env.expect.that_dict(b_args).contains_at_least({
+        "dep_map": {"leaf_same": "@{}//:{{target}}".format(shared_leaf)},
+        "dep_template": "",
+        "is_shared_spoke": True,
+    })
+    env.expect.that_bool("config_load" in b_args).equals(False)
+    env.expect.that_bool("python_interpreter_target" in b_args).equals(False)
+
+    for prefix in [
+        "pypi_ab_315_a_",
+        "pypi_bc_315_c_",
+        "pypi_ab_315_conflict_x_",
+        "pypi_bc_315_conflict_x_",
+        "pypi_ab_315_sdist_only",
+        "pypi_bc_315_sdist_only",
+        "pypi_ab_315_depends_on_sdist_",
+        "pypi_bc_315_depends_on_sdist_",
+    ]:
+        matches = [k for k in whl_libraries if k.startswith(prefix)]
+        env.expect.that_collection(matches).has_size(1)
+
+    want_setting = [
+        whl_config_setting(
+            target_platforms = ("cp315_linux_x86_64",),
+            version = "3.15",
+        ),
+    ]
+    env.expect.that_dict(mods.hub_whl_map["pypi_ab"]["b"]).contains_exactly({
+        shared_b: want_setting,
+    })
+    env.expect.that_dict(mods.hub_whl_map["pypi_bc"]["b"]).contains_exactly({
+        shared_b: want_setting,
+    })
+
+_tests.append(_test_multi_hub_uv_lock_deduplicates_shared_closure)
+
+def _test_single_hub_uv_lock_emits_zero_shared_spokes(env):
+    single_lock = 'version = 1\nrequires-python = ">=3.15"\n\n' + _UV_SHARED_PACKAGES
+    mods = parse_modules(
+        module_ctx = _pypi_mock_mctx(
+            _mod(
+                name = "rules_python",
+                parse = [
+                    _parse(
+                        hub_name = "pypi_ab",
+                        python_version = "3.15",
+                        target_platforms = ["linux_x86_64"],
+                        uv_lock = "uv_ab.lock",
+                    ),
+                ],
+            ),
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv_ab.lock": single_lock,
+            },
+        ),
+        available_interpreters = {
+            "python_3_15_host": "unit_test_interpreter_target",
+        },
+        enable_pipstar_extract = True,
+        minor_mapping = {"3.15": "3.15.19"},
+    )
+
+    shared_repos = [
+        k
+        for k in mods.whl_libraries
+        if k.startswith("pypi_shared_")
+    ]
+    env.expect.that_collection(shared_repos).contains_exactly([])
+
+_tests.append(_test_single_hub_uv_lock_emits_zero_shared_spokes)
+
 def extension_test_suite(name):
     """Create the test suite.
 

@@ -41,6 +41,7 @@ def _impl(rctx):
         extra_hub_aliases = rctx.attr.extra_hub_aliases,
         requirement_cycles = rctx.attr.groups,
         platform_config_settings = rctx.attr.platform_config_settings,
+        shared_repos = rctx.attr.shared_repos,
     )
     for path, contents in aliases.items():
         rctx.file(path, contents)
@@ -113,6 +114,12 @@ the platforms.
         "repo_name": attr.string(
             mandatory = True,
             doc = "The apparent name of the repo. This is needed because in bzlmod, the name attribute becomes the canonical name.",
+        ),
+        "shared_repos": attr.string_list(
+            default = [],
+            doc = """
+Shared wheel spoke repository names that require venv-reset wrapper aliases.
+""",
         ),
         "whl_map": attr.string_dict(
             mandatory = True,

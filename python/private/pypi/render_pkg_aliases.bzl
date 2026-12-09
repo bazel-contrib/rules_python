@@ -65,12 +65,21 @@ def _repr_actual(aliases):
     else:
         return render.dict(aliases, key_repr = _repr_config_setting)
 
-def _render_common_aliases(*, name, aliases, visibility, **kwargs):
+def _render_common_aliases(
+        *,
+        name,
+        aliases,
+        shared_repos = [],
+        visibility,
+        **kwargs):
+    call_kwargs = _repr_dict(**kwargs)
+    if shared_repos:
+        call_kwargs["shared_repos"] = render.list(shared_repos)
     pkg_aliases = render.call(
         "pkg_aliases",
         name = repr(name),
         actual = _repr_actual(aliases),
-        **_repr_dict(**kwargs)
+        **call_kwargs
     )
     extra_loads = ""
     if "whl_config_setting" in pkg_aliases:
@@ -94,6 +103,7 @@ def render_pkg_aliases(
         requirement_cycles = None,
         extra_hub_aliases = {},
         exposed_packages = None,
+        shared_repos = [],
         **kwargs):
     """Create alias declarations for each PyPI package.
 
@@ -110,11 +120,15 @@ def render_pkg_aliases(
         exposed_packages: The packages that should be public. When set, the
             aliases of the other packages are only visible to the wheel
             repositories.
+        shared_repos: {type}`list[str]` Shared spoke repository names to filter
+            per package.
         **kwargs: Extra kwargs to pass to the rules.
 
     Returns:
         A dict of file paths and their contents.
     """
+    shared_repos = shared_repos or []
+    shared_repo_set = {r: True for r in shared_repos}
     contents = {}
     if not aliases:
         return contents
@@ -151,11 +165,16 @@ def render_pkg_aliases(
         visibility = public
         if exposed_packages != None and name not in exposed_packages:
             visibility = internal_visibility
+        pkg_shared_repos = []
+        if shared_repo_set:
+            repos = [pkg_aliases] if type(pkg_aliases) == type("") else pkg_aliases.values()
+            pkg_shared_repos = sorted({r: None for r in repos if r in shared_repo_set})
         files["{}/BUILD.bazel".format(name)] = _render_common_aliases(
             name = name,
             aliases = pkg_aliases,
             extra_aliases = extra_hub_aliases.get(name, []),
             group_name = whl_group_mapping.get(name),
+            shared_repos = pkg_shared_repos,
             visibility = visibility,
             **kwargs
         ).strip()

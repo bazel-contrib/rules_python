@@ -309,6 +309,42 @@ def _test_get_flag_versions_from_alias_target_platforms(env):
 
 _tests.append(_test_get_flag_versions_from_alias_target_platforms)
 
+def _test_render_shared_repos_filtered_per_package(env):
+    shared_b = "pypi_shared_312_b_0123456789abcdef"
+    shared_other = "pypi_shared_312_other_fedcba9876543210"
+    actual = render_pkg_aliases(
+        aliases = {
+            "b": {
+                whl_config_setting(
+                    version = "3.12",
+                    target_platforms = ["cp312_linux_x86_64"],
+                ): shared_b,
+                whl_config_setting(
+                    version = "3.12",
+                    target_platforms = ["cp312_windows_x86_64"],
+                ): "pypi_ab_312_b_win",
+            },
+            "only_here": {
+                whl_config_setting(
+                    version = "3.12",
+                ): "pypi_ab_312_only_here",
+            },
+        },
+        shared_repos = [shared_b, shared_other],
+    )
+
+    env.expect.that_str(actual["b/BUILD.bazel"]).contains(
+        'shared_repos = ["{}"],'.format(shared_b),
+    )
+    env.expect.that_bool(
+        shared_other in actual["b/BUILD.bazel"],
+    ).equals(False)
+    env.expect.that_bool(
+        "shared_repos" in actual["only_here/BUILD.bazel"],
+    ).equals(False)
+
+_tests.append(_test_render_shared_repos_filtered_per_package)
+
 def render_pkg_aliases_test_suite(name):
     """Create the test suite.
 

@@ -32,6 +32,8 @@ def whl_library_targets(
         group_deps = [],
         group_name = None,
         dep_template = None,
+        dep_map = {},
+        is_shared_spoke = False,
         data_exclude = [],
         enable_implicit_namespace_pkgs = False,
         sdist_filename = None,
@@ -60,6 +62,10 @@ def whl_library_targets(
         include: {type}`list[str]` The list of packages to include.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
+        dep_map: {type}`dict[str, str]` Direct dependency label templates keyed
+            by normalized package name.
+        is_shared_spoke: {type}`bool` Whether unmapped dependencies must be
+            omitted instead of falling back to `dep_template`.
         data_exclude: {type}`list[str]` The globs for data attribute exclusion.
         enable_implicit_namespace_pkgs: {type}`boolean` generate __init__.py files for namespace pkgs.
         sdist_filename: {type}`str | None` The filename of the sdist.
@@ -89,12 +95,14 @@ def whl_library_targets(
         **kwargs
     )
 
-    if dep_template:
+    if dep_template or is_shared_spoke or dep_map:
         whl_library_deps_targets(
             name = name,
             metadata_name = metadata_name,
             requires_dist = requires_dist,
-            dep_template = dep_template,  # only needed if requires_dist or group_name is present
+            dep_template = dep_template or "",
+            dep_map = dep_map,
+            is_shared_spoke = is_shared_spoke,
             group_deps = group_deps,  # only needed if group_name is present
             group_name = group_name,  # must specify group_deps together
             extras = extras,  # only needed if requires_dist is present

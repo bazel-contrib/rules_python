@@ -46,6 +46,7 @@ load(
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
 )
+load(":venv_reset.bzl", "shared_spoke_alias")
 load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
 
 _NO_MATCH_ERROR_TEMPLATE = """\
@@ -86,6 +87,7 @@ def pkg_aliases(
         extras = [],
         include = [],
         group_deps = [],
+        shared_repos = [],
         **kwargs):
     """Create aliases for an actual package.
 
@@ -107,10 +109,17 @@ def pkg_aliases(
             dependencies when parsing the requires_dist. Comes from METADATA or a lock file.
         include: {type}`list[str]` The subset of packages to include.
             Comes from `//:config.bzl#packages`
+        shared_repos: {type}`list[str]` Shared spoke repository names to wrap
+            with `shared_spoke_alias`.
         **kwargs: extra kwargs to pass to {bzl:obj}`get_config_settings`.
     """
+    extra_aliases = extra_aliases or []
+    extra_alias_set = {x: True for x in extra_aliases}
+    shared_repos = shared_repos or []
+    shared_repo_set = {r: True for r in shared_repos}
     _native = kwargs.pop("native", native)
     rules = kwargs.pop("rules", struct(
+        shared_spoke_alias = shared_spoke_alias,
         whl_library_deps_targets = whl_library_deps_targets,
     ))
     select = kwargs.pop("select", selects.with_or)
@@ -160,7 +169,7 @@ def pkg_aliases(
         WHEEL_FILE: WHEEL_FILE,
     } | {
         x: x
-        for x in extra_aliases or []
+        for x in extra_aliases
     }
 
     actual = multiplatform_whl_aliases(aliases = actual, **kwargs)
@@ -186,21 +195,29 @@ def pkg_aliases(
         actual["//conditions:default"] = _INCOMPATIBLE
 
     for name, target_name in target_names.items():
+        wrap_shared = bool(shared_repo_set) and name not in extra_alias_set
         if type(actual) == type(""):
-            _actual = "@{repo}//:{target_name}".format(
+            _actual = _spoke_target_label(
                 repo = actual,
-                target_name = name,
+                name = name,
+                target_name = target_name,
+                wrap_shared = wrap_shared and actual in shared_repo_set,
+                wrapper_by_repo = {},
+                rules = rules,
             )
         elif type(actual) == type({}):
-            _actual = select(
-                {
-                    v: "@{repo}//:{target_name}".format(
-                        repo = repo,
-                        target_name = name,
-                    ) if repo != _INCOMPATIBLE else repo
-                    for v, repo in actual.items()
-                },
-            )
+            wrapper_by_repo = {}
+            select_dict = {}
+            for v, repo in actual.items():
+                select_dict[v] = _spoke_target_label(
+                    repo = repo,
+                    name = name,
+                    target_name = target_name,
+                    wrap_shared = wrap_shared and repo in shared_repo_set,
+                    wrapper_by_repo = wrapper_by_repo,
+                    rules = rules,
+                )
+            _actual = select(select_dict)
         else:
             fail("The `actual` arg must be a dictionary or a string")
 
@@ -225,6 +242,45 @@ def pkg_aliases(
             name = WHEEL_FILE_PUBLIC_LABEL,
             actual = "//_groups:{}_whl".format(group_name),
         )
+
+def _spoke_target_label(
+        *,
+        repo,
+        name,
+        target_name,
+        wrap_shared,
+        wrapper_by_repo,
+        rules):
+    """Resolve the spoke label for `target_name`, wrapping shared spokes once per repo.
+
+    Args:
+        repo: {type}`str` spoke repository name (or `_INCOMPATIBLE` sentinel).
+        name: {type}`str` target name inside the spoke repository.
+        target_name: {type}`str` public alias name in the hub package.
+        wrap_shared: {type}`bool` whether to wrap the target in
+            `shared_spoke_alias` to reset `--venv`.
+        wrapper_by_repo: {type}`dict[str, str]` mutable cache mapping already
+            instantiated shared `repo` names to private wrapper target names.
+        rules: {type}`struct` rule constructors including `shared_spoke_alias`.
+
+    Returns:
+        {type}`str` label string for the `alias(actual = ...)` entry.
+    """
+    if repo == _INCOMPATIBLE:
+        return repo
+    raw_label = "@{repo}//:{target_name}".format(repo = repo, target_name = name)
+    if not wrap_shared:
+        return raw_label
+    if repo not in wrapper_by_repo:
+        wrapper_name = "_{}_shared_{}".format(target_name, len(wrapper_by_repo))
+        wrapper_by_repo[repo] = wrapper_name
+        rules.shared_spoke_alias(
+            name = wrapper_name,
+            dep = raw_label,
+            tags = ["manual"],
+            visibility = ["//visibility:private"],
+        )
+    return ":" + wrapper_by_repo[repo]
 
 def multiplatform_whl_aliases(
         *,

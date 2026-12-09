@@ -34,6 +34,13 @@ whl_archive_attrs = whl_deps_attrs | {
         ),
         allow_files = True,
     ),
+    "dep_map": attr.string_dict(
+        default = {},
+        doc = """
+Direct dependency label templates keyed by normalized package name, with
+`{name}` and `{target}` placeholders. INTERNAL USE ONLY.
+""",
+    ),
     "downloaded_whl": attr.string(
         doc = "Label of the lazy archive target, emitted in BUILD.bazel without fetching it. INTERNAL USE ONLY.",
     ),
@@ -51,6 +58,13 @@ The expected checksum of the downloaded whl in Subresource Integrity format
 
 :::{versionadded} 2.3.0
 :::
+""",
+    ),
+    "is_shared_spoke": attr.bool(
+        default = False,
+        doc = """
+Whether this repository is a shared spoke that resolves dependencies
+exclusively via `dep_map`. INTERNAL USE ONLY.
 """,
     ),
     "sha256": attr.string(
