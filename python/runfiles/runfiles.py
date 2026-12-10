@@ -16,7 +16,9 @@
 
 The implementation lives in the `bazel_runfiles` package, whose name can't
 clash with other top-level `runfiles` modules (such as the one PyCharm puts
-on `sys.path`). New code should import from `bazel_runfiles`.
+on `sys.path`). Code that uses the `bazel-runfiles` wheel should import from
+`bazel_runfiles`; Bazel targets that depend on
+`@rules_python//python/runfiles` keep `from python.runfiles import Runfiles`.
 """
 
 # Pick the import by where this module lives rather than by trying one and
