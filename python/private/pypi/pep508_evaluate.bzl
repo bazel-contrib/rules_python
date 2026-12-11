@@ -38,6 +38,16 @@ _PLATFORM_MACHINE_ALIASES = {
     # keep-sorted end
 }
 
+# The characters that the parser does not accept as they are in a string
+# literal. The backslash has to be the first one, so that the backslashes of
+# the other escape sequences are not escaped again.
+_ESCAPES = [
+    ("\\", "\\\\"),
+    ("\n", "\\n"),
+    ("\r", "\\r"),
+    ("\000", "\\x00"),
+]
+
 def evaluate(marker, *, env, strict = True):
     """Evaluate the marker against a given env.
 
@@ -54,15 +64,15 @@ def evaluate(marker, *, env, strict = True):
         expression.
     """
     tree = pypackaging.markers.parse(marker)
-    if "platform_machine" in marker and "platform_machine" in env:
-        # The comparisons that are not evaluated are left as they are written.
-        tree = _with_platform_machine_aliases(tree, max_depth = len(marker))
+    machine = env.get("platform_machine")
 
-        # The value in the env may be an alias as well.
-        machine = env["platform_machine"]
-        env = env | {
-            "platform_machine": _PLATFORM_MACHINE_ALIASES.get(machine, machine),
-        }
+    # The variable may also be spelled as `platform.machine`.
+    if machine != None and "machine" in marker:
+        tree = _map_comparisons(
+            tree,
+            lambda item: _with_platform_machine_alias(item, machine),
+            max_depth = len(marker),
+        )
 
     if strict:
         return pypackaging.markers.evaluate(tree, env)
@@ -71,13 +81,21 @@ def evaluate(marker, *, env, strict = True):
     if types.is_bool(result):
         return result
 
-    return pypackaging.markers.to_string(result)
+    # The parser decodes the escape sequences of the string literals, but the
+    # serializer does not encode them back.
+    return pypackaging.markers.to_string(_map_comparisons(
+        result,
+        _with_escaped_strings,
+        max_depth = len(marker),
+    ))
 
-def _with_platform_machine_aliases(tree, *, max_depth):
-    """Use the canonical names in the comparisons with `platform_machine`.
+def _map_comparisons(tree, fn, *, max_depth):
+    """Copy the parsed marker with a function applied to each comparison.
 
     Args:
         tree: {type}`list[tuple | list | str]` the parsed marker.
+        fn: {type}`callable` it is called with a `(lhs, op, rhs)` comparison
+            tuple and returns the tuple to use instead.
         max_depth: {type}`int` the upper bound for the number of the
             parenthesized expressions in the marker.
 
@@ -99,48 +117,99 @@ def _with_platform_machine_aliases(tree, *, max_depth):
                 dst.append(nested)
                 todo.append((item, nested))
             elif types.is_tuple(item):
-                dst.append(_with_platform_machine_alias(item))
+                dst.append(fn(item))
             else:
                 dst.append(item)
 
     return result
 
-def _with_platform_machine_alias(item):
-    """Normalize literal operands compared against `platform_machine`.
+def _with_platform_machine_alias(item, machine):
+    """Make the aliases of the machine compare equal to it.
+
+    Only a literal that is an alias as a whole is changed, so the substring
+    checks like `platform_machine in "i386,i686"` see the literal as written.
+
+    Args:
+        item: {type}`tuple[struct, str, struct]` a parsed `(lhs, op, rhs)`
+            comparison tuple.
+        machine: {type}`str` the `platform_machine` value in the env.
+
+    Returns:
+        {type}`tuple[struct, str, struct]` the comparison tuple, where the
+        string operand that is compared with `platform_machine` is replaced
+        with `machine` if both mean the same hardware.
+    """
+    lhs, op, rhs = item
+    if lhs.type == "variable" and lhs.value == "platform_machine":
+        return (lhs, op, _platform_machine(rhs, machine))
+    if rhs.type == "variable" and rhs.value == "platform_machine":
+        return (_platform_machine(lhs, machine), op, rhs)
+    return item
+
+def _platform_machine(value, machine):
+    """Return the string AST node to compare with the machine.
+
+    Args:
+        value: {type}`struct` a parsed marker operand node (`type` and
+            `value`).
+        machine: {type}`str` the `platform_machine` value in the env.
+
+    Returns:
+        {type}`struct` a node with `machine` as the value if `value` is a
+        string node that means the same hardware, otherwise `value`.
+    """
+    if value.type != "string":
+        return value
+
+    canonical = _PLATFORM_MACHINE_ALIASES.get(value.value, value.value)
+    if canonical != _PLATFORM_MACHINE_ALIASES.get(machine, machine):
+        return value
+
+    return struct(
+        # str: AST node kind ("string").
+        type = value.type,
+        # str: the machine name as it is spelled in the env.
+        value = machine,
+    )
+
+def _with_escaped_strings(item):
+    """Escape the string operands, so that the comparison can be parsed again.
 
     Args:
         item: {type}`tuple[struct, str, struct]` a parsed `(lhs, op, rhs)`
             comparison tuple.
 
     Returns:
-        {type}`tuple[struct, str, struct]` the comparison tuple with any
-        aliased `platform_machine` string operand replaced by its canonical
-        name.
+        {type}`tuple[struct, str, struct]` the comparison tuple with the
+        string operands escaped.
     """
     lhs, op, rhs = item
-    if lhs.type == "variable" and lhs.value == "platform_machine":
-        return (lhs, op, _platform_machine(rhs))
-    if rhs.type == "variable" and rhs.value == "platform_machine":
-        return (_platform_machine(lhs), op, rhs)
-    return item
+    return (_escaped(lhs), op, _escaped(rhs))
 
-def _platform_machine(value):
-    """Return a copy of a string AST node with its canonical machine name.
+def _escaped(value):
+    """Return a copy of a string AST node with its value escaped.
 
     Args:
         value: {type}`struct` a parsed marker operand node (`type` and
             `value`).
 
     Returns:
-        {type}`struct` the operand node with `value` mapped through
-        `_PLATFORM_MACHINE_ALIASES` when `value` is a string node.
+        {type}`struct` the operand node, where the characters that cannot be
+        written as they are in a string literal are replaced with their
+        escape sequences.
     """
     if value.type != "string":
+        return value
+
+    escaped = value.value
+    for char, escape in _ESCAPES:
+        escaped = escaped.replace(char, escape)
+    if escaped == value.value:
         return value
 
     return struct(
         # str: AST node kind ("string").
         type = value.type,
-        # str: canonicalized machine architecture name.
-        value = _PLATFORM_MACHINE_ALIASES.get(value.value, value.value),
+        # str: the value as it is written in a string literal.
+        value = escaped,
     )

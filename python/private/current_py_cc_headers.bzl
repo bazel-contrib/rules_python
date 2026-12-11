@@ -56,7 +56,7 @@ cc_library(
 )
 ```
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.5.2
 The Windows import libraries are no longer dropped by `cc_binary` with
 `dynamic_deps`.
 :::
@@ -98,7 +98,7 @@ cc_library(
 :::{versionadded} 1.7.0
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.5.2
 The Windows import libraries are no longer dropped by `cc_binary` with
 `dynamic_deps`.
 :::

@@ -615,6 +615,85 @@ def _test_default_outputs_impl(env, target):
         executable = target[DefaultInfo].files_to_run.executable
         env.expect.that_file(first_default_output).equals(executable)
 
+def _test_legacy_runtime_bootstrap(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_legacy_runtime_bootstrap_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:extra_toolchains": [
+                str(Label("//tests/support:legacy_py_runtime_toolchain")),
+                CC_TOOLCHAIN,
+            ],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+            labels.BUILD_PYTHON_ZIP: False,
+        } | maybe_builtin_build_python_zip("false"),
+    )
+
+_tests.append(_test_legacy_runtime_bootstrap)
+
+def _test_legacy_runtime_bootstrap_impl(env, target):
+    t = env.expect.that_target(target)
+    env.expect.that_bool(
+        target[PyExecutableInfo].stage2_bootstrap == None,
+    ).equals(True)
+    exe = target[DefaultInfo].files_to_run.executable
+    exe_subs = t.action_generating(exe.short_path).actual.substitutions
+    env.expect.that_str(exe_subs["%coverage_tool%"]).equals("")
+    env.expect.that_str(exe_subs["%main%"]).contains("main.py")
+
+def _test_legacy_runtime_coverage_flag_fails(name, config):
+    rt_util.helper_target(
+        py_library,
+        name = name + "_coverage",
+        srcs = [rt_util.empty_file(name + "_coverage.py")],
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+        config_settings = {
+            labels.COVERAGE: ":" + name + "_coverage",
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_legacy_runtime_coverage_flag_fails_impl,
+        target = name + "_subject",
+        expect_failure = True,
+        config_settings = {
+            "//command_line_option:collect_code_coverage": True,
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:extra_toolchains": [
+                str(Label("//tests/support:legacy_py_runtime_toolchain")),
+                CC_TOOLCHAIN,
+            ],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+            labels.BUILD_PYTHON_ZIP: False,
+        } | maybe_builtin_build_python_zip("false"),
+    )
+
+_tests.append(_test_legacy_runtime_coverage_flag_fails)
+
+def _test_legacy_runtime_coverage_flag_fails_impl(env, target):
+    env.expect.that_target(target).failures().contains_predicate(
+        matching.str_matches("*--coverage flag*legacy*"),
+    )
+
 def _test_name_cannot_end_in_py(name, config):
     rt_util.helper_target(
         config.rule,

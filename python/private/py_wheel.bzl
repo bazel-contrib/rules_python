@@ -149,6 +149,10 @@ For example:
 Note that Bazel's output filename cannot include the stamp information, as outputs must be known
 during the analysis phase and the stamp data is available only during the action execution.
 
+For the same reason a version with stamp format strings is used in the output filename as it is
+written, without the PEP 440 normalization. The version in the wheel and in the name of the
+wheel that the `.dist` target creates is normalized after stamping.
+
 The [`py_wheel`](#py_wheel) macro produces a `.dist`-suffix target which creates a
 `dist/` folder containing the wheel with the stamped name, suitable for publishing.
 
@@ -392,46 +396,22 @@ def _escape_filename_segment(segment):
 def _normalize_version(version_str):
     """Normalize the version as per PEP 440.
 
-    The stamping placeholders, e.g. `{BUILD_TIMESTAMP}`, are not part of PEP
-    440, so they are swapped with digits for the normalization and are
-    restored afterwards. A placeholder is assumed to expand to something that
-    makes sense in the place where it is used.
+    A version with the stamping placeholders, e.g. `{BUILD_TIMESTAMP}`, is
+    left as it is, because what the placeholders expand to is only known when
+    the wheel is built. The tool that builds the wheel normalizes the version
+    after stamping and writes the real file name to the name file.
 
     Args:
         version_str: {type}`str` the version, which may have placeholders.
 
     Returns:
-        {type}`str` the normalized version.
+        {type}`str` the normalized version, or `version_str` if it has
+        placeholders.
     """
-    placeholders = {}
-    for i, part in enumerate(version_str.split("{")[1:]):
-        name, sep, _ = part.partition("}")
-        if not sep:
-            fail("Unbalanced '{{' in the version: {}".format(version_str))
+    if "{" in version_str:
+        return version_str
 
-        placeholder = "{" + name + "}"
-        if placeholder in placeholders:
-            continue
-
-        # Find the digits that can be swapped back. The leading digit ensures
-        # that they are not changed by the integer normalization.
-        for j in range(len(version_str) + 1):
-            digits = "9{}{}9".format("0" * j, i)
-            replaced = version_str.replace(placeholder, digits)
-            if replaced.replace(digits, placeholder) == version_str:
-                placeholders[placeholder] = digits
-                version_str = replaced
-                break
-
-    normalized = pypackaging.version.to_string(pypackaging.version.parse(version_str))
-
-    # Restore in the reverse order, because the digits of a later placeholder
-    # together with the digits next to them may look like the digits of an
-    # earlier one.
-    for placeholder, digits in reversed(placeholders.items()):
-        normalized = normalized.replace(digits, placeholder)
-
-    return normalized
+    return pypackaging.version.to_string(pypackaging.version.parse(version_str))
 
 def _replace_make_variables(flag, ctx):
     """Replace $(VERSION) etc make variables in flag"""
