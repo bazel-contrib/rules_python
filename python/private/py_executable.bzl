@@ -935,9 +935,12 @@ def _get_coverage_details(ctx):
           expanded, see `_map_coverage_rcfile`.
     """
     target = ctx.attr._coverage_flag
+    runtime = _maybe_get_runtime_from_ctx(ctx)
     if (
         SentinelInfo in target and
-        not _maybe_get_runtime_from_ctx(ctx).coverage_tool
+        not runtime.coverage_tool and
+        # The legacy runtimes cannot use a dependency as the coverage tool.
+        hasattr(runtime, "stage2_bootstrap_template")
     ):
         target = ctx.attr._toolchain_coverage
 
@@ -952,7 +955,7 @@ def _get_coverage_details(ctx):
         dep = target
         rcfiles = target[DefaultInfo].default_runfiles.files
     return struct(
-        # Target | None; `--coverage` target to add to executable deps.
+        # Target | None; the `coverage` target to add to executable deps.
         dep = dep,
         # depset[File]; runfiles from `dep` to scan for `.coveragerc` files.
         rcfiles = rcfiles,
@@ -962,7 +965,7 @@ def _map_coverage_rcfile(f):
     """Maps a runfiles `File` to its `.coveragerc` `short_path`, if applicable.
 
     Args:
-        f: {type}`File` runfile from the `--coverage` target.
+        f: {type}`File` runfile from the `coverage` target.
 
     Returns:
         {type}`str | None` `File.short_path` (relative to the main repository,
