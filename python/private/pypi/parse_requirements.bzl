@@ -244,21 +244,26 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
     package_platforms = _uv_lock_package_platforms(uv_lock["package"], all_platforms, platforms)
     for i, pkg in enumerate(uv_lock["package"]):
         name = pkg["name"]
-        version = pkg["version"]
         norm_name = normalize_name(name)
+        source = pkg.get("source") or {}
         entry = uv_packages.setdefault(norm_name, {
             "distribution": name,
             "resolved_srcs": [],
             "versions": {},
         })
-        entry["versions"][version] = None
-        source = pkg.get("source") or {}
         registry = (source.get("registry") or "").rstrip("/")
         if registry.startswith("http://") or registry.startswith("https://"):
             index_url = "{}/{}".format(registry, norm_name.replace("_", "-"))
         else:
             index_url = ""
         entry["index_url"] = index_url
+
+        # uv omits the version for local workspace members with a dynamic
+        # version. Their dependency edges were already walked above.
+        if "version" not in pkg and ("editable" in source or "virtual" in source):
+            continue
+        version = pkg["version"]
+        entry["versions"][version] = None
 
         pkg_extras = sorted(extras_map.get(name, []))
         extra_str = "[{}]".format(",".join(pkg_extras)) if pkg_extras else ""
@@ -462,6 +467,9 @@ def _parse_requirements_from_req_files(
     all_files_parsed = {}
     index_url = None
     extra_index_urls = []
+
+    # The same lines are used on many platforms, so parse them once.
+    parsed_reqs = {}
     for file, plats in requirements_by_platform.items():
         logger.trace(lambda: "Using {} for {}".format(file, plats))
         contents = ctx.read(file)
@@ -489,17 +497,21 @@ def _parse_requirements_from_req_files(
             # (3.0).
             get_index_urls = None
 
-        # Pre-parse requirements once per file to avoid redundant parsing in loops
-        parsed_reqs = [(entry, requirement(entry[1])) for entry in parse_result.requirements]
+        for _, req_line in parse_result.requirements:
+            if req_line not in parsed_reqs:
+                parsed_reqs[req_line] = requirement(req_line)
 
         for plat in plats:
             plat_env = platforms.get(plat)
 
-            requirements[plat] = [
-                entry
-                for entry, req in parsed_reqs
-                if not req.marker or (plat_env and evaluate(req.marker, env = plat_env.env))
-            ]
+            plat_reqs = []
+            for entry in parse_result.requirements:
+                marker = parsed_reqs[entry[1]].marker
+                if not marker or (
+                    plat_env and evaluate(marker, env = plat_env.env)
+                ):
+                    plat_reqs.append(entry)
+            requirements[plat] = plat_reqs
 
             options[plat] = pip_args
 
@@ -511,16 +523,14 @@ def _parse_requirements_from_req_files(
 
     reqs_by_name = {}
     requirements_by_platform = {}
+
     for plat, parse_results in requirements.items():
         requirements_dict = {}
         for entry in sorted(
             parse_results,
             key = lambda x: (len(x[1].partition("==")[0]), x),
         ):
-            req_line = entry[1]
-            req = requirement(req_line)
-
-            requirements_dict[req.name] = entry
+            requirements_dict[parsed_reqs[entry[1]].name] = entry
 
         extra_pip_args_for_plat = options[plat]
 

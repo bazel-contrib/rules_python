@@ -22,7 +22,6 @@ load(":py_exec_tools_toolchain.bzl", "current_interpreter_executable")
 load(":py_interpreter_program.bzl", "py_interpreter_program")
 load(":sentinel_impl.bzl", "sentinel")
 load(":stamp_impl.bzl", "stamp_build_setting")
-load(":uncachable_version_file.bzl", "define_uncachable_version_file")
 load(":visibility.bzl", "NOT_ACTUALLY_PUBLIC")
 
 package(
@@ -47,24 +46,6 @@ filegroup(
     name = "bzl",
     srcs = glob(["**/*.bzl"]),
     visibility = ["//python:__pkg__"],
-)
-
-alias(
-    name = "build_data_writer",
-    actual = select({
-        "@platforms//os:windows": ":build_data_writer.ps1",
-        "//conditions:default": ":build_data_writer.sh",
-    }),
-    # Not actually public. Only public because it's an implicit dependency of
-    # rules built via py_binary_rule_builder() / py_test_rule_builder().
-    visibility = ["//visibility:public"],
-)
-
-define_uncachable_version_file(
-    name = "uncachable_version_file",
-    # Not actually public. Only public because it's an implicit dependency of
-    # rules built via py_binary_rule_builder() / py_test_rule_builder().
-    visibility = ["//visibility:public"],
 )
 
 # Needed to define bzl_library targets for docgen. (We don't define the
@@ -267,7 +248,7 @@ py_library(
 sentinel(
     name = "sentinel",
     # Not actually public. Only public because it's the resolved default of
-    # uncachable_version_file, an implicit dependency of rules built via
+    # coverage_if_target_config, an implicit dependency of rules built via
     # py_binary_rule_builder() / py_test_rule_builder().
     visibility = ["//visibility:public"],
 )
@@ -601,6 +582,7 @@ bzl_library(
         ":reexports",
         ":rule_builders",
         ":sentinel_impl",
+        ":stamp_impl",
         ":toolchain_types",
         ":transition_labels",
         ":venv_runfiles",
