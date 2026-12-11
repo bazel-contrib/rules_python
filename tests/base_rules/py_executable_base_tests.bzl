@@ -894,8 +894,10 @@ def _test_stamp_enabled_keeps_deps_config_impl(env, target):
     target.runfiles().contains_predicate(
         matching.str_endswith(target.meta.format_str("/{test_name}_stamp_off.txt")),
     )
-    target.runfiles().contains("{workspace}/volatile-status.txt")
-    target.runfiles().contains("{workspace}/stable-status.txt")
+    target.runfiles().contains_at_least([
+        "{workspace}/volatile-status.txt",
+        "{workspace}/stable-status.txt",
+    ])
 
 _tests.append(_test_stamp_enabled_keeps_deps_config)
 
@@ -917,8 +919,10 @@ def _test_stamp_auto_with_stamp_flag(name, config):
 
 def _test_stamp_auto_with_stamp_flag_impl(env, target):
     target = env.expect.that_target(target)
-    target.runfiles().contains("{workspace}/volatile-status.txt")
-    target.runfiles().contains("{workspace}/stable-status.txt")
+    target.runfiles().contains_at_least([
+        "{workspace}/volatile-status.txt",
+        "{workspace}/stable-status.txt",
+    ])
 
 _tests.append(_test_stamp_auto_with_stamp_flag)
 
