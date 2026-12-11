@@ -81,7 +81,12 @@ def deps(
         if include and req.name_ not in include:
             continue
 
-        for dep in ["{}[{}]".format(req.name_, e) for e in req.extras if keep_extras] or [req.name_]:
+        if keep_extras and req.extras:
+            dep_names = ["{}[{}]".format(req.name_, e) for e in req.extras]
+        else:
+            dep_names = [req.name_]
+
+        for dep in dep_names:
             if dep not in excludes:
                 reqs_by_dep.setdefault(dep, []).append(req)
 

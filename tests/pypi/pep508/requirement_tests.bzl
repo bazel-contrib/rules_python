@@ -57,8 +57,11 @@ _tests.append(_test_requirement_line_parsing)
 
 def _test_strip_extras(env):
     for line, want in {
+        " foo [bar] ==1.0": " foo  ==1.0",
         "foo": "foo",
+        "foo -C key[0]": "foo -C key[0]",
         "foo @ https://example.org/foo[1].whl": "foo @ https://example.org/foo[1].whl",
+        "foo [bar]==1.0": "foo ==1.0",
         "foo==1.0 ; python_version < '3.12' --hash=sha256:deadbeef": "foo==1.0 ; python_version < '3.12' --hash=sha256:deadbeef",
         "foo[bar,baz] @ https://example.org/foo.whl": "foo @ https://example.org/foo.whl",
         "foo[bar]": "foo",
