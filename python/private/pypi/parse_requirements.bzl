@@ -244,21 +244,26 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
     package_platforms = _uv_lock_package_platforms(uv_lock["package"], all_platforms, platforms)
     for i, pkg in enumerate(uv_lock["package"]):
         name = pkg["name"]
-        version = pkg["version"]
         norm_name = normalize_name(name)
+        source = pkg.get("source") or {}
         entry = uv_packages.setdefault(norm_name, {
             "distribution": name,
             "resolved_srcs": [],
             "versions": {},
         })
-        entry["versions"][version] = None
-        source = pkg.get("source") or {}
         registry = (source.get("registry") or "").rstrip("/")
         if registry.startswith("http://") or registry.startswith("https://"):
             index_url = "{}/{}".format(registry, norm_name.replace("_", "-"))
         else:
             index_url = ""
         entry["index_url"] = index_url
+
+        # uv omits the version for local workspace members with a dynamic
+        # version. Their dependency edges were already walked above.
+        if "version" not in pkg and ("editable" in source or "virtual" in source):
+            continue
+        version = pkg["version"]
+        entry["versions"][version] = None
 
         pkg_extras = sorted(extras_map.get(name, []))
         extra_str = "[{}]".format(",".join(pkg_extras)) if pkg_extras else ""
