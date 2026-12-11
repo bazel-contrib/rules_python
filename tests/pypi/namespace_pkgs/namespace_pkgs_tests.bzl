@@ -124,6 +124,8 @@ _tests.append(test_parent_child_relationship_of_namespace_and_nested_standard_pk
 def test_recognized_all_nonstandard_module_types(env):
     srcs = [
         "ayy/my_module.pyc",
+        "ayy/regular/__init__.pyc",
+        "ayy/regular/other.pyc",
         "bee/ccc/dee/eee.so",
         "eff/jee/aych.pyd",
     ]
@@ -140,6 +142,19 @@ def test_recognized_all_nonstandard_module_types(env):
     env.expect.that_collection(got).contains_exactly(expected)
 
 _tests.append(test_recognized_all_nonstandard_module_types)
+
+def test_bytecode_initializer_file_labels(env):
+    srcs = [
+        "site-packages/relative/module.py",
+        ":site-packages/relative/__init__.pyc",
+        "site-packages/absolute/module.py",
+        "//:site-packages/absolute/__init__.pyc",
+        "site-packages/namespace/module.py",
+    ]
+    got = get_files(srcs = srcs, root = "site-packages")
+    env.expect.that_collection(got).contains_exactly(["site-packages/namespace"])
+
+_tests.append(test_bytecode_initializer_file_labels)
 
 def test_skips_ignored_directories(env):
     srcs = [
