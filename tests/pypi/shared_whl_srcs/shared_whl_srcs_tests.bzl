@@ -309,6 +309,34 @@ def _test_hub_repos_are_reused(env):
 
 _tests.append(_test_hub_repos_are_reused)
 
+def _test_reused_group_members_are_visible(env):
+    group = {"group_deps": ["foo", "bar"], "group_name": "group"}
+    got = _hubs(
+        hub_group_map = {
+            "other": {"group": ["foo", "bar"]},
+            "pypi": {"group": ["foo", "bar"]},
+        },
+        whl_libraries = {
+            "other_312_foo": _hub_whl("other", **group),
+            "pypi_312_foo": _hub_whl("pypi", **group),
+        },
+    )
+
+    # The members of a group are only visible to their own hub by default.
+    env.expect.that_dict(got.whl_libraries).contains_exactly({
+        "other_312_foo": _hub_whl(
+            "other",
+            group_visibility = ["@pypi//:__subpackages__"],
+            **group
+        ),
+    })
+    env.expect.that_dict(got.hub_whl_map).contains_exactly({
+        "other": {"foo": {"other_312_foo": ["cp312"]}},
+        "pypi": {"foo": {"other_312_foo": ["cp312"]}},
+    })
+
+_tests.append(_test_reused_group_members_are_visible)
+
 def _test_hub_repos_are_not_reused(env):
     whl_libraries = {
         "other_312_foo": _hub_whl("other"),
@@ -349,13 +377,6 @@ def _test_hub_repos_are_not_reused(env):
         },
         "no uv.lock": {
             "hub_uv_locks": {"pypi": {"3.12": "@@//:uv.lock"}},
-        },
-        # The members of a group are only visible to their own hub
-        "same groups": {
-            "hub_group_map": {
-                "other": {"group": ["foo", "bar"]},
-                "pypi": {"group": ["foo", "bar"]},
-            },
         },
     }.items():
         got = _hubs(**overrides)

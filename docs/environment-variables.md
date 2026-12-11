@@ -136,6 +136,21 @@ is not resolved.
 
 :::
 
+::::{envvar} RULES_PYTHON_PYPI_SHARE_WHL_REPOS
+
+When `0`, the wheels that {obj}`pip.parse` downloads with the Bazel downloader
+are extracted for each hub and Python version, like before the extracted wheels
+were shared. If not set (defaulting to `1`), each wheel is extracted once, see
+{ref}`shared-extracted-wheels`.
+
+This is a temporary flag to help with the migration and it will be removed in
+a future release.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+
+::::
+
 :::{envvar} RULES_PYTHON_REPO_DEBUG
 
 When `1`, repository rules will print debug information about what they're

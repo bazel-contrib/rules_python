@@ -24,6 +24,7 @@ _RENDER = {
     "entry_points": render.dict_dict,
     "extras": render.list,
     "group_deps": render.list,
+    "group_visibility": render.list,
     "include": str,
     "repo": lambda maybe_label: repr(str(maybe_label)),
     "requires_dist": render.list,
@@ -75,6 +76,9 @@ def generate_whl_library_build_bazel(
     """
 
     loads = []
+
+    if not kwargs.get("group_visibility"):
+        kwargs.pop("group_visibility", None)
 
     if kwargs.get("repo"):
         fn = "whl_library_deps_targets"

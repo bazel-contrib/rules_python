@@ -161,6 +161,7 @@ def _parse_modules(env, **kwargs):
             exposed_packages = subjects.dict,
             hub_group_map = subjects.dict,
             hub_whl_map = subjects.dict,
+            share_whl_repos = subjects.bool,
             unified_hub_requirements_bzl = subjects.bool,
             whl_libraries = subjects.dict,
             whl_mods = subjects.dict,
@@ -226,6 +227,40 @@ def _test_simple(env):
     pypi.whl_mods().contains_exactly({})
 
 _tests.append(_test_simple)
+
+def _test_share_whl_repos_opt_out(env):
+    for environ, want in [
+        ({}, True),
+        ({"RULES_PYTHON_PYPI_SHARE_WHL_REPOS": "1"}, True),
+        ({"RULES_PYTHON_PYPI_SHARE_WHL_REPOS": "0"}, False),
+    ]:
+        pypi = _parse_modules(
+            env,
+            module_ctx = _pypi_mock_mctx(
+                _mod(
+                    name = "rules_python",
+                    parse = [
+                        _parse(
+                            hub_name = "pypi",
+                            python_version = "3.15",
+                            simpleapi_skip = ["simple"],
+                            requirements_lock = "requirements.txt",
+                        ),
+                    ],
+                ),
+                os_name = "linux",
+                arch_name = "x86_64",
+                environ = environ,
+            ),
+            available_interpreters = {
+                "python_3_15_host": "unit_test_interpreter_target",
+            },
+            minor_mapping = {"3.15": "3.15.19"},
+        )
+
+        pypi.share_whl_repos().equals(want)
+
+_tests.append(_test_share_whl_repos_opt_out)
 
 def _test_pip_parse_pyproject_toml(env):
     # pip.parse() reads the version from pyproject.toml's requires-python when

@@ -456,8 +456,9 @@ The following is good to know:
   are used.
 * The hubs that are created from the same {attr}`pip.parse.uv_lock` files and
   that are identical otherwise also share the repositories that wire the
-  dependencies together. This is not done for the hubs that use
-  {attr}`pip.parse.experimental_requirement_cycles`.
+  dependencies together.
+* Set the {envvar}`RULES_PYTHON_PYPI_SHARE_WHL_REPOS` environment variable to
+  `0` to get the repositories that are not shared.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
