@@ -1,0 +1,3 @@
+load(":toolchains_repo_tests.bzl", "toolchains_repo_test_suite")
+
+toolchains_repo_test_suite(name = "toolchains_repo_tests")
