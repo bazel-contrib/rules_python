@@ -532,7 +532,7 @@ be avoided if possible.
 Stamping of build data output is always disabled for the exec config.
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} VERSION_NEXT_PATCH
 Changes to stable workspace status keys invalidate the runfiles of stamped
 binaries.
 :::

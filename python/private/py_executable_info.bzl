@@ -28,13 +28,13 @@ can be accessed.
 :::
 """,
         "build_data_file": """
-:type: None | File
+:type: File
 
 A file with the `TARGET` and `STAMPED` lines of the build data. If stamping is
 enabled, the workspace status files that make up the rest of the build data
 are in {obj}`runfiles_without_exe`.
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} VERSION_NEXT_PATCH
 The file no longer contains the workspace status. Previously, it contained the
 workspace status if stamping was enabled.
 :::
