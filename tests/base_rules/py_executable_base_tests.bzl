@@ -948,13 +948,12 @@ def _test_stamp_disabled_keeps_deps_config(name, config):
     )
 
 def _test_stamp_disabled_keeps_deps_config_impl(env, target):
-    env.expect.that_collection(
-        [action.mnemonic for action in target.actions],
-    ).not_contains("PyWriteBuildData")
     target = env.expect.that_target(target)
     target.runfiles().contains_predicate(
         matching.str_endswith(target.meta.format_str("/{test_name}_stamp_on.txt")),
     )
+    target.runfiles().not_contains("{workspace}/volatile-status.txt")
+    target.runfiles().not_contains("{workspace}/stable-status.txt")
 
 _tests.append(_test_stamp_disabled_keeps_deps_config)
 
@@ -974,11 +973,60 @@ def _test_stamp_enabled_keeps_deps_config_impl(env, target):
     target.runfiles().contains_predicate(
         matching.str_endswith(target.meta.format_str("/{test_name}_stamp_off.txt")),
     )
-    target.action_named("PyWriteBuildData").inputs().contains_predicate(
-        matching.file_basename_equals("uncachable_version_file.txt"),
-    )
+    target.runfiles().contains_at_least([
+        "{workspace}/volatile-status.txt",
+        "{workspace}/stable-status.txt",
+    ])
 
 _tests.append(_test_stamp_enabled_keeps_deps_config)
+
+def _test_stamp_auto_with_stamp_flag(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [rt_util.empty_file(name + "_subject.py")],
+        stamp = -1,
+    )
+    analysis_test(
+        name = name,
+        impl = _test_stamp_auto_with_stamp_flag_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:stamp": True,
+        },
+    )
+
+def _test_stamp_auto_with_stamp_flag_impl(env, target):
+    target = env.expect.that_target(target)
+    target.runfiles().contains_at_least([
+        "{workspace}/volatile-status.txt",
+        "{workspace}/stable-status.txt",
+    ])
+
+_tests.append(_test_stamp_auto_with_stamp_flag)
+
+def _test_stamp_auto_without_stamp_flag(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [rt_util.empty_file(name + "_subject.py")],
+        stamp = -1,
+    )
+    analysis_test(
+        name = name,
+        impl = _test_stamp_auto_without_stamp_flag_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:stamp": False,
+        },
+    )
+
+def _test_stamp_auto_without_stamp_flag_impl(env, target):
+    target = env.expect.that_target(target)
+    target.runfiles().not_contains("{workspace}/volatile-status.txt")
+    target.runfiles().not_contains("{workspace}/stable-status.txt")
+
+_tests.append(_test_stamp_auto_without_stamp_flag)
 
 def _test_venv_output_prefix_with_path_separators(name, config):
     rt_util.helper_target(
