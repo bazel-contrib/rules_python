@@ -51,6 +51,22 @@ def _configure_reproducible_wheels() -> None:
         os.environ["PYTHONHASHSEED"] = "0"
 
 
+def _pip_environment(environment: dict[str, str]) -> dict[str, str]:
+    """Returns the environment to run pip with.
+
+    pip only writes wheels into the working directory here and installs build
+    dependencies into a temporary prefix, so it never installs into the
+    interpreter. PIP_REQUIRE_VIRTUALENV from the host would still make the pip
+    subprocess that installs build dependencies for an sdist fail, because the
+    interpreter (e.g. a hermetic toolchain) is not a virtualenv. It is dropped
+    unless the user set it explicitly in the `environment` attribute.
+    """
+    env = os.environ.copy()
+    env.pop("PIP_REQUIRE_VIRTUALENV", None)
+    env.update(environment)
+    return env
+
+
 def main() -> None:
     args = arguments.parser(description=__doc__).parse_args()
     deserialized_args = dict(vars(args))
@@ -77,8 +93,7 @@ def main() -> None:
         # so write our single requirement into a temp file in case it has any of those flags.
         pip_args.extend(["-r", requirement_file.name])
 
-        env = os.environ.copy()
-        env.update(deserialized_args["environment"])
+        env = _pip_environment(deserialized_args["environment"])
         # Assumes any errors are logged by pip so do nothing. This command will fail if pip fails
         subprocess.run(pip_args, check=True, env=env)
     finally:
