@@ -1,0 +1,15 @@
+load("//python:py_test.bzl", "py_test")
+
+py_test(
+    name = "pipeline_test",
+    srcs = [
+        "pipeline.py",
+        "pipeline_test.py",
+    ],
+    imports = ["."],
+    main = "pipeline_test.py",
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+)
