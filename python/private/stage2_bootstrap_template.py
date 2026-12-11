@@ -118,6 +118,32 @@ if IS_WINDOWS:
     _STABLE_STATUS_FILE = norm_slashes(_STABLE_STATUS_FILE)
 
 
+def _read_runfile(rf, rlocation_path):
+    """Reads a runfile as text.
+
+    Args:
+        rf: The `Runfiles` object to resolve the path with.
+        rlocation_path: Runfiles-root-relative path of the file.
+
+    Returns:
+        The content of the file, decoded as UTF-8 without a leading BOM.
+    """
+    path = rf.Rlocation(rlocation_path)
+    if IS_WINDOWS:
+        path = os.path.normpath(path)
+    try:
+        # Use utf-8-sig to handle Windows BOM
+        with open(path, encoding="utf-8-sig") as fp:
+            return fp.read()
+    except Exception as exc:
+        if hasattr(exc, "add_note"):
+            exc.add_note(f"runfiles lookup path: {rlocation_path}")
+            exc.add_note(f"exists: {os.path.exists(path)}")
+            can_read = os.access(path, os.R_OK)
+            exc.add_note(f"readable: {can_read}")
+        raise
+
+
 class BazelBinaryInfoModule(types.ModuleType):
     BUILD_DATA_FILE = BUILD_DATA_FILE
 
@@ -136,6 +162,9 @@ class BazelBinaryInfoModule(types.ModuleType):
             from python.runfiles import runfiles
         rf = runfiles.Create()
         parts = []
+
+        # The status file paths are module globals on purpose: only
+        # `BUILD_DATA_FILE` is part of the `bazel_binary_info` module.
         for rlocation_path in (
             self.BUILD_DATA_FILE,
             _VOLATILE_STATUS_FILE,
@@ -148,23 +177,6 @@ class BazelBinaryInfoModule(types.ModuleType):
                 content += "\n"
             parts.append(content)
         return "".join(parts)
-
-
-def _read_runfile(rf, rlocation_path):
-    path = rf.Rlocation(rlocation_path)
-    if IS_WINDOWS:
-        path = os.path.normpath(path)
-    try:
-        # Use utf-8-sig to handle Windows BOM
-        with open(path, encoding="utf-8-sig") as fp:
-            return fp.read()
-    except Exception as exc:
-        if hasattr(exc, "add_note"):
-            exc.add_note(f"runfiles lookup path: {rlocation_path}")
-            exc.add_note(f"exists: {os.path.exists(path)}")
-            can_read = os.access(path, os.R_OK)
-            exc.add_note(f"readable: {can_read}")
-        raise
 
 
 sys.modules["bazel_binary_info"] = BazelBinaryInfoModule("bazel_binary_info")
