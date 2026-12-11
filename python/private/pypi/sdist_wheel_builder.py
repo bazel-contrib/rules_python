@@ -18,6 +18,7 @@ import argparse
 import importlib.metadata
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -276,6 +277,63 @@ def _get_macos_sysroot_cflag() -> str:
     return ""
 
 
+_REDACTED_MACRO_PREFIXES = ("-D__DATE__=", "-D__TIMESTAMP__=", "-D__TIME__=")
+
+
+def _absolutize_flag(prefix: Path, flag: str) -> str:
+    """Turn execroot-relative paths in a compiler/linker flag into absolute paths."""
+    if flag.startswith("-Wl,"):
+        parts = flag[4:].split(",")
+        new_parts = []
+        for p in parts:
+            if (
+                p.startswith("-L")
+                and len(p) > 2
+                and not os.path.isabs(p[2:])
+                and (prefix / p[2:]).exists()
+            ):
+                new_parts.append("-L" + str((prefix / p[2:]).absolute()))
+            elif (
+                p
+                and not p.startswith("-")
+                and not os.path.isabs(p)
+                and (prefix / p).exists()
+            ):
+                new_parts.append(str((prefix / p).absolute()))
+            else:
+                new_parts.append(p)
+        return "-Wl," + ",".join(new_parts)
+    for opt in ("--sysroot=", "-resource-dir=", "-isystem", "-I", "-L", "-B"):
+        if flag.startswith(opt) and len(flag) > len(opt):
+            rel = flag[len(opt) :]
+            if not os.path.isabs(rel) and (prefix / rel).exists():
+                return opt + str((prefix / rel).absolute())
+            return flag
+    if flag.startswith("-") and "=" in flag:
+        key, _, rel = flag.partition("=")
+        if "/" in rel and not os.path.isabs(rel) and (prefix / rel).exists():
+            return f"{key}={str((prefix / rel).absolute())}"
+    if (
+        flag
+        and not flag.startswith("-")
+        and not os.path.isabs(flag)
+        and (prefix / flag).exists()
+    ):
+        return str((prefix / flag).absolute())
+    return flag
+
+
+def _sanitize_compile_flags(flags: list[str], ldflags: list[str]) -> list[str]:
+    """Strip redacted date/time macros and prefer link-action resource-dir."""
+    out = [f for f in flags if not f.startswith(_REDACTED_MACRO_PREFIXES)]
+    link_resource_dirs = [f for f in ldflags if f.startswith("-resource-dir=")]
+    if not link_resource_dirs:
+        return out
+    return [
+        link_resource_dirs[-1] if f.startswith("-resource-dir=") else f for f in out
+    ]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Build a wheel from an sdist archive into a TreeArtifact directory.",
@@ -335,6 +393,19 @@ def main() -> None:
     parser.add_argument("--target-os", default="")
     parser.add_argument("--target-cpu", default="")
     parser.add_argument("--target-python-version", default="")
+    parser.add_argument("--cc", default="")
+    parser.add_argument("--cxx", default="")
+    parser.add_argument("--ar", default="")
+    parser.add_argument("--cflag", action="append", dest="cflags", default=[])
+    parser.add_argument("--cxxflag", action="append", dest="cxxflags", default=[])
+    parser.add_argument("--ldflag", action="append", dest="ldflags", default=[])
+    parser.add_argument("--sysroot", default="")
+    parser.add_argument(
+        "--target-python-include",
+        action="append",
+        dest="target_python_includes",
+        default=[],
+    )
     args = parser.parse_args()
 
     host_os = _detect_host_os()
@@ -390,6 +461,11 @@ def main() -> None:
                 *(f"{bp}/site-packages" for bp in bootstrap_py_paths),
             ],
         )
+        for sp in site_pkg_imports:
+            sibling_bin = Path(sp).parent / "bin"
+            if sibling_bin.is_dir() and sibling_bin not in bin_dirs:
+                bin_dirs.append(sibling_bin)
+
         resolved_python_paths = [
             *wheel_py_paths,
             *site_pkg_imports,
@@ -412,6 +488,12 @@ def main() -> None:
                 (prefix / Path(raw_path)).absolute(),
                 strip=int(raw_strip),
             )
+
+        def _resolve_tool(prefix: Path, raw: str) -> str:
+            if not raw or os.path.isabs(raw):
+                return raw
+            candidate = (prefix / raw).absolute()
+            return str(candidate) if candidate.exists() else raw
 
         env = dict(orig_env)
         env["PYTHONHASHSEED"] = "0"
@@ -436,8 +518,50 @@ def main() -> None:
             else rust_remap_flag
         )
 
-        include_dir = sysconfig.get_path("include") or ""
+        cc_bin = _resolve_tool(prefix, args.cc)
+        cxx_bin = _resolve_tool(prefix, args.cxx)
+        ar_bin = _resolve_tool(prefix, args.ar)
+        if cc_bin:
+            env["CC"] = cc_bin
+            env["LDSHARED"] = f"{cc_bin} -shared"
+        if cxx_bin:
+            env["CXX"] = cxx_bin
+            env["LDCXXSHARED"] = f"{cxx_bin} -shared"
+        if ar_bin:
+            env["AR"] = ar_bin
+        if args.sysroot:
+            sysroot_abs = _resolve_tool(prefix, args.sysroot)
+            for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
+                env[var] = (
+                    f"{env[var]} --sysroot={sysroot_abs}"
+                    if env.get(var)
+                    else f"--sysroot={sysroot_abs}"
+                )
+
+        # Because pip wheel runs with cwd=sdist_root (`scratch_dir/src/...`)
+        # rather than the Bazel execroot, any execroot-relative paths
+        # (`external/...`) in those flags need to be turned into absolute
+        # paths (`prefix / ...`).
+        for var, raw_flags in (
+            ("CFLAGS", _sanitize_compile_flags(args.cflags, args.ldflags)),
+            ("CXXFLAGS", _sanitize_compile_flags(args.cxxflags, args.ldflags)),
+            ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
+        ):
+            if raw_flags:
+                resolved = " ".join(
+                    shlex.quote(_absolutize_flag(prefix, f)) for f in raw_flags
+                )
+                env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
+
         cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
+        if args.target_python_includes:
+            for inc in args.target_python_includes:
+                inc_abs = str((prefix / inc).absolute())
+                cppflags.append(f"-I{inc_abs}")
+        else:
+            include_dir = sysconfig.get_path("include") or ""
+            if include_dir and os.path.isdir(include_dir):
+                cppflags.append(f"-isystem {include_dir}")
         sysroot_flag = _get_macos_sysroot_cflag()
         if (
             sysroot_flag
@@ -445,22 +569,32 @@ def main() -> None:
             and "-isysroot" not in env.get("CFLAGS", "")
         ):
             cppflags.append(sysroot_flag)
-        if include_dir and os.path.isdir(include_dir):
-            cppflags.append(f"-isystem {include_dir}")
         if cppflags:
             env["CPPFLAGS"] = " ".join(cppflags)
 
         env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
+        path_entries = [str(scratch_bin_dir)]
+        for tool_bin in (cc_bin, cxx_bin, ar_bin):
+            if tool_bin and os.path.isabs(tool_bin):
+                tool_dir = str(Path(tool_bin).parent)
+                if tool_dir not in path_entries:
+                    path_entries.append(tool_dir)
         orig_path = env.get("PATH", "")
-        env["PATH"] = os.pathsep.join(
-            [str(scratch_bin_dir)] + ([orig_path] if orig_path else [])
-        )
+        if orig_path:
+            path_entries.append(orig_path)
+        env["PATH"] = os.pathsep.join(path_entries)
 
         if args.add_libdir_to_library_search_path:
             libdir_flag = f"-L{sys.exec_prefix}/lib"
             env["LDFLAGS"] = (
                 f"{env['LDFLAGS']} {libdir_flag}" if env.get("LDFLAGS") else libdir_flag
             )
+
+        if cc_bin or args.target_python_includes:
+            # Prevent build backends (e.g. Meson) from querying host pkg-config
+            # (such as /usr/lib/.../python-3.x.pc -> -I/usr/include/python3.x)
+            # instead of Bazel's hermetic C++ toolchain and Python headers.
+            env.setdefault("PKG_CONFIG_LIBDIR", "")
 
         for item in args.env_vars:
             k, sep, v = item.partition("=")
