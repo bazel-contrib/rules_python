@@ -38,6 +38,16 @@ _PLATFORM_MACHINE_ALIASES = {
     # keep-sorted end
 }
 
+# The characters that the parser does not accept as they are in a string
+# literal. The backslash has to be the first one, so that the backslashes of
+# the other escape sequences are not escaped again.
+_ESCAPES = [
+    ("\\", "\\\\"),
+    ("\n", "\\n"),
+    ("\r", "\\r"),
+    ("\000", "\\x00"),
+]
+
 def evaluate(marker, *, env, strict = True):
     """Evaluate the marker against a given env.
 
@@ -71,7 +81,13 @@ def evaluate(marker, *, env, strict = True):
     if types.is_bool(result):
         return result
 
-    return pypackaging.markers.to_string(result)
+    # The parser decodes the escape sequences of the string literals, but the
+    # serializer does not encode them back.
+    return pypackaging.markers.to_string(_map_comparisons(
+        result,
+        _with_escaped_strings,
+        max_depth = len(marker),
+    ))
 
 def _map_comparisons(tree, fn, *, max_depth):
     """Copy the parsed marker with a function applied to each comparison.
@@ -156,4 +172,46 @@ def _platform_machine(value, machine):
         type = value.type,
         # str: the machine name as it is spelled in the env.
         value = machine,
+    )
+
+def _with_escaped_strings(item):
+    """Escape the string operands, so that the comparison can be parsed again.
+
+    Args:
+        item: {type}`tuple[struct, str, struct]` a parsed `(lhs, op, rhs)`
+            comparison tuple.
+
+    Returns:
+        {type}`tuple[struct, str, struct]` the comparison tuple with the
+        string operands escaped.
+    """
+    lhs, op, rhs = item
+    return (_escaped(lhs), op, _escaped(rhs))
+
+def _escaped(value):
+    """Return a copy of a string AST node with its value escaped.
+
+    Args:
+        value: {type}`struct` a parsed marker operand node (`type` and
+            `value`).
+
+    Returns:
+        {type}`struct` the operand node, where the characters that cannot be
+        written as they are in a string literal are replaced with their
+        escape sequences.
+    """
+    if value.type != "string":
+        return value
+
+    escaped = value.value
+    for char, escape in _ESCAPES:
+        escaped = escaped.replace(char, escape)
+    if escaped == value.value:
+        return value
+
+    return struct(
+        # str: AST node kind ("string").
+        type = value.type,
+        # str: the value as it is written in a string literal.
+        value = escaped,
     )

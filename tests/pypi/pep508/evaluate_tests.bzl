@@ -194,6 +194,20 @@ def _evaluate_partial_only_extra(env):
 
 _tests.append(_evaluate_partial_only_extra)
 
+def _evaluate_partial_can_be_evaluated_again(env):
+    # The remaining expression is evaluated in the analysis phase, so the
+    # escape sequences in it have to survive.
+    for input, want in {
+        "extra == 'foo' and '\\\\' not in os_name": "\"\\\\\" not in os_name",
+        "extra == 'foo' and '\\d' not in os_name": "\"\\\\d\" not in os_name",
+        "extra == 'foo' and '\\n' not in os_name": "\"\\n\" not in os_name",
+    }.items():
+        got = evaluate(input, env = {"extra": "foo"}, strict = False)
+        env.expect.that_str(got).equals(want)
+        _check_evaluate(env, got, True, {"os_name": "posix"})
+
+_tests.append(_evaluate_partial_can_be_evaluated_again)
+
 def _evaluate_with_aliases(env):
     # When
     for (os, cpu), tests in {
