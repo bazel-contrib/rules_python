@@ -31,7 +31,7 @@ load(":pep508_env.bzl", "env")
 load(":pip_repository_attrs.bzl", "ATTRS")
 load(":platform.bzl", _plat = "platform")
 load(":pypi_cache.bzl", "pypi_cache")
-load(":shared_whl_srcs.bzl", "shared_whl_srcs")
+load(":shared_whl_srcs.bzl", "shared_hub_repos", "shared_whl_srcs")
 load(":simpleapi_download.bzl", "simpleapi_download")
 load(":unified_hub_repo.bzl", "unified_hub_repo")
 load(":whl_deps_repo.bzl", "whl_deps_repo")
@@ -373,6 +373,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
     exposed_packages = {}
     extra_aliases = {}
     whl_libraries = {}
+    hub_uv_locks = {}
     hubs = {}
     for hub in pip_hub_map.values():
         out = hub.build()
@@ -387,6 +388,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
         extra_aliases[hub.name] = out.extra_aliases
         hub_group_map[hub.name] = out.group_map
         hub_whl_map[hub.name] = out.whl_map
+        hub_uv_locks[hub.name] = out.uv_locks
         hubs[hub.name] = struct(
             # str: module that created the hub.
             module_name = hub.module_name,
@@ -415,6 +417,17 @@ You cannot use both the additive_build_content and additive_build_content_file a
             for name in exposed_packages[hub_name]
             if name in selected
         ]
+
+    # The hubs that are created from the same uv.lock files and that have
+    # the same repositories reuse the repositories of the first such hub.
+    hub_repos = shared_hub_repos(
+        whl_libraries,
+        hub_whl_map = hub_whl_map,
+        hub_group_map = hub_group_map,
+        hub_uv_locks = hub_uv_locks,
+    )
+    whl_libraries = hub_repos.whl_libraries
+    hub_whl_map = hub_repos.hub_whl_map
 
     return struct(
         # dict[str, list[str]]: configured hubs and exposed packages.

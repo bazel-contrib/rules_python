@@ -1,7 +1,7 @@
 ""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:shared_whl_srcs.bzl", "shared_whl_srcs")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:shared_whl_srcs.bzl", "shared_hub_repos", "shared_whl_srcs")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -204,6 +204,98 @@ def _test_name_collision_with_whl_library(env):
     ])
 
 _tests.append(_test_name_collision_with_whl_library)
+
+def _hub_whl(hub, **kwargs):
+    return _whl(
+        config_load = "@{}//:config.bzl".format(hub),
+        dep_template = "@{}//{{name}}:{{target}}".format(hub),
+        **kwargs
+    )
+
+def _hubs(**overrides):
+    """Return two hubs that are equivalent unless overridden."""
+    kwargs = {
+        "hub_group_map": {},
+        "hub_uv_locks": {
+            "other": {"3.12": "@@//:uv.lock"},
+            "pypi": {"3.12": "@@//:uv.lock"},
+        },
+        "hub_whl_map": {
+            "other": {"foo": {"other_312_foo": ["cp312"]}},
+            "pypi": {"foo": {"pypi_312_foo": ["cp312"]}},
+        },
+        "whl_libraries": {
+            "other_312_foo": _hub_whl("other"),
+            "pypi_312_foo": _hub_whl("pypi"),
+        },
+    } | overrides
+    whl_libraries = kwargs.pop("whl_libraries")
+    return shared_hub_repos(whl_libraries, **kwargs)
+
+def _test_hub_repos_are_reused(env):
+    got = _hubs()
+
+    # The repositories of the first hub are used.
+    env.expect.that_dict(got.whl_libraries).contains_exactly({
+        "other_312_foo": _hub_whl("other"),
+    })
+    env.expect.that_dict(got.hub_whl_map).contains_exactly({
+        "other": {"foo": {"other_312_foo": ["cp312"]}},
+        "pypi": {"foo": {"other_312_foo": ["cp312"]}},
+    })
+
+_tests.append(_test_hub_repos_are_reused)
+
+def _test_hub_repos_are_not_reused(env):
+    whl_libraries = {
+        "other_312_foo": _hub_whl("other"),
+        "pypi_312_foo": _hub_whl("pypi"),
+    }
+    hub_whl_map = {
+        "other": {"foo": {"other_312_foo": ["cp312"]}},
+        "pypi": {"foo": {"pypi_312_foo": ["cp312"]}},
+    }
+
+    for case, overrides in {
+        "different args": {
+            "whl_libraries": whl_libraries | {
+                "other_312_foo": _hub_whl("other", whl_patches = {"@//:foo.patch": "{}"}),
+            },
+        },
+        "different config settings": {
+            "hub_whl_map": hub_whl_map | {
+                "other": {"foo": {"other_312_foo": ["cp312", "cp313"]}},
+            },
+        },
+        "different groups": {
+            "hub_group_map": {"other": {"group": ["foo", "bar"]}},
+        },
+        "different packages": {
+            "hub_whl_map": hub_whl_map | {
+                "other": hub_whl_map["other"] | {"bar": {"other_312_bar": ["cp312"]}},
+            },
+            "whl_libraries": whl_libraries | {
+                "other_312_bar": _hub_whl("other", requirement = "bar==0.0.1"),
+            },
+        },
+        "different uv.lock": {
+            "hub_uv_locks": {
+                "other": {"3.12": "@@//other:uv.lock"},
+                "pypi": {"3.12": "@@//:uv.lock"},
+            },
+        },
+        "no uv.lock": {
+            "hub_uv_locks": {"pypi": {"3.12": "@@//:uv.lock"}},
+        },
+    }.items():
+        got = _hubs(**overrides)
+        want_whl_libraries = overrides.get("whl_libraries", whl_libraries)
+        want_hub_whl_map = overrides.get("hub_whl_map", hub_whl_map)
+
+        env.expect.where(case = case).that_dict(got.whl_libraries).contains_exactly(want_whl_libraries)
+        env.expect.where(case = case).that_dict(got.hub_whl_map).contains_exactly(want_hub_whl_map)
+
+_tests.append(_test_hub_repos_are_not_reused)
 
 def shared_whl_srcs_test_suite(name):
     """Create the test suite.

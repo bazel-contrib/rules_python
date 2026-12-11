@@ -24,6 +24,14 @@ _DEPS_ARGS = [
     # keep-sorted end
 ]
 
+# The args that refer to the hub that the `whl_library` is created for.
+_HUB_ARGS = [
+    # keep-sorted start
+    "config_load",
+    "dep_template",
+    # keep-sorted end
+]
+
 # The args that only influence where the wheel is downloaded from. The first
 # registration wins, because the wheel is identified by its URL, filename and
 # integrity.
@@ -45,6 +53,123 @@ _UNSUPPORTED_ARGS = [
     "whl_patches",
     # keep-sorted end
 ]
+
+def shared_hub_repos(whl_libraries, *, hub_whl_map, hub_group_map, hub_uv_locks):
+    """Reuse the repositories of a hub in the hubs that are equivalent to it.
+
+    Two hubs are equivalent if they use the same `uv.lock` files and all of
+    their `whl_library` repositories, the config settings that select them
+    and the dependency groups are the same. The equivalent hubs then only
+    differ in the hub name, so the repositories of the first hub are used by
+    the others, which avoids creating and analyzing the same targets for each
+    hub. The dependencies of the reused repositories go through the first
+    hub, which is OK, because the same packages are behind the same labels.
+
+    Hubs that differ in anything are left as they are, because a dependency
+    of a wheel may be a different thing in a different hub (e.g. patched), and
+    the dependency closure is not known here.
+
+    Args:
+        whl_libraries: {type}`dict[str, dict[str, object]]` The `whl_library`
+            repository names and the kwargs to create them with.
+        hub_whl_map: {type}`dict[str, dict[str, dict[str, object]]]` The
+            `whl_library` repository names and the config settings that
+            select them for each package in each hub.
+        hub_group_map: {type}`dict[str, dict[str, list[str]]]` The dependency
+            groups of each hub.
+        hub_uv_locks: {type}`dict[str, dict[str, str]]` The `uv.lock` file
+            of each Python version of each hub. The hubs that do not use
+            `uv.lock` files are not present or have an empty value.
+
+    Returns:
+        A struct with the following fields:
+        * whl_libraries: {type}`dict[str, dict[str, object]]` the
+          `whl_libraries` without the repositories of the hubs that reuse
+          the repositories of another hub.
+        * hub_whl_map: {type}`dict[str, dict[str, dict[str, object]]]` the
+          `hub_whl_map`, where the hubs that reuse the repositories of
+          another hub point to its repositories.
+    """
+    first_hubs = {}
+    reused = {}
+    for hub_name, whl_map in hub_whl_map.items():
+        uv_locks = hub_uv_locks.get(hub_name)
+        if not uv_locks:
+            continue
+
+        key = _hub_key(
+            hub_name,
+            whl_libraries = whl_libraries,
+            whl_map = whl_map,
+            group_map = hub_group_map.get(hub_name),
+            uv_locks = uv_locks,
+        )
+        if key == None:
+            continue
+
+        first_hub = first_hubs.setdefault(key, hub_name)
+        if first_hub != hub_name:
+            reused[hub_name] = first_hub
+
+    if not reused:
+        return struct(
+            whl_libraries = whl_libraries,
+            hub_whl_map = hub_whl_map,
+        )
+
+    dropped = {}
+    new_hub_whl_map = {}
+    for hub_name, whl_map in hub_whl_map.items():
+        first_hub = reused.get(hub_name)
+        if first_hub == None:
+            new_hub_whl_map[hub_name] = whl_map
+            continue
+
+        new_whl_map = {}
+        for whl_name, repos in whl_map.items():
+            new_repos = {}
+            for repo, settings in repos.items():
+                dropped[repo] = None
+                new_repos[first_hub + repo[len(hub_name):]] = settings
+            new_whl_map[whl_name] = new_repos
+        new_hub_whl_map[hub_name] = new_whl_map
+
+    return struct(
+        whl_libraries = {
+            name: args
+            for name, args in whl_libraries.items()
+            if name not in dropped
+        },
+        hub_whl_map = new_hub_whl_map,
+    )
+
+def _hub_key(hub_name, *, whl_libraries, whl_map, group_map, uv_locks):
+    """Return the key that is the same for the equivalent hubs.
+
+    Returns `None` if the hub cannot be compared with the others.
+    """
+    prefix = hub_name + "_"
+    hub_label = "@{}//".format(hub_name)
+    repos = []
+    for whl_name, whl_repos in whl_map.items():
+        for repo, settings in whl_repos.items():
+            if not repo.startswith(prefix) or repo not in whl_libraries:
+                return None
+
+            args = []
+            for arg, value in sorted(whl_libraries[repo].items()):
+                if arg in _HUB_ARGS:
+                    if not value.startswith(hub_label):
+                        return None
+                    value = value[len(hub_label):]
+                args.append((arg, value))
+            repos.append((whl_name, repo[len(prefix):], settings, args))
+
+    return repr((
+        sorted(uv_locks.items()),
+        sorted((group_map or {}).items()),
+        sorted(repos),
+    ))
 
 def shared_whl_srcs(whl_libraries, *, hub_whl_map, extra_aliases):
     """Split the whl_library repositories into the extracted and deps repositories.
