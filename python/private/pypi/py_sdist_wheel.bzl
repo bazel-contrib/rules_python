@@ -1,5 +1,6 @@
 """Rule for building a Python wheel (.whl) from an sdist archive in a Bazel build action."""
 
+load("@pypackaging.bzl", "pypackaging")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("//python/private:attr_builders.bzl", "attrb")
@@ -70,6 +71,7 @@ If True, adds `-L<exec_prefix>/lib` for the build Python interpreter to `LDFLAGS
     "build_deps": lambda: attrb.LabelList(
         cfg = "exec",
         default = [],
+        providers = [[PyInfo]] + ([[BuiltinPyInfo]] if BuiltinPyInfo != None else []),
         doc = """
 Additional build-time Python package dependencies (PEP 517 `build-system.requires`),
 evaluated in the `exec` configuration. To satisfy version constraints that conflict
@@ -104,8 +106,10 @@ flags to the wheel build.
     "environment": lambda: attrb.StringDict(
         default = {},
         doc = """
-Environment variables to set during the PEP 517 wheel build action. Note that
-the default builder uses the host system toolchain (`use_default_shell_env`).
+Environment variables to set during the PEP 517 wheel build action. When a
+Bazel C++ toolchain is resolved, the default builder uses it hermetically
+(`use_default_shell_env = False`); otherwise it falls back to the host system
+toolchain (`use_default_shell_env = True`).
 """,
     ),
     "pre_build_patch_strips": lambda: attrb.IntList(
@@ -122,9 +126,12 @@ Note that git-formatted patches with `a/` and `b/` path prefixes require strip `
 """,
     ),
     "sdist": lambda: attrb.Label(
-        allow_single_file = True,
+        allow_single_file = list(_SDIST_EXTS),
         mandatory = True,
-        doc = "The source distribution archive (`.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, or `.zip`).",
+        doc = """
+The source distribution archive (`.tar.gz` per PEP 625, "Filename of a Source
+Distribution", or legacy `.zip` as accepted by upstream `packaging`).
+""",
     ),
     "version": lambda: attrb.String(
         default = "",
@@ -143,19 +150,9 @@ Note that git-formatted patches with `a/` and `b/` path prefixes require strip `
     ),
 }
 
-_SDIST_EXTS = (".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".zip")
-
-def _parse_sdist_filename(filename):
-    stem = filename
-    for ext in _SDIST_EXTS:
-        if stem.endswith(ext):
-            stem = stem[:-len(ext)]
-            break
-    dist, sep, ver = stem.rpartition("-")
-    if not sep or not dist or not ver:
-        return "", ""
-    parsed_ver = version.parse(ver, strict = False)
-    return normalize_name(dist), (parsed_ver.string if parsed_ver else "")
+# PEP 625 ("Filename of a Source Distribution") specifies `.tar.gz`; `.zip` is
+# also accepted for legacy sdist compatibility matching upstream `packaging`.
+_SDIST_EXTS = (".tar.gz", ".zip")
 
 def _collect_deps(deps):
     files = builders.DepsetBuilder()
@@ -256,7 +253,9 @@ def _py_sdist_wheel_impl(ctx):
     py_cc_toolchain = py_cc_tc_info.py_cc_toolchain if py_cc_tc_info else None
 
     if not ctx.attr.distribution or not ctx.attr.version:
-        parsed_dist, parsed_ver = _parse_sdist_filename(ctx.file.sdist.basename)
+        parsed = pypackaging.utils.parse_sdist_filename(ctx.file.sdist.basename)
+        parsed_dist = normalize_name(parsed.name)
+        parsed_ver = pypackaging.version.to_string(parsed.version)
     else:
         parsed_dist, parsed_ver = "", ""
     dist = normalize_name(ctx.attr.distribution) if ctx.attr.distribution else parsed_dist
@@ -321,9 +320,12 @@ def _py_sdist_wheel_impl(ctx):
             elif kind == "cpu":
                 target_cpu = val
     if not target_os or not target_cpu:
+        docs_url = "https://rules-python.readthedocs.io/en/latest/support.html#supported-platforms"
         fail(
-            "py_sdist_wheel requires a target platform with recognized OS and CPU " +
-            "constraints (got os='{}', cpu='{}')".format(target_os, target_cpu),
+            (
+                "Unrecognized OS and CPU platform (got os='{}', cpu='{}'). " +
+                "See documentation for supported platforms: {}"
+            ).format(target_os, target_cpu, docs_url),
         )
     args.add("--target-os", target_os)
     args.add("--target-cpu", target_cpu)
@@ -344,6 +346,7 @@ def _py_sdist_wheel_impl(ctx):
 
     transitive_inputs = [build_deps.files, bootstrap_deps.files]
 
+    cc_env = {}
     if cc_toolchain:
         transitive_inputs.append(cc_toolchain.all_files)
         feature_config = cc_common.configure_features(
@@ -364,6 +367,11 @@ def _py_sdist_wheel_impl(ctx):
             cc_toolchain = cc_toolchain,
             feature_configuration = feature_config,
             use_pic = True,
+        )
+        cc_env = cc_common.get_environment_variables(
+            feature_configuration = feature_config,
+            action_name = ACTION_NAMES.c_compile,
+            variables = compile_vars,
         )
         c_flags = cc_common.get_memory_inefficient_command_line(
             feature_configuration = feature_config,
@@ -403,14 +411,7 @@ def _py_sdist_wheel_impl(ctx):
         args.add_all(ld_flags, format_each = "--ldflag=%s")
         args.add_all(static_rt_libs, format_each = "--ldflag=%s")
 
-    # Target Python runtime files (includes target lib/python3.13/_sysconfigdata_*.py)
-    if target_runtime and target_runtime.interpreter:
-        transitive_inputs.append(target_runtime.files)
-
-        # interpreter is <python_root>/bin/python3, so dirname of dirname is <python_root>
-        args.add("--target-python-bin", target_runtime.interpreter.path)
-
-    # Target Python C headers (include/python3.13/Python.h, pyconfig.h) & SOABI
+    # Python C headers (include/python3.x/Python.h, pyconfig.h)
     if py_cc_toolchain:
         headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
         transitive_inputs.append(headers_cc_info.compilation_context.headers)
@@ -419,20 +420,14 @@ def _py_sdist_wheel_impl(ctx):
             uniquify = True,
             format_each = "--target-python-include=%s",
         )
-        if py_cc_toolchain.soabi:
-            args.add("--target-soabi", py_cc_toolchain.soabi)
-        if py_cc_toolchain.platform_tag:
-            args.add("--target-platform-tag", py_cc_toolchain.platform_tag)
 
     helper_files = (
         ctx.files._sdist_wheel_builder_helpers if PyInterpreterProgramInfo in ctx.attr.builder else []
     )
-    action_env = (
-        {
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONPATH": helper_files[0].dirname,
-        } if helper_files else {}
-    )
+    action_env = dict(cc_env)
+    if helper_files:
+        action_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        action_env["PYTHONPATH"] = helper_files[0].dirname
     inputs = depset(
         direct = [ctx.file.sdist] + patches + helper_files,
         transitive = transitive_inputs,
@@ -447,7 +442,7 @@ def _py_sdist_wheel_impl(ctx):
         outputs = [out_wheel_dir, out_wheel_file],
         mnemonic = "PySdistWheelBuild",
         progress_message = "Building wheel from sdist {} into %{{output}}".format(ctx.file.sdist.basename),
-        use_default_shell_env = True,
+        use_default_shell_env = not bool(cc_toolchain),
     )
 
     return [
@@ -479,8 +474,10 @@ Produces both:
   canonical PEP 427 filename.
 
 :::{note}
-The default builder uses the host system toolchain (`use_default_shell_env`)
-and only supports building wheels compatible with the host platform.
+When Bazel C++ (`cc_toolchain`) and Python C (`py_cc_toolchain`) toolchains are
+resolved, the default builder uses them hermetically instead of relying on an
+ambient host compiler (`use_default_shell_env`). It only supports building
+wheels compatible with the host platform.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE

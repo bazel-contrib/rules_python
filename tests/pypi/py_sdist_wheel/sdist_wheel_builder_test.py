@@ -95,7 +95,7 @@ class SdistWheelBuilderTest(unittest.TestCase):
             )
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn(
-                "no cross-compiler (--cc) was provided",
+                "the default sdist builder only builds for the host",
                 proc.stderr,
             )
 

@@ -759,6 +759,7 @@ bzl_library(
         "//python/private:rule_builders",
         "//python/private:toolchain_types",
         "//python/private:version",
+        "@pypackaging.bzl//:pypackaging",
         "@rules_cc//cc:bzl_srcs",
         "@rules_cc//cc/common",
     ],

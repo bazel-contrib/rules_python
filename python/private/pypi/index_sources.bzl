@@ -18,7 +18,7 @@ A file that houses private functions used in the `bzlmod` extension with the sam
 
 load(":hash.bzl", "hash")
 
-# Just list them here and me super conservative
+# Just list them here and be super conservative
 _KNOWN_EXTS = [
     # Note, the following source in pip has more extensions
     # https://github.com/pypa/pip/blob/3c5a189141a965f21a473e46c3107e689eb9f79f/src/pip/_vendor/distlib/locators.py#L90

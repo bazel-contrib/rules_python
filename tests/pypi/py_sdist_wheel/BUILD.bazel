@@ -1,12 +1,17 @@
 load("//python:pip.bzl", "whl_filegroup")
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
-load("//python:py_test.bzl", "py_test")
+load("//python:pytest_test.bzl", "pytest_test")
 load("//python/private/pypi:py_sdist_wheel.bzl", "py_sdist_wheel")  # buildifier: disable=bzl-visibility
 load(":py_sdist_wheel_bzl_tests.bzl", "py_sdist_wheel_bzl_test_suite")
 
 py_sdist_wheel_bzl_test_suite(
     name = "py_sdist_wheel_bzl_tests",
+)
+
+py_library(
+    name = "make_test_sdist_lib",
+    srcs = ["make_test_sdist.py"],
 )
 
 py_binary(
@@ -123,7 +128,7 @@ filegroup(
     output_group = "whldir",
 )
 
-py_test(
+pytest_test(
     name = "sdist_cext_test",
     size = "small",
     srcs = ["sdist_cext_test.py"],
@@ -140,13 +145,10 @@ py_test(
     deps = ["//python/runfiles"],
 )
 
-py_test(
+pytest_test(
     name = "sdist_wheel_builder_test",
     size = "small",
-    srcs = [
-        "make_test_sdist.py",
-        "sdist_wheel_builder_test.py",
-    ],
+    srcs = ["sdist_wheel_builder_test.py"],
     data = [
         ":sdist_demo-0.5.0.whldir",
         ":sdist_demo_bare_a",
@@ -154,8 +156,8 @@ py_test(
         ":sdist_demo_whl_fg",
         ":sdist_demo_whldir_fg",
     ],
-    main = "sdist_wheel_builder_test.py",
     deps = [
+        ":make_test_sdist_lib",
         "//python/private/pypi:sdist_wheel_builder_lib",
         "//python/runfiles",
     ],

@@ -1,6 +1,7 @@
 """Build a Python wheel (.whl) from an sdist archive in a Bazel build action.
 
-Extracts an input `.tar.gz`/`.tgz`/`.zip` sdist archive, applies optional
+Extracts an input `.tar.gz` (PEP 625, "Filename of a Source Distribution") or
+legacy `.zip` sdist archive, applies optional
 unified-diff patches, stages `build_deps` and PEP 517 bootstrap wheels onto
 `PYTHONPATH`, builds the wheel in `--out-wheel-dir`, and copies it to
 `--out-wheel-file`.
@@ -60,8 +61,10 @@ def _detect_host_cpu() -> str:
 
 
 def _extract_sdist(sdist_path: Path, extract_dir: Path) -> Path:
+    """Extract a `.tar.gz` (PEP 625) or legacy `.zip` sdist archive."""
     extract_dir.mkdir(parents=True, exist_ok=True)
-    if zipfile.is_zipfile(sdist_path):
+    name = sdist_path.name
+    if name.endswith(".zip"):
         with zipfile.ZipFile(sdist_path) as zf:
             for info in zf.infolist():
                 parts = sanitize_wheel_entry_path(info.filename)
@@ -74,8 +77,8 @@ def _extract_sdist(sdist_path: Path, extract_dir: Path) -> Path:
                 unix_mode = (info.external_attr >> 16) & 0o777
                 if unix_mode:
                     os.chmod(target_path, unix_mode | 0o600)
-    else:
-        with tarfile.open(sdist_path, "r:*") as tf:
+    elif name.endswith(".tar.gz"):
+        with tarfile.open(sdist_path, "r:gz") as tf:
             try:
                 tf.extractall(extract_dir, filter="data")
             except TypeError as exc:
@@ -83,6 +86,11 @@ def _extract_sdist(sdist_path: Path, extract_dir: Path) -> Path:
                     "Python interpreter does not support tarfile.extractall(filter='data'); "
                     "Python 3.11.4+ / 3.10.12+ is required"
                 ) from exc
+    else:
+        raise ValueError(
+            "Unsupported sdist archive format (expected '.tar.gz' per PEP 625 "
+            f"or legacy '.zip'): {name!r}"
+        )
 
     children = [p for p in extract_dir.iterdir() if not p.name.startswith(".")]
     if len(children) == 1 and children[0].is_dir():
@@ -392,28 +400,23 @@ def main() -> None:
     parser.add_argument("--cxxflag", action="append", dest="cxxflags", default=[])
     parser.add_argument("--ldflag", action="append", dest="ldflags", default=[])
     parser.add_argument("--sysroot", default="")
-    parser.add_argument("--target-python-bin", default="")
     parser.add_argument(
         "--target-python-include",
         action="append",
         dest="target_python_includes",
         default=[],
     )
-    parser.add_argument("--target-soabi", default="")
-    parser.add_argument("--target-platform-tag", default="")
     args = parser.parse_args()
 
     host_os = _detect_host_os()
     host_cpu = _detect_host_cpu()
-    is_cross = bool(
-        (args.target_os and args.target_os != host_os)
-        or (args.target_cpu and args.target_cpu != host_cpu)
-    )
-    if is_cross and not args.cc:
+    if (args.target_os and args.target_os != host_os) or (
+        args.target_cpu and args.target_cpu != host_cpu
+    ):
         raise RuntimeError(
             f"Target platform (os={args.target_os or 'any'}, cpu={args.target_cpu or 'any'}) "
             f"differs from host (os={host_os}, cpu={host_cpu}); "
-            "but no cross-compiler (--cc) was provided."
+            "the default sdist builder only builds for the host."
         )
     host_py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
     if args.target_python_version and args.target_python_version != host_py_ver:
@@ -570,16 +573,28 @@ def main() -> None:
             env["CPPFLAGS"] = " ".join(cppflags)
 
         env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
+        path_entries = [str(scratch_bin_dir)]
+        for tool_bin in (cc_bin, cxx_bin, ar_bin):
+            if tool_bin and os.path.isabs(tool_bin):
+                tool_dir = str(Path(tool_bin).parent)
+                if tool_dir not in path_entries:
+                    path_entries.append(tool_dir)
         orig_path = env.get("PATH", "")
-        env["PATH"] = os.pathsep.join(
-            [str(scratch_bin_dir)] + ([orig_path] if orig_path else [])
-        )
+        if orig_path:
+            path_entries.append(orig_path)
+        env["PATH"] = os.pathsep.join(path_entries)
 
         if args.add_libdir_to_library_search_path:
             libdir_flag = f"-L{sys.exec_prefix}/lib"
             env["LDFLAGS"] = (
                 f"{env['LDFLAGS']} {libdir_flag}" if env.get("LDFLAGS") else libdir_flag
             )
+
+        if cc_bin or args.target_python_includes:
+            # Prevent build backends (e.g. Meson) from querying host pkg-config
+            # (such as /usr/lib/.../python-3.x.pc -> -I/usr/include/python3.x)
+            # instead of Bazel's hermetic C++ toolchain and Python headers.
+            env.setdefault("PKG_CONFIG_LIBDIR", "")
 
         for item in args.env_vars:
             k, sep, v = item.partition("=")
@@ -588,113 +603,6 @@ def main() -> None:
             env[k] = v
 
         pip_config_args = [f"--config-settings={cs}" for cs in args.config_settings]
-
-        if is_cross:
-            if args.target_os == "linux" and args.target_cpu:
-                env["_PYTHON_HOST_PLATFORM"] = f"linux-{args.target_cpu}"
-            if args.target_soabi:
-                ext = ".pyd" if args.target_os == "windows" else ".so"
-                env["SETUPTOOLS_EXT_SUFFIX"] = f".{args.target_soabi}{ext}"
-            if args.target_python_bin and args.target_python_version:
-                target_py_root = (
-                    (prefix / args.target_python_bin).absolute().parent.parent
-                )
-                target_stdlib = (
-                    target_py_root / "lib" / f"python{args.target_python_version}"
-                )
-                sysconfig_files = sorted(target_stdlib.glob("_sysconfigdata_*.py"))
-                if sysconfig_files:
-                    sc_src = sysconfig_files[0]
-                    sc_dir = scratch_dir / "sysconfig"
-                    sc_dir.mkdir(parents=True, exist_ok=True)
-                    sc_text = sc_src.read_text(encoding="utf-8")
-                    if args.target_python_includes:
-                        inc_dirs = [
-                            str((prefix / inc).absolute())
-                            for inc in args.target_python_includes
-                            if (prefix / inc / "Python.h").is_file()
-                        ]
-                        inc_abs = (
-                            inc_dirs[0]
-                            if inc_dirs
-                            else str(
-                                (prefix / args.target_python_includes[-1]).absolute()
-                            )
-                        )
-                        sc_text += (
-                            f"\nbuild_time_vars['INCLUDEPY'] = {inc_abs!r}\n"
-                            f"build_time_vars['CONFINCLUDEPY'] = {inc_abs!r}\n"
-                        )
-                    (sc_dir / sc_src.name).write_text(sc_text, encoding="utf-8")
-                    env["_PYTHON_SYSCONFIGDATA_NAME"] = sc_src.stem
-                    resolved_python_paths.insert(0, str(sc_dir))
-                    env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
-
-        pyproject_file = sdist_root / "pyproject.toml"
-        is_meson = pyproject_file.is_file() and "mesonpy" in pyproject_file.read_text(
-            errors="ignore"
-        )
-        if is_meson:
-            # Prevent Meson from querying host pkg-config (e.g.
-            # /usr/lib/.../python-3.13.pc -> -I/usr/include/python3.13)
-            # instead of Bazel's hermetic Python headers via sysconfig.
-            env.setdefault("PKG_CONFIG_LIBDIR", "")
-
-        if is_cross and is_meson:
-            cpu_family = {"x86_32": "x86"}.get(args.target_cpu, args.target_cpu)
-            cross_ini = scratch_dir / "meson-cross.ini"
-            cross_lines = [
-                "[binaries]",
-                f"c = {cc_bin!r}",
-            ]
-            if cxx_bin:
-                cross_lines.append(f"cpp = {cxx_bin!r}")
-            if ar_bin:
-                meson_ar = ar_bin
-                if "zig" in ar_bin or "zig" in cc_bin:
-                    # zig-specific adjustment: zig's ar doesn't support thin
-                    # archives.
-                    ar_wrapper = scratch_bin_dir / "ar-no-thin"
-                    ar_wrapper.write_text(
-                        f"#!/usr/bin/env python3\n"
-                        f"import os, sys\n"
-                        f"args = sys.argv[1:]\n"
-                        f"if args and not args[0].startswith('-'):\n"
-                        f"    args[0] = args[0].replace('T', '')\n"
-                        f"os.execv({ar_bin!r}, [{ar_bin!r}, *args])\n",
-                        encoding="utf-8",
-                    )
-                    os.chmod(ar_wrapper, 0o755)
-                    meson_ar = str(ar_wrapper)
-                cross_lines.append(f"ar = {meson_ar!r}")
-            cross_lines += [
-                "",
-                "[host_machine]",
-                f"system = {args.target_os!r}",
-                f"cpu_family = {cpu_family!r}",
-                f"cpu = {args.target_cpu!r}",
-                "endian = 'little'",
-            ]
-            longdouble_formats = {
-                ("linux", "aarch64"): "IEEE_QUAD_LE",
-                ("linux", "x86_64"): "INTEL_EXTENDED_16_BYTES_LE",
-                ("linux", "x86_32"): "INTEL_EXTENDED_12_BYTES_LE",
-                ("macos", "aarch64"): "IEEE_DOUBLE_LE",
-                ("macos", "x86_64"): "INTEL_EXTENDED_16_BYTES_LE",
-                ("windows", "aarch64"): "IEEE_DOUBLE_LE",
-                ("windows", "x86_64"): "IEEE_DOUBLE_LE",
-            }
-            ld_fmt = longdouble_formats.get((args.target_os, args.target_cpu))
-            if ld_fmt:
-                cross_lines += [
-                    "",
-                    "[properties]",
-                    f"longdouble_format = {ld_fmt!r}",
-                ]
-            cross_ini.write_text("\n".join(cross_lines) + "\n", encoding="utf-8")
-            pip_config_args.append(
-                f"--config-settings=setup-args=--cross-file={cross_ini}"
-            )
 
         cmd = [
             build_python,
