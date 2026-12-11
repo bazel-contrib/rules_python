@@ -568,7 +568,7 @@ def _create_whl_repos(
         pip_attr,
         python_version,
         full_python_version,
-        default_envsubst = [],
+        default_envsubst,
         enable_pipstar_extract = False):
     """create all of the whl repositories
 

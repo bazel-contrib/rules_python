@@ -245,6 +245,29 @@ def _test_stable_abi_wheels_are_shared_across_python_versions(env):
 
 _tests.append(_test_stable_abi_wheels_are_shared_across_python_versions)
 
+def _test_build_tag_is_in_the_name(env):
+    got = shared_whl_srcs(
+        {
+            "pypi_312_foo_1": _whl(
+                filename = "foo-0.0.1-1-py3-none-any.whl",
+                integrity = "sha256-one",
+            ),
+            "pypi_312_foo_2": _whl(
+                filename = "foo-0.0.1%2Blocal-2-py3-none-any.whl",
+                integrity = "sha256-two",
+            ),
+        },
+        hub_whl_map = {},
+        extra_aliases = {},
+    )
+
+    env.expect.that_collection(got.srcs.keys()).contains_exactly([
+        "whl_foo_0_0_1_1_py3_none_any",
+        "whl_foo_0_0_1_2Blocal_2_py3_none_any",
+    ])
+
+_tests.append(_test_build_tag_is_in_the_name)
+
 def _hub_whl(hub, **kwargs):
     return _whl(
         config_load = "@{}//:config.bzl".format(hub),
@@ -326,6 +349,13 @@ def _test_hub_repos_are_not_reused(env):
         },
         "no uv.lock": {
             "hub_uv_locks": {"pypi": {"3.12": "@@//:uv.lock"}},
+        },
+        # The members of a group are only visible to their own hub
+        "same groups": {
+            "hub_group_map": {
+                "other": {"group": ["foo", "bar"]},
+                "pypi": {"group": ["foo", "bar"]},
+            },
         },
     }.items():
         got = _hubs(**overrides)

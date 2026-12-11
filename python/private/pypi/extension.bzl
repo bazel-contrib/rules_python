@@ -418,8 +418,6 @@ You cannot use both the additive_build_content and additive_build_content_file a
             if name in selected
         ]
 
-    # The hubs that are created from the same uv.lock files and that have
-    # the same repositories reuse the repositories of the first such hub.
     hub_repos = shared_hub_repos(
         whl_libraries,
         hub_whl_map = hub_whl_map,
