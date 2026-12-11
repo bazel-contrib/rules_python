@@ -70,7 +70,11 @@ load(":py_internal.bzl", "py_internal")
 load(":reexports.bzl", "BuiltinPyInfo", "BuiltinPyRuntimeInfo")
 load(":rule_builders.bzl", "ruleb")
 load(":sentinel_impl.bzl", "SentinelInfo")
-load(":stamp_impl.bzl", "StampSettingInfo")
+load(
+    ":stamp_impl.bzl",
+    "StampSettingInfo",
+    _is_stamping_enabled_for_attr = "is_stamping_enabled",
+)
 load(
     ":toolchain_types.bzl",
     "CC_TOOLCHAIN_TYPE",
@@ -1005,11 +1009,24 @@ def _create_stage2_bootstrap(
         map_each = _map_coverage_rcfile,
     )
 
+    build_data_path = runfiles_root_path(
+        ctx,
+        build_data.build_data_file.short_path,
+    )
+    stable_status_path = _status_file_runfiles_path(
+        ctx,
+        build_data.stable_status_file,
+    )
+    volatile_status_path = _status_file_runfiles_path(
+        ctx,
+        build_data.volatile_status_file,
+    )
+
     ctx.actions.expand_template(
         template = template,
         output = output,
         substitutions = {
-            "%build_data_file%": runfiles_root_path(ctx, build_data.build_data_file.short_path),
+            "%build_data_file%": build_data_path,
             "%coverage_instrumented%": str(int(ctx.configuration.coverage_enabled and ctx.coverage_instrumented())),
             "%coverage_tool%": _get_coverage_tool_runfiles_path(
                 ctx,
@@ -1020,11 +1037,11 @@ def _create_stage2_bootstrap(
             "%imports%": ":".join(imports.to_list()),
             "%main%": main_py_path,
             "%main_module%": ctx.attr.main_module,
-            "%stable_status_file%": _status_file_runfiles_path(ctx, build_data.stable_status_file),
+            "%stable_status_file%": stable_status_path,
             "%target%": str(ctx.label),
             "%venv_rel_site_packages%": venv.venv_site_packages,
             "%venv_root%": venv.venv_root,
-            "%volatile_status_file%": _status_file_runfiles_path(ctx, build_data.volatile_status_file),
+            "%volatile_status_file%": volatile_status_path,
             "%workspace_name%": ctx.workspace_name,
         },
         computed_substitutions = computed_subs,
@@ -1792,24 +1809,28 @@ def _write_build_data(ctx):
             .add(str(ctx.label), format = "TARGET %s")
             .add("STAMPED TRUE" if stamped else "STAMPED FALSE"),
     )
-    if not stamped:
-        return struct(
-            build_data_file = build_data_file,
-            volatile_status_file = None,
-            stable_status_file = None,
-            files = [build_data_file],
-        )
+    volatile_status_file = None
+    stable_status_file = None
+    files = [build_data_file]
+    if stamped:
+        # The workspace status files are read at runtime, so the executable
+        # always sees the values of the latest build. Bazel ignores changes to
+        # `ctx.version_file` when checking whether actions are up to date, so
+        # volatile keys never invalidate the executable or its consumers.
+        # Changes to `ctx.info_file` invalidate them like any other runfile.
+        volatile_status_file = ctx.version_file
+        stable_status_file = ctx.info_file
+        files = [build_data_file, volatile_status_file, stable_status_file]
 
-    # The workspace status files are read at runtime, so the executable always
-    # sees the values of the latest build. Bazel ignores changes to
-    # `ctx.version_file` when checking whether actions are up to date, so
-    # volatile keys never invalidate the executable or its consumers. Changes
-    # to `ctx.info_file` invalidate them like any other runfile.
     return struct(
+        # File: the `TARGET` and `STAMPED` lines of the build data.
         build_data_file = build_data_file,
-        volatile_status_file = ctx.version_file,
-        stable_status_file = ctx.info_file,
-        files = [build_data_file, ctx.version_file, ctx.info_file],
+        # File | None: `ctx.version_file` if stamping is enabled.
+        volatile_status_file = volatile_status_file,
+        # File | None: `ctx.info_file` if stamping is enabled.
+        stable_status_file = stable_status_file,
+        # list[File]: the files above that exist, to add to the runfiles.
+        files = files,
     )
 
 def _status_file_runfiles_path(ctx, status_file):
@@ -2014,15 +2035,7 @@ def is_stamping_enabled(ctx):
     if _is_tool_config(ctx):
         return False
 
-    stamp = ctx.attr.stamp
-    if stamp == 1:
-        return True
-    elif stamp == 0:
-        return False
-    elif stamp == -1:
-        return ctx.attr._stamp_flag[StampSettingInfo].value
-    else:
-        fail("Unsupported `stamp` value: {}".format(stamp))
+    return _is_stamping_enabled_for_attr(ctx.attr)
 
 def _is_tool_config(ctx):
     # NOTE: The is_tool_configuration() function is only usable by builtins.
