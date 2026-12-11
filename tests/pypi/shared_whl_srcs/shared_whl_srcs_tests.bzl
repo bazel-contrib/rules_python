@@ -205,6 +205,47 @@ def _test_name_collision_with_whl_library(env):
 
 _tests.append(_test_name_collision_with_whl_library)
 
+def _test_stable_abi_wheels_are_shared_across_python_versions(env):
+    def _abi_whl(abi):
+        filename = "foo-0.0.1-cp315-{}-manylinux_2_28_x86_64.whl".format(abi)
+        return _whl(
+            filename = filename,
+            integrity = "sha256-" + abi,
+            urls = ["https://files.pythonhosted.org/packages/" + filename],
+        )
+
+    got = shared_whl_srcs(
+        {
+            "pypi_315_foo_abi3": _abi_whl("abi3"),
+            "pypi_315_foo_abi3_abi3t": _abi_whl("abi3.abi3t"),
+            "pypi_315_foo_abi3t": _abi_whl("abi3t"),
+            "pypi_316_foo_abi3": _abi_whl("abi3"),
+            "pypi_316_foo_abi3_abi3t": _abi_whl("abi3.abi3t"),
+            "pypi_316_foo_abi3t": _abi_whl("abi3t"),
+        },
+        hub_whl_map = {},
+        extra_aliases = {},
+    )
+
+    # Each wheel file is extracted once no matter how many Python versions
+    # use it. The name only has the first of the compressed tags, hence the
+    # suffix for the `abi3.abi3t` wheel.
+    env.expect.that_dict({
+        name: args["metadata_file"]
+        for name, args in got.deps.items()
+    }).contains_exactly({
+        "pypi_315_foo_abi3": "@whl_foo_0_0_1_cp315_abi3_manylinux_2_28_x86_64//:metadata.json",
+        "pypi_315_foo_abi3_abi3t": "@whl_foo_0_0_1_cp315_abi3_manylinux_2_28_x86_64_2//:metadata.json",
+        "pypi_315_foo_abi3t": "@whl_foo_0_0_1_cp315_abi3t_manylinux_2_28_x86_64//:metadata.json",
+        "pypi_316_foo_abi3": "@whl_foo_0_0_1_cp315_abi3_manylinux_2_28_x86_64//:metadata.json",
+        "pypi_316_foo_abi3_abi3t": "@whl_foo_0_0_1_cp315_abi3_manylinux_2_28_x86_64_2//:metadata.json",
+        "pypi_316_foo_abi3t": "@whl_foo_0_0_1_cp315_abi3t_manylinux_2_28_x86_64//:metadata.json",
+    })
+    env.expect.that_collection(got.srcs.keys()).has_size(3)
+    env.expect.that_dict(got.whl_libraries).contains_exactly({})
+
+_tests.append(_test_stable_abi_wheels_are_shared_across_python_versions)
+
 def _hub_whl(hub, **kwargs):
     return _whl(
         config_load = "@{}//:config.bzl".format(hub),
