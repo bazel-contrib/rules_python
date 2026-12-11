@@ -194,6 +194,20 @@ def _evaluate_partial_only_extra(env):
 
 _tests.append(_evaluate_partial_only_extra)
 
+def _evaluate_partial_can_be_evaluated_again(env):
+    # The remaining expression is evaluated in the analysis phase, so the
+    # escape sequences in it have to survive.
+    for input, want in {
+        "extra == 'foo' and '\\\\' not in os_name": "\"\\\\\" not in os_name",
+        "extra == 'foo' and '\\d' not in os_name": "\"\\\\d\" not in os_name",
+        "extra == 'foo' and '\\n' not in os_name": "\"\\n\" not in os_name",
+    }.items():
+        got = evaluate(input, env = {"extra": "foo"}, strict = False)
+        env.expect.that_str(got).equals(want)
+        _check_evaluate(env, got, True, {"os_name": "posix"})
+
+_tests.append(_evaluate_partial_can_be_evaluated_again)
+
 def _evaluate_with_aliases(env):
     # When
     for (os, cpu), tests in {
@@ -234,6 +248,11 @@ def _evaluate_with_aliases_in_env(env):
     # The `platform_machine` of the env may be an alias as well, e.g. when it
     # comes from the host platform.
     for machine, tests in {
+        "aarch64": {
+            # The other spelling of the variable
+            "platform.machine != 'arm64'": False,
+            "platform.machine == 'arm64'": True,
+        },
         "amd64": {
             "platform_machine != 'amd64'": False,
             "platform_machine == 'amd64'": True,
@@ -246,6 +265,14 @@ def _evaluate_with_aliases_in_env(env):
             "platform_machine == 'aarch64'": True,
             "platform_machine == 'arm64'": True,
             "platform_machine == 'x86_64'": False,
+        },
+        "i386": {
+            # The aliases are only for the comparisons of the whole value
+            "'i386' in platform_machine": True,
+            "platform_machine == 'i686'": True,
+            "platform_machine in 'i386,i686'": True,
+            "platform_machine in 'x86_32'": False,
+            "platform_machine not in 'i386,i686'": False,
         },
     }.items():
         for input, want in tests.items():
