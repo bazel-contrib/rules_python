@@ -26,9 +26,10 @@ on `sys.path`). Code that uses the `bazel-runfiles` wheel should import from
 # top-level `bazel_runfiles` (for example an older wheel in site-packages).
 if __package__ == "runfiles":
     # The `bazel-runfiles` wheel: `runfiles` and `bazel_runfiles` are both
-    # top-level packages.
-    from bazel_runfiles.runfiles import *  # noqa: F403
-    from bazel_runfiles.runfiles import (  # noqa: F401
+    # top-level packages. Under Bazel, `bazel_runfiles` is only importable as
+    # `python.bazel_runfiles`, so the type checker can't resolve this branch.
+    from bazel_runfiles.runfiles import *  # noqa: F403  # pyrefly: ignore[missing-import]
+    from bazel_runfiles.runfiles import (  # noqa: F401  # pyrefly: ignore[missing-import]
         _DirectoryBased,
         _ManifestBased,
         _RepositoryMapping,
