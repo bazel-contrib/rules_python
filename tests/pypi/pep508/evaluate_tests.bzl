@@ -31,8 +31,8 @@ def _evaluate_non_version_env_tests(env):
         "os_name",
         "platform_machine",
         "platform_python_implementation",
-        "platform_release",
         "platform_system",
+        "platform_version",
         "sys_platform",
         "extra",
     ]:
@@ -118,6 +118,26 @@ def _evaluate_platform_version_is_special(env):
     _check_evaluate(env, input, input.replace("'", '"'), {}, strict = False)
 
 _tests.append(_evaluate_platform_version_is_special)
+
+def _evaluate_whitespace_tests(env):
+    for input, want in {
+        # The tabs separate the tokens as well
+        "os_name\t==\t'osx'": True,
+        "os_name\t==\t'win'\tor\tos_name\tin\t'osx,win'": True,
+        # The operators do not need the whitespace
+        "os_name=='osx'": True,
+        "python_version>='3.7'": True,
+        "python_version>='3.8'": False,
+        "python_version~='3.7.0'": True,
+        "python_version~='3.8.0'": False,
+        "'3.7'<=python_version": True,
+    }.items():  # buildifier: @unsorted-dict-items
+        _check_evaluate(env, input, want, {
+            "os_name": "osx",
+            "python_version": "3.7.9",
+        })
+
+_tests.append(_evaluate_whitespace_tests)
 
 def _logical_expression_tests(env):
     for input, want in {
