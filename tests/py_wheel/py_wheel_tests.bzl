@@ -261,7 +261,7 @@ def _test_version_normalization(name):
         py_wheel,
         name = name + "_subject",
         distribution = "mydist_" + name,
-        version = "v01.0-DEV_{BUILD_TIMESTAMP}+Ubuntu_{BUILD_USER}",
+        version = "v01.0-DEV_3+Ubuntu_r7",
     )
     analysis_test(
         name = name,
@@ -271,30 +271,32 @@ def _test_version_normalization(name):
 
 def _test_version_normalization_impl(env, target):
     env.expect.that_target(target).default_outputs().contains_exactly([
-        "{package}/mydist_{test_name}-1.0.dev{{BUILD_TIMESTAMP}}+ubuntu.{{BUILD_USER}}-py3-none-any.whl",
+        "{package}/mydist_{test_name}-1.0.dev3+ubuntu.r7-py3-none-any.whl",
     ])
 
 _tests.append(_test_version_normalization)
 
-def _test_version_normalization_with_digits_before_placeholders(name):
+def _test_version_with_placeholders_is_not_normalized(name):
     rt_util.helper_target(
         py_wheel,
         name = name + "_subject",
         distribution = "mydist_" + name,
-        version = "0.{BUILD_TIMESTAMP}.90{BUILD_USER}",
+        version = "v01.0-DEV_{BUILD_TIMESTAMP}+Ubuntu_{BUILD_USER}",
     )
     analysis_test(
         name = name,
-        impl = _test_version_normalization_with_digits_before_placeholders_impl,
+        impl = _test_version_with_placeholders_is_not_normalized_impl,
         target = name + "_subject",
     )
 
-def _test_version_normalization_with_digits_before_placeholders_impl(env, target):
+def _test_version_with_placeholders_is_not_normalized_impl(env, target):
+    # The version is normalized after stamping by the tool that builds the
+    # wheel.
     env.expect.that_target(target).default_outputs().contains_exactly([
-        "{package}/mydist_{test_name}-0.{{BUILD_TIMESTAMP}}.90{{BUILD_USER}}-py3-none-any.whl",
+        "{package}/mydist_{test_name}-v01.0-DEV_{{BUILD_TIMESTAMP}}+Ubuntu_{{BUILD_USER}}-py3-none-any.whl",
     ])
 
-_tests.append(_test_version_normalization_with_digits_before_placeholders)
+_tests.append(_test_version_with_placeholders_is_not_normalized)
 
 def _make_vars_impl(ctx):
     return [platform_common.TemplateVariableInfo(ctx.attr.vars)]
