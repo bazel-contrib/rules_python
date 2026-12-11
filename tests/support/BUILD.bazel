@@ -13,6 +13,7 @@
 # limitations under the License.
 
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load(":legacy_runtime_toolchain.bzl", "legacy_py_runtime_toolchain")
 load(":sh_py_run_test.bzl", "current_build_settings")
 
 package(
@@ -40,4 +41,14 @@ config_setting(
     flag_values = {
         ":custom_runtime": "linux-x86-debug",
     },
+)
+
+legacy_py_runtime_toolchain(
+    name = "legacy_py_runtime_toolchain_impl",
+)
+
+toolchain(
+    name = "legacy_py_runtime_toolchain",
+    toolchain = ":legacy_py_runtime_toolchain_impl",
+    toolchain_type = "//python:toolchain_type",
 )
