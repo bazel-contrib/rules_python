@@ -267,11 +267,12 @@ def _evaluate_with_aliases_in_env(env):
             "platform_machine == 'x86_64'": False,
         },
         "i386": {
-            # The aliases are only for the comparisons of the whole value
+            # Only a literal that is an alias as a whole is replaced
             "'i386' in platform_machine": True,
             "platform_machine == 'i686'": True,
             "platform_machine in 'i386,i686'": True,
-            "platform_machine in 'x86_32'": False,
+            "platform_machine in 'i686'": True,
+            "platform_machine in 'x86_32'": True,
             "platform_machine not in 'i386,i686'": False,
         },
     }.items():

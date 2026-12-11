@@ -126,8 +126,8 @@ def _map_comparisons(tree, fn, *, max_depth):
 def _with_platform_machine_alias(item, machine):
     """Make the aliases of the machine compare equal to it.
 
-    Only `==` and `!=` are changed, because the other operators do not compare
-    the whole value, e.g. `platform_machine in "i386,i686"`.
+    Only a literal that is an alias as a whole is changed, so the substring
+    checks like `platform_machine in "i386,i686"` see the literal as written.
 
     Args:
         item: {type}`tuple[struct, str, struct]` a parsed `(lhs, op, rhs)`
@@ -140,8 +140,6 @@ def _with_platform_machine_alias(item, machine):
         with `machine` if both mean the same hardware.
     """
     lhs, op, rhs = item
-    if op != "==" and op != "!=":
-        return item
     if lhs.type == "variable" and lhs.value == "platform_machine":
         return (lhs, op, _platform_machine(rhs, machine))
     if rhs.type == "variable" and rhs.value == "platform_machine":
