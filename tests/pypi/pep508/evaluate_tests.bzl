@@ -31,8 +31,8 @@ def _evaluate_non_version_env_tests(env):
         "os_name",
         "platform_machine",
         "platform_python_implementation",
-        "platform_release",
         "platform_system",
+        "platform_version",
         "sys_platform",
         "extra",
     ]:
@@ -119,6 +119,26 @@ def _evaluate_platform_version_is_special(env):
 
 _tests.append(_evaluate_platform_version_is_special)
 
+def _evaluate_whitespace_tests(env):
+    for input, want in {
+        # The tabs separate the tokens as well
+        "os_name\t==\t'osx'": True,
+        "os_name\t==\t'win'\tor\tos_name\tin\t'osx,win'": True,
+        # The operators do not need the whitespace
+        "os_name=='osx'": True,
+        "python_version>='3.7'": True,
+        "python_version>='3.8'": False,
+        "python_version~='3.7.0'": True,
+        "python_version~='3.8.0'": False,
+        "'3.7'<=python_version": True,
+    }.items():  # buildifier: @unsorted-dict-items
+        _check_evaluate(env, input, want, {
+            "os_name": "osx",
+            "python_version": "3.7.9",
+        })
+
+_tests.append(_evaluate_whitespace_tests)
+
 def _logical_expression_tests(env):
     for input, want in {
         # Basic
@@ -194,6 +214,20 @@ def _evaluate_partial_only_extra(env):
 
 _tests.append(_evaluate_partial_only_extra)
 
+def _evaluate_partial_can_be_evaluated_again(env):
+    # The remaining expression is evaluated in the analysis phase, so the
+    # escape sequences in it have to survive.
+    for input, want in {
+        "extra == 'foo' and '\\\\' not in os_name": "\"\\\\\" not in os_name",
+        "extra == 'foo' and '\\d' not in os_name": "\"\\\\d\" not in os_name",
+        "extra == 'foo' and '\\n' not in os_name": "\"\\n\" not in os_name",
+    }.items():
+        got = evaluate(input, env = {"extra": "foo"}, strict = False)
+        env.expect.that_str(got).equals(want)
+        _check_evaluate(env, got, True, {"os_name": "posix"})
+
+_tests.append(_evaluate_partial_can_be_evaluated_again)
+
 def _evaluate_with_aliases(env):
     # When
     for (os, cpu), tests in {
@@ -234,6 +268,11 @@ def _evaluate_with_aliases_in_env(env):
     # The `platform_machine` of the env may be an alias as well, e.g. when it
     # comes from the host platform.
     for machine, tests in {
+        "aarch64": {
+            # The other spelling of the variable
+            "platform.machine != 'arm64'": False,
+            "platform.machine == 'arm64'": True,
+        },
         "amd64": {
             "platform_machine != 'amd64'": False,
             "platform_machine == 'amd64'": True,
@@ -246,6 +285,15 @@ def _evaluate_with_aliases_in_env(env):
             "platform_machine == 'aarch64'": True,
             "platform_machine == 'arm64'": True,
             "platform_machine == 'x86_64'": False,
+        },
+        "i386": {
+            # Only a literal that is an alias as a whole is replaced
+            "'i386' in platform_machine": True,
+            "platform_machine == 'i686'": True,
+            "platform_machine in 'i386,i686'": True,
+            "platform_machine in 'i686'": True,
+            "platform_machine in 'x86_32'": True,
+            "platform_machine not in 'i386,i686'": False,
         },
     }.items():
         for input, want in tests.items():
