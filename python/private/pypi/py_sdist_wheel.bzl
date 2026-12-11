@@ -3,6 +3,7 @@
 load("@pypackaging.bzl", "pypackaging")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//python/private:attr_builders.bzl", "attrb")
 load("//python/private:attributes.bzl", "REQUIRED_EXEC_GROUP_BUILDERS")
 load("//python/private:builders.bzl", "builders")
@@ -16,7 +17,6 @@ load(
     "//python/private:toolchain_types.bzl",
     "CC_TOOLCHAIN_TYPE",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
-    "PY_CC_TOOLCHAIN_TYPE",
     "TARGET_TOOLCHAIN_TYPE",
 )
 load("//python/private:version.bzl", "version")
@@ -144,6 +144,10 @@ Distribution", or legacy `.zip` as accepted by upstream `packaging`).
     "_platform_constraints": lambda: attrb.LabelKeyedStringDict(
         default = _PLATFORM_CONSTRAINTS,
     ),
+    "_py_cc_headers": lambda: attrb.Label(
+        cfg = "exec",
+        default = Label("//python/cc:current_py_cc_headers"),
+    ),
     "_sdist_wheel_builder_helpers": lambda: attrb.Label(
         allow_files = True,
         default = Label("//python/private/pypi:sdist_wheel_builder_helpers"),
@@ -249,8 +253,6 @@ def _py_sdist_wheel_impl(ctx):
 
     cc_tc_info = ctx.toolchains[CC_TOOLCHAIN_TYPE]
     cc_toolchain = cc_tc_info.cc if cc_tc_info else None
-    py_cc_tc_info = ctx.toolchains[PY_CC_TOOLCHAIN_TYPE]
-    py_cc_toolchain = py_cc_tc_info.py_cc_toolchain if py_cc_tc_info else None
 
     if not ctx.attr.distribution or not ctx.attr.version:
         parsed = pypackaging.utils.parse_sdist_filename(ctx.file.sdist.basename)
@@ -411,9 +413,11 @@ def _py_sdist_wheel_impl(ctx):
         args.add_all(ld_flags, format_each = "--ldflag=%s")
         args.add_all(static_rt_libs, format_each = "--ldflag=%s")
 
-    # Python C headers (include/python3.x/Python.h, pyconfig.h)
-    if py_cc_toolchain:
-        headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
+    # Host Python C headers (include/python3.x/Python.h, pyconfig.h).
+    # Resolved in the exec configuration so cross-platform pure-Python builds
+    # do not require a target-platform C++ toolchain just to analyze py_cc_toolchain.
+    if CcInfo in ctx.attr._py_cc_headers:
+        headers_cc_info = ctx.attr._py_cc_headers[CcInfo]
         transitive_inputs.append(headers_cc_info.compilation_context.headers)
         args.add_all(
             headers_cc_info.compilation_context.includes,
@@ -476,8 +480,10 @@ Produces both:
 :::{note}
 When Bazel C++ (`cc_toolchain`) and Python C (`py_cc_toolchain`) toolchains are
 resolved, the default builder uses them hermetically instead of relying on an
-ambient host compiler (`use_default_shell_env`). It only supports building
-wheels compatible with the host platform.
+ambient host compiler (`use_default_shell_env`). Cross-platform builds
+(`exec != target`) are supported for platform-independent pure-Python wheels
+(`*-none-any.whl`); platform-specific wheels require building on a matching
+host platform.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE
@@ -491,6 +497,5 @@ wheels compatible with the host platform.
         ruleb.ToolchainType(TARGET_TOOLCHAIN_TYPE, mandatory = False),
         ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = True),
         ruleb.ToolchainType(CC_TOOLCHAIN_TYPE, mandatory = False),
-        ruleb.ToolchainType(PY_CC_TOOLCHAIN_TYPE, mandatory = False),
     ],
 ).build()

@@ -323,6 +323,37 @@ def _absolutize_flag(prefix: Path, flag: str) -> str:
     return flag
 
 
+def _is_pure_python_wheel(wheel_path: Path) -> bool:
+    """Return True if wheel_path has PEP 427 platform-independent tags (*-none-any.whl)."""
+    if wheel_path.suffix != ".whl":
+        return False
+    parts = wheel_path.stem.split("-")
+    # PEP 427: {distribution}-{version}(-{build tag})?-{python tag}-{abi tag}-{platform tag}.whl
+    if len(parts) < 5:
+        return False
+    return parts[-2] == "none" and parts[-1] == "any"
+
+
+def _validate_built_wheel(
+    built_whl: Path,
+    *,
+    is_cross: bool,
+    target_os: str,
+    target_cpu: str,
+    host_os: str,
+    host_cpu: str,
+) -> None:
+    """Reject platform-specific wheels built on a mismatched host platform."""
+    if is_cross and not _is_pure_python_wheel(built_whl):
+        built_whl.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Target platform (os={target_os or 'any'}, cpu={target_cpu or 'any'}) "
+            f"differs from host (os={host_os}, cpu={host_cpu}); "
+            "the default sdist builder only supports cross-platform builds for "
+            f"pure-Python (*-none-any.whl) wheels, but built '{built_whl.name}'."
+        )
+
+
 def _sanitize_compile_flags(flags: list[str], ldflags: list[str]) -> list[str]:
     """Strip redacted date/time macros and prefer link-action resource-dir."""
     out = [f for f in flags if not f.startswith(_REDACTED_MACRO_PREFIXES)]
@@ -410,14 +441,10 @@ def main() -> None:
 
     host_os = _detect_host_os()
     host_cpu = _detect_host_cpu()
-    if (args.target_os and args.target_os != host_os) or (
-        args.target_cpu and args.target_cpu != host_cpu
-    ):
-        raise RuntimeError(
-            f"Target platform (os={args.target_os or 'any'}, cpu={args.target_cpu or 'any'}) "
-            f"differs from host (os={host_os}, cpu={host_cpu}); "
-            "the default sdist builder only builds for the host."
-        )
+    is_cross = bool(
+        (args.target_os and args.target_os != host_os)
+        or (args.target_cpu and args.target_cpu != host_cpu)
+    )
     host_py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
     if args.target_python_version and args.target_python_version != host_py_ver:
         raise RuntimeError(
@@ -518,9 +545,9 @@ def main() -> None:
             else rust_remap_flag
         )
 
-        cc_bin = _resolve_tool(prefix, args.cc)
-        cxx_bin = _resolve_tool(prefix, args.cxx)
-        ar_bin = _resolve_tool(prefix, args.ar)
+        cc_bin = _resolve_tool(prefix, args.cc) if not is_cross else ""
+        cxx_bin = _resolve_tool(prefix, args.cxx) if not is_cross else ""
+        ar_bin = _resolve_tool(prefix, args.ar) if not is_cross else ""
         if cc_bin:
             env["CC"] = cc_bin
             env["LDSHARED"] = f"{cc_bin} -shared"
@@ -529,7 +556,7 @@ def main() -> None:
             env["LDCXXSHARED"] = f"{cxx_bin} -shared"
         if ar_bin:
             env["AR"] = ar_bin
-        if args.sysroot:
+        if not is_cross and args.sysroot:
             sysroot_abs = _resolve_tool(prefix, args.sysroot)
             for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
                 env[var] = (
@@ -542,23 +569,24 @@ def main() -> None:
         # rather than the Bazel execroot, any execroot-relative paths
         # (`external/...`) in those flags need to be turned into absolute
         # paths (`prefix / ...`).
-        for var, raw_flags in (
-            ("CFLAGS", _sanitize_compile_flags(args.cflags, args.ldflags)),
-            ("CXXFLAGS", _sanitize_compile_flags(args.cxxflags, args.ldflags)),
-            ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
-        ):
-            if raw_flags:
-                resolved = " ".join(
-                    shlex.quote(_absolutize_flag(prefix, f)) for f in raw_flags
-                )
-                env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
+        if not is_cross:
+            for var, raw_flags in (
+                ("CFLAGS", _sanitize_compile_flags(args.cflags, args.ldflags)),
+                ("CXXFLAGS", _sanitize_compile_flags(args.cxxflags, args.ldflags)),
+                ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
+            ):
+                if raw_flags:
+                    resolved = " ".join(
+                        shlex.quote(_absolutize_flag(prefix, f)) for f in raw_flags
+                    )
+                    env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
 
         cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
-        if args.target_python_includes:
+        if not is_cross and args.target_python_includes:
             for inc in args.target_python_includes:
                 inc_abs = str((prefix / inc).absolute())
                 cppflags.append(f"-I{inc_abs}")
-        else:
+        elif not is_cross:
             include_dir = sysconfig.get_path("include") or ""
             if include_dir and os.path.isdir(include_dir):
                 cppflags.append(f"-isystem {include_dir}")
@@ -648,6 +676,14 @@ def main() -> None:
         shutil.rmtree(scratch_dir, ignore_errors=True)
 
     built_whl = single_wheel_in(wheel_dir_abs)
+    _validate_built_wheel(
+        built_whl,
+        is_cross=is_cross,
+        target_os=args.target_os,
+        target_cpu=args.target_cpu,
+        host_os=host_os,
+        host_cpu=host_cpu,
+    )
     if args.out_wheel_file is not None:
         out_whl_abs = (prefix / args.out_wheel_file).absolute()
         if out_whl_abs.exists() or out_whl_abs.is_symlink():
