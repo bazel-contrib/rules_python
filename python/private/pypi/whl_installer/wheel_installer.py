@@ -56,13 +56,19 @@ def _pip_environment(environment: dict[str, str]) -> dict[str, str]:
 
     pip only writes wheels into the working directory here and installs build
     dependencies into a temporary prefix, so it never installs into the
-    interpreter. PIP_REQUIRE_VIRTUALENV from the host would still make the pip
-    subprocess that installs build dependencies for an sdist fail, because the
-    interpreter (e.g. a hermetic toolchain) is not a virtualenv. It is dropped
-    unless the user set it explicitly in the `environment` attribute.
+    interpreter. A host that requires a virtualenv for pip would still make it
+    fail, because the interpreter (e.g. a hermetic toolchain) is not a
+    virtualenv. With `--isolated` the failure comes from the pip subprocess
+    that installs the build dependencies of an sdist, which is not isolated.
+
+    The requirement is turned off rather than unset so that it also overrides
+    pip configuration files. A value set explicitly in the `environment`
+    attribute is kept.
     """
     env = os.environ.copy()
-    env.pop("PIP_REQUIRE_VIRTUALENV", None)
+    # pip also reads the `--require-venv` alias of the option.
+    env.pop("PIP_REQUIRE_VENV", None)
+    env["PIP_REQUIRE_VIRTUALENV"] = "false"
     env.update(environment)
     return env
 
