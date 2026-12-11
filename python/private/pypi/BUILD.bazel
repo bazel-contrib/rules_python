@@ -418,10 +418,10 @@ bzl_library(
     name = "shared_whl_srcs",
     srcs = ["shared_whl_srcs.bzl"],
     deps = [
+        ":parse_whl_name",
         ":pep508_requirement",
         ":urllib",
         ":whl_archive",
-        ":whl_repo_name",
         "//python/private:normalize_name",
     ],
 )

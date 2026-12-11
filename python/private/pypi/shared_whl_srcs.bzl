@@ -7,10 +7,10 @@ repository.
 """
 
 load("//python/private:normalize_name.bzl", "normalize_name")
+load(":parse_whl_name.bzl", "parse_whl_name")
 load(":pep508_requirement.bzl", "requirement")
 load(":urllib.bzl", "urllib")
 load(":whl_archive.bzl", "whl_archive_attrs")
-load(":whl_repo_name.bzl", "whl_repo_name")
 
 # The args that are only used to wire the dependencies of the wheel and are
 # passed to the `whl_deps_repo`.
@@ -298,13 +298,31 @@ def _deps_args(args, srcs_name):
     deps_args["metadata_file"] = "@{}//:metadata.json".format(srcs_name)
     return deps_args
 
+def _escape(value):
+    """Return the value that can be used in a repository name."""
+    for char in [".", "!", "+", "%"]:
+        value = value.replace(char, "_")
+    return value
+
 def _srcs_name(filename, srcs, whl_libraries):
     """Return a unique repository name for the extracted wheel.
 
     Wheels with the same filename but different URLs or integrity get a numeric
     suffix in the order they are registered.
     """
-    base = "whl_" + whl_repo_name(filename, "")
+    parsed = parse_whl_name(filename)
+
+    # All of the python and abi tags are kept, because they are short and
+    # they tell apart e.g. the `abi3` and the `abi3.abi3t` wheels. Only the
+    # first of the platform tags is used, because they are long.
+    base = "_".join([
+        "whl",
+        normalize_name(parsed.distribution),
+        _escape(parsed.version),
+        _escape(parsed.python_tag),
+        _escape(parsed.abi_tag),
+        parsed.platform_tag.partition(".")[0],
+    ])
     name = base
     for i in range(2, len(srcs) + len(whl_libraries) + 3):
         if name not in srcs and name not in whl_libraries:

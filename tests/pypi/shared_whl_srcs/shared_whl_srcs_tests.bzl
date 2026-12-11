@@ -228,17 +228,16 @@ def _test_stable_abi_wheels_are_shared_across_python_versions(env):
     )
 
     # Each wheel file is extracted once no matter how many Python versions
-    # use it. The name only has the first of the compressed tags, hence the
-    # suffix for the `abi3.abi3t` wheel.
+    # use it. The name has all of the compressed abi tags.
     env.expect.that_dict({
         name: args["metadata_file"]
         for name, args in got.deps.items()
     }).contains_exactly({
         "pypi_315_foo_abi3": "@whl_foo_0_0_1_cp315_abi3_manylinux_2_28_x86_64//:metadata.json",
-        "pypi_315_foo_abi3_abi3t": "@whl_foo_0_0_1_cp315_abi3_manylinux_2_28_x86_64_2//:metadata.json",
+        "pypi_315_foo_abi3_abi3t": "@whl_foo_0_0_1_cp315_abi3_abi3t_manylinux_2_28_x86_64//:metadata.json",
         "pypi_315_foo_abi3t": "@whl_foo_0_0_1_cp315_abi3t_manylinux_2_28_x86_64//:metadata.json",
         "pypi_316_foo_abi3": "@whl_foo_0_0_1_cp315_abi3_manylinux_2_28_x86_64//:metadata.json",
-        "pypi_316_foo_abi3_abi3t": "@whl_foo_0_0_1_cp315_abi3_manylinux_2_28_x86_64_2//:metadata.json",
+        "pypi_316_foo_abi3_abi3t": "@whl_foo_0_0_1_cp315_abi3_abi3t_manylinux_2_28_x86_64//:metadata.json",
         "pypi_316_foo_abi3t": "@whl_foo_0_0_1_cp315_abi3t_manylinux_2_28_x86_64//:metadata.json",
     })
     env.expect.that_collection(got.srcs.keys()).has_size(3)
