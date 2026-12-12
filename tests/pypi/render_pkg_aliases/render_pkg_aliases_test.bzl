@@ -198,9 +198,13 @@ def _test_bzlmod_aliases_target_platforms(env):
                 ): "pypi_32_bar_linux_x86_64",
             },
         },
-        platform_config_settings = {},
+        platform_config_settings = {
+            "linux_x86_64": ["@platforms//os:linux"],
+            "windows_x86_64": ["@platforms//os:windows"],
+        },
         target_platforms = {
             "3.2": ["windows_x86_64", "linux_x86_64"],
+            # No package has a wheel for this Python version.
             "3.3": ["linux_x86_64"],
         },
     )
@@ -238,6 +242,24 @@ pkg_aliases(
         ): "pypi_32_bar_linux_x86_64",
     },
     target_platforms = TARGET_PLATFORMS,
+)""")
+
+    # The config settings exist for all of the Python versions that the
+    # packages use in their `select()`, also for the ones without any wheel.
+    env.expect.that_str(actual["_config/BUILD.bazel"]).equals("""\
+load("@rules_python//python/private/pypi:config_settings.bzl", "config_settings")
+
+config_settings(
+    name = "config_settings",
+    platform_config_settings = {
+        "linux_x86_64": ["@platforms//os:linux"],
+        "windows_x86_64": ["@platforms//os:windows"],
+    },
+    python_versions = [
+        "3.2",
+        "3.3",
+    ],
+    visibility = ["//:__subpackages__"],
 )""")
 
 _tests.append(_test_bzlmod_aliases_target_platforms)

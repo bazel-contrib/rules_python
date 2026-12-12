@@ -249,7 +249,11 @@ def render_multiplatform_pkg_aliases(*, aliases, platform_config_settings = {}, 
     if target_platforms:
         contents["_config/target_platforms.bzl"] = _render_target_platforms(target_platforms)
     contents["_config/BUILD.bazel"] = _render_config_settings(
-        python_versions = _major_minor_versions(flag_versions.get("python_versions", [])),
+        # The packages use the config settings of all of the Python versions
+        # that the hub is configured for, also of the ones without any wheel.
+        python_versions = _major_minor_versions(
+            flag_versions.get("python_versions", []) + list(target_platforms),
+        ),
         platform_config_settings = platform_config_settings,
         visibility = ["//:__subpackages__"],
     )
