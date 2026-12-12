@@ -122,7 +122,8 @@ def deps(
         dep_names = dep_names or [req.name_]
 
         for dep in dep_names:
-            reqs_by_dep.setdefault(dep, []).append(req)
+            if dep not in excludes:
+                reqs_by_dep.setdefault(dep, []).append(req)
 
     for dep, dep_reqs in reqs_by_dep.items():
         _add_reqs(
