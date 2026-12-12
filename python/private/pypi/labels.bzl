@@ -55,7 +55,7 @@ def whl_extra_label(extra):
     """
     return WHEEL_FILE_IMPL_LABEL + extra_label(extra)
 
-def requirement_label(tmpl, requirement, *, fail = fail):
+def requirement_label(tmpl, requirement, *, _fail = fail):
     """Return the label for a requirement given a label template.
 
     This is public API as `pip_utils.requirement_label` in
@@ -67,12 +67,12 @@ def requirement_label(tmpl, requirement, *, fail = fail):
             the package name and the target name.
         requirement: {type}`str` the name of the package with at most one
             extra, e.g. `foo`, `foo[]` or `foo[bar]`.
-        fail: the function to call on errors, used in tests.
+        _fail: the function to call on errors, used in tests.
 
     Returns:
-        {type}`str` the label of the `pkg` target if no extras are given, the
-        label of the `[]` target if empty extras are given, or the label of
-        the `[extra]` target if one extra is given.
+        {type}`str | None` the label of the `pkg` target if no extras are
+        given, the label of the `[]` target if empty extras are given, or the
+        label of the `[extra]` target if one extra is given. `None` on errors.
     """
     name, bracket, rest = requirement.partition("[")
     name = normalize_name(name.strip())
@@ -86,9 +86,11 @@ def requirement_label(tmpl, requirement, *, fail = fail):
         if extra.strip()
     })
     if not closing or trailing.strip():
-        fail("Only the name and an extra are supported by 'requirement', got '{}'.".format(requirement))
+        _fail("Only the name and an extra are supported by 'requirement', got '{}'.".format(requirement))
+        return None
     if len(extras) > 1:
-        fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
+        _fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
+        return None
 
     return tmpl.format(name, extra_label(extras[0] if extras else ""))
 
@@ -178,7 +180,7 @@ def group_nodes(members):
             markers[extra] = "({}) or ({})".format(markers[extra], marker)
     return nodes
 
-def group_name_by_package(groups, *, fail = fail):
+def group_name_by_package(groups, *, _fail = fail):
     """Return the group that each package is a member of.
 
     A package and its extras can only be members of a single group, because
@@ -187,20 +189,21 @@ def group_name_by_package(groups, *, fail = fail):
     Args:
         groups: {type}`dict[str, list[str]]` the group names and their
             members, see {obj}`group_members`.
-        fail: the function to call on errors, used in tests.
+        _fail: the function to call on errors, used in tests.
 
     Returns:
-        {type}`dict[str, str]` the normalized package names and the names of
-        their groups.
+        {type}`dict[str, str] | None` the normalized package names and the
+        names of their groups, or `None` on errors.
     """
     result = {}
     for group_name, members in groups.items():
         for package in group_nodes(members):
             other = result.setdefault(package, group_name)
             if other != group_name:
-                fail((
+                _fail((
                     "The package '{}' cannot be in the groups '{}' and '{}' " +
                     "of 'experimental_requirement_cycles'; merge the groups."
                 ).format(package, other, group_name))
+                return None
 
     return result

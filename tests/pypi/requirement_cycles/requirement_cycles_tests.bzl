@@ -675,11 +675,11 @@ def _test_members_that_depend_on_extras(env):
     expect_closure(env, graph, "a", {"linux": ["a", "b", "c"]})
     expect_closure(env, graph, "b", {"linux": ["a", "b", "d"]})
     env.expect.that_collection(graph.warnings).contains_exactly([
-        "WARNING: a requires b[y], but only the members of the group 'g' of " +
+        "WARNING: @pypi: a requires b[y], but only the members of the group 'g' of " +
         "'experimental_requirement_cycles' are used for the packages of the " +
         "group, so the dependencies of the extra 'y' would be missing; add " +
         "'b[y]' to the group",
-        "WARNING: b requires a[x], but only the members of the group 'g' of " +
+        "WARNING: @pypi: b requires a[x], but only the members of the group 'g' of " +
         "'experimental_requirement_cycles' are used for the packages of the " +
         "group, so the dependencies of the extra 'x' would be missing; add " +
         "'a[x]' to the group",

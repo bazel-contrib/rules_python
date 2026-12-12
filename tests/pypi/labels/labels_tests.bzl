@@ -31,11 +31,12 @@ _tests.append(_test_requirement_label_is_public)
 
 def _test_requirement_label_multiple_extras_fails(env):
     errors = []
-    requirement_label(
+    got = requirement_label(
         _TMPL,
         "google-api-core[grpc,async_rest]",
-        fail = lambda msg: errors.append(msg),
+        _fail = lambda msg: errors.append(msg),
     )
+    env.expect.that_bool(got == None).equals(True)
     env.expect.that_collection(errors).has_size(1)
     env.expect.that_str(errors[0]).contains("got 'google-api-core[grpc,async_rest]'")
 
@@ -43,11 +44,12 @@ _tests.append(_test_requirement_label_multiple_extras_fails)
 
 def _test_requirement_label_version_fails(env):
     errors = []
-    requirement_label(
+    got = requirement_label(
         _TMPL,
         "foo[bar]==1.0",
-        fail = lambda msg: errors.append(msg),
+        _fail = lambda msg: errors.append(msg),
     )
+    env.expect.that_bool(got == None).equals(True)
     env.expect.that_collection(errors).contains_exactly([
         "Only the name and an extra are supported by 'requirement', got 'foo[bar]==1.0'.",
     ])
@@ -56,11 +58,12 @@ _tests.append(_test_requirement_label_version_fails)
 
 def _test_requirement_label_unclosed_extra_fails(env):
     errors = []
-    requirement_label(
+    got = requirement_label(
         _TMPL,
         "foo[bar",
-        fail = lambda msg: errors.append(msg),
+        _fail = lambda msg: errors.append(msg),
     )
+    env.expect.that_bool(got == None).equals(True)
     env.expect.that_collection(errors).contains_exactly([
         "Only the name and an extra are supported by 'requirement', got 'foo[bar'.",
     ])
@@ -163,13 +166,14 @@ _tests.append(_test_group_name_by_package)
 def _test_group_name_by_package_in_multiple_groups_fails(env):
     # This is what the `WORKSPACE` `pip_parse` and the hub repository use.
     errors = []
-    group_name_by_package(
+    got = group_name_by_package(
         {
             "one": ["foo[a]", "bar"],
             "two": ["Foo[b]", "baz"],
         },
-        fail = errors.append,
+        _fail = errors.append,
     )
+    env.expect.that_bool(got == None).equals(True)
     env.expect.that_collection(errors).contains_exactly([
         "The package 'foo' cannot be in the groups 'one' and 'two' of 'experimental_requirement_cycles'; merge the groups.",
     ])
