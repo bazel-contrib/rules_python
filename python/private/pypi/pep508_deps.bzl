@@ -117,7 +117,12 @@ def deps(
             continue
 
         dep_names = []
-        available = (available_extras or {}).get(req.name_)
+        available = None
+        if available_extras != None and req.name_ in available_extras:
+            # A `None` value is the format of the `packages` in the hub
+            # `config.bzl` before the extras were recorded, so the extras of
+            # the package are not known and none are available.
+            available = available_extras[req.name_] or []
         for e in req.extras if keep_extras else []:
             dep = "{}[{}]".format(req.name_, e)
             if available == None or e in available:

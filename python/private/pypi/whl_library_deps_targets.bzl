@@ -86,12 +86,13 @@ def whl_library_deps_targets(
             because an unknown extra has no dependencies. A warning is
             printed for them, like `pip` does.
         include: {type}`list[str]` The list of packages to include.
-        hub_extras: {type}`dict[str, list[str]] | None` The extras of
+        hub_extras: {type}`dict[str, list[str] | None] | None` The extras of
             each package that are available in the hub, which is the
             `packages` value of the hub `config.bzl`. A dependency on an
             extra that is not available uses the package without that extra
             and a warning is printed. The `[<extra>]` targets are created for
             the extras of this package, because the hub has aliases to them.
+            A `None` value means that no extras are available.
         deps_with_extras: {type}`bool` Use the extras written in
             `requires_dist` for the dependencies, e.g. `bar[socks]` is a
             dependency on the `[socks]` target of `bar`. This needs
@@ -200,7 +201,9 @@ def whl_library_deps_targets(
     # NOTE: the hub extras are requested for any version of the package in the
     # hub, so the warning below may be for a version that the extra is not
     # requested for.
-    self_hub_extras = (hub_extras or {}).get(self_name, [])
+    # A `None` value is the format of the `packages` in the hub `config.bzl`
+    # before the extras were recorded.
+    self_hub_extras = (hub_extras or {}).get(self_name) or []
     unknown_extras = sorted({
         normalize_name(e): None
         for e in requested_extras + list(self_hub_extras)

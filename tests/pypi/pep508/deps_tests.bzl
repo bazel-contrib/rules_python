@@ -518,6 +518,22 @@ def test_deps_with_missing_extras_and_without_extras(env):
 
 _tests.append(test_deps_with_missing_extras_and_without_extras)
 
+def test_deps_with_extras_of_packages_without_known_extras(env):
+    got = deps(
+        "foo",
+        requires_dist = ["bar[socks]", "baz"],
+        keep_extras = True,
+        # The `packages` of a hub `config.bzl` in the format from before the
+        # extras were recorded.
+        available_extras = {"bar": None, "baz": None},
+    )
+
+    # No extras are available, so there are no dependencies on them.
+    env.expect.that_collection(got.deps).contains_exactly(["bar", "baz"])
+    env.expect.that_collection(got.missing_extras).contains_exactly(["bar[socks]"])
+
+_tests.append(test_deps_with_extras_of_packages_without_known_extras)
+
 def deps_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(
         name = name,
