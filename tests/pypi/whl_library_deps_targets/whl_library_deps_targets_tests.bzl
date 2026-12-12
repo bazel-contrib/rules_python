@@ -166,6 +166,7 @@ def _test_extras(env):
         ],
         provides_extra = ["async", "grpc", "all"],
         include = ["bar", "grpc", "aiohttp", "uvloop"],
+        deps_with_extras = True,
         repo = None,
         aliases = {},
         native = struct(
@@ -226,7 +227,8 @@ def _test_unknown_extras_in_hub(env):
         provides_extra = ["grpc", "async"],
         # The hub requests the `grpc` extra and the `nope` extra that the
         # package does not provide.
-        include = {"bar": [], "foo": ["grpc", "nope"], "grpc": []},
+        include = ["bar", "foo", "grpc"],
+        hub_extras = {"bar": [], "foo": ["grpc", "nope"], "grpc": []},
         tags = ["pypi_name=Foo", "pypi_version=1.0"],
         repo = None,
         aliases = {},
@@ -275,7 +277,7 @@ def _test_unknown_extras_in_hub_no_deps(env):
         metadata_name = "foo",
         dep_template = "@pypi//{name}:{target}",
         requires_dist = [],
-        include = {"foo": ["nope"]},
+        hub_extras = {"foo": ["nope"]},
         repo = None,
         aliases = {},
         native = struct(
@@ -362,6 +364,40 @@ def _test_requested_extras(env):
     ])
 
 _tests.append(_test_requested_extras)
+
+def _test_requested_extras_not_known(env):
+    alias_calls = []
+    warnings = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "Foo",
+        dep_template = "@pip_{name}//:{target}",
+        requires_dist = [],
+        # The extras are not known, e.g. the wheel is built in a build action.
+        provides_extra = None,
+        extras = ["nope"],
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: None,
+            alias = lambda **kwargs: alias_calls.append(kwargs),
+        ),
+        rules = struct(
+            warn = warnings.append,
+        ),
+    )
+
+    # The target is still created, but there is no warning.
+    env.expect.that_collection(warnings).contains_exactly([])
+    env.expect.that_collection([c["name"] for c in alias_calls]).contains_exactly([
+        "whl",
+        "pkg",
+        "[nope]",
+        "[]",
+    ])
+
+_tests.append(_test_requested_extras_not_known)
 
 def _test_requested_extras_no_deps(env):
     alias_calls = []
@@ -503,6 +539,7 @@ def _test_whl_of_extra_in_group_legacy(env):
     }.items():
         alias_calls = []
         filegroup_calls = []
+        py_library_calls = []
 
         whl_library_deps_targets(
             name = name + "-1-py3-none-any.whl",
@@ -517,7 +554,7 @@ def _test_whl_of_extra_in_group_legacy(env):
                 alias = lambda **kwargs: alias_calls.append(kwargs),
             ),
             rules = struct(
-                py_library = lambda **kwargs: None,
+                py_library = lambda **kwargs: py_library_calls.append(kwargs),
                 env_marker_setting = lambda **kwargs: None,
             ),
             **kwargs
@@ -538,6 +575,15 @@ def _test_whl_of_extra_in_group_legacy(env):
             for c in alias_calls
         ]).contains_at_least([
             ("whl", "@pip__config//_groups:g_whl"),
+        ])
+
+        # Without a hub the dependencies do not have the extras, so the
+        # members do not depend on the packages of the other members.
+        env.expect.where(name = name).that_collection([
+            (c["name"], c["deps"])
+            for c in py_library_calls
+        ]).contains_at_least([
+            ("_pkg", ["srcs", "@pip_qux//:pkg"]) if name == "bar" else ("_[a]", ["srcs", "@pip_baz//:pkg"]),
         ])
 
 _tests.append(_test_whl_of_extra_in_group_legacy)
@@ -572,7 +618,9 @@ def _test_extras_of_members_outside_group(env):
                 "other[extra]",
             ],
             provides_extra = ["x"],
-            include = {"baz": [], "foo": ["bar", "win"], "other": ["extra"]},
+            include = ["baz", "foo", "other"],
+            hub_extras = {"baz": [], "foo": ["bar", "win"], "other": ["extra"]},
+            deps_with_extras = True,
             group_name = "group",
             group_deps = list(group_deps),
             repo = None,
@@ -667,17 +715,22 @@ def _test_deps_with_extras(env):
             "quux[gone]; sys_platform == 'linux'",
             "quux[gone,here]; sys_platform == 'win32'",
             "quux[gone]; extra == 'x'",
+            # The missing extra is only used by an extra that is not requested.
+            "corge[nope]; extra == 'x'",
         ],
         provides_extra = ["x"],
         tags = ["pypi_name=foo", "pypi_version=1.0"],
+        include = ["bar", "baz", "baz_2", "corge", "quux", "qux"],
         # The values are the extras that are available in the hub
-        include = {
+        hub_extras = {
             "bar": ["socks"],
             "baz": ["a", "b"],
             "baz_2": [],
+            "corge": [],
             "quux": ["here"],
             "qux": [],
         },
+        deps_with_extras = True,
         repo = None,
         aliases = {},
         native = struct(
@@ -717,7 +770,7 @@ def _test_deps_with_extras(env):
             ":is_include_quux[here]_true": ["@pypi//quux:[here]"],
             "//conditions:default": [],
         })),
-        ("[x]", ["srcs", "@pypi//bar:[socks]", "@pypi//quux:pkg", "@pypi//qux:pkg"] + select({
+        ("[x]", ["srcs", "@pypi//bar:[socks]", "@pypi//corge:pkg", "@pypi//quux:pkg", "@pypi//qux:pkg"] + select({
             ":is_include_baz.2_true": ["@pypi//baz:pkg"],
             "//conditions:default": [],
         }) + select({
@@ -736,7 +789,8 @@ def _test_deps_with_extras(env):
     ])
 
     # The warning is printed once for each missing extra and not for each
-    # target or platform that uses it.
+    # target or platform that uses it. The `[x]` target is not used, because
+    # the extra is not requested, so there is no warning for `corge[nope]`.
     env.expect.that_collection(warnings).contains_exactly([
         "WARNING: foo 1.0 requires quux[gone], but the extra 'gone' is not in the lock file; add quux[gone] to the requirements or the lock file",
         "WARNING: foo 1.0 requires qux[missing], but the extra 'missing' is not in the lock file; add qux[missing] to the requirements or the lock file",

@@ -69,7 +69,6 @@ def _generate_group_libraries(repo_prefix, group_name, group_members):
     # is a member for the whl targets.
     group_members = sorted([group_member(d) for d in group_members])
     packages = sorted({_package(d): None for d in group_members})
-    whl_members = packages
 
     if repo_prefix:
         lib_dependencies = [
@@ -78,7 +77,7 @@ def _generate_group_libraries(repo_prefix, group_name, group_members):
         ]
         whl_file_deps = [
             "@%s%s//:%s" % (repo_prefix, normalize_name(d), WHEEL_FILE_IMPL_LABEL)
-            for d in whl_members
+            for d in packages
         ]
         visibility = [
             "@%s%s//:__pkg__" % (repo_prefix, normalize_name(d))
@@ -91,7 +90,7 @@ def _generate_group_libraries(repo_prefix, group_name, group_members):
         ]
         whl_file_deps = [
             "//%s:%s" % (normalize_name(d), WHEEL_FILE_IMPL_LABEL)
-            for d in whl_members
+            for d in packages
         ]
         visibility = ["//:__subpackages__"]
 

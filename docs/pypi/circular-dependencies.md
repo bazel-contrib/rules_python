@@ -65,16 +65,21 @@ be a part of the `airflow` cycle. For instance:
 )
 ```
 
-Each extra of a package has its own target, so a cycle that goes through an
-extra back to the package without extras, e.g. `foo[bar]` depending on `baz`
-which depends on `foo`, is not a cycle in Bazel and does not need a group. If
-the cycle includes the extra itself, e.g. `baz` depends on `foo[bar]`, then
-only the extra needs to be a member of the group:
+Each extra of a package has its own target and the members of a group are the
+packages without extras, unless the extra is listed. The dependencies that are
+written without extras, e.g. `baz` depending on `foo`, use `@pypi//foo`, which
+includes the extras of `foo` from the lock file. So if the lock file has
+`foo[bar]`, which depends on `baz`, which depends on `foo`, then the group
+needs `foo` and `baz` as the members, like without the extras.
+
+If a member depends on the extra itself, e.g. `baz` depends on `foo[bar]`,
+then the extra needs to be a member of the group as well:
 
 ```starlark
     ...
     experimental_requirement_cycles = {
         "foo": [
+            "foo",
             "foo[bar]",
             "baz",
         ]
@@ -82,9 +87,12 @@ only the extra needs to be a member of the group:
 )
 ```
 
-Only the targets of the members, `@pypi//foo:[bar]` and `@pypi//baz`, are
-then part of the group and the other targets of `foo`, e.g. `@pypi//foo:[]`,
-can be used without the group. There are no `whl` targets for the extras, so
+The package without extras, `foo`, can be left out if no member of the group
+depends on it.
+
+Only the targets of the members, e.g. `@pypi//foo:[bar]` and `@pypi//baz`, are
+part of the group and the targets of `foo` that are not members can be used
+without the group. There are no `whl` targets for the extras, so
 `@pypi//foo:whl` is a part of the group if `foo` or any of its extras is a
 member.
 
@@ -92,10 +100,6 @@ The extras have to be listed explicitly. If `foo` and `baz` are the members
 and `baz` depends on `foo[bar]`, the build fails with an error asking you to
 add `foo[bar]` to the group, because `@pypi//foo:[bar]` would not be a part of
 the group and would depend back on it.
-
-:::{versionadded} VERSION_NEXT_FEATURE
-Support for the extras as members of the groups.
-:::
 
 Alternatively, one could resolve the cycle by removing one leg of it.
 
@@ -112,3 +116,7 @@ Alternatively, one could use `rules_python`'s patching features to remove one
 leg of the dependency manually, for instance, by making
 `apache-airflow-providers-postgres` not explicitly depend on `apache-airflow` or
 perhaps `apache-airflow-providers-common-sql`.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+Support for the extras as members of the groups.
+:::

@@ -115,6 +115,11 @@ platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
 `@pypi//foo` includes only the extras requested for the target platform and
 `@pypi//foo:[bar]` on macOS is the same as `@pypi//foo:[]`.
 
+If the lock file requests two or more extras for a package on a platform, then
+`@pypi//foo` is a `py_library` that depends on the targets of the extras
+instead of an alias. It does not have the `pypi_name` and `pypi_version` tags,
+only the targets in the whl repositories have them.
+
 The dependencies of the packages use the extras written in the wheel
 `METADATA`, so if `foo` depends on `bar[socks]`, then `@pypi//foo` depends on
 `@pypi//bar:[socks]`. If the extra is not in the lock file, then `@pypi//foo`
@@ -143,7 +148,9 @@ wheels. Their `pkg` targets include the extras from the lock file and they
 have the `[]` target and the `[extra]` targets for the extras used in the lock
 file and for all of the extras that the package provides. The dependencies
 between the packages use the `pkg` targets and ignore the extras from the wheel
-`METADATA` like before, so the extras need to be in the lock file.
+`METADATA` like before, so the extras need to be in the lock file. The same
+applies to `pip_parse` in `WORKSPACE`, unless `use_hub_alias_dependencies` is
+set, because the repositories of the wheels depend on each other directly.
 
 With bzlmod the `whl` targets, e.g. `@pypi//foo:whl`, do not use the extras
 and include only the wheels of the package and its dependencies without extras.
@@ -152,10 +159,9 @@ requested in the lock file like before.
 
 The packages in a dependency group can also have only some of their extras in
 the group, see the [circular dependencies](./circular-dependencies) docs. A
-member without extras, e.g. `foo`, is only the package without extras, so a
-cycle that goes through `foo[bar]` needs `foo[bar]` as a member. If a member
-of the group depends on `foo[bar]` and only `foo` is a member, the build fails
-with an error asking you to add `foo[bar]` to the group.
+member without extras, e.g. `foo`, is only the package without extras. If a
+member of the group depends on `foo[bar]` and only `foo` is a member, the build
+fails with an error asking you to add `foo[bar]` to the group.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets and the support for extras in the `requirement`
