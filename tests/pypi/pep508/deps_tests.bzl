@@ -390,13 +390,15 @@ def test_deps_with_extras_excludes_and_includes(env):
     got = deps(
         "foo",
         requires_dist = ["bar", "bar[socks]", "baz[a]", "baz[b]", "qux[b]"],
-        # The excludes are dependencies and the includes are packages
+        # The excludes are dependencies and the includes are packages. A
+        # package is excluded together with its extras, e.g. a fellow member
+        # of a dependency group.
         excludes = ["Bar", "baz[A]"],
         include = ["bar", "baz"],
         keep_extras = True,
     )
 
-    env.expect.that_collection(got.deps).contains_exactly(["bar[socks]", "baz[b]"])
+    env.expect.that_collection(got.deps).contains_exactly(["baz[b]"])
 
 _tests.append(test_deps_with_extras_excludes_and_includes)
 
@@ -424,6 +426,24 @@ def test_deps_with_missing_extras(env):
     env.expect.that_collection(got.missing_extras).contains_exactly(["baz[gone]", "quux[gone]", "qux[gone]"])
 
 _tests.append(test_deps_with_missing_extras)
+
+def test_deps_with_missing_extras_that_are_not_used(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "bar[gone]; extra == 'x'",
+            "baz[gone]; extra == 'y'",
+        ],
+        extras = ["x"],
+        keep_extras = True,
+        available_extras = {"bar": [], "baz": []},
+    )
+
+    # Only the requirements of the requested extras are missing something.
+    env.expect.that_collection(got.deps).contains_exactly(["bar"])
+    env.expect.that_collection(got.missing_extras).contains_exactly(["bar[gone]"])
+
+_tests.append(test_deps_with_missing_extras_that_are_not_used)
 
 def deps_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(

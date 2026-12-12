@@ -114,14 +114,18 @@ def deps(
             dep = "{}[{}]".format(req.name_, e)
             if available == None or e in available:
                 dep_names.append(dep)
-            else:
+            elif not req.marker or _evaluate_any(req, want_extras):
+                # Only the requirements that are used with the given extras
+                # are missing something.
                 missing_extras[dep] = None
 
         # Without any extras that can be used, depend on the package itself.
         dep_names = dep_names or [req.name_]
 
         for dep in dep_names:
-            if dep not in excludes:
+            # The excluded packages are excluded with all of their extras,
+            # because the extras depend on the package itself.
+            if dep not in excludes and req.name_ not in excludes:
                 reqs_by_dep.setdefault(dep, []).append(req)
 
     for dep, dep_reqs in reqs_by_dep.items():
