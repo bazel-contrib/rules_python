@@ -260,6 +260,10 @@ accepting arbitrary Python versions.
             default = "//python/private:stamp",
             providers = [StampSettingInfo],
         ),
+        "_toolchain_coverage": lambda: attrb.Label(
+            default = "//python/private:toolchain_coverage_if_target_config",
+            providers = [PyInfo],
+        ),
         "_venvs_use_declare_symlink_flag": lambda: attrb.Label(
             default = labels.VENVS_USE_DECLARE_SYMLINK,
             providers = [BuildSettingInfo],
@@ -915,20 +919,31 @@ def _get_coverage_details(ctx):
 
     The {obj}`--coverage` flag, which can also be set per target via
     `config_settings`, takes precedence over the `coverage_tool` of the Python
-    runtime, which is handled by the bootstrap.
+    runtime, which is handled by the bootstrap. If neither is set, then the
+    `coverage` package of the toolchains that are configured with
+    `python.toolchain(configure_coverage_tool = True)` is used.
 
     Args:
         ctx: {type}`ctx` the rule ctx.
 
     Returns:
         {type}`struct` with attributes:
-        * dep: {type}`Target | None` the `coverage` flag target to add to the
+        * dep: {type}`Target | None` the `coverage` target to add to the
           dependencies of the executable.
         * rcfiles: {type}`depset[File]` the files that may contain the
           `.coveragerc` files to merge. They are filtered when the bootstrap is
           expanded, see `_map_coverage_rcfile`.
     """
     target = ctx.attr._coverage_flag
+    runtime = _maybe_get_runtime_from_ctx(ctx)
+    if (
+        SentinelInfo in target and
+        not runtime.coverage_tool and
+        # The legacy runtimes cannot use a dependency as the coverage tool.
+        hasattr(runtime, "stage2_bootstrap_template")
+    ):
+        target = ctx.attr._toolchain_coverage
+
     if (
         not ctx.configuration.coverage_enabled or
         _is_tool_config(ctx) or
@@ -940,7 +955,7 @@ def _get_coverage_details(ctx):
         dep = target
         rcfiles = target[DefaultInfo].default_runfiles.files
     return struct(
-        # Target | None; `--coverage` target to add to executable deps.
+        # Target | None; the `coverage` target to add to executable deps.
         dep = dep,
         # depset[File]; runfiles from `dep` to scan for `.coveragerc` files.
         rcfiles = rcfiles,
@@ -950,7 +965,7 @@ def _map_coverage_rcfile(f):
     """Maps a runfiles `File` to its `.coveragerc` `short_path`, if applicable.
 
     Args:
-        f: {type}`File` runfile from the `--coverage` target.
+        f: {type}`File` runfile from the `coverage` target.
 
     Returns:
         {type}`str | None` `File.short_path` (relative to the main repository,
