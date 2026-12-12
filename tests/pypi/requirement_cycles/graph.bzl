@@ -184,6 +184,9 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
         # `config.bzl` otherwise.
         extras = list(extras),
         hub_extras = graph.hub_extras,
+        # The dependencies use the extras in the `Requires-Dist`, if there is
+        # a hub that has the targets for them.
+        deps_with_extras = not graph.legacy,
         include = graph.versions.keys(),
         dep_template = dep_template,
         group_name = group_name,
@@ -483,9 +486,9 @@ def installed(graph, name, platform):
     """Return the packages that an installer installs for the package.
 
     The package is installed with the extras that are locked for it on the
-    platform. Like in the hub repository, the dependencies of a package are
-    the locked packages with their locked extras, the extras in the
-    `Requires-Dist` are not used.
+    platform. The dependencies of a package are the locked packages with
+    their locked extras, the extras in the `Requires-Dist` are not used, so
+    this cannot be used for the packages that depend on extras.
 
     Args:
         graph: the value returned by `build_graph`.

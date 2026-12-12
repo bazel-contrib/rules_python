@@ -484,6 +484,90 @@ def _test_cycle_through_an_extra_on_one_platform(env):
 
 _tests.append(_test_cycle_through_an_extra_on_one_platform)
 
+def _test_dependencies_on_extras(env):
+    packages = {
+        "a": pkg(requires_dist = ["b; extra == 'x'", "c; extra == 'y'"], provides_extra = ["x", "y"]),
+        "b": pkg(),
+        "c": pkg(),
+        "user": pkg(requires_dist = ["a[x]"]),
+        "user2": pkg(requires_dist = ["a[x,nope]", "a[y]; sys_platform == 'linux'"]),
+    }
+    lock = {
+        platform: {"a": "[x,y]", "b": "", "c": "", "user": "", "user2": ""}
+        for platform in ["linux", "osx"]
+    }
+
+    graph = build_graph(packages = packages, lock = lock)
+    expect_no_cycle(env, graph)
+
+    # Only the extras that the package depends on are used and not all of
+    # the extras that are locked.
+    expect_closure(env, graph, "user", {"linux osx": ["a", "b", "user"]})
+    expect_closure(env, graph, "user2", {
+        "linux": ["a", "b", "c", "user2"],
+        "osx": ["a", "b", "user2"],
+    })
+
+    # The extras that are not locked are not used.
+    env.expect.that_collection(graph.warnings).contains_exactly([
+        "WARNING: user2 requires a[nope], but the extra 'nope' is not in the " +
+        "lock file; add a[nope] to the requirements or the lock file",
+    ])
+
+_tests.append(_test_dependencies_on_extras)
+
+def _test_dependency_on_an_extra_of_a_member(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a"]),
+        "c": pkg(),
+        "user": pkg(requires_dist = ["a[x]"]),
+        "user2": pkg(requires_dist = ["b"]),
+    }
+    lock = {"linux": {"a": "[x]", "b": "", "c": "", "user": "", "user2": ""}}
+
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "user", {"linux": ["a", "b", "c", "user"]})
+    expect_closure(env, graph, "user2", {"linux": ["a", "b", "user2"]})
+
+_tests.append(_test_dependency_on_an_extra_of_a_member)
+
+def _test_members_that_depend_on_extras(env):
+    packages = {
+        "a": pkg(requires_dist = ["b[y]; extra == 'x'", "c; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a[x]; extra == 'y'", "d; extra == 'y'"], provides_extra = ["y"]),
+        "c": pkg(),
+        "d": pkg(),
+    }
+    lock = {"linux": {"a": "[x]", "b": "[y]", "c": "", "d": ""}}
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock))
+
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    expect_no_cycle(env, graph)
+
+    # NOTE: the members of the group are the packages without extras, so the
+    # dependencies of the extras of the other members are not there.
+    expect_closure(env, graph, "a", {"linux": ["a", "b", "c"]})
+    expect_closure(env, graph, "b", {"linux": ["a", "b", "d"]})
+
+_tests.append(_test_members_that_depend_on_extras)
+
+def _test_member_that_depends_on_an_extra_that_is_not_locked(env):
+    packages = {
+        "a": pkg(requires_dist = ["b[nope]"]),
+        "b": pkg(requires_dist = ["a"]),
+    }
+
+    expect_cycle(env, build_graph(packages = packages))
+
+    graph = build_graph(packages = packages, groups = {"g": ["a", "b"]})
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "a", {"*": ["a", "b"]})
+
+_tests.append(_test_member_that_depends_on_an_extra_that_is_not_locked)
+
 def _test_legacy_with_extras(env):
     packages = {
         "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x", "z"]),
