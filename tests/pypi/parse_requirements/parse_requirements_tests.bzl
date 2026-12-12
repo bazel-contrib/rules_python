@@ -145,12 +145,14 @@ def _make_platforms(platform_names):
         )
     return platforms
 
-def parse_requirements(debug = False, ctx = None, **kwargs):
+def parse_requirements(debug = False, ctx = None, printer = None, **kwargs):
     """Get requirements by calling the original parse_requirements.
 
     Args:
       debug: If True, set verbosity to TRACE.
       ctx: An optional context overriding the default test fixtures.
+      printer: An optional function to call with the log messages instead of
+        printing them.
       **kwargs: forwarded to the underlying function.
 
     Returns:
@@ -177,7 +179,7 @@ def parse_requirements(debug = False, ctx = None, **kwargs):
                 REPO_DEBUG_ENV_VAR: "1",
                 REPO_VERBOSITY_ENV_VAR: "TRACE" if debug else "INFO",
             }.get,
-        ), "unit-test"),
+        ), "unit-test", printer = printer),
         **kwargs
     )
 
@@ -1173,9 +1175,12 @@ def _test_uv_lock_url_sdist(env):
     """Test that the sdist of a direct URL source uses the URL of the source."""
 
     # uv only records the hash in the `sdist` of such a package.
+    logs = []
     got = parse_requirements(
         uv_lock = "uv_lock_foo_url_sdist",
+        printer = lambda *args: logs.append(args),
     )
+    env.expect.that_collection(logs).contains_exactly([])
     env.expect.that_collection(got).contains_exactly([
         struct(
             name = "foo",
@@ -1186,10 +1191,11 @@ def _test_uv_lock_url_sdist(env):
                 struct(
                     distribution = "foo",
                     extra_pip_args = [],
-                    requirement_line = "foo==0.0.1",
+                    # Not `foo==0.0.1`: pip would prefer a wheel of that
+                    # version from the index to the locked sdist.
+                    requirement_line = "foo @ https://example.org/archive/0123abcd.tar.gz --hash=sha256:feedcafe",
                     target_platforms = ["linux_x86_64"],
-                    # Not the basename of the URL: pip has to find the file
-                    # for the `foo==0.0.1` requirement.
+                    # Not the basename of the URL, which can be anything.
                     filename = "foo-0.0.1.tar.gz",
                     digest = "sha256:feedcafe",
                     url = "https://example.org/archive/0123abcd.tar.gz",
@@ -1201,15 +1207,151 @@ def _test_uv_lock_url_sdist(env):
 
 _tests.append(_test_uv_lock_url_sdist)
 
+def _test_uv_lock_url_sdist_variants(env):
+    """Test the filename and the requirement of the direct URL sdists."""
+    cases = {
+        # name: (source, want filename, want url, want requirement)
+        "Foo.Bar": (
+            {"url": "https://example.org/a/0123abcd.tar.gz"},
+            "foo_bar-0.0.1.tar.gz",
+            "https://example.org/a/0123abcd.tar.gz",
+            "Foo.Bar @ https://example.org/a/0123abcd.tar.gz --hash=sha256:feedcafe",
+        ),
+        "fragment": (
+            {"url": "https://example.org/a/main.zip?token=a/b.txt#egg=fragment"},
+            "fragment-0.0.1.zip",
+            "https://example.org/a/main.zip?token=a/b.txt#egg=fragment",
+            "fragment @ https://example.org/a/main.zip?token=a/b.txt --hash=sha256:feedcafe",
+        ),
+        "subdirectory": (
+            {"subdirectory": "python/foo", "url": "https://example.org/a/main.tgz"},
+            "subdirectory-0.0.1.tgz",
+            "https://example.org/a/main.tgz",
+            "subdirectory @ https://example.org/a/main.tgz#subdirectory=python/foo --hash=sha256:feedcafe",
+        ),
+        # Bazel cannot download it without a filename, so it is left to pip.
+        "unsupported": (
+            {"url": "https://example.org/a/main.tar.zst"},
+            "",
+            "",
+            "unsupported @ https://example.org/a/main.tar.zst --hash=sha256:feedcafe",
+        ),
+        "upper": (
+            {"url": "https://example.org/a/MAIN.TAR.BZ2"},
+            "upper-0.0.1.tar.bz2",
+            "https://example.org/a/MAIN.TAR.BZ2",
+            "upper @ https://example.org/a/MAIN.TAR.BZ2 --hash=sha256:feedcafe",
+        ),
+    } | {
+        "ext" + ext.replace(".", "-"): (
+            {"url": "https://example.org/a/main" + ext},
+            "ext{}-0.0.1{}".format(ext.replace(".", "_"), ext),
+            "https://example.org/a/main" + ext,
+            "ext{} @ https://example.org/a/main{} --hash=sha256:feedcafe".format(ext.replace(".", "-"), ext),
+        )
+        for ext in [".tar", ".tbz", ".tar.xz", ".txz", ".tlz", ".tar.lz", ".tar.lzma"]
+    }
+
+    logs = []
+    got = parse_requirements(
+        ctx = mocks.mctx(
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv.lock": json.encode({
+                    "package": [
+                        {
+                            "name": name,
+                            "sdist": {"hash": "sha256:feedcafe"},
+                            "source": case[0],
+                            "version": "0.0.1",
+                        }
+                        for name, case in cases.items()
+                    ],
+                }),
+            },
+        ),
+        uv_lock = "uv.lock",
+        printer = lambda *args: logs.append(args),
+    )
+
+    env.expect.that_collection(logs).contains_exactly([])
+    env.expect.that_dict({
+        pkg.srcs[0].distribution: (
+            pkg.srcs[0].filename,
+            pkg.srcs[0].url,
+            pkg.srcs[0].requirement_line,
+        )
+        for pkg in got
+    }).contains_exactly({
+        name: case[1:]
+        for name, case in cases.items()
+    })
+
+    # Only the sdists that are downloaded by Bazel have the digest.
+    env.expect.that_dict({
+        pkg.srcs[0].distribution: pkg.srcs[0].digest
+        for pkg in got
+    }).contains_exactly({
+        name: "sha256:feedcafe" if case[1] else ""
+        for name, case in cases.items()
+    })
+
+_tests.append(_test_uv_lock_url_sdist_variants)
+
+def _test_uv_lock_url_sdist_with_extras(env):
+    """Test that the extras are in the direct reference."""
+    got = parse_requirements(
+        ctx = mocks.mctx(
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv.lock": json.encode({
+                    "package": [
+                        {
+                            "name": "foo",
+                            "provides-extras": ["extra"],
+                            "sdist": {"hash": "sha256:feedcafe"},
+                            "source": {"url": "https://example.org/a/main.tar.gz"},
+                            "version": "0.0.1",
+                        },
+                        {
+                            "dependencies": [{"extra": ["extra"], "name": "foo"}],
+                            "name": "root",
+                            "source": {"virtual": "."},
+                            "version": "0",
+                        },
+                    ],
+                }),
+            },
+        ),
+        uv_lock = "uv.lock",
+    )
+
+    requirement_lines = []
+    for pkg in got:
+        requirement_lines.extend([src.requirement_line for src in pkg.srcs])
+    env.expect.that_collection(requirement_lines).contains_exactly([
+        "foo[extra] @ https://example.org/a/main.tar.gz --hash=sha256:feedcafe",
+    ])
+
+_tests.append(_test_uv_lock_url_sdist_with_extras)
+
 def _test_uv_lock_path_source(env):
     """Test that the local files of a path source are not a failure."""
 
     # uv records no URL for them: the hash for an sdist and the filename for a
     # wheel. There is nothing to download, so they have no sources, the same
     # as the workspace members.
+    logs = []
     got = parse_requirements(
         uv_lock = "uv_lock_foo_path",
+        printer = lambda _, message: logs.append(message),
     )
+    env.expect.that_collection(logs).contains_exactly([
+        "uv.lock: the local files of '{}' are not supported, e.g. of a `path` source. They are ignored and the package may not be available in the hub.".format(name)
+        for name in ["bar", "foo"]
+    ])
     env.expect.that_collection(got).contains_exactly([
         struct(
             name = "bar",
