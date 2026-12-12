@@ -79,7 +79,16 @@ _config = {
 _annotations = {}
 
 def requirement(name):
-    return "@my_project_pip_deps_vendored_{}//:{}".format(pip_utils.normalize_name(name), "pkg")
+    """Return the label for the package.
+
+    Args:
+        name: The name of the package with at most one extra, e.g. `foo`,
+            `foo[]` or `foo[bar]`.
+
+    Returns:
+        The label of the package.
+    """
+    return pip_utils.requirement_label("@my_project_pip_deps_vendored_{}//:{}", name)
 
 def whl_requirement(name):
     return "@my_project_pip_deps_vendored_{}//:{}".format(pip_utils.normalize_name(name), "whl")

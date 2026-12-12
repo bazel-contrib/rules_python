@@ -55,6 +55,45 @@ def whl_extra_label(extra):
     """
     return WHEEL_FILE_IMPL_LABEL + extra_label(extra)
 
+def requirement_label(tmpl, requirement, *, _fail = fail):
+    """Return the label for a requirement given a label template.
+
+    This is public API as `pip_utils.requirement_label` in
+    `@rules_python//python:pip.bzl`, because the generated `requirements.bzl`
+    files, which may be vendored, use it.
+
+    Args:
+        tmpl: {type}`str` the label template with two `{}` placeholders for
+            the package name and the target name.
+        requirement: {type}`str` the name of the package with at most one
+            extra, e.g. `foo`, `foo[]` or `foo[bar]`.
+        _fail: the function to call on errors, used in tests.
+
+    Returns:
+        {type}`str | None` the label of the `pkg` target if no extras are
+        given, the label of the `[]` target if empty extras are given, or the
+        label of the `[extra]` target if one extra is given. `None` on errors.
+    """
+    name, bracket, rest = requirement.partition("[")
+    name = normalize_name(name.strip())
+    if not bracket:
+        return tmpl.format(name, PY_LIBRARY_PUBLIC_LABEL)
+
+    extras, closing, trailing = rest.partition("]")
+    extras = sorted({
+        normalize_name(extra.strip()): None
+        for extra in extras.split(",")
+        if extra.strip()
+    })
+    if not closing or trailing.strip():
+        _fail("Only the name and an extra are supported by 'requirement', got '{}'.".format(requirement))
+        return None
+    if len(extras) > 1:
+        _fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
+        return None
+
+    return tmpl.format(name, extra_label(extras[0] if extras else ""))
+
 def _parse_member(spec):
     # The requirement parser fails on the members that are not valid
     # requirements, e.g. because of an invalid marker.

@@ -80,6 +80,8 @@ def _process_requirements(pkg_labels, python_version, repo_prefix):
 {process_requirements_calls}
 
 def requirement(name):
+    if "[" in name:
+        fail("The extras are not supported by the requirement helper of multi_pip_parse, got: " + name)
     return "{macro_tmpl}".format(pip_utils.normalize_name(name), "pkg")
 
 def whl_requirement(name):

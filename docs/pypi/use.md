@@ -68,9 +68,9 @@ example above, you'd just put `requirement("useful_dep")` or
 If you need only some of the extras, the hub repo also has a target for the
 package without any extras and a target for each extra used in the lock file,
 in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
-has the same targets. The hubs of `multi_pip_parse` do not have them. For
-example, if the lock file has `google-api-core[async_rest,grpc]`, then the hub
-has:
+has the same targets. The hubs of `multi_pip_parse` do not have them and
+their `requirement` helper fails for a requirement with extras. For example, if
+the lock file has `google-api-core[async_rest,grpc]`, then the hub has:
 
 ```
 @pypi//google_api_core               # The package with the requested extras
@@ -82,9 +82,22 @@ has:
 Extra names are normalized in the same way as the package names, so
 `async-rest` becomes `async_rest`.
 
+The `requirement` helper supports the same syntax:
+
+```starlark
+load("@pypi//:requirements.bzl", "requirement")
+
+py_library(
+    name = "my_lib",
+    deps = [
+        requirement("google-api-core[grpc]"),
+    ],
+)
+```
+
 There are no targets for combinations of extras, because each `[extra]` target
-already includes the package. To request more than one extra, depend on the
-target of each extra:
+already includes the package. The `requirement` helper accepts at most one
+extra. To request more than one extra, depend on the target of each extra:
 
 ```starlark
 py_library(
@@ -176,7 +189,8 @@ group depends on `foo[bar]` and `foo[bar]` is not a member, a warning asking
 you to add `foo[bar]` to the group is printed.
 
 :::{versionadded} VERSION_NEXT_FEATURE
-The `[]` and `[extra]` targets were added.
+The `[]` and `[extra]` targets and the support for extras in the `requirement`
+helper were added.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
