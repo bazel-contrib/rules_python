@@ -4,7 +4,6 @@
 """
 
 load("@rules_python//python:pip.bzl", "pip_utils")
-load("@rules_python//python/private/pypi:labels.bzl", "requirement_label")
 
 all_requirements = %%ALL_REQUIREMENTS%%
 
@@ -24,7 +23,7 @@ def requirement(name):
     Returns:
         The label of the package.
     """
-    return requirement_label("%%MACRO_TMPL%%", name)
+    return pip_utils.requirement_label("%%MACRO_TMPL%%", name)
 
 def whl_requirement(name):
     return "%%MACRO_TMPL%%".format(pip_utils.normalize_name(name), "whl")

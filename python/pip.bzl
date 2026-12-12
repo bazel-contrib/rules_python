@@ -24,6 +24,7 @@ rest of the symbols are for legacy `WORKSPACE` setups.
 """
 
 load("//python/private:normalize_name.bzl", "normalize_name")
+load("//python/private/pypi:labels.bzl", "requirement_label")
 load("//python/private/pypi:multi_pip_parse.bzl", _multi_pip_parse = "multi_pip_parse")
 load("//python/private/pypi:package_annotation.bzl", _package_annotation = "package_annotation")
 load("//python/private/pypi:pip_compile.bzl", "pip_compile")
@@ -38,7 +39,13 @@ whl_filegroup = _whl_filegroup
 
 # Extra utilities visible to rules_python users.
 pip_utils = struct(
+    # Normalize a PyPI package name, e.g. `Foo.Bar` to `foo_bar`.
     normalize_name = normalize_name,
+    # Return the label for a requirement with at most one extra, e.g.
+    # `foo[bar]`, given a label template with two `{}` placeholders for the
+    # package and the target names. Used by the generated `requirements.bzl`
+    # files. Added in VERSION_NEXT_FEATURE.
+    requirement_label = requirement_label,
 )
 
 # The following are only exported here because they are used from

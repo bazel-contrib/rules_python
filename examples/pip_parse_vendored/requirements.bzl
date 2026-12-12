@@ -5,7 +5,6 @@
 
 load("@rules_python//python:pip.bzl", "pip_utils")
 load("@rules_python//python/pip_install:pip_repository.bzl", "whl_config_repo", "whl_library")
-load("@rules_python//python/private/pypi:labels.bzl", "requirement_label")  # buildifier: disable=bzl-visibility
 
 all_requirements = [
     "@my_project_pip_deps_vendored_certifi//:pkg",
@@ -89,7 +88,7 @@ def requirement(name):
     Returns:
         The label of the package.
     """
-    return requirement_label("@my_project_pip_deps_vendored_{}//:{}", name)
+    return pip_utils.requirement_label("@my_project_pip_deps_vendored_{}//:{}", name)
 
 def whl_requirement(name):
     return "@my_project_pip_deps_vendored_{}//:{}".format(pip_utils.normalize_name(name), "whl")
