@@ -14,9 +14,12 @@
 """Tests for construction of Python version matching config settings."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:pep508_deps.bzl", "deps")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_deps.bzl", "parse_requires_dist", _deps = "deps")  # buildifier: disable=bzl-visibility
 
 _tests = []
+
+def deps(name, *, requires_dist, **kwargs):
+    return _deps(name, reqs = parse_requires_dist(requires_dist), **kwargs)
 
 def test_simple_deps(env):
     got = deps(
@@ -426,6 +429,22 @@ def test_deps_with_missing_extras(env):
     env.expect.that_collection(got.missing_extras).contains_exactly(["baz[gone]", "quux[gone]", "qux[gone]"])
 
 _tests.append(test_deps_with_missing_extras)
+
+def test_deps_with_missing_extras_of_excluded(env):
+    got = deps(
+        "foo",
+        requires_dist = ["bar[gone]", "baz[gone]"],
+        excludes = ["bar"],
+        keep_extras = True,
+        available_extras = {"bar": [], "baz": []},
+    )
+
+    # The dependency on the excluded package is dropped, so there is nothing
+    # to add to the lock file for it.
+    env.expect.that_collection(got.deps).contains_exactly(["baz"])
+    env.expect.that_collection(got.missing_extras).contains_exactly(["baz[gone]"])
+
+_tests.append(test_deps_with_missing_extras_of_excluded)
 
 def test_deps_with_missing_extras_that_are_not_used(env):
     got = deps(

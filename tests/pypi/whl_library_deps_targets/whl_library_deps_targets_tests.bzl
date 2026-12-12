@@ -482,6 +482,55 @@ def _test_requested_extras_in_group_legacy(env):
 
 _tests.append(_test_requested_extras_in_group_legacy)
 
+def _test_requested_extras_in_group(env):
+    alias_calls = []
+    py_library_calls = []
+    filegroup_calls = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        requires_dist = ["qux", "bar", "bar; extra == 'a'", "baz; extra == 'a'"],
+        provides_extra = ["a", "b"],
+        extras = ["a"],
+        group_name = "group",
+        group_deps = ["foo", "bar"],
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
+            alias = lambda **kwargs: alias_calls.append(kwargs),
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: None,
+        ),
+    )
+
+    # The group library is in the hub, which adds it to all of the targets of
+    # the member, so none of them depend on the other members. Otherwise the
+    # `[<extra>]` targets of two members would depend on each other.
+    hub_only = ["@pypi//:__subpackages__"]
+    env.expect.that_collection(alias_calls).contains_exactly([])
+    env.expect.that_collection([
+        (c["name"], c["deps"], c["visibility"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("pkg", ["srcs", "@pypi//baz:pkg", "@pypi//qux:pkg"], hub_only),
+        ("[a]", ["srcs", "@pypi//baz:pkg", "@pypi//qux:pkg"], hub_only),
+        ("[b]", ["srcs", "@pypi//qux:pkg"], hub_only),
+        ("[]", ["srcs", "@pypi//qux:pkg"], hub_only),
+    ])
+    env.expect.that_collection([
+        (c["name"], c["data"], c["visibility"])
+        for c in filegroup_calls
+    ]).contains_exactly([
+        ("whl", ["@pypi//baz:whl", "@pypi//qux:whl"], hub_only),
+    ])
+
+_tests.append(_test_requested_extras_in_group)
+
 def _test_deps_with_extras(env):
     filegroup_calls = []
     py_library_calls = []

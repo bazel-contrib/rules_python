@@ -33,28 +33,24 @@ def parse_requires_dist(requires_dist):
     """
     return sorted(
         [requirement(r) for r in requires_dist],
-        key = lambda x: "{}:{}:".format(x.name, sorted(x.extras), x.marker),
+        key = lambda x: "{}:{}:{}".format(x.name, sorted(x.extras), x.marker),
     )
 
 def deps(
         name,
         *,
-        requires_dist = [],
-        reqs = None,
+        reqs,
         extras = [],
         excludes = [],
         include = [],
         keep_extras = False,
         available_extras = None):
-    """Parse the RequiresDist from wheel METADATA
+    """Get the dependencies from the RequiresDist of the wheel METADATA
 
     Args:
         name: {type}`str` the name of the wheel.
-        requires_dist: {type}`list[str]` the list of RequiresDist lines from the
-            METADATA file.
-        reqs: {type}`list[struct] | None` the result of
-            {obj}`parse_requires_dist`, used instead of `requires_dist` by the
-            callers that need the dependencies for many sets of extras.
+        reqs: {type}`list[struct]` the `Requires-Dist` lines of the METADATA
+            file parsed by {obj}`parse_requires_dist`.
         excludes: {type}`list[str]` what dependencies should we exclude, e.g.
             `foo` or `foo[bar]`, in the same format as the returned values.
         include: {type}`list[str]` what packages should we exclude. If it is not
@@ -81,8 +77,6 @@ def deps(
         with extras and `keep_extras` is set. A dependency with multiple
         extras, e.g. `foo[bar,baz]`, is returned as `foo[bar]` and `foo[baz]`.
     """
-    if reqs == None:
-        reqs = parse_requires_dist(requires_dist)
     if not reqs:
         return struct(
             deps = [],
@@ -108,6 +102,11 @@ def deps(
         if include and req.name_ not in include:
             continue
 
+        # The excluded packages are excluded with all of their extras,
+        # because the extras depend on the package itself.
+        if req.name_ in excludes:
+            continue
+
         dep_names = []
         available = (available_extras or {}).get(req.name_)
         for e in req.extras if keep_extras else []:
@@ -123,10 +122,7 @@ def deps(
         dep_names = dep_names or [req.name_]
 
         for dep in dep_names:
-            # The excluded packages are excluded with all of their extras,
-            # because the extras depend on the package itself.
-            if dep not in excludes and req.name_ not in excludes:
-                reqs_by_dep.setdefault(dep, []).append(req)
+            reqs_by_dep.setdefault(dep, []).append(req)
 
     for dep, dep_reqs in reqs_by_dep.items():
         _add_reqs(

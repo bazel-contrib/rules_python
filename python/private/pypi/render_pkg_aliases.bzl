@@ -314,11 +314,11 @@ def available_extras(aliases):
     Returns:
         {type}`dict[str, list[str]]` the sorted extras for each package.
     """
-    return {
-        pkg: sorted({
-            extra: None
-            for setting in settings
-            for extra in setting.extras or []
-        })
-        for pkg, settings in aliases.items()
-    }
+    ret = {}
+    for pkg, settings in aliases.items():
+        extras = {}
+        for setting in settings:
+            for extra in setting.extras or []:
+                extras[extra] = None
+        ret[pkg] = sorted(extras)
+    return ret

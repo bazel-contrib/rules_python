@@ -1,4 +1,4 @@
-"""A list of packages that this logical testdata hub repo contains."""
+"""The packages that this logical testdata hub repo contains and their extras."""
 
 # The values are the extras that are requested in the hub, the `pkg` package
 # does not provide the `nope` extra.
