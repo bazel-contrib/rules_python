@@ -1,0 +1,5 @@
+load(":default_extras_tests.bzl", "default_extras_test_suite")
+
+default_extras_test_suite(
+    name = "default_extras_tests",
+)

@@ -191,27 +191,39 @@ you to add `foo[bar]` to the group is printed.
 (default-extras)=
 ### The default extras
 
-With bzlmod you can configure a hub to not include the extras from the lock
-file in the default targets of the packages, so that `@pypi//foo` is the same
-as `@pypi//foo:[]` and the extras are only used through the `[extra]` targets:
+The {flag}`pypi_default_extras` flag sets the extras of the default targets of
+the packages, i.e. `@pypi//foo`, `@pypi//foo:pkg` and `@pypi//foo:whl`. With
+`none` they are the same as `@pypi//foo:[]`, so the extras are only used
+through the `[extra]` targets:
+
+```
+bazel build --@rules_python//python/config_settings:pypi_default_extras=none //...
+```
+
+It can also be set for a single binary or test with the `config_settings`
+attribute, see {attr}`py_binary.config_settings`:
 
 ```starlark
-pip.configure(
-    hub_name = "pypi",
-    default_extras = "none",
+py_test(
+    name = "my_test",
+    srcs = ["my_test.py"],
+    config_settings = {
+        "@rules_python//python/config_settings:pypi_default_extras": "none",
+    },
+    deps = ["@pypi//foo:[bar]"],
 )
 ```
 
 A target then only has the extras that it or its dependencies ask for. This
 also applies to the dependencies between the packages of a hub with a
 requirements file, which use `@pypi//foo` if the wheel `METADATA` requests
-`foo` without extras. The `whl` targets, e.g. `@pypi//foo:whl`, do not include
-the wheels of the dependencies of the extras either.
+`foo` without extras. The flag works with bzlmod and `WORKSPACE`, also for the
+unified `@pypi` hub, but not for the labels of a vendored `requirements.bzl`,
+which point to the repositories of the wheels.
 
-The default, `default_extras = "locked"`, includes all of the extras that the
-lock file requests for the package. It may change to `"none"` in
-`rules_python` 3.0, so set {attr}`pip.configure.default_extras` if your build
-depends on either behavior.
+The default, `locked`, includes all of the extras that the lock file requests
+for the package. It may change to `none` in `rules_python` 3.0, so set the
+flag if your build depends on either behavior.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets and the support for extras in the `requirement`
@@ -231,7 +243,7 @@ the packages without extras.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE
-The {attr}`pip.configure.default_extras` attribute was added.
+The {flag}`pypi_default_extras` flag was added.
 :::
 
 ## Consuming Wheel Dists Directly

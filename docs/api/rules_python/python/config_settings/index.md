@@ -393,6 +393,23 @@ Values:
 :::
 ::::
 
+::::{bzl:flag} pypi_default_extras
+The extras that the default targets of the packages in the PyPI hubs have,
+e.g. `@pypi//foo`, `@pypi//foo:pkg` and `@pypi//foo:whl`.
+
+Values:
+* `locked`: (default) The extras that the lock file requests for the package
+  on the target platform.
+* `none`: No extras, the same as `@pypi//foo:[]`. Depend on the
+  `@pypi//foo:[extra]` targets to use the extras.
+
+See {ref}`default-extras` for an example. The default may change to `none` in
+`rules_python` 3.0.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+::::
+
 
 ::::
 

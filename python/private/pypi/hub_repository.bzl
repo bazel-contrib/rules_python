@@ -42,7 +42,6 @@ def _impl(rctx):
         extra_hub_aliases = rctx.attr.extra_hub_aliases,
         requirement_cycles = rctx.attr.groups,
         platform_config_settings = rctx.attr.platform_config_settings,
-        pkg_without_extras = rctx.attr.pkg_without_extras,
     )
     for path, contents in aliases.items():
         rctx.file(path, contents)
@@ -111,14 +110,6 @@ to the wheel repositories.
             doc = """
 The list of packages that will be exposed via all_*requirements macros.
 Defaults to whl_map keys unless `hide_unexposed_packages` is set.
-""",
-        ),
-        "pkg_without_extras": attr.bool(
-            default = False,
-            doc = """
-Make the `pkg` and `whl` targets of the packages the same as the targets without
-extras, instead of including the extras that the lock file requests. Set with
-`pip.configure(default_extras = "none")`.
 """,
         ),
         "platform_config_settings": attr.string_list_dict(

@@ -2,13 +2,11 @@
 
 def configure(
         *,
-        default_extras = "",
         dependency_groups = [],
         hub_name,
         pyproject_toml = None):
     """Simulate the PyPI extension configure tag class for testing."""
     return struct(
-        default_extras = default_extras,
         dependency_groups = dependency_groups,
         hub_name = hub_name,
         pyproject_toml = pyproject_toml,

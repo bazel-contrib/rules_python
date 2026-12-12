@@ -16,7 +16,7 @@ load("//python/private/pypi:labels.bzl", "extra_label", "group_members", "group_
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_requirement.bzl", "requirement")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:pkg_aliases.bzl", "pkg_aliases")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pkg_aliases.bzl", "DEFAULT_EXTRAS_NONE", "pkg_aliases")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_library_deps_targets.bzl", "whl_library_deps_targets")  # buildifier: disable=bzl-visibility
 
@@ -231,7 +231,6 @@ def _hub_package(graph, *, name, repos, group_name, groups):
         group_name = group_name,
         group_extras = sorted(markers) or None,
         group_markers = {extra: marker for extra, marker in markers.items() if marker},
-        pkg_without_extras = graph.pkg_without_extras,
         native = native,
         rules = rules,
         select = _select,
@@ -280,9 +279,10 @@ def build_graph(
         deps_without_extras: {type}`bool` create the targets like the hub of
             a `uv.lock` file does, where the dependencies that are written
             without extras use the packages without extras.
-        pkg_without_extras: {type}`bool` create the targets like a hub with
-            `pip.configure(default_extras = "none")` does, where the `pkg`
-            targets do not have the locked extras.
+        pkg_without_extras: {type}`bool` evaluate the targets with the
+            `pypi_default_extras` flag set to `none`, where the `pkg` targets
+            do not have the locked extras. The graph has the targets of both
+            values of the flag.
 
     Returns:
         A struct with the graph to be used with the functions in this file.
@@ -477,6 +477,8 @@ def dangling_labels(graph):
     return sorted(ret)
 
 def _holds(graph, condition, platform):
+    if condition == DEFAULT_EXTRAS_NONE:
+        return graph.pkg_without_extras
     if condition in graph.settings:
         return evaluate(graph.settings[condition], env = platform.env)
 

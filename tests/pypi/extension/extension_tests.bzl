@@ -159,7 +159,6 @@ def _parse_modules(env, **kwargs):
             declared_deps = subjects.dict,
             default_hub = subjects.str,
             exposed_packages = subjects.dict,
-            hub_default_extras = subjects.dict,
             hub_deps_without_extras = subjects.dict,
             hub_group_map = subjects.dict,
             hub_whl_map = subjects.dict,
@@ -1024,28 +1023,8 @@ def _test_configure(env):
 
     pypi.exposed_packages().contains_exactly({"pypi_a": ["simple"]})
     pypi.configured_hubs().contains_exactly({"pypi_a": ["simple"]})
-    pypi.hub_default_extras().contains_exactly({})
 
 _tests.append(_test_configure)
-
-def _test_configure_default_extras(env):
-    # The precedence of the tags is tested in `hub_exposure_tests`.
-    pypi = _configure_parse_modules(
-        env,
-        _mod(
-            name = "rules_python",
-            parse = [_configure_parse()],
-            configure = [
-                _configure(hub_name = "pypi_a", default_extras = "none"),
-            ],
-        ),
-    )
-
-    # The tag does not limit the packages of the hub.
-    pypi.configured_hubs().contains_exactly({})
-    pypi.hub_default_extras().contains_exactly({"pypi_a": "none"})
-
-_tests.append(_test_configure_default_extras)
 
 def _test_configure_platform_specific(env):
     # A selected package that is not available on all of the platforms is

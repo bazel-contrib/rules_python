@@ -20,6 +20,7 @@ load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-
 load("//python/private/pypi:config_settings.bzl", "config_settings")  # buildifier: disable=bzl-visibility
 load(
     "//python/private/pypi:pkg_aliases.bzl",
+    "DEFAULT_EXTRAS_NONE",
     "multiplatform_whl_aliases",
     "pkg_aliases",
 )  # buildifier: disable=bzl-visibility
@@ -223,7 +224,7 @@ def _as_wheels(libraries):
     Returns:
         The same for the targets with the wheels.
     """
-    names = {"pkg": "whl", "_pkg": "_whl"}
+    names = {"pkg": "whl", "_pkg": "_whl", "_pkg_locked": "_whl_locked"}
     wheels = {}
     for name, deps in libraries.items():
         whl_deps = []
@@ -621,7 +622,17 @@ def _test_extras_aliases(env):
     # buildifier: disable=unsorted-dict-items
     want = {
         "foo": ":pkg",
+        # The flag selects the targets without extras or the ones with the
+        # requested extras.
         "pkg": {
+            DEFAULT_EXTRAS_NONE: ":[]",
+            "//conditions:default": ":_pkg_locked",
+        },
+        "whl": {
+            DEFAULT_EXTRAS_NONE: ":_whl[]",
+            "//conditions:default": ":_whl_locked",
+        },
+        "_pkg_locked": {
             _LINUX: ":[bar]",
             _OSX: ":[baz]",
             _WINDOWS: ":[]",
@@ -629,7 +640,7 @@ def _test_extras_aliases(env):
             "//conditions:default": ":[]",
         },
         # The wheels are selected like the libraries.
-        "whl": {
+        "_whl_locked": {
             _LINUX: ":_whl[bar]",
             _OSX: ":_whl[baz]",
             _WINDOWS: ":_whl[]",
@@ -702,7 +713,7 @@ def _test_extras_aliases_union(env):
     # `pkg` targets of the whl repositories.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_collection(py_library_calls).contains_exactly([{
-        "name": "pkg",
+        "name": "_pkg_locked",
         "srcs": [":srcs"],
         "deps": {
             _LINUX: [":[a]", ":[b]"],
@@ -715,7 +726,7 @@ def _test_extras_aliases_union(env):
 
     # The wheels of the extras are combined in the same way.
     env.expect.that_collection(filegroup_calls).contains_exactly([{
-        "name": "whl",
+        "name": "_whl_locked",
         "srcs": {
             _LINUX: [":_whl[a]", ":_whl[b]"],
             _OSX: [":_whl[c]"],
@@ -723,14 +734,20 @@ def _test_extras_aliases_union(env):
             "//conditions:default": [":_whl[]"],
         },
     }])
-    env.expect.that_collection(got.keys()).not_contains("pkg")
-    env.expect.that_collection(got.keys()).not_contains("whl")
     env.expect.that_dict(got).contains_at_least({
+        "pkg": {
+            DEFAULT_EXTRAS_NONE: ":[]",
+            "//conditions:default": ":_pkg_locked",
+        },
         "srcs": {
             _LINUX: "@repo//:srcs",
             _OSX: "@repo//:srcs",
             _WINDOWS: "@repo//:srcs",
             "//conditions:default": "_no_matching_repository",
+        },
+        "whl": {
+            DEFAULT_EXTRAS_NONE: ":_whl[]",
+            "//conditions:default": ":_whl_locked",
         },
     })
 
@@ -751,16 +768,23 @@ def _test_extras_aliases_union_single_repo(env):
         rules = struct(
             py_library = lambda **kwargs: py_library_calls.append(kwargs),
         ),
+        select = lambda value, no_match_error = None: value,
     )
 
     # The `pkg` target of the repo includes all of the requested extras.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_dict(got).contains_at_least({
-        "pkg": "@repo//:pkg",
+        "pkg": {
+            DEFAULT_EXTRAS_NONE: ":[]",
+            "//conditions:default": "@repo//:pkg",
+        },
         "[]": "@repo//:[]",
         "[a]": "@repo//:[a]",
         "[b]": "@repo//:[b]",
-        "whl": "@repo//:whl",
+        "whl": {
+            DEFAULT_EXTRAS_NONE: ":_whl[]",
+            "//conditions:default": "@repo//:whl",
+        },
         "_whl[]": "@repo//:_whl[]",
         "_whl[a]": "@repo//:_whl[a]",
         "_whl[b]": "@repo//:_whl[b]",
@@ -829,17 +853,17 @@ def _test_extras_aliases_group(env):
             _OSX: [group, "@repo//:[]"],
             "//conditions:default": [group, "_no_matching_repository"],
         }],
-        "pkg": [{
-            _LINUX: [group, "@repo//:[bar]", "@repo//:[baz]"],
-            _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
-        }],
         "_[]": [{
             _LINUX: ["@repo//:[]"],
             _OSX: ["@repo//:[]"],
             "//conditions:default": [],
         }],
         "_pkg": [":_[]"],
+        "_pkg_locked": [{
+            _LINUX: [group, "@repo//:[bar]", "@repo//:[baz]"],
+            _OSX: [group, "@repo//:[]"],
+            "//conditions:default": [group, "_no_matching_repository"],
+        }],
     }
     env.expect.that_dict(got.libraries).contains_exactly(want)
 
@@ -884,11 +908,6 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
             _OSX: [group, "@repo//:[]"],
             "//conditions:default": [group, "_no_matching_repository"],
         }],
-        "pkg": [{
-            _LINUX: [group, "@repo//:[bar]"],
-            _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
-        }],
         "_[bar]": [{
             _LINUX: ["@repo//:[bar]"],
             _OSX: ["@repo//:[]"],
@@ -906,6 +925,11 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
             },
             ":_[other]",
         ],
+        "_pkg_locked": [{
+            _LINUX: [group, "@repo//:[bar]"],
+            _OSX: [group, "@repo//:[]"],
+            "//conditions:default": [group, "_no_matching_repository"],
+        }],
     }
     env.expect.that_dict(got.libraries).contains_exactly(want)
 
@@ -913,7 +937,7 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
     env.expect.that_dict(got.wheels).contains_exactly(_as_wheels(want))
 
     # Using the wheel on a platform that it is not locked for is an error.
-    env.expect.that_collection(got.wheels["whl"]).contains_exactly([{
+    env.expect.that_collection(got.wheels["_whl_locked"]).contains_exactly([{
         _LINUX: ["//_groups:group_whl", "@repo//:_whl[bar]"],
         _OSX: ["//_groups:group_whl", "@repo//:_whl[]"],
         "//conditions:default": ["//_groups:group_whl", "_no_matching_repository"],
@@ -921,74 +945,140 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
 
 _tests.append(_test_extras_aliases_group_with_extras_and_markers)
 
-def _test_pkg_without_extras(env):
+def _test_default_extras_flag(env):
     got = {}
-    created = []
+    created = {}
     pkg_aliases(
         name = "foo",
         actual = _extras_actual({
             "linux_x86_64": ("repo", ["a", "b"]),
             "osx_aarch64": ("repo", ["c"]),
         }),
-        pkg_without_extras = True,
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-            filegroup = lambda **kwargs: created.append(kwargs),
+            filegroup = lambda *, name, srcs, **_: created.update({name: srcs}),
         ),
         rules = struct(
-            py_library = lambda **kwargs: created.append(kwargs),
+            py_library = lambda *, name, deps, **_: created.update({name: deps}),
         ),
         select = lambda value, no_match_error = None: value,
     )
 
-    # The `pkg` and `whl` targets do not have the requested extras, which
-    # still have their targets.
+    # The `pkg` and `whl` targets are the targets without extras if the
+    # `pypi_default_extras` flag is `none`, the targets of the requested
+    # extras are there either way.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_dict(got).contains_at_least({
         "foo": ":pkg",
-        "pkg": ":[]",
-        "whl": ":_whl[]",
+        "pkg": {
+            DEFAULT_EXTRAS_NONE: ":[]",
+            "//conditions:default": ":_pkg_locked",
+        },
+        "whl": {
+            DEFAULT_EXTRAS_NONE: ":_whl[]",
+            "//conditions:default": ":_whl_locked",
+        },
         "[a]": {
             _LINUX: "@repo//:[a]",
             _OSX: "@repo//:[]",
             "//conditions:default": "_no_matching_repository",
         },
-        "_whl[c]": {
-            _LINUX: "@repo//:_whl[]",
-            _OSX: "@repo//:_whl[c]",
-            "//conditions:default": "_no_matching_repository",
+    })
+    env.expect.that_dict(created).contains_exactly({
+        "_pkg_locked": {
+            _LINUX: [":[a]", ":[b]"],
+            _OSX: [":[c]"],
+            "//conditions:default": [":[]"],
+        },
+        "_whl_locked": {
+            _LINUX: [":_whl[a]", ":_whl[b]"],
+            _OSX: [":_whl[c]"],
+            "//conditions:default": [":_whl[]"],
         },
     })
-    env.expect.that_collection(created).contains_exactly([])
 
-_tests.append(_test_pkg_without_extras)
+_tests.append(_test_default_extras_flag)
 
-def _test_pkg_without_extras_group(env):
+def _test_default_extras_flag_single_repo(env):
+    got = {}
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        extras = ["a"],
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            filegroup = lambda **_: None,
+        ),
+        rules = struct(py_library = lambda **_: None),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    # With a single repo, e.g. in `WORKSPACE`, the `pkg` target of the repo
+    # has the requested extras.
+    # buildifier: disable=unsorted-dict-items
+    env.expect.that_dict(got).contains_at_least({
+        "pkg": {
+            DEFAULT_EXTRAS_NONE: ":[]",
+            "//conditions:default": ":[a]",
+        },
+        "whl": {
+            DEFAULT_EXTRAS_NONE: ":_whl[]",
+            "//conditions:default": ":_whl[a]",
+        },
+    })
+
+    # Without extras the flag does not change anything.
+    got.clear()
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            filegroup = lambda **_: None,
+        ),
+        rules = struct(py_library = lambda **_: None),
+        select = lambda value, no_match_error = None: value,
+    )
+    env.expect.that_dict(got).contains_at_least({
+        "pkg": ":[]",
+        "whl": ":_whl[]",
+    })
+
+_tests.append(_test_default_extras_flag_single_repo)
+
+def _test_default_extras_flag_group(env):
     got = _group_targets(
         actual = _extras_actual({
             "linux_x86_64": ("repo", ["bar"]),
         }),
         group_name = "group",
-        pkg_without_extras = True,
     )
 
-    # The `pkg` target is the same as the `[]` target.
+    # The flag selects the `[]` target or the target with the requested
+    # extras, which both have the group library.
     group = "//_groups:group_pkg"
-    without_extras = [{
-        _LINUX: [group, "@repo//:[]"],
-        "//conditions:default": [group, "_no_matching_repository"],
-    }]
+    env.expect.that_dict(got.aliases).contains_at_least({
+        "pkg": [{
+            DEFAULT_EXTRAS_NONE: ":[]",
+            "//conditions:default": ":_pkg_locked",
+        }],
+        "whl": [{
+            DEFAULT_EXTRAS_NONE: ":_whl[]",
+            "//conditions:default": ":_whl_locked",
+        }],
+    })
     env.expect.that_dict(got.libraries).contains_at_least({
-        "[]": without_extras,
-        "[bar]": [{
+        "[]": [{
+            _LINUX: [group, "@repo//:[]"],
+            "//conditions:default": [group, "_no_matching_repository"],
+        }],
+        "_pkg_locked": [{
             _LINUX: [group, "@repo//:[bar]"],
             "//conditions:default": [group, "_no_matching_repository"],
         }],
-        "pkg": without_extras,
     })
-    env.expect.that_collection(got.wheels["whl"]).contains_exactly(got.wheels["_whl[]"])
 
-_tests.append(_test_pkg_without_extras_group)
+_tests.append(_test_default_extras_flag_group)
 
 def pkg_aliases_test_suite(name):
     """Create the test suite.
