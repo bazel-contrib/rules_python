@@ -119,6 +119,8 @@ def install_deps(**whl_library_kwargs):
         name = "my_project_pip_deps_vendored__config",
         repo_prefix = "my_project_pip_deps_vendored_",
         groups = all_requirement_groups,
+        deps_without_extras = True,
+        extras = {},
         whl_map = {
             p: ""
             for p in all_whl_requirements_by_package

@@ -584,6 +584,35 @@ def _test_dependencies_on_extras(env):
 
 _tests.append(_test_dependencies_on_extras)
 
+def _test_legacy_dependencies_on_extras(env):
+    packages = {
+        "a": pkg(requires_dist = ["b; extra == 'x'", "c; extra == 'y'"], provides_extra = ["x", "y"]),
+        "b": pkg(),
+        "c": pkg(),
+        "user": pkg(requires_dist = ["a[x]"]),
+        "user2": pkg(requires_dist = ["a[x,nope]", "a[y]; sys_platform == 'linux'"]),
+    }
+    lock = {
+        platform: {"a": "[x,y]", "b": "", "c": "", "user": "", "user2": ""}
+        for platform in ["linux", "osx"]
+    }
+
+    # The whl repositories that depend on each other use the locked extras
+    # from the config repository like the hub does.
+    graph = build_graph(packages = packages, lock = lock, legacy = True)
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "user", {"linux osx": ["a", "b", "user"]})
+    expect_closure(env, graph, "user2", {
+        "linux": ["a", "b", "c", "user2"],
+        "osx": ["a", "b", "user2"],
+    })
+    env.expect.that_collection(graph.warnings).contains_exactly([
+        "WARNING: @pip_user2: user2 requires a[nope], but these extras are " +
+        "not in the lock file; add them to the requirements or the lock file",
+    ])
+
+_tests.append(_test_legacy_dependencies_on_extras)
+
 def _test_dependency_on_an_extra_of_a_member(env):
     packages = {
         "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),
@@ -815,14 +844,16 @@ def _test_dependencies_without_extras(env):
     expect_closure(env, graph, "app", {"linux": ["app", "big", "lib", "tool", "tool_dep"]})
 
     # With a `uv.lock` file only the dependencies that are written with
-    # extras do, which is what an installer installs.
-    graph = build_graph(packages = packages, lock = lock, deps_without_extras = True)
-    expect_no_cycle(env, graph)
-    expect_closure(env, graph, "app", {"linux": ["app", "lib", "tool", "tool_dep"]})
-    expect_closure(env, graph, "other", {"linux": ["big", "lib", "other"]})
-    expect_closure(env, graph, "lib", {"linux": ["big", "lib"]})
-    for name in packages:
-        expect_installed(env, graph, name)
+    # extras do, which is what an installer installs. The same is true if
+    # the whl repositories depend on each other, e.g. in `WORKSPACE`.
+    for legacy in [False, True]:
+        graph = build_graph(packages = packages, lock = lock, deps_without_extras = True, legacy = legacy)
+        expect_no_cycle(env, graph)
+        expect_closure(env, graph, "app", {"linux": ["app", "lib", "tool", "tool_dep"]})
+        expect_closure(env, graph, "other", {"linux": ["big", "lib", "other"]})
+        expect_closure(env, graph, "lib", {"linux": ["big", "lib"]})
+        for name in packages:
+            expect_installed(env, graph, name)
 
 _tests.append(_test_dependencies_without_extras)
 

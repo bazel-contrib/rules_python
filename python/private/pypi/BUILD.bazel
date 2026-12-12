@@ -434,6 +434,7 @@ bzl_library(
     name = "unified_hub_repo",
     srcs = ["unified_hub_repo.bzl"],
     deps = [
+        ":labels",
         "//python/private:normalize_name",
         "//python/private:text_util",
     ],
