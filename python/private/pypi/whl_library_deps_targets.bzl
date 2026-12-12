@@ -136,7 +136,7 @@ def whl_library_deps_targets(
     is_hub_member = bool(group_name and not group_label and self_name in members)
 
     def _excludes(extra):
-        return members if is_hub_member or is_member(extra) else []
+        return list(members) if is_hub_member or is_member(extra) else []
 
     def _name(extra, public):
         # In the legacy mode the targets of the members are implementation
@@ -177,10 +177,15 @@ def whl_library_deps_targets(
     is_legacy_member = bool(group_label and is_member(""))
     has_base_target = bool(requires_dist and requested_extras and not is_legacy_member)
 
+    # The extras that the package does not provide have no dependencies, so
+    # they are resolved like the package without extras.
+    def _known(extras):
+        return [e for e in extras if provides_extra == None or e in provided_extras]
+
     # The targets to create as tuples of the name, the member of the group
     # that the target is and the extras to include.
-    pkg_targets = [(_name("", PY_LIBRARY_PUBLIC_LABEL), "", requested_extras)] + [
-        (_name(extra, PY_LIBRARY_PUBLIC_LABEL), extra, [extra])
+    pkg_targets = [(_name("", PY_LIBRARY_PUBLIC_LABEL), "", _known(requested_extras))] + [
+        (_name(extra, PY_LIBRARY_PUBLIC_LABEL), extra, _known([extra]))
         for extra in extras_targets
     ] + ([(base_label, "", [])] if has_base_target else [])
 
@@ -237,7 +242,7 @@ def whl_library_deps_targets(
             reqs = reqs,
             cache = cache,
             excludes = _excludes(""),
-            extras = requested_extras,
+            extras = _known(requested_extras),
         )
         native.filegroup(
             name = whl_file_label,
