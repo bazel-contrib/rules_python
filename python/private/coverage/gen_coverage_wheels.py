@@ -22,6 +22,7 @@ import urllib.parse
 
 import tomllib
 from packaging.markers import Marker
+from packaging.utils import parse_wheel_filename
 
 from python.runfiles import runfiles
 
@@ -97,6 +98,18 @@ def resolve(lock: dict, python_versions: list[str]) -> dict[str, str]:
     Returns:
         The `coverage` version that the lock selects for each Python version.
     """
+    # Only the `coverage` wheels are written, so its dependencies would be
+    # missing from the coverage tool of the WORKSPACE toolchains.
+    other = {
+        package["name"]
+        for package in lock["package"]
+        if package["name"] != _PACKAGE and not _is_root(package)
+    }
+    if other:
+        raise ValueError(
+            f"Expected only the {_PACKAGE} package in the lock, got: {sorted(other)}"
+        )
+
     resolved = {}
     for python_version in python_versions:
         versions = _locked_versions(lock, _marker_env(python_version))
@@ -110,37 +123,60 @@ def resolve(lock: dict, python_versions: list[str]) -> dict[str, str]:
     return resolved
 
 
-def wheels(lock: dict, versions: set[str]) -> dict[str, list[dict[str, str]]]:
-    """Return the wheels of the given `coverage` versions.
+def _is_usable(filename: str, interpreters: set[str]) -> bool:
+    """Return whether the wheel can be selected for any of the interpreters.
+
+    The Windows wheels are not usable, because the coverage tool is not
+    supported on Windows with WORKSPACE.
+    """
+    _, _, _, tags = parse_wheel_filename(filename)
+    for tag in tags:
+        if tag.interpreter in interpreters and not tag.platform.startswith("win"):
+            return True
+
+    return False
+
+
+def wheels(lock: dict, resolved: dict[str, str]) -> dict[str, list[dict[str, str]]]:
+    """Return the wheels that can be selected for the resolved versions.
 
     Args:
         lock: The parsed `uv.lock` file.
-        versions: The `coverage` versions to return the wheels for.
+        resolved: The `coverage` version for each `X.Y` Python version.
 
     Returns:
         The `filename`, `sha256` and `url` of each wheel by `coverage` version,
-        sorted by the filename.
+        sorted by the filename. Only the wheels for the Python versions that
+        the `coverage` version is resolved for are included.
     """
+    interpreters = {}
+    for python_version, version in resolved.items():
+        cpython = "cp" + python_version.replace(".", "")
+        interpreters.setdefault(version, {"py3"}).add(cpython)
+
     ret = {}
     for package in lock["package"]:
-        if package["name"] != _PACKAGE or package["version"] not in versions:
+        version = package["version"]
+        if package["name"] != _PACKAGE or version not in interpreters:
             continue
 
         whls = []
-        for whl in package["wheels"]:
+        for whl in package.get("wheels", []):
+            path = urllib.parse.urlsplit(whl["url"]).path
+            filename = posixpath.basename(path)
+            if not _is_usable(filename, interpreters[version]):
+                continue
+
             algo, _, digest = whl["hash"].partition(":")
             if algo != "sha256":
                 raise ValueError(f"Expected a sha256 hash, got: {whl['hash']}")
 
-            path = urllib.parse.urlsplit(whl["url"]).path
-            whls.append(
-                {
-                    "filename": posixpath.basename(path),
-                    "sha256": digest,
-                    "url": whl["url"],
-                }
-            )
-        ret[package["version"]] = sorted(whls, key=lambda whl: whl["filename"])
+            whls.append({"filename": filename, "sha256": digest, "url": whl["url"]})
+
+        if not whls:
+            raise ValueError(f"Expected wheels for {_PACKAGE} {version}, got none")
+
+        ret[version] = sorted(whls, key=lambda whl: whl["filename"])
 
     return ret
 
@@ -163,6 +199,8 @@ def render(
         "# The `coverage` version that is locked for each `X.Y` Python version.",
         "COVERAGE_VERSIONS = {",
     ]
+    # NOTE: `buildifier` sorts the dict items as strings, i.e. `3.10` is before
+    # `3.9`, so the same order is used here to keep the file formatted.
     for python_version, version in sorted(resolved.items()):
         lines.append(f"    {json.dumps(python_version)}: {json.dumps(version)},")
     lines += [
@@ -211,7 +249,7 @@ def main(argv: list[str]) -> None:
         lock = tomllib.load(f)
 
     resolved = resolve(lock, args.python_versions.split(","))
-    content = render(resolved, wheels(lock, set(resolved.values())))
+    content = render(resolved, wheels(lock, resolved))
 
     # Always use LF, so that the file is the same on all platforms.
     (root / args.out).write_text(content, encoding="utf-8", newline="\n")

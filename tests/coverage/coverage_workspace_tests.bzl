@@ -168,6 +168,24 @@ def _test_locked_default_tools(env):
 
 _tests.append(_test_locked_default_tools)
 
+def _test_locked_wheels_are_usable(env):
+    # Only the wheels that can be selected are in the table.
+    for coverage_version, whls in COVERAGE_WHEELS.items():
+        python_tags = {"py3": None}
+        for python_version, version in COVERAGE_VERSIONS.items():
+            if version == coverage_version:
+                python_tags["cp" + python_version.replace(".", "")] = None
+
+        for whl in whls:
+            _, _, tail = whl["filename"].partition("-{}-".format(coverage_version))
+            python_tag, _, tail = tail.partition("-")
+            _, _, platform_tag = tail.partition("-")
+            expect = env.expect.where(filename = whl["filename"])
+            expect.that_str(python_tag).is_in(python_tags.keys())
+            expect.that_bool(platform_tag.startswith("win")).equals(False)
+
+_tests.append(_test_locked_wheels_are_usable)
+
 def _test_locked_versions(env):
     env.expect.that_collection(COVERAGE_VERSIONS.keys()).contains_exactly(COVERAGE_PYTHON_VERSIONS)
 
