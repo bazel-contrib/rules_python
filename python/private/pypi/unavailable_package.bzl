@@ -21,8 +21,11 @@ This is an error at execution and not an incompatible target because of:
 
 def _unavailable_package_impl(ctx):
     # This is only analysed in the `fail_at_execution` mode, otherwise the
-    # target is incompatible. The action fails when anything that depends on
-    # the package is built, the analysis of the dependents succeeds.
+    # target is incompatible. The analysis of the dependents succeeds and the
+    # action fails when the files of the package are needed, i.e. when the
+    # package itself or a binary or a test that depends on it is built.
+    # Building only a `py_library` that depends on it does not run the action,
+    # which is the same as in rules_pycross.
     out = ctx.actions.declare_file(ctx.label.name + ".error")
     ctx.actions.run_shell(
         outputs = [out],
@@ -75,6 +78,8 @@ The target that the hub aliases of a package point to if the hub is configured
 for the current configuration, but the package has no wheel for it.
 
 It provides `PyInfo`, so that it can be used in `deps`, and its only output is
-created by an action that always fails with an error that explains why.
+created by an action that always fails with an error that explains why. The
+output is in the sources of `PyInfo`, so the binaries and tests that depend on
+it fail to build.
 """,
 )

@@ -220,6 +220,9 @@ class UnifiedPypiTest(runner.TestCase):
                     result, f"(?m)//unavailable:{want} incompatible=False$"
                 )
 
+        # The `py_library` does not need the files of its dependencies.
+        self.run_bazel("build", _VENV_PYPI_C, _FAIL_AT_EXECUTION, "//unavailable:lib")
+
         # The `py_test` needs the sources of the package to be built.
         for target in ("//unavailable:lib_test", "//unavailable/..."):
             with self.subTest(target=target):
