@@ -607,6 +607,14 @@ def _create_whl_repos(
             whl_modifications = whl_modifications,
         )
         srcs = _merge_extras(whl.srcs)
+
+        # Different extras for the same distribution are not different
+        # versions, but the requirements that differ in anything else that is
+        # passed to the whl repositories need separate ones.
+        is_multiple_versions = whl.is_multiple_versions and len({
+            (s.requirement_line, tuple(s.extra_pip_args)): None
+            for s in srcs
+        }) > 1
         for src in srcs:
             repo = _whl_repo(
                 src = src,
@@ -617,13 +625,7 @@ def _create_whl_repos(
                 use_downloader = src.url and _use_downloader(self, python_version, whl.name),
                 auth_patterns = self._config.auth_patterns or pip_attr.auth_patterns,
                 python_version = _major_minor_version(python_version),
-                # Different extras for the same distribution are not different
-                # versions, but the requirements that differ in anything else
-                # that is passed to the whl repositories need separate ones.
-                is_multiple_versions = whl.is_multiple_versions and len({
-                    (s.requirement_line, tuple(s.extra_pip_args)): None
-                    for s in srcs
-                }) > 1,
+                is_multiple_versions = is_multiple_versions,
                 interpreter = interpreter,
                 enable_pipstar_extract = enable_pipstar_extract,
             )
@@ -689,7 +691,13 @@ def _merge_extras(srcs):
     ]
 
 def _config_settings(*, src, version, target_platforms):
-    """Return the config settings for each set of extras requested by the platforms."""
+    """Return the config settings for each set of extras requested by the platforms.
+
+    If the platforms request different extras, then `target_platforms` is not
+    used and there is a setting for the platforms of each set of extras, so
+    that the hub can select the extras. This also applies to the sources that
+    would otherwise match any platform.
+    """
     plats_by_extras = {}
     for p in src.target_platforms:
         plats_by_extras.setdefault(tuple(src.extras_by_platform.get(p, [])), []).append(p)

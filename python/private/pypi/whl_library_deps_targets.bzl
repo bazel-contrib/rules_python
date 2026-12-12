@@ -14,7 +14,7 @@ load(
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
 )
-load(":pep508_deps.bzl", "deps")
+load(":pep508_deps.bzl", "deps", "parse_requires_dist")
 
 def _warn(msg):
     # buildifier: disable=print
@@ -30,6 +30,8 @@ def whl_library_deps_targets(
         provides_extra = [],
         extras = [],
         include = [],
+        hub_extras = None,
+        deps_with_extras = False,
         group_deps = [],
         group_name = None,
         dep_template,
@@ -43,6 +45,16 @@ def whl_library_deps_targets(
         )):
     """Create all of the whl_library targets.
 
+    The hub repositories point to the following targets of a whl repository,
+    so anything that is used instead of a whl repository needs to have them:
+    * `pkg`, `[]`, `[<extra>]` and `whl`, which are created by this macro. The
+      `[<extra>]` targets are created for all of the extras that are provided
+      or requested and the `[]` target is always created.
+    * `srcs`, which this macro wraps and which can be any target with
+      `PyInfo`, e.g. a rule that installs the wheel to a directory in a build
+      action.
+    * `whl_file`, `data`, `dist_info` and `extracted_whl_files`.
+
     Args:
         name: {type}`str` The wheel filename
         metadata_name: {type}`str` The package name as written in wheel
@@ -53,9 +65,13 @@ def whl_library_deps_targets(
             group rules which wrap this library and its fellows together.
         requires_dist: {type}`list[str]` The list of `Requires-Dist` values from
             the whl `METADATA`. Optional because some packages don't have them.
-        provides_extra: {type}`list[str]` The list of extras that the package
-            provides. For each extra the `[<extra>]` target is created
+        provides_extra: {type}`list[str] | None` The list of extras that the
+            package provides. For each extra the `[<extra>]` target is created
             that includes the package and the dependencies of that extra.
+            `None` means that the extras are not known, e.g. because the
+            metadata of the package is not available when the targets are
+            created, and then there are no warnings about the requested
+            extras that are not provided.
         extras: {type}`list[str]` The list of requested extras. The `pkg`
             and `whl` targets include them, which is how the extras are used
             when there is no hub repository to select them, e.g. when using a
@@ -65,14 +81,20 @@ def whl_library_deps_targets(
             are the same as the package without extras, because an unknown
             extra has no dependencies. A warning is printed for them, like
             `pip` does.
-        include: {type}`list[str] | dict[str, list[str] | None]` The list
-            of packages to include. If it is a dict, then the values are the
-            extras of each package that are available in the hub. A
-            dependency on an extra that is not available uses the package
-            without that extra and a warning is printed. The `[<extra>]`
-            targets are also created for the extras of this package that are
-            available in the hub, see `extras` for the ones that the package
-            does not provide.
+        include: {type}`list[str]` The list of packages to include.
+        hub_extras: {type}`dict[str, list[str] | None] | None` The extras of
+            each package that are available in the hub, which is the
+            `packages` value of the hub `config.bzl`. A dependency on an
+            extra that is not available uses the package without that extra
+            and a warning is printed. The `[<extra>]` targets are created for
+            the extras of this package, because the hub has aliases to them.
+        deps_with_extras: {type}`bool` Use the extras written in
+            `requires_dist` for the dependencies, e.g. `bar[socks]` is a
+            dependency on the `[socks]` target of `bar`. This needs
+            `dep_template` to point to a hub repository, which has the
+            `[<extra>]` targets for all of the extras in `hub_extras`. Without
+            it the `pkg` targets of the dependencies are used, which include
+            the extras from their requirement lines.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         tags: {type}`list[str]` The tags set on the targets.
@@ -150,14 +172,18 @@ def whl_library_deps_targets(
     # package also get targets. They do not add any dependencies and only
     # result in a warning, which is how `pip` treats unknown extras.
     requested_extras = sorted({normalize_name(e): None for e in extras})
-    provided_extras = {normalize_name(e): None for e in provides_extra}
-    hub_extras = (include.get(self_name) if type(include) == type({}) else None) or []
+    provided_extras = {normalize_name(e): None for e in provides_extra or []}
+    self_hub_extras = (hub_extras or {}).get(self_name) or []
     unknown_extras = sorted({
         normalize_name(e): None
-        for e in requested_extras + list(hub_extras)
+        for e in requested_extras + list(self_hub_extras)
         if normalize_name(e) not in provided_extras
     })
     extras_targets = sorted(provided_extras.keys() + unknown_extras)
+    used_extras = {
+        normalize_name(e): None
+        for e in requested_extras + list(self_hub_extras)
+    }
 
     # The name and the version of the package for the warnings.
     self_desc = " ".join([metadata_name] + [
@@ -165,7 +191,7 @@ def whl_library_deps_targets(
         for t in tags
         if t.startswith("pypi_version=")
     ])
-    for extra in unknown_extras:
+    for extra in unknown_extras if provides_extra != None else []:
         rules.warn("WARNING: {} does not provide the extra '{}'".format(self_desc, extra))
     whl_file_label = ("_" if group_label and is_member("") else "") + WHEEL_FILE_PUBLIC_LABEL
 
@@ -230,6 +256,7 @@ def whl_library_deps_targets(
             target = extra_label(extra.rstrip("]")) if extra else PY_LIBRARY_PUBLIC_LABEL,
         )
 
+    reqs = parse_requires_dist(requires_dist)
     whl_label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL)
 
     if hasattr(native, "filegroup"):
@@ -238,7 +265,7 @@ def whl_library_deps_targets(
         # requested extras are included, like in the `pkg` target.
         whl_deps = deps(
             name = self_name,
-            requires_dist = requires_dist,
+            reqs = reqs,
             include = include,
             excludes = members if is_member("") else [],
             extras = requested_extras,
@@ -255,21 +282,24 @@ def whl_library_deps_targets(
             visibility = visibility if group_label and not is_member("") else impl_vis,
         )
 
-    for name, extra, want_extras in pkg_targets if hasattr(rules, "py_library") else []:
+    if not hasattr(rules, "py_library"):
+        pkg_targets = []
+
+    for name, extra, want_extras in pkg_targets:
         package_deps = deps(
             name = self_name,
-            requires_dist = requires_dist,
+            reqs = reqs,
             include = include,
             excludes = members if is_member(extra) else [],
             extras = want_extras,
-            # Without the hub, e.g. with the vendored `requirements.bzl`, the
-            # `pkg` targets of the dependencies already include the extras
-            # from their requirement lines, so the dependencies use them
-            # like before.
-            keep_extras = "//:" not in dep_template,
-            available_extras = include if type(include) == type({}) else None,
+            keep_extras = deps_with_extras,
+            available_extras = hub_extras,
         )
-        missing_extras.update({dep: None for dep in package_deps.missing_extras})
+
+        # The targets of the extras that are not requested are not used, so
+        # there is nothing to warn about.
+        if not extra or extra in used_extras:
+            missing_extras.update({dep: None for dep in package_deps.missing_extras})
         rules.py_library(
             name = name,
             # We include as srcs to ensure that the (locations :pkg) works as expected.
