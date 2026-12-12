@@ -1290,6 +1290,73 @@ simple==0.0.3 \
 
 _tests.append(_test_download_only_multiple)
 
+def _test_same_requirement_different_extra_pip_args(env):
+    # The same requirement that is built with different `pip` args on
+    # different platforms needs a whl repository for each of them.
+    builder = hub_builder(env)
+    builder.pip_parse(
+        mocks.mctx(
+            mock_files = {
+                "requirements.linux.txt": """\
+--extra-index-url https://example.org/simple
+
+simple[foo]==0.0.1 \
+    --hash=sha256:deadbeef
+""",
+                "requirements.windows.txt": """\
+simple==0.0.1 \
+    --hash=sha256:deadbeef
+""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_linux = "requirements.linux.txt",
+            requirements_windows = "requirements.windows.txt",
+            target_platforms = [
+                "linux_x86_64",
+                "windows_aarch64",
+            ],
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.whl_map().contains_exactly({
+        "simple": {
+            "pypi_315_simple_linux_x86_64": [
+                whl_config_setting(
+                    extras = ["foo"],
+                    target_platforms = ["cp315_linux_x86_64"],
+                    version = "3.15",
+                ),
+            ],
+            "pypi_315_simple_windows_aarch64": [
+                whl_config_setting(
+                    target_platforms = ["cp315_windows_aarch64"],
+                    version = "3.15",
+                ),
+            ],
+        },
+    })
+    pypi.whl_libraries().contains_exactly({
+        "pypi_315_simple_linux_x86_64": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "extra_pip_args": ["--extra-index-url", "https://example.org/simple"],
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef",
+        },
+        "pypi_315_simple_windows_aarch64": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef",
+        },
+    })
+
+_tests.append(_test_same_requirement_different_extra_pip_args)
+
 def _test_simple_get_index(env):
     got_simpleapi_download_args = []
     got_simpleapi_download_kwargs = {}

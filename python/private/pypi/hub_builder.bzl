@@ -620,9 +620,11 @@ def _create_whl_repos(
                 use_downloader = src.url and _use_downloader(self, python_version, whl.name),
                 auth_patterns = self._config.auth_patterns or pip_attr.auth_patterns,
                 python_version = _major_minor_version(python_version),
-                # Different extras for the same distribution are not different versions.
+                # Different extras for the same distribution are not different
+                # versions, but the requirements that differ in anything else
+                # that is passed to the whl repositories need separate ones.
                 is_multiple_versions = whl.is_multiple_versions and len({
-                    s.requirement_line: None
+                    (s.requirement_line, tuple(s.extra_pip_args)): None
                     for s in srcs
                 }) > 1,
                 interpreter = interpreter,
