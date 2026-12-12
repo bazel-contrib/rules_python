@@ -5,3 +5,8 @@ with your usecase. This may change in between rules_python versions without any 
 """
 
 packages = %%PACKAGES%%
+
+# Whether the dependencies that are written without extras, e.g.
+# `Requires-Dist: foo`, use the `[]` target of the package instead of the `pkg`
+# target, which includes all of the extras requested in the lock file.
+deps_without_extras = %%DEPS_WITHOUT_EXTRAS%%

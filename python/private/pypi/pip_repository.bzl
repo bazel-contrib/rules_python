@@ -283,6 +283,10 @@ def _pip_repository_impl(rctx):
             "config.bzl",
             rctx.attr._config_template,
             substitutions = {
+                # The `uv.lock` file records the extras that each dependency
+                # is requested with, so only the dependencies with extras
+                # need the `pkg` targets, which include all of them.
+                "%%DEPS_WITHOUT_EXTRAS%%": repr(bool(rctx.attr.uv_lock)),
                 # The available extras of each package for the spoke
                 # repositories to check if the extras of their dependencies
                 # are available.
