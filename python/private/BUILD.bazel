@@ -210,6 +210,15 @@ py_binary(
 )
 
 py_library(
+    name = "py_wheel_dist_lib",
+    srcs = ["py_wheel_dist.py"],
+    imports = ["../.."],
+    visibility = [
+        "//tests/py_wheel_dist:__pkg__",
+    ],
+)
+
+py_library(
     name = "py_console_script_gen_lib",
     srcs = ["py_console_script_gen.py"],
     imports = ["../.."],
