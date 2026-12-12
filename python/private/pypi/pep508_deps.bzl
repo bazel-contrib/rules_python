@@ -20,10 +20,27 @@ load(":labels.bzl", "group_member")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement")
 
+def parse_requires_dist(requires_dist):
+    """Parse the `Requires-Dist` lines once, so that they can be reused.
+
+    Args:
+        requires_dist: {type}`list[str]` the list of RequiresDist lines from the
+            METADATA file.
+
+    Returns:
+        {type}`list[struct]` the parsed and sorted requirements to pass as
+        `reqs` to {obj}`deps`.
+    """
+    return sorted(
+        [requirement(r) for r in requires_dist],
+        key = lambda x: "{}:{}:".format(x.name, sorted(x.extras), x.marker),
+    )
+
 def deps(
         name,
         *,
-        requires_dist,
+        requires_dist = [],
+        reqs = None,
         extras = [],
         excludes = [],
         include = [],
@@ -34,6 +51,9 @@ def deps(
         name: {type}`str` the name of the wheel.
         requires_dist: {type}`list[str]` the list of RequiresDist lines from the
             METADATA file.
+        reqs: {type}`list[struct] | None` the result of
+            {obj}`parse_requires_dist`, used instead of `requires_dist` by the
+            callers that need the dependencies for many sets of extras.
         excludes: {type}`list[str]` what dependencies should we exclude, e.g.
             `foo` or `foo[bar]`, in the same format as the returned values.
         include: {type}`list[str]` what packages should we exclude. If it is not
@@ -53,16 +73,14 @@ def deps(
         with extras and `keep_extras` is set. A dependency with multiple
         extras, e.g. `foo[bar,baz]`, is returned as `foo[bar]` and `foo[baz]`.
     """
-    if not requires_dist:
+    if reqs == None:
+        reqs = parse_requires_dist(requires_dist)
+    if not reqs:
         return struct(
             deps = [],
             deps_select = {},
         )
 
-    reqs = sorted(
-        [requirement(r) for r in requires_dist],
-        key = lambda x: "{}:{}:".format(x.name, sorted(x.extras), x.marker),
-    )
     deps = {}
     deps_select = {}
     name = normalize_name(name)
@@ -89,12 +107,12 @@ def deps(
             if dep not in excludes:
                 reqs_by_dep.setdefault(dep, []).append(req)
 
-    for dep, reqs in reqs_by_dep.items():
+    for dep, dep_reqs in reqs_by_dep.items():
         _add_reqs(
             deps,
             deps_select,
             dep,
-            reqs,
+            dep_reqs,
             extras = want_extras,
         )
 
