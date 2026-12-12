@@ -18,6 +18,7 @@ load(
     "expect_installed",
     "expect_no_cycle",
     "pkg",
+    "pkg_versions",
 )
 
 _tests = []
@@ -270,10 +271,10 @@ _tests.append(_test_group_with_unrelated_packages)
 
 def _test_versions_for_each_python(env):
     packages = {
-        "a": {
+        "a": pkg_versions({
             "1.0": pkg(requires_dist = ["b"]),
             "2.0": pkg(),
-        },
+        }),
         "b": pkg(requires_dist = ["a"]),
     }
     lock = {
