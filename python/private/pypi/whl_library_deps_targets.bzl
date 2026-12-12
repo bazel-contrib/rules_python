@@ -18,6 +18,10 @@ load(
 load(":missing_package.bzl", "missing_extra_error")
 load(":pep508_deps.bzl", "deps")
 
+def _warn(msg):
+    # buildifier: disable=print
+    print(msg)
+
 def whl_library_deps_targets(
         *,
         name = None,
@@ -38,6 +42,7 @@ def whl_library_deps_targets(
             py_library = py_library,
             env_marker_setting = env_marker_setting,
             missing_extra_error = missing_extra_error,
+            warn = _warn,
         )):
     """Create all of the whl_library targets.
 
@@ -83,7 +88,7 @@ def whl_library_deps_targets(
         visibility: {type}`list[str]` The visibility of the targets.
         native: {type}`native` The native struct for overriding in tests.
         rules: {type}`struct` A struct with references to rules for creating
-            targets.
+            targets and the `warn` function for printing the warnings.
     """
     repo_label = Label(repo).same_package_label if repo else (lambda x: x)
     if aliases == None:
@@ -158,7 +163,7 @@ def whl_library_deps_targets(
     })
     extras_targets = sorted(provided_extras.keys() + unknown_extras)
     for extra in unknown_extras:
-        getattr(rules, "warn", _warn)("WARNING: {} does not provide the extra '{}'".format(
+        rules.warn("WARNING: {} does not provide the extra '{}'".format(
             " ".join([metadata_name] + [
                 t.partition("=")[2]
                 for t in tags
@@ -310,10 +315,6 @@ def whl_library_deps_targets(
             required_by = metadata_name,
             visibility = ["//visibility:private"],
         )
-
-def _warn(msg):
-    # buildifier: disable=print
-    print(msg)
 
 def _conditions(settings, package_deps):
     return {
