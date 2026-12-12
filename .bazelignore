@@ -32,6 +32,7 @@ gazelle/examples/bzlmod_build_file_generation/bazel-testlog
 sphinxdocs
 tests/integration/bzlmod_lockfile/bazel-bzlmod_lockfile
 tests/integration/compile_pip_requirements/bazel-compile_pip_requirements
+tests/integration/host_without_runtime/bazel-module_under_test
 tests/integration/local_toolchains/bazel-local_toolchains
 tests/integration/prebuilt_toolchain/bazel-prebuilt_toolchain
 tests/integration/py_cc_toolchain_registered/bazel-py_cc_toolchain_registered

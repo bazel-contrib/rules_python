@@ -6,6 +6,10 @@ with `bazel fetch --all` or `bazel vendor`) still works and only using the
 interpreter fails.
 """
 
+# The file of such a repo that holds the error, for repo rules that use the
+# interpreter by path instead of building it.
+NO_HOST_RUNTIME_FILE = "NO_HOST_RUNTIME.txt"
+
 def _host_python_unavailable_impl(ctx):
     fail(ctx.attr.message)
 

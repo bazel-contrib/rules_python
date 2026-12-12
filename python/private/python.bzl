@@ -16,7 +16,7 @@
 
 load("@bazel_features//:features.bzl", "bazel_features")
 load("@pypackaging.bzl", "pypackaging")
-load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "PLATFORMS")
+load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "FREETHREADED", "PLATFORMS")
 load(":auth.bzl", "AUTH_ATTRS")
 load(":full_version.bzl", "full_version")
 load(
@@ -426,8 +426,8 @@ def host_repo_kwargs(toolchains):
         list of dicts, the keyword arguments for each host repo.
     """
 
-    # dict[str version, list[struct]] of every runtime, keyed by the full
-    # and the major.minor version.
+    # dict[str version, list[struct]] of every runtime in registration
+    # order, keyed by the full and the major.minor version.
     all_impls = {}
     own_impls = []
     for toolchain in toolchains:
@@ -448,37 +448,45 @@ def host_repo_kwargs(toolchains):
             ).append(entry)
         own_impls.append(own)
 
-    for key, entries in all_impls.items():
-        all_impls[key] = sorted(
-            entries,
-            reverse = True,
-            key = lambda e: pypackaging.version.parse(e.full_python_version).key,
-        )
-
     result = []
     for toolchain, own in zip(toolchains, own_impls):
         # Other runtimes of the compatible version serve hosts that this
-        # toolchain has no runtime for.
-        # dict[str full version, dict[str key, struct]], newest first.
-        fallbacks = {}
-        for i, entry in enumerate(all_impls.get(toolchain.compatible_version, [])):
-            if entry.full_python_version == toolchain.full_python_version:
-                continue
-
-            # We have to prepend the offset because the same platform
-            # name might occur across different versions. The `:` keeps the
-            # key apart from this toolchain's own platform names, which are
-            # part of repo names and so can't contain it.
-            key = "{}:{}".format(i, entry.platform_name)
-            fallbacks.setdefault(entry.full_python_version, {})[key] = entry
+        # toolchain has no runtime for: newest release first and, within a
+        # release, in registration order, except that a freethreaded build
+        # never comes before a regular one.
+        # dict[str full version, list[struct]] in registration order.
+        releases = {}
+        for e in all_impls.get(toolchain.compatible_version, []):
+            if e.full_python_version != toolchain.full_python_version:
+                releases.setdefault(e.full_python_version, []).append(e)
+        others = []
+        for version in sorted(
+            releases,
+            reverse = True,
+            key = lambda v: pypackaging.version.parse(v).key,
+        ):
+            # A stable sort, so the registration order stays otherwise.
+            others.extend(sorted(
+                releases[version],
+                key = lambda e: 1 if FREETHREADED in e.platform_name else 0,
+            ))
 
         # NOTE: Order matters. The first found to be compatible is
-        # (usually) used. The newest release wins, whatever its flavor;
-        # within a release, the platforms are in the same order as the own
-        # ones.
+        # (usually) used.
         platforms = sorted_host_platforms(own)
-        for release in fallbacks.values():
-            platforms.update(sorted_host_platforms(release))
+        for i, entry in enumerate(others):
+            # We have to prepend the offset because the same platform
+            # name might occur across different versions.
+            key = "{}_{}".format(i, entry.platform_name)
+
+            # An own platform may be named like a fallback key; it keeps the
+            # name. Each extra offset makes a new key, and there are only
+            # `len(own)` own names to collide with.
+            for _ in range(len(own)):
+                if key not in platforms:
+                    break
+                key = "{}_{}".format(i, key)
+            platforms[key] = entry
         entries = platforms.values()
         host_repo_name = toolchain.name + "_host"
         result.append(dict(

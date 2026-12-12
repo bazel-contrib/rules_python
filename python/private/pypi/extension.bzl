@@ -294,15 +294,11 @@ You cannot use both the additive_build_content and additive_build_content_file a
     pip_hub_map = {}
     hub_pyproject = {}
     simpleapi_cache = pypi_cache(mctx = module_ctx)
-    if "available_interpreters" in kwargs and "interpreter_platforms" not in kwargs:
-        # Tests that only pass the interpreters pass the ones for the host.
-        available_interpreters = kwargs["available_interpreters"]
-    else:
-        available_interpreters = host_interpreters(
-            module_ctx,
-            kwargs.get("available_interpreters", INTERPRETER_LABELS),
-            kwargs.get("interpreter_platforms", INTERPRETER_PLATFORMS),
-        )
+    available_interpreters = host_interpreters(
+        module_ctx,
+        kwargs.get("available_interpreters", INTERPRETER_LABELS),
+        kwargs.get("interpreter_platforms", INTERPRETER_PLATFORMS),
+    )
 
     is_pypi_hub_reserved = module_ctx.getenv("RULES_PYTHON_PYPI_HUB_RESERVED", "0") == "1"
     renamed_default_hub = None

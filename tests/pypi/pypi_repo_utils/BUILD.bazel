@@ -1,0 +1,3 @@
+load(":pypi_repo_utils_tests.bzl", "pypi_repo_utils_test_suite")
+
+pypi_repo_utils_test_suite(name = "pypi_repo_utils_tests")

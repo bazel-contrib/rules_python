@@ -30,6 +30,7 @@ load(
     "PLATFORMS",
     "WINDOWS_NAME",
 )
+load(":host_python_unavailable.bzl", "NO_HOST_RUNTIME_FILE")
 load(":pbs_manifest.bzl", "split_pbs_distribution")
 load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
 load(":text_util.bzl", "render")
@@ -379,7 +380,10 @@ def host_compatible_python_repo_impl(rctx):
         ))
 
         # Repo rules such as `whl_library` run `rctx.path()` of the label
-        # instead of building it, so give them the error too.
+        # instead of building it, so give them the error too. The pypi repo
+        # rules fail with the message in `NO_HOST_RUNTIME_FILE`, and other
+        # ones that run `python` get it on stderr on hosts with `sh`.
+        rctx.file(NO_HOST_RUNTIME_FILE, message)
         rctx.file("python", "#!/bin/sh\necho '{}' >&2\nexit 1\n".format(
             message.replace("'", "'\\''"),
         ))

@@ -201,6 +201,7 @@ def _test_simple(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -257,6 +258,10 @@ def _test_pip_parse_pyproject_toml(env):
                 },
             ),
             available_interpreters = available_interpreters,
+            interpreter_platforms = {
+                name: ["linux_x86_64"]
+                for name in available_interpreters
+            },
             minor_mapping = {"3.15": "3.15.19"},
         )
 
@@ -310,6 +315,7 @@ def _test_simple_isolated(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -422,6 +428,7 @@ def _test_multiple_default_tags(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
     pypi.exposed_packages().contains_exactly({"pypi": ["simple"]})
@@ -451,6 +458,7 @@ def _test_name_collision_no_env(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -483,6 +491,7 @@ def _test_name_collision_with_env(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -529,6 +538,7 @@ def _test_default_hub_precedence(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -554,6 +564,7 @@ def _parse_unified_hub_requirements_bzl(env, *modules):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -620,6 +631,7 @@ def _test_extension_dep(env):
             arch_name = "x86_64",
         ),
         available_interpreters = {},
+        interpreter_platforms = {},
         minor_mapping = {},
     )
 
@@ -659,6 +671,7 @@ def _test_extension_dep_coexists_with_concrete_hub(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -833,6 +846,7 @@ simple==0.0.1 \
             available_interpreters = {
                 "python_3_15_host": "unit_test_interpreter_target",
             },
+            interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
             minor_mapping = {"3.15": "3.15.19"},
             simpleapi_download = mock_simpleapi_download,
         )
@@ -909,6 +923,7 @@ simple==0.0.1 \
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
         simpleapi_download = lambda *args, **kwargs: downloads.append(kwargs),
     )
@@ -947,6 +962,7 @@ def _configure_parse_modules(env, *modules):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -1006,6 +1022,7 @@ def _test_configure_platform_specific(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 

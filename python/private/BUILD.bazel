@@ -919,6 +919,7 @@ bzl_library(
     name = "toolchains_repo",
     srcs = ["toolchains_repo.bzl"],
     deps = [
+        ":host_python_unavailable",
         ":pbs_manifest",
         ":repo_utils",
         ":text_util",

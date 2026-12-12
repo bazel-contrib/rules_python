@@ -125,6 +125,11 @@ rules_python_integration_test(
 )
 
 rules_python_integration_test(
+    name = "host_without_runtime_test",
+    py_main = "host_without_runtime_test.py",
+)
+
+rules_python_integration_test(
     name = "toolchain_target_settings_test",
     py_main = "toolchain_target_settings_test.py",
 )

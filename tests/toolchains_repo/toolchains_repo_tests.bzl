@@ -79,12 +79,12 @@ def _test_bzlmod_own_runtime_before_fallback(env):
             python_version = "",
             os_name = "linux",
             cpu_name = "x86_64",
-            platforms = [_GNU, "1:" + _GNU],
+            platforms = [_GNU, "0_" + _GNU],
         )
 
     env.expect.that_str(get(rctx())).equals("python_3_13_" + _GNU)
     env.expect.that_str(get(rctx(environ = {_ENV_VAR: _GNU}))).equals("python_3_13_" + _GNU)
-    env.expect.that_str(get(rctx(environ = {_ENV_VAR: "1:" + _GNU}))).equals("python_3_13_1_" + _GNU)
+    env.expect.that_str(get(rctx(environ = {_ENV_VAR: "0_" + _GNU}))).equals("python_3_13_1_" + _GNU)
 
 _tests.append(_test_bzlmod_own_runtime_before_fallback)
 
@@ -96,7 +96,7 @@ def _test_bzlmod_no_host_runtime(env):
             "impl_repo_names": {"0": "python_3_9_" + _GNU, "1": "python_3_9_10_aarch64-pc-windows-msvc"},
             "name": "rules_python++python+python_3_9_host",
             "os_names": {"0": "linux", "1": "windows"},
-            "platforms": [_GNU, "1:aarch64-pc-windows-msvc"],
+            "platforms": [_GNU, "0_aarch64-pc-windows-msvc"],
             "python_version": "",
             "python_versions": {"0": "3.9.25", "1": "3.9.10"},
             "_rules_python_workspace": Label("//:WORKSPACE"),
@@ -116,10 +116,14 @@ def _test_bzlmod_no_host_runtime(env):
         "host. Use a Python version that has a runtime for this host, or " +
         "set `python_interpreter_target` to an interpreter that runs on " +
         "it. The loaded platforms are: " +
-        "[\"x86_64-unknown-linux-gnu\", \"1:aarch64-pc-windows-msvc\"]",
+        "[\"x86_64-unknown-linux-gnu\", \"0_aarch64-pc-windows-msvc\"]",
     ))
 
-    # Repo rules that run the interpreter get the same error.
+    # The pypi repo rules fail with the message in this file, and other repo
+    # rules that run the interpreter get it on stderr.
+    env.expect.that_str(rctx.mock_files["NO_HOST_RUNTIME.txt"]).contains(
+        "There is no Python 3.9.25 runtime for the host ('osx', 'aarch64')",
+    )
     env.expect.that_str(rctx.mock_files["python"]).contains(
         "There is no Python 3.9.25 runtime for the host ('\\''osx'\\'', '\\''aarch64'\\'')",
     )
