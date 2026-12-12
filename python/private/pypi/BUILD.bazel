@@ -674,7 +674,10 @@ bzl_library(
 bzl_library(
     name = "labels",
     srcs = ["labels.bzl"],
-    deps = ["//python/private:normalize_name"],
+    deps = [
+        "//python/private:normalize_name",
+        "@pypackaging.bzl//:pypackaging",
+    ],
 )
 
 bzl_library(

@@ -2142,6 +2142,39 @@ another==0.0.1 --hash=sha256:deadb00f
 
 _tests.append(_test_err_package_in_multiple_groups)
 
+def _test_err_group_member_with_version(env):
+    logs = {}
+    log_printer = lambda key, message: logs.setdefault(key.strip(), []).append(message)
+    builder = hub_builder(env, log_printer = log_printer)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+            mock_files = {
+                "requirements.txt": """\
+simple==0.0.1 --hash=sha256:deadbeef
+other==0.0.1 --hash=sha256:deadbaaf
+""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            experimental_requirement_cycles = {
+                "one": ["simple==0.0.1", "other"],
+            },
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.whl_map().contains_exactly({})
+    env.expect.that_collection(logs["rules_python:unit-test FAIL:"]).contains_exactly([
+        "The members of 'experimental_requirement_cycles' are the package names with optional extras and an environment marker, without a version or a URL: simple==0.0.1 (the hub 'pypi')",
+    ])
+
+_tests.append(_test_err_group_member_with_version)
+
 def hub_builder_test_suite(name):
     """Create the test suite.
 

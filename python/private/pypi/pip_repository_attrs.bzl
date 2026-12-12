@@ -76,7 +76,8 @@ Warning:
   collapsed down to one. For instance `a <-> b` and `a <-> c` cannot be listed
   as two separate cycles.
 
-A requirement can have extras, e.g. `foo[bar]`, then the package with the
+The requirements are the package names without a version or a URL. A
+requirement can have extras, e.g. `foo[bar]`, then the package with the
 dependencies of those extras is a part of the cycle. If a requirement of the
 cycle depends on `foo[bar]`, then `foo[bar]` should be listed, a warning asking
 to add it is printed otherwise. A package and all of its extras can only be in
