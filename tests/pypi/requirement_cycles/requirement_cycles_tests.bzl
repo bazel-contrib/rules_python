@@ -751,6 +751,38 @@ def _test_legacy_with_extras(env):
 
 _tests.append(_test_legacy_with_extras)
 
+def _test_legacy_with_extras_as_members(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a[x]"]),
+        "c": pkg(),
+    }
+
+    # The extras that are members are not requested in the lock file and
+    # `q` is not provided by the package.
+    graph = build_graph(packages = packages, groups = {"g": ["a", "a[x]", "a[q]", "b"]}, legacy = True)
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "b", {"*": ["a", "b", "c"]})
+    env.expect.that_collection(graph.warnings).contains_exactly([
+        "WARNING: a does not provide the extra 'q'",
+    ])
+
+_tests.append(_test_legacy_with_extras_as_members)
+
+def _test_group_name_that_is_not_normalized(env):
+    packages = {
+        "a": pkg(requires_dist = ["b"]),
+        "b": pkg(requires_dist = ["a"]),
+    }
+
+    for legacy in [False, True]:
+        graph = build_graph(packages = packages, groups = {"My-Group.1": ["a", "b"]}, legacy = legacy)
+        expect_no_cycle(env, graph)
+        expect_closure(env, graph, "a", {"*": ["a", "b"]})
+        expect_closure(env, graph, "a", {"*": ["a", "b"]}, target = "whl")
+
+_tests.append(_test_group_name_that_is_not_normalized)
+
 def requirement_cycles_test_suite(name):
     """Create the test suite.
 
