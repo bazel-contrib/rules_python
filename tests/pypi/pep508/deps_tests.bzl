@@ -400,6 +400,31 @@ def test_deps_with_extras_excludes_and_includes(env):
 
 _tests.append(test_deps_with_extras_excludes_and_includes)
 
+def test_deps_with_missing_extras(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "bar[socks]",
+            "baz[a,gone]; sys_platform == 'linux'",
+            "qux",
+            "qux[gone]; sys_platform == 'linux'",
+            "quux[gone]",
+            "unknown[any]",
+        ],
+        keep_extras = True,
+        available_extras = {"bar": ["socks"], "baz": ["a"], "quux": [], "qux": []},
+    )
+
+    # The extras that are not available are dropped and the package itself is
+    # used if there are no other extras.
+    env.expect.that_collection(got.deps).contains_exactly(["bar[socks]", "quux", "qux", "unknown[any]"])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "baz[a]": "sys_platform == \"linux\"",
+    })
+    env.expect.that_collection(got.missing_extras).contains_exactly(["baz[gone]", "quux[gone]", "qux[gone]"])
+
+_tests.append(test_deps_with_missing_extras)
+
 def deps_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(
         name = name,
