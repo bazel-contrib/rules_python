@@ -273,13 +273,16 @@ def pkg_aliases(
         group_whl = "//_groups:{}_whl".format(group_name)
         if type(actual) == type({}) and _INCOMPATIBLE in actual.values():
             # Using the wheel directly on a platform that the package is not
-            # locked for is still an error.
+            # locked for is still an error. The group library has the wheels
+            # as `data`, so they are forwarded as `data` as well.
+            wheels = {
+                v: [group_whl] if repo != _INCOMPATIBLE else [group_whl, _INCOMPATIBLE]
+                for v, repo in actual.items()
+            }
             _native.filegroup(
                 name = WHEEL_FILE_PUBLIC_LABEL,
-                srcs = select({
-                    v: [group_whl] if repo != _INCOMPATIBLE else [group_whl, _INCOMPATIBLE]
-                    for v, repo in actual.items()
-                }),
+                srcs = select(wheels),
+                data = select(wheels),
             )
         else:
             _native.alias(
