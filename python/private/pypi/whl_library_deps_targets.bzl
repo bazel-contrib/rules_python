@@ -109,7 +109,8 @@ def whl_library_deps_targets(
         native: {type}`native` The native struct for overriding in tests.
         rules: {type}`struct` A struct with references to rules for creating
             targets, the `warn` function for printing the warnings and the
-            `fail` function for the errors.
+            `fail` function for the errors. The tests can also pass the
+            `select` function to inspect the conditional dependencies.
     """
     repo_label = Label(repo).same_package_label if repo else (lambda x: x)
     if aliases == None:
@@ -290,6 +291,7 @@ def whl_library_deps_targets(
         )
 
     reqs = parse_requires_dist(requires_dist)
+    select_fn = rules.select if hasattr(rules, "select") else select
     whl_label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL)
 
     if hasattr(native, "filegroup"):
@@ -312,6 +314,7 @@ def whl_library_deps_targets(
                 package_deps = whl_deps,
                 conditions = _conditions(settings, whl_deps),
                 label = whl_label,
+                select = select_fn,
             ),
             visibility = visibility if group_label and not is_whl_member else impl_vis,
         )
@@ -360,6 +363,7 @@ def whl_library_deps_targets(
                 package_deps = package_deps,
                 conditions = _conditions(settings, package_deps),
                 label = _pkg_label,
+                select = select_fn,
             ),
             # Disable precompilation on this wrapper target to prevent duplicate
             # pyc generation; the underlying PY_SRCS_LABEL target handles it.
@@ -430,7 +434,7 @@ def _setting_name(settings, dep, expression):
 
     return settings[key]
 
-def _deps(deps, package_deps, conditions, label):
+def _deps(deps, package_deps, conditions, label, select):
     deps = [] + deps + [label(d) for d in sorted(package_deps.deps)]
 
     for dep in package_deps.deps_select:
