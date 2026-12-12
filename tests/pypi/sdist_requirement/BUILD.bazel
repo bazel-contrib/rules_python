@@ -1,0 +1,3 @@
+load(":sdist_requirement_tests.bzl", "sdist_requirement_test_suite")
+
+sdist_requirement_test_suite(name = "sdist_requirement_tests")
