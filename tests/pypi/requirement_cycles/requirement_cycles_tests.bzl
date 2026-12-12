@@ -938,6 +938,68 @@ def _test_dependencies_without_extras_in_a_group(env):
 
 _tests.append(_test_dependencies_without_extras_in_a_group)
 
+def _test_pkg_without_extras(env):
+    packages = {
+        "app": pkg(requires_dist = ["lib", "tool[x]", "other[gone]"]),
+        "big": pkg(),
+        "lib": pkg(requires_dist = ["big; extra == 'all'"], provides_extra = ["all"]),
+        "other": pkg(requires_dist = ["big; extra == 'more'"], provides_extra = ["gone", "more"]),
+        "tool": pkg(
+            requires_dist = ["tool_dep; extra == 'x'", "big; extra == 'y'"],
+            provides_extra = ["x", "y"],
+        ),
+        "tool_dep": pkg(),
+    }
+    lock = {"linux": {
+        "app": "",
+        "big": "",
+        "lib": "[all]",
+        "other": "[more]",
+        "tool": "[x,y]",
+        "tool_dep": "",
+    }}
+
+    # The hub of a requirements file, where the dependencies that are written
+    # without extras use the `pkg` targets.
+    graph = build_graph(packages = packages, lock = lock)
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "app", {"linux": ["app", "big", "lib", "other", "tool", "tool_dep"]})
+    expect_closure(env, graph, "lib", {"linux": ["big", "lib"]})
+
+    # The `pkg` targets do not have the locked extras, so only the extras
+    # that the dependencies are written with are used.
+    graph = build_graph(packages = packages, lock = lock, pkg_without_extras = True)
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "app", {"linux": ["app", "lib", "other", "tool", "tool_dep"]})
+    expect_closure(env, graph, "lib", {"linux": ["lib"]})
+    expect_closure(env, graph, "lib", {"linux": ["big", "lib"]}, target = "[all]")
+    for name in packages:
+        expect_installed(env, graph, name)
+
+_tests.append(_test_pkg_without_extras)
+
+def _test_pkg_without_extras_in_a_group(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a"]),
+        "c": pkg(),
+    }
+    lock = {"linux": {"a": "[x]", "b": "", "c": ""}}
+
+    graph = build_graph(
+        packages = packages,
+        lock = lock,
+        groups = {"g": ["a", "b"]},
+        pkg_without_extras = True,
+    )
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "a", {"linux": ["a", "b"]})
+    expect_closure(env, graph, "a", {"linux": ["a", "b", "c"]}, target = "[x]")
+    for name in packages:
+        expect_installed(env, graph, name)
+
+_tests.append(_test_pkg_without_extras_in_a_group)
+
 def requirement_cycles_test_suite(name):
     """Create the test suite.
 

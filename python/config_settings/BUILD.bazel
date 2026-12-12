@@ -217,6 +217,25 @@ config_setting(
     visibility = NOT_ACTUALLY_PUBLIC,
 )
 
+string_flag(
+    name = "pypi_default_extras",
+    build_setting_default = "locked",
+    values = [
+        "locked",
+        "none",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "_is_pypi_default_extras_none",
+    flag_values = {
+        ":pypi_default_extras": "none",
+    },
+    # NOTE: Only public because it is used in pip hub repos.
+    visibility = NOT_ACTUALLY_PUBLIC,
+)
+
 define_pypi_internal_flags(
     name = "define_pypi_internal_flags",
 )

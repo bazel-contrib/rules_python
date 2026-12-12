@@ -82,6 +82,24 @@ _LABEL_CURRENT_CONFIG_NO_MATCH = Label("//python/config_settings:is_not_matching
 _INCOMPATIBLE = "_no_matching_repository"
 _DEFAULT = "//conditions:default"
 
+# The `pkg` and `whl` targets are the targets without extras if the
+# `pypi_default_extras` flag is `none`.
+DEFAULT_EXTRAS_NONE = str(Label("//python/config_settings:_is_pypi_default_extras_none"))
+
+def _locked_label(kind):
+    """Return the name of the target with the extras requested in the lock file."""
+    return kind.impl + "_locked"
+
+def _default_extras_alias(*, kind, locked, native, select):
+    """Create the `pkg` or `whl` target that the flag selects the extras of."""
+    native.alias(
+        name = kind.public,
+        actual = select({
+            DEFAULT_EXTRAS_NONE: ":" + kind.extra_label(""),
+            _DEFAULT: locked,
+        }),
+    )
+
 def pkg_aliases(
         *,
         name,
@@ -451,6 +469,7 @@ def _extras_targets(
             group_extras = group_extras,
             group_markers = group_markers,
             kind = kind,
+            native = native,
             select = select,
             select_or_default = _select,
         )
@@ -476,24 +495,32 @@ def _extras_targets(
         ])
         unique.update({label: None for label in targets[setting]})
 
+    base = ":" + kind.extra_label("")
+    if unique.keys() == [base]:
+        # No extras are requested, so the flag does not change anything.
+        native.alias(name = kind.public, actual = base)
+        return
+
+    # The `pkg` target with the requested extras, which is selected unless
+    # the `pypi_default_extras` flag is `none`.
+    locked = ":" + _locked_label(kind)
     if len(unique) == 1:
-        native.alias(name = kind.public, actual = unique.keys()[0])
+        locked = unique.keys()[0]
     elif all([len(t) == 1 for t in targets.values()]):
         native.alias(
-            name = kind.public,
+            name = _locked_label(kind),
             actual = _select({setting: t[0] for setting, t in targets.items()}),
         )
     elif single_repo:
         # The extras are passed to the repo if it is used for all of the
         # platforms, so its `pkg` target already includes all of them.
-        native.alias(
-            name = kind.public,
-            actual = _target(single_repo, kind.public),
-        )
+        locked = _target(single_repo, kind.public)
     else:
         # Some platforms request more than one extra, so we need to combine
         # the targets.
-        kind.combine(kind.public, _select(targets))
+        kind.combine(_locked_label(kind), _select(targets))
+
+    _default_extras_alias(kind = kind, locked = locked, native = native, select = select)
 
 def _group_targets(
         *,
@@ -505,6 +532,7 @@ def _group_targets(
         group_extras,
         group_markers,
         kind,
+        native,
         select,
         select_or_default):
     """Create the `pkg`, `[]` and `[<extra>]` targets of a package in a group.
@@ -541,6 +569,7 @@ def _group_targets(
             members that are only in the group on some platforms. The
             settings for them are created by the caller.
         kind: {type}`struct` the targets to create, see `_extras_targets`.
+        native: the native struct.
         select: the select function.
         select_or_default: the select function that returns the value if
             there is a single repo for all of the platforms.
@@ -591,6 +620,18 @@ def _group_targets(
             extra_target(setting, repo, extra)
             for extra in extras_by_setting.get(setting, ()) or [""]
         ])
+
+    # The `pkg` target is the same as the `[]` target if no extras are
+    # requested, otherwise the `pypi_default_extras` flag selects it.
+    base = kind.extra_label("")
+    if targets[kind.public] != targets[base]:
+        targets[_locked_label(kind)] = targets.pop(kind.public)
+        _default_extras_alias(
+            kind = kind,
+            locked = ":" + _locked_label(kind),
+            native = native,
+            select = select,
+        )
 
     for name, deps in targets.items():
         kind.combine(name, select_or_default(deps))

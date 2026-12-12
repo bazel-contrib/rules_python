@@ -133,9 +133,12 @@ def _test_hub_pkg_with_many_extras(name):
         impl = _test_hub_pkg_with_many_extras_impl,
         targets = {
             "dep_whl": ":dep_bar_whl",
-            "pkg": name + "_pkg",
+            # The targets with the requested extras, which the `pkg` and
+            # `whl` targets select unless the `pypi_default_extras` flag is
+            # `none`.
+            "pkg": name + "__pkg_locked",
             "srcs": ":srcs",
-            "whl": name + "_whl",
+            "whl": name + "__whl_locked",
             "whl_file": ":whl_file",
         },
     )
