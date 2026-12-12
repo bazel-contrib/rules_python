@@ -62,9 +62,22 @@ def _platform(platform_string, python_version = None):
     if not python_version or platform_string.startswith("cp"):
         return platform_string
 
-    major, _, tail = python_version.partition(".")
+    # The platforms are named after the release segment of the version, e.g.
+    # `cp313.0_linux_x86_64` for `3.13.0rc1`.
+    release = ".".join([
+        _leading_digits(part)
+        for part in python_version.split(".")[:3]
+    ])
+    major, _, tail = release.partition(".")
 
     return "cp{}{}_{}".format(major, tail, platform_string)
+
+def _leading_digits(value):
+    for i, c in enumerate(value.elems()):
+        if not c.isdigit():
+            return value[:i]
+
+    return value
 
 def requirements_files_by_platform(
         *,
