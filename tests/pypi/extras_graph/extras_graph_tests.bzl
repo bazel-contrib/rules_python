@@ -39,9 +39,13 @@ def _all_extras(pkg):
             extras[extra] = None
     return sorted(extras)
 
-def _whl_kwargs(pkg):
-    # The extras are passed to the whl repositories.
-    return {"extras": _all_extras(pkg)}
+def _whl_kwargs(packages):
+    # The extras are not passed to the whl repositories, they get the extras
+    # that are requested in the hub from its `config.bzl`.
+    return {
+        "hub_extras": {name: _all_extras(pkg) for name, pkg in packages.items()},
+        "include": packages.keys(),
+    }
 
 def _all_branches(values, **_):
     ret = []
@@ -116,7 +120,7 @@ def _graph(packages, groups = {}):
                 warn = lambda _: None,
                 select = _all_branches,
             ),
-            **_whl_kwargs(pkg)
+            **_whl_kwargs(packages)
         )
         pkg_aliases(
             name = pkg_name,
