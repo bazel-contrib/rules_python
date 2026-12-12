@@ -1,0 +1,16 @@
+load("@rules_python//python:py_library.bzl", "py_library")
+load("@rules_python//python:py_test.bzl", "py_test")
+
+# `six` is only available on Windows in the `pypi_c` hub, so these targets are
+# incompatible with the other platforms when the hub is selected.
+py_library(
+    name = "lib",
+    srcs = ["lib.py"],
+    deps = ["@pypi//six"],
+)
+
+py_test(
+    name = "lib_test",
+    srcs = ["lib_test.py"],
+    deps = [":lib"],
+)
