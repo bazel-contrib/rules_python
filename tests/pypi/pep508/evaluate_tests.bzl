@@ -367,6 +367,65 @@ def _misc_expressions(env):
 
 _tests.append(_misc_expressions)
 
+def _evaluate_set_values(env):
+    # The `extras` and `dependency_groups` variables of the lock files
+    # (PEP 751) hold lists of names.
+    marker_env = {
+        "dependency_groups": ["dev", "Docs.Extra"],
+        "extras": ["db-backend"],
+    }
+
+    for input, want in {
+        "'dev' in dependency_groups": True,
+        "'dev' not in dependency_groups": False,
+        "'docs-extra' in dependency_groups": True,
+        "'test' in dependency_groups": False,
+        "'test' not in dependency_groups": True,
+        "'db_backend' in extras": True,
+        "'DB.Backend' in extras": True,
+        "'dev' in extras": False,
+        "'dev' in dependency_groups and 'db-backend' in extras": True,
+        "'test' in dependency_groups or 'db-backend' in extras": True,
+    }.items():  # buildifier: @unsorted-dict-items
+        _check_evaluate(env, input, want, marker_env)
+        _check_evaluate(env, input, want, marker_env, strict = False)
+
+    # An empty list is a value, so the expression is evaluated.
+    marker_env = {"dependency_groups": [], "extras": []}
+    for input, want in {
+        "'dev' in dependency_groups": False,
+        "'dev' not in dependency_groups": True,
+        "'foo' in extras": False,
+        "'foo' not in extras": True,
+    }.items():  # buildifier: @unsorted-dict-items
+        _check_evaluate(env, input, want, marker_env)
+        _check_evaluate(env, input, want, marker_env, strict = False)
+
+_tests.append(_evaluate_set_values)
+
+def _evaluate_partial_set_values(env):
+    # A missing value is not evaluated in non-strict mode, so the callers
+    # need to set the values to an empty list if there are none.
+    for input in [
+        "'dev' in dependency_groups",
+        "'foo' not in extras",
+    ]:
+        _check_evaluate(env, input, input.replace("'", '"'), {}, strict = False)
+
+    # The name is normalized in the remaining expression.
+    _check_evaluate(env, "'Foo_Bar' in extras", '"foo-bar" in extras', {}, strict = False)
+
+    # The other values are still evaluated.
+    for input, want in {
+        "os_name == 'osx' and 'dev' in dependency_groups": "os_name == \"osx\"",
+        "os_name == 'osx' and 'docs' in dependency_groups": False,
+        "os_name == 'osx' or 'dev' in dependency_groups": True,
+        "os_name == 'osx' or 'docs' in dependency_groups": "os_name == \"osx\"",
+    }.items():  # buildifier: @unsorted-dict-items
+        _check_evaluate(env, input, want, {"dependency_groups": ["dev"]}, strict = False)
+
+_tests.append(_evaluate_partial_set_values)
+
 def evaluate_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(
         name = name,
