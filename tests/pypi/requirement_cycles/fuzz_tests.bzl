@@ -66,21 +66,21 @@ def _package_graph(state):
         for name in names
     }
 
-    groups = _groups(names, edges)
-    members = {}
-    for group in groups.values():
-        members.update({name: None for name in group})
+    # The extras of the packages of a group are members as well, so that
+    # their dependencies are in the group library.
+    groups = {}
+    for group_name, group in _groups(names, edges).items():
+        groups[group_name] = []
+        for name in group:
+            groups[group_name].append(name)
+            groups[group_name].extend(["{}[{}]".format(name, e) for e in provides[name]])
 
-    # The members of a group are the packages without extras, so the
-    # dependencies of the locked extras of the other members would be
-    # missing, see `_test_members_that_depend_on_extras`.
     lock = {}
     for platform in PLATFORMS:
         lock[platform] = {}
         for name in names:
             state, with_extra = _rand(state, 2)
-            locked_extra = with_extra and provides[name] and name not in members
-            lock[platform][name] = "[x]" if locked_extra else ""
+            lock[platform][name] = "[x]" if with_extra and provides[name] else ""
 
     return state, packages, lock, groups
 

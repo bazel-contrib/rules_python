@@ -95,7 +95,6 @@ def pkg_aliases(
         provides_extra = None,
         extras = [],
         include = [],
-        group_deps = [],
         **kwargs):
     """Create aliases for an actual package.
 
@@ -115,11 +114,9 @@ def pkg_aliases(
         group_markers: {type}`dict[str, str] | None` The environment markers
             of the values of `group_extras` that are only members of the
             group on the platforms that the marker matches.
-        group_deps: {type}`list[str]` The packages that are in the given group. Comes
-            as an arg through the hub repository.
         extra_aliases: {type}`list[str]` The extra aliases to be created.
         requires_dist: {type}`list[str]` The list of dependencies. Comes from METADATA or a lock
-            file.
+            file. It cannot be used together with `group_name`.
         provides_extra: {type}`list[str] | None` The extras that the package
             provides, used together with `requires_dist`. `None` means that
             they are not known.
@@ -154,6 +151,11 @@ def pkg_aliases(
     )
 
     extras_by_setting = _extras_by_setting(actual, extras)
+    if requires_dist and group_name:
+        # The hubs do not pass `requires_dist`, and the targets of a group
+        # package are only created from the targets of the whl repositories.
+        fail("pkg_aliases does not support requires_dist together with group_name")
+
     if requires_dist:
         # The `pkg`, `[]` and `[<extra>]` targets are created here and not in
         # the whl repositories, which only need to have the sources. All of
@@ -165,9 +167,6 @@ def pkg_aliases(
             for extra in setting_extras:
                 requested_extras[extra] = None
 
-        # if it has a group_name set, then it will create the impl label target in the
-        # current macro, we still need to do the aliases to the actual groups package as
-        # per below
         rules.whl_library_deps_targets(
             repo = None,
             aliases = {},  # not none
@@ -176,8 +175,6 @@ def pkg_aliases(
             provides_extra = provides_extra,
             extras = sorted(requested_extras),
             include = include,
-            group_deps = group_deps,
-            group_name = group_name,
             dep_template = "//{name}:{target}",  # this is const in this setting
             # NOTE: the extras that are available in the hub are not passed,
             # so all of the extras of the dependencies are expected to be.
@@ -252,33 +249,7 @@ def pkg_aliases(
             **kwargs
         )
 
-    if group_extras and requires_dist:
-        group_whl = "//_groups:{}_whl".format(group_name)
-        if type(actual) == type({}) and _INCOMPATIBLE in actual.values():
-            # Using the wheel directly on a platform that the package is not
-            # locked for is still an error. The group library has the wheels
-            # as `data`, so they are forwarded as `data` as well.
-            wheels = {
-                v: [group_whl] if repo != _INCOMPATIBLE else [group_whl, _INCOMPATIBLE]
-                for v, repo in actual.items()
-            }
-            _native.filegroup(
-                name = WHEEL_FILE_PUBLIC_LABEL,
-                srcs = select(wheels),
-                data = select(wheels),
-            )
-        else:
-            _native.alias(
-                name = WHEEL_FILE_PUBLIC_LABEL,
-                actual = group_whl,
-            )
-
     if requires_dist:
-        if group_name:
-            _native.alias(
-                name = PY_LIBRARY_PUBLIC_LABEL,
-                actual = "//_groups:{}_pkg".format(group_name),
-            )
         return
 
     # The members that are only in the group on some platforms are selected

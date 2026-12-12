@@ -867,7 +867,7 @@ def _test_legacy_with_extras_as_members(env):
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "b", {"*": ["a", "b", "c"]})
     env.expect.that_collection(graph.warnings).contains_exactly([
-        "WARNING: a does not provide the extra 'q'",
+        "WARNING: @pip_a: a does not provide the extra 'q'",
     ])
 
 _tests.append(_test_legacy_with_extras_as_members)
