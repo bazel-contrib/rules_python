@@ -136,6 +136,32 @@ def _test_simple_limited(env):
 
 _tests.append(_test_simple_limited)
 
+def _test_prerelease_python_version(env):
+    """Test that the pre-release segment is not a part of the platform names."""
+    for python_version, prefix in {
+        "3.13.0rc1": "cp313.0",
+        "3.13rc1": "cp313",
+        "3.15.0a7": "cp315.0",
+        "3.15.1": "cp315.1",
+    }.items():
+        got = requirements_files_by_platform(
+            requirements_by_platform = {
+                "requirements_linux": "linux_x86_64",
+                "requirements_osx": "osx_*",
+            },
+            platforms = [
+                prefix + "_linux_x86_64",
+                prefix + "_osx_aarch64",
+            ],
+            python_version = python_version,
+        )
+        env.expect.where(python_version = python_version).that_dict(got).contains_exactly({
+            "requirements_linux": [prefix + "_linux_x86_64"],
+            "requirements_osx": [prefix + "_osx_aarch64"],
+        })
+
+_tests.append(_test_prerelease_python_version)
+
 def _test_simple_with_python_version(env):
     """Test that ``python_version`` prefixes platform names with ``cpNNN_``."""
     for got in [
