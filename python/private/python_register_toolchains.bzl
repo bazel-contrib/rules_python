@@ -106,6 +106,13 @@ def python_register_toolchains(
 
     python_version = full_version(version = python_version, minor_mapping = minor_mapping)
 
+    # NOTE: With bzlmod the `coverage` package from the
+    # `rules_python_coverage` pip hub is added to the dependencies of the
+    # executables instead, see `python.toolchain.configure_coverage_tool`.
+    default_coverage_tool = None
+    if register_coverage_tool and not bzlmod_toolchain_call:
+        default_coverage_tool = workspace_coverage_tool(python_version)
+
     toolchain_repo_name = "{name}_toolchains".format(name = name)
 
     # list[str] of the platform names that were used
@@ -170,19 +177,10 @@ def python_register_toolchains(
             ),
         )
 
-        # NOTE: With bzlmod the `coverage` package from the
-        # `rules_python_coverage` pip hub is added to the dependencies of the
-        # executables instead, see `python.toolchain.configure_coverage_tool`.
-        #
         # NOTE @aignas 2023-01-19: The coverage tool is not supported on
         # Windows, because the upstream coverage wrapper is written in shell.
-        if (
-            register_coverage_tool and
-            coverage_tool == None and
-            not bzlmod_toolchain_call and
-            "windows" not in base_platform
-        ):
-            coverage_tool = workspace_coverage_tool(python_version)
+        if coverage_tool == None and "windows" not in base_platform:
+            coverage_tool = default_coverage_tool
 
         impl_repo_name = "{}_{}".format(name, platform)
         impl_repos[impl_repo_name] = (platform, platform_info)
