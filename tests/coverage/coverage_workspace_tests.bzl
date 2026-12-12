@@ -67,6 +67,11 @@ def _test_select_platform_specific_wheels(env):
             "osx_aarch64": "coverage_cp313_cp313_macosx_11_0_arm64_deadb002",
         },
     })
+
+    # The platforms that are not known use the `none-any` wheel.
+    env.expect.that_dict(got.default_tools).contains_exactly({
+        "3.13": "coverage_py3_none_any_deadb003",
+    })
     env.expect.that_collection(got.wheels.keys()).contains_exactly([
         "coverage_cp313_cp313_macosx_11_0_arm64_deadb002",
         "coverage_cp313_cp313_manylinux_2_17_x86_64_deadb001",
@@ -110,9 +115,58 @@ def _test_select_skips_windows(env):
     )
 
     env.expect.that_dict(got.tools).contains_exactly({})
-    env.expect.that_dict(got.wheels).contains_exactly({})
+    env.expect.that_dict(got.default_tools).contains_exactly({
+        "3.13": "coverage_py3_none_any_deadb002",
+    })
+    env.expect.that_collection(got.wheels.keys()).contains_exactly([
+        "coverage_py3_none_any_deadb002",
+    ])
 
 _tests.append(_test_select_skips_windows)
+
+def _test_select_without_a_pure_wheel(env):
+    got = select_wheels(
+        versions = {"3.12": "7.0", "3.13": "7.0"},
+        wheels = {
+            "7.0": [
+                _wheel("coverage-7.0-cp313-cp313-manylinux_2_17_x86_64.whl", "deadb001"),
+            ],
+        },
+        platforms = {
+            name: default_platforms()[name]
+            for name in ["linux_x86_64", "osx_aarch64"]
+        },
+    )
+
+    # There is no default tool and the Python versions without any usable
+    # wheels have no tools at all, so that no coverage tool is set for them.
+    env.expect.that_dict(got.tools).contains_exactly({
+        "3.13": {
+            "linux_x86_64": "coverage_cp313_cp313_manylinux_2_17_x86_64_deadb001",
+        },
+    })
+    env.expect.that_dict(got.default_tools).contains_exactly({})
+
+_tests.append(_test_select_without_a_pure_wheel)
+
+def _test_locked_default_tools(env):
+    got = select_wheels(
+        versions = COVERAGE_VERSIONS,
+        wheels = COVERAGE_WHEELS,
+        platforms = default_platforms(),
+    )
+
+    # The toolchains of the platforms that are not in the default platforms
+    # use the pure Python wheel.
+    env.expect.that_collection(got.default_tools.keys()).contains_exactly(COVERAGE_PYTHON_VERSIONS)
+    for python_version, repo in got.default_tools.items():
+        env.expect.where(
+            python_version = python_version,
+        ).that_str(got.wheels[repo].filename).equals(
+            "coverage-{}-py3-none-any.whl".format(COVERAGE_VERSIONS[python_version]),
+        )
+
+_tests.append(_test_locked_default_tools)
 
 def _test_locked_versions(env):
     env.expect.that_collection(COVERAGE_VERSIONS.keys()).contains_exactly(COVERAGE_PYTHON_VERSIONS)

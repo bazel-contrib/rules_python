@@ -65,21 +65,31 @@ def _coverage_hub_repo_impl(rctx):
     ] + config_settings))
 
     aliases = []
-    for python_version, by_platform in sorted(tools.items()):
-        no_match_error = (
-            "There is no coverage wheel for Python {} on the target " +
-            "platform. See the `python/private/coverage/uv.lock` file in " +
-            "rules_python for the supported platforms."
-        ).format(python_version)
+    for python_version in rctx.attr.python_versions:
+        by_platform = tools.get(python_version, {})
+        selects = {
+            "//:is_" + p: "@{}_{}//:coverage".format(rctx.attr.name, repo)
+            for p, repo in sorted(by_platform.items())
+        }
+
+        # The toolchains of the platforms that are not known here, e.g. the
+        # ones that the users define, use the pure Python wheel.
+        no_match_error = None
+        if python_version in rctx.attr.default_tools:
+            selects["//conditions:default"] = "@{}_{}//:coverage".format(
+                rctx.attr.name,
+                rctx.attr.default_tools[python_version],
+            )
+        else:
+            no_match_error = repr((
+                "There is no coverage wheel for Python {} on the target " +
+                "platform. See the `python/private/coverage/uv.lock` file " +
+                "in rules_python for the supported platforms."
+            ).format(python_version))
+
         aliases.append(render.alias(
             name = python_version,
-            actual = render.select(
-                {
-                    "//:is_" + p: "@{}_{}//:coverage".format(rctx.attr.name, repo)
-                    for p, repo in sorted(by_platform.items())
-                },
-                no_match_error = repr(no_match_error),
-            ),
+            actual = render.select(selects, no_match_error = no_match_error),
         ) + "\n")
     rctx.file("coverage/BUILD.bazel", "\n".join([
         """package(default_visibility = ["//visibility:public"])""",
@@ -89,9 +99,20 @@ def _coverage_hub_repo_impl(rctx):
 coverage_hub_repo = repository_rule(
     implementation = _coverage_hub_repo_impl,
     attrs = {
+        "default_tools": attr.string_dict(
+            mandatory = True,
+            doc = """
+The suffix of the repository name of the pure Python wheel for each `X.Y`
+Python version, which is used for the platforms that are not in `platforms`.
+""",
+        ),
         "platforms": attr.string_list_dict(
             mandatory = True,
             doc = "The config setting labels to match for each platform name.",
+        ),
+        "python_versions": attr.string_list(
+            mandatory = True,
+            doc = "The `X.Y` Python versions to create the coverage tool for.",
         ),
         "tools": attr.string(
             mandatory = True,
@@ -124,13 +145,31 @@ def select_wheels(*, versions, wheels, platforms):
         * `tools`: {type}`dict[str, dict[str, str]]` the suffix of the
           repository name of the wheel for each `X.Y` Python version and
           platform name.
+        * `default_tools`: {type}`dict[str, str]` the suffix of the
+          repository name of the pure Python wheel for each `X.Y` Python
+          version, if there is one. It is for the platforms that are not in
+          `platforms`.
     """
     logger = repo_utils.logger(name = "coverage", verbosity_level = "WARN")
     selected = {}
     tools = {}
+    default_tools = {}
     for python_version, coverage_version in versions.items():
         major, _, minor = python_version.partition(".")
         whls = [struct(**whl) for whl in wheels[coverage_version]]
+
+        pure_whl = select_whl(
+            whls = whls,
+            python_version = python_version,
+            whl_abi_tags = ["none"],
+            whl_platform_tags = ["any"],
+            logger = logger,
+        )
+        if pure_whl:
+            repo = whl_repo_name(pure_whl.filename, pure_whl.sha256)
+            selected[repo] = pure_whl
+            default_tools[python_version] = repo
+
         for name, values in platforms.items():
             # NOTE @aignas 2023-01-19: The coverage tool is not supported on
             # Windows, because the upstream coverage wrapper is written in
@@ -161,11 +200,9 @@ def select_wheels(*, versions, wheels, platforms):
             tools.setdefault(python_version, {})[name] = repo
 
     return struct(
-        # dict[str, struct]: the selected wheels by the repository name suffix
         wheels = selected,
-        # dict[str, dict[str, str]]: the repository name suffix for each
-        # Python version and platform name
         tools = tools,
+        default_tools = default_tools,
     )
 
 def _coverage_repositories():
@@ -199,7 +236,9 @@ def _coverage_repositories():
 
     coverage_hub_repo(
         name = _HUB_NAME,
+        default_tools = selected.default_tools,
         platforms = config_settings,
+        python_versions = sorted(selected.tools | selected.default_tools),
         tools = json.encode(selected.tools),
     )
 
@@ -221,5 +260,9 @@ def coverage_tool(python_version):
     # registered for, so only select the wheels once.
     if not native.existing_rule(_HUB_NAME):
         _coverage_repositories()
+
+    # A locked version may have no wheels that can be used.
+    if major_minor not in native.existing_rule(_HUB_NAME)["python_versions"]:
+        return None
 
     return "@{}//coverage:{}".format(_HUB_NAME, major_minor)
