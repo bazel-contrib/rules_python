@@ -33,6 +33,15 @@ pip.override(
 )
 ```
 
+An override of a package or a version that is not in the hubs is an error, so
+that the patch does not silently stop applying after a version bump. This also
+applies to packages that are filtered out by
+{attr}`pip.parse.target_platforms`.
+
+If the patches depend on each other, note the order that they are applied in:
+the {attr}`pip.override.file` overrides, the `package` overrides for all hubs
+and then the `package` overrides for a single hub.
+
 :::{note}
 The patches are applied with `patch_strip = 0` by default, so use
 `patch_strip = 1` for patches created with `git diff`.
