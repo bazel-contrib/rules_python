@@ -230,6 +230,7 @@ def _hub_package(graph, *, name, repos, group_name, groups):
         group_name = group_name,
         group_extras = sorted(markers) or None,
         group_markers = {extra: marker for extra, marker in markers.items() if marker},
+        pkg_without_extras = graph.pkg_without_extras,
         native = native,
         rules = rules,
         select = _select,
@@ -242,7 +243,14 @@ def _group_libraries(graph, *, package, repo_prefix, groups):
         _add(graph, package, lib.name + "_whl", lib.whl_deps)
 
 # buildifier: disable=unnamed-macro
-def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_without_extras = False):
+def build_graph(
+        *,
+        packages,
+        lock = None,
+        groups = {},
+        legacy = False,
+        deps_without_extras = False,
+        pkg_without_extras = False):
     """Create the targets of the packages and return their dependencies.
 
     Args:
@@ -263,6 +271,9 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_with
         deps_without_extras: {type}`bool` create the targets like the hub of
             a `uv.lock` file does, where the dependencies that are written
             without extras use the packages without extras.
+        pkg_without_extras: {type}`bool` create the targets like a hub with
+            `pip.configure(default_extras = "none")` does, where the `pkg`
+            targets do not have the locked extras.
 
     Returns:
         A struct with the graph to be used with the functions in this file.
@@ -285,6 +296,7 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_with
         locked = locked,
         legacy = legacy,
         deps_without_extras = deps_without_extras,
+        pkg_without_extras = pkg_without_extras,
         # The extras of each package that are locked on any platform.
         hub_extras = {name: [] for name in versions},
     )
@@ -524,7 +536,9 @@ def installed(graph, name, platform):
     dependencies that are written without extras, or with the extras that
     are not locked, are installed with all of their locked extras, like `pip`
     does it with a requirements file. If the graph is created with
-    `deps_without_extras`, they are installed without extras.
+    `deps_without_extras`, they are installed without extras. If it is
+    created with `pkg_without_extras`, the package itself is also installed
+    without extras.
 
     Args:
         graph: the value returned by `build_graph`.
@@ -539,7 +553,7 @@ def installed(graph, name, platform):
     name = normalize_name(name)
 
     # The packages and the extras that they are installed with.
-    seen = {(name, locked[name].extras): None}
+    seen = {(name, () if graph.pkg_without_extras else locked[name].extras): None}
     queue = list(seen)
     steps = 1
     for locked_pkg in locked.values():
@@ -571,7 +585,7 @@ def _installed_deps(graph, locked, req):
     ]
     if deps:
         return deps
-    if graph.deps_without_extras:
+    if graph.deps_without_extras or graph.pkg_without_extras:
         return [(req.name_, ())]
     return [(req.name_, locked[req.name_].extras)]
 
