@@ -247,7 +247,6 @@ def _test_no_deps_with_config(env):
     # The config is loaded without any deps, because it has the extras that
     # are requested from the package in the hub.
     want = """\
-load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@pypi//:config.bzl", "packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 

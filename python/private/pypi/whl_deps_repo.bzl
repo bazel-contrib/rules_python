@@ -71,7 +71,8 @@ def _whl_deps_repo_impl(rctx):
             str(rctx.attr.metadata_file) if rctx.attr.metadata_file else None
         ),
         provides_extra = getattr(metadata, "provides_extra", []),
-        extras = requirement(rctx.attr.requirement).extras,
+        # The requirement is not set if the extras are selected by the hub.
+        extras = requirement(rctx.attr.requirement).extras if rctx.attr.requirement else [],
     )
     rctx.file("BUILD.bazel", build_file_contents)
 
