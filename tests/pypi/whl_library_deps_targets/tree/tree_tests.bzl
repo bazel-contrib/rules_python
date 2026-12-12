@@ -34,6 +34,8 @@ def _targets():
     rt_util.helper_target(
         native.filegroup,
         name = "whl_file",
+        # Any file can be the wheel in these tests.
+        srcs = ["BUILD.bazel"],
     )
     rt_util.helper_target(
         py_library,
@@ -42,6 +44,7 @@ def _targets():
     rt_util.helper_target(
         native.filegroup,
         name = "dep_bar_whl",
+        srcs = ["tree_tests.bzl"],
     )
     whl_library_deps_targets(
         name = "foo-1.0-py3-none-any.whl",
@@ -108,7 +111,13 @@ def _test_hub_pkg_with_many_extras(name):
                 extras = ("a",),
             ): "repo",
         },
-        native = struct(alias = lambda **_: None),
+        native = struct(
+            alias = lambda **_: None,
+            filegroup = lambda **kwargs: rt_util.helper_target(
+                native.filegroup,
+                **(kwargs | {"name": name + "_" + kwargs["name"]})
+            ),
+        ),
         rules = struct(
             py_library = lambda **kwargs: rt_util.helper_target(
                 py_library,
@@ -123,8 +132,11 @@ def _test_hub_pkg_with_many_extras(name):
         name = name,
         impl = _test_hub_pkg_with_many_extras_impl,
         targets = {
+            "dep_whl": ":dep_bar_whl",
             "pkg": name + "_pkg",
             "srcs": ":srcs",
+            "whl": name + "_whl",
+            "whl_file": ":whl_file",
         },
     )
 
@@ -137,6 +149,18 @@ def _test_hub_pkg_with_many_extras_impl(env, targets):
     info = targets.pkg[PyInfo]
     env.expect.that_collection(info.venv_symlinks.to_list()).contains_exactly(want)
     env.expect.that_collection(info.imports.to_list()).contains_exactly([])
+
+    # The `whl` target combines the wheels of the extras, which is the same
+    # wheel, so `$(location)` still works. The wheels of the dependencies of
+    # the extras are in the runfiles.
+    whl_files = targets.whl_file[DefaultInfo].files.to_list()
+    env.expect.that_collection(whl_files).has_size(1)
+    env.expect.that_collection(
+        targets.whl[DefaultInfo].files.to_list(),
+    ).contains_exactly(whl_files)
+    env.expect.that_collection(
+        targets.whl[DefaultInfo].default_runfiles.files.to_list(),
+    ).contains_at_least(targets.dep_whl[DefaultInfo].files.to_list())
 
 _tests.append(_test_hub_pkg_with_many_extras)
 

@@ -24,6 +24,7 @@ load(
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
     "group_nodes",
+    "whl_extra_label",
 )
 
 _PRELUDE = """\
@@ -70,8 +71,6 @@ def group_library(repo_prefix, group_name, group_members):
         the `filegroup` and the `visibility` of both.
     """
 
-    # There are no whl targets for the extras, so the package of each member
-    # is a member for the whl targets.
     nodes = group_nodes(group_members)
     packages = sorted(nodes)
 
@@ -80,6 +79,7 @@ def group_library(repo_prefix, group_name, group_members):
         # members in the whl repositories. The markers of the members are
         # not used.
         lib_dependencies = []
+        whl_file_deps = []
         for package in packages:
             for extra in sorted(nodes[package]):
                 lib_dependencies.append("@%s%s//:%s" % (
@@ -87,10 +87,11 @@ def group_library(repo_prefix, group_name, group_members):
                     package,
                     "_" + extra_label(extra) if extra else PY_LIBRARY_IMPL_LABEL,
                 ))
-        whl_file_deps = [
-            "@%s%s//:%s" % (repo_prefix, package, WHEEL_FILE_IMPL_LABEL)
-            for package in packages
-        ]
+                whl_file_deps.append("@%s%s//:%s" % (
+                    repo_prefix,
+                    package,
+                    whl_extra_label(extra) if extra else WHEEL_FILE_IMPL_LABEL,
+                ))
         visibility = [
             "@%s%s//:__pkg__" % (repo_prefix, package)
             for package in packages

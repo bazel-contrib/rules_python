@@ -140,7 +140,7 @@ filegroup(
     srcs = [],
     data = [
         "@pip_bar//:_whl",
-        "@pip_foo//:_whl",
+        "@pip_foo//:_whl[a]",
     ],
     visibility = [
         "@pip_bar//:__pkg__",

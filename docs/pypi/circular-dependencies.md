@@ -126,10 +126,10 @@ the package without extras, e.g. with only `foo[bar]; sys_platform == 'linux'`
 in the group, `foo` is not a part of the library of the group on the other
 platforms. List `foo` as well if the other members depend on it there.
 
-There are no `whl` targets for the extras, and `@pypi//foo:whl` includes the
-wheels of all of the packages of the group that are locked for the platform,
-the extras and the markers of the members are not used. The markers are only
-supported with bzlmod, they are ignored in `WORKSPACE`.
+The `whl` targets, e.g. `@pypi//foo:whl`, include the wheels of the same
+packages as the `pkg` targets, so the extras and the markers of the members
+are used for them in the same way. The markers are only supported with
+bzlmod, they are ignored in `WORKSPACE`.
 
 Because the packages of a group do not depend on each other on any platform,
 `bazel query`, which follows all of the branches of the `select` expressions,
