@@ -396,6 +396,7 @@ bzl_library(
     deps = [
         ":argparse",
         ":whl_target_platforms",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 

@@ -14,6 +14,7 @@
 
 """Get the requirement files by platform."""
 
+load("@pypackaging.bzl", "pypackaging")
 load(":argparse.bzl", "argparse")
 load(":whl_target_platforms.bzl", "whl_target_platforms")
 
@@ -65,19 +66,12 @@ def _platform(platform_string, python_version = None):
     # The platforms are named after the release segment of the version, e.g.
     # `cp313.0_linux_x86_64` for `3.13.0rc1`.
     release = ".".join([
-        _leading_digits(part)
-        for part in python_version.split(".")[:3]
+        str(part)
+        for part in pypackaging.version.try_parse(python_version).release[:3]
     ])
     major, _, tail = release.partition(".")
 
     return "cp{}{}_{}".format(major, tail, platform_string)
-
-def _leading_digits(value):
-    for i, c in enumerate(value.elems()):
-        if not c.isdigit():
-            return value[:i]
-
-    return value
 
 def requirements_files_by_platform(
         *,
