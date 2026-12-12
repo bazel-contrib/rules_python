@@ -18,8 +18,11 @@ load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python:versions.bzl", "TOOL_VERSIONS")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
-load("//python/private:python.bzl", "parse_modules")  # buildifier: disable=bzl-visibility
+load("//python/private:python.bzl", "host_repo_kwargs", "host_repo_platforms", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
+load("//python/private:toolchains_repo.bzl", "get_host_impl_repo_name")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:extension.bzl", "host_interpreters")  # buildifier: disable=bzl-visibility
+load("//tests/support/mocks:mocks.bzl", "mocks")
 load("//tests/support/mocks:python_ext.bzl", "python_ext")
 
 _tests = []
@@ -995,6 +998,276 @@ _tests.append(_test_single_version_platform_override_errors)
 # TODO @aignas 2024-09-03: add failure tests:
 # * incorrect platform failure
 # * missing python_version failure
+
+def _host_toolchains():
+    linux = struct(os_name = "linux", arch = "x86_64")
+    windows = struct(os_name = "windows", arch = "aarch64")
+    return [
+        struct(
+            name = "python_3_9",
+            compatible_version = "3.9",
+            full_python_version = "3.9.25",
+            impl_repos = {
+                "python_3_9_x86_64-unknown-linux-gnu": ("x86_64-unknown-linux-gnu", linux),
+            },
+        ),
+        struct(
+            name = "python_3_9_5",
+            compatible_version = "3.9.5",
+            full_python_version = "3.9.5",
+            impl_repos = {
+                "python_3_9_5_x86_64-unknown-linux-gnu": ("x86_64-unknown-linux-gnu", linux),
+            },
+        ),
+        struct(
+            name = "python_3_9_10",
+            compatible_version = "3.9.10",
+            full_python_version = "3.9.10",
+            impl_repos = {
+                "python_3_9_10_aarch64-pc-windows-msvc": ("aarch64-pc-windows-msvc", windows),
+            },
+        ),
+    ]
+
+def _test_host_repos_list_every_platform(env):
+    got = host_repo_kwargs(_host_toolchains())
+
+    env.expect.that_collection([kwargs["name"] for kwargs in got]).contains_exactly([
+        "python_3_9_host",
+        "python_3_9_5_host",
+        "python_3_9_10_host",
+    ]).in_order()
+
+    # The own runtime comes first, then the other 3.9 releases, newest
+    # first. The host's runtime is picked when the repo is fetched.
+    env.expect.that_collection(got[0]["platforms"]).contains_exactly([
+        "x86_64-unknown-linux-gnu",
+        "0_aarch64-pc-windows-msvc",
+        "1_x86_64-unknown-linux-gnu",
+    ]).in_order()
+    env.expect.that_dict(got[0]["os_names"]).contains_exactly({
+        "0": "linux",
+        "1": "windows",
+        "2": "linux",
+    })
+    env.expect.that_dict(got[0]["impl_repo_names"]).contains_exactly({
+        "0": "python_3_9_x86_64-unknown-linux-gnu",
+        "1": "python_3_9_10_aarch64-pc-windows-msvc",
+        "2": "python_3_9_5_x86_64-unknown-linux-gnu",
+    })
+    env.expect.that_collection(got[2]["platforms"]).contains_exactly([
+        "aarch64-pc-windows-msvc",
+    ])
+
+    # The pip extension reads these to skip versions without a host runtime.
+    env.expect.that_dict({
+        kwargs["name"]: host_repo_platforms(kwargs)
+        for kwargs in got
+    }).contains_exactly({
+        "python_3_9_10_host": ["windows_aarch64"],
+        "python_3_9_5_host": ["linux_x86_64"],
+        "python_3_9_host": ["linux_x86_64", "windows_aarch64"],
+    })
+
+_tests.append(_test_host_repos_list_every_platform)
+
+def _pick_host_runtimes(all_kwargs, *, os_name, cpu_name):
+    """Runs the host repo selection and the pip host check on the same data.
+
+    Returns:
+        struct with `impl_repo_names`, the runtime each host repo picks (`None`
+        if it has none for the host), and `pip_interpreters`, the host repos
+        the pip extension keeps.
+    """
+    impl_repo_names = {}
+    for kwargs in all_kwargs:
+        rctx = mocks.rctx(attr = kwargs)
+        impl_repo_names[kwargs["name"]] = get_host_impl_repo_name(
+            rctx = rctx,
+            logger = repo_utils.logger(rctx, printer = lambda *_: None),
+            python_version = "",
+            os_name = os_name,
+            cpu_name = cpu_name,
+            platforms = kwargs["platforms"],
+        )
+    pip_interpreters = host_interpreters(
+        mocks.mctx(os_name = os_name, arch_name = cpu_name),
+        {kwargs["name"]: kwargs["name"] for kwargs in all_kwargs},
+        {kwargs["name"]: host_repo_platforms(kwargs) for kwargs in all_kwargs},
+    )
+    return struct(
+        impl_repo_names = impl_repo_names,
+        pip_interpreters = sorted(pip_interpreters),
+    )
+
+def _test_host_repos_round_trip(env):
+    all_kwargs = host_repo_kwargs(_host_toolchains())
+
+    # The own runtime wins over the 3.9.5 fallback for the same host.
+    got = _pick_host_runtimes(all_kwargs, os_name = "linux", cpu_name = "x86_64")
+    env.expect.that_dict(got.impl_repo_names).contains_exactly({
+        "python_3_9_10_host": None,
+        "python_3_9_5_host": "python_3_9_5_x86_64-unknown-linux-gnu",
+        "python_3_9_host": "python_3_9_x86_64-unknown-linux-gnu",
+    })
+    env.expect.that_collection(got.pip_interpreters).contains_exactly([
+        "python_3_9_5_host",
+        "python_3_9_host",
+    ])
+
+    got = _pick_host_runtimes(all_kwargs, os_name = "windows", cpu_name = "aarch64")
+    env.expect.that_dict(got.impl_repo_names).contains_exactly({
+        "python_3_9_10_host": "python_3_9_10_aarch64-pc-windows-msvc",
+        "python_3_9_5_host": None,
+        "python_3_9_host": "python_3_9_10_aarch64-pc-windows-msvc",
+    })
+    env.expect.that_collection(got.pip_interpreters).contains_exactly([
+        "python_3_9_10_host",
+        "python_3_9_host",
+    ])
+
+    got = _pick_host_runtimes(all_kwargs, os_name = "osx", cpu_name = "aarch64")
+    env.expect.that_dict(got.impl_repo_names).contains_exactly({
+        "python_3_9_10_host": None,
+        "python_3_9_5_host": None,
+        "python_3_9_host": None,
+    })
+    env.expect.that_collection(got.pip_interpreters).contains_exactly([])
+
+_tests.append(_test_host_repos_round_trip)
+
+def _test_host_repos_fallbacks_of_mixed_flavors(env):
+    linux = struct(os_name = "linux", arch = "x86_64")
+    windows = struct(os_name = "windows", arch = "x86_64")
+    got = host_repo_kwargs([
+        struct(
+            name = "python_3_13",
+            compatible_version = "3.13",
+            full_python_version = "3.13.11",
+            impl_repos = {
+                "python_3_13_x86_64-pc-windows-msvc": ("x86_64-pc-windows-msvc", windows),
+            },
+        ),
+        struct(
+            name = "python_3_13_10",
+            compatible_version = "3.13.10",
+            full_python_version = "3.13.10",
+            impl_repos = {
+                "python_3_13_10_x86_64-unknown-linux-gnu-freethreaded": ("x86_64-unknown-linux-gnu-freethreaded", linux),
+            },
+        ),
+        struct(
+            name = "python_3_13_5",
+            compatible_version = "3.13.5",
+            full_python_version = "3.13.5",
+            impl_repos = {
+                "python_3_13_5_x86_64-unknown-linux-gnu": ("x86_64-unknown-linux-gnu", linux),
+            },
+        ),
+    ])
+
+    # Across releases the newest fallback comes first whatever its flavor,
+    # as on `main`, and the attributes at each index belong to the platform
+    # at that index.
+    env.expect.that_collection(got[0]["platforms"]).contains_exactly([
+        "x86_64-pc-windows-msvc",
+        "0_x86_64-unknown-linux-gnu-freethreaded",
+        "1_x86_64-unknown-linux-gnu",
+    ]).in_order()
+    env.expect.that_dict(got[0]["impl_repo_names"]).contains_exactly({
+        "0": "python_3_13_x86_64-pc-windows-msvc",
+        "1": "python_3_13_10_x86_64-unknown-linux-gnu-freethreaded",
+        "2": "python_3_13_5_x86_64-unknown-linux-gnu",
+    })
+    env.expect.that_dict(got[0]["python_versions"]).contains_exactly({
+        "0": "3.13.11",
+        "1": "3.13.10",
+        "2": "3.13.5",
+    })
+    env.expect.that_dict(got[0]["os_names"]).contains_exactly({
+        "0": "windows",
+        "1": "linux",
+        "2": "linux",
+    })
+
+    got = _pick_host_runtimes(got, os_name = "linux", cpu_name = "x86_64")
+    env.expect.that_str(got.impl_repo_names["python_3_13_host"]).equals(
+        "python_3_13_10_x86_64-unknown-linux-gnu-freethreaded",
+    )
+
+_tests.append(_test_host_repos_fallbacks_of_mixed_flavors)
+
+def _test_host_repos_fallback_keys_do_not_replace_own(env):
+    linux = struct(os_name = "linux", arch = "x86_64")
+    windows = struct(os_name = "windows", arch = "x86_64")
+    got = host_repo_kwargs([
+        struct(
+            name = "python_3_9",
+            compatible_version = "3.9",
+            full_python_version = "3.9.25",
+            impl_repos = {
+                "python_3_9_0_custom": ("0_custom", linux),
+            },
+        ),
+        struct(
+            name = "python_3_9_5",
+            compatible_version = "3.9.5",
+            full_python_version = "3.9.5",
+            impl_repos = {
+                "python_3_9_5_custom": ("custom", windows),
+            },
+        ),
+    ])
+
+    env.expect.that_collection(got[0]["platforms"]).contains_exactly([
+        "0_custom",
+        "0_0_custom",
+    ]).in_order()
+    env.expect.that_dict(got[0]["impl_repo_names"]).contains_exactly({
+        "0": "python_3_9_0_custom",
+        "1": "python_3_9_5_custom",
+    })
+
+_tests.append(_test_host_repos_fallback_keys_do_not_replace_own)
+
+def _test_host_repos_fallback_prefers_regular_over_freethreaded(env):
+    linux = struct(os_name = "linux", arch = "x86_64")
+    windows = struct(os_name = "windows", arch = "x86_64")
+    got = host_repo_kwargs([
+        struct(
+            name = "python_3_13",
+            compatible_version = "3.13",
+            full_python_version = "3.13.11",
+            impl_repos = {
+                "python_3_13_x86_64-pc-windows-msvc": ("x86_64-pc-windows-msvc", windows),
+            },
+        ),
+        struct(
+            name = "python_3_13_5",
+            compatible_version = "3.13.5",
+            full_python_version = "3.13.5",
+            # The freethreaded build is registered first on purpose.
+            impl_repos = {
+                "python_3_13_5_x86_64-unknown-linux-gnu-freethreaded": ("x86_64-unknown-linux-gnu-freethreaded", linux),
+                "python_3_13_5_x86_64-unknown-linux-gnu-full": ("x86_64-unknown-linux-gnu-full", linux),
+            },
+        ),
+    ])
+
+    # Within a release, a freethreaded build never comes before a regular
+    # one, as on `main`.
+    env.expect.that_collection(got[0]["platforms"]).contains_exactly([
+        "x86_64-pc-windows-msvc",
+        "0_x86_64-unknown-linux-gnu-full",
+        "1_x86_64-unknown-linux-gnu-freethreaded",
+    ]).in_order()
+
+    got = _pick_host_runtimes(got, os_name = "linux", cpu_name = "x86_64")
+    env.expect.that_str(got.impl_repo_names["python_3_13_host"]).equals(
+        "python_3_13_5_x86_64-unknown-linux-gnu-full",
+    )
+
+_tests.append(_test_host_repos_fallback_prefers_regular_over_freethreaded)
 
 def python_test_suite(name):
     """Create the test suite.

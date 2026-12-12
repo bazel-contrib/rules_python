@@ -16,7 +16,7 @@
 
 load("@bazel_features//:features.bzl", "bazel_features")
 load("@pypackaging.bzl", "pypackaging")
-load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "PLATFORMS")
+load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "FREETHREADED", "PLATFORMS")
 load(":auth.bzl", "AUTH_ATTRS")
 load(":full_version.bzl", "full_version")
 load(
@@ -36,7 +36,6 @@ load(
     ":toolchains_repo.bzl",
     "host_compatible_python_repo",
     "multi_toolchain_aliases",
-    "sorted_host_platform_names",
     "sorted_host_platforms",
 )
 
@@ -240,29 +239,16 @@ def _python_impl(module_ctx):
     # For all other processing (after parsing the modules) let's use a single logger.
     logger = repo_utils.logger(module_ctx, "python", mod = module_ctx.modules[0])
 
-    # Host compatible runtime repos
-    # dict[str version, struct] where struct has:
-    # * full_python_version: str
-    # * platform: platform_info struct
-    # * platform_name: str platform name
-    # * impl_repo_name: str repo name of the runtime's python_repository() repo
-    all_host_compatible_impls = {}
-
-    # Host compatible repos that still need to be created because, when
-    # creating the actual runtime repo, there wasn't a host-compatible
-    # variant defined for it.
-    # dict[str reponame, struct] where struct has:
-    # * compatible_version: str, e.g. 3.10 or 3.10.1. The version the host
-    #   repo should be compatible with
-    # * full_python_version: str, e.g. 3.10.1, the full python version of
-    #   the toolchain that still needs a host repo created.
-    needed_host_repos = {}
+    # list of structs with the name, versions and runtime repos of each
+    # toolchain, for its host repo.
+    host_toolchains = []
 
     # list of structs; see inline struct call within the loop below.
     toolchain_impls = []
 
-    # list[str] of the repo names for host compatible repos
-    all_host_compatible_repo_names = []
+    # dict[str repo name, list[str]] of the host compatible repos and the
+    # `{os}_{arch}` platforms each has a runtime for.
+    host_compatible_repo_platforms = {}
 
     # Create the underlying python_repository repos that contain the
     # python runtimes and their toolchain implementation definitions.
@@ -303,7 +289,12 @@ def _python_impl(module_ctx):
         if not register_result.impl_repos:
             continue
 
-        host_platforms = {}
+        host_toolchains.append(struct(
+            name = toolchain_info.name,
+            compatible_version = toolchain_info.python_version,
+            full_python_version = full_python_version,
+            impl_repos = register_result.impl_repos,
+        ))
         for repo_name, (platform_name, platform_info) in register_result.impl_repos.items():
             toolchain_impls.append(struct(
                 # str: The base name to use for the toolchain() target
@@ -321,81 +312,10 @@ def _python_impl(module_ctx):
                 # The last toolchain is the default; it can't have version constraints
                 set_python_version_constraint = is_last,
             ))
-            if _is_compatible_with_host(module_ctx, platform_info):
-                host_compat_entry = struct(
-                    full_python_version = full_python_version,
-                    platform = platform_info,
-                    platform_name = platform_name,
-                    impl_repo_name = repo_name,
-                )
-                host_platforms[platform_name] = host_compat_entry
-                all_host_compatible_impls.setdefault(full_python_version, []).append(
-                    host_compat_entry,
-                )
-                parsed_version = pypackaging.version.parse(full_python_version)
-                all_host_compatible_impls.setdefault(
-                    "{}.{}".format(*parsed_version.release[0:2]),
-                    [],
-                ).append(host_compat_entry)
 
-        host_repo_name = toolchain_info.name + "_host"
-        if host_platforms:
-            all_host_compatible_repo_names.append(host_repo_name)
-            host_platforms = sorted_host_platforms(host_platforms)
-            entries = host_platforms.values()
-            host_compatible_python_repo(
-                name = host_repo_name,
-                base_name = host_repo_name,
-                # NOTE: Order matters. The first found to be compatible is
-                # (usually) used.
-                platforms = host_platforms.keys(),
-                os_names = {str(i): e.platform.os_name for i, e in enumerate(entries)},
-                arch_names = {str(i): e.platform.arch for i, e in enumerate(entries)},
-                python_versions = {str(i): e.full_python_version for i, e in enumerate(entries)},
-                impl_repo_names = {str(i): e.impl_repo_name for i, e in enumerate(entries)},
-            )
-        else:
-            needed_host_repos[host_repo_name] = struct(
-                compatible_version = toolchain_info.python_version,
-                full_python_version = full_python_version,
-            )
-
-    if needed_host_repos:
-        for key, entries in all_host_compatible_impls.items():
-            all_host_compatible_impls[key] = sorted(
-                entries,
-                reverse = True,
-                key = lambda e: pypackaging.version.parse(e.full_python_version).key,
-            )
-
-    for host_repo_name, info in needed_host_repos.items():
-        choices = []
-        if info.compatible_version not in all_host_compatible_impls:
-            logger.warn("No host compatible runtime found compatible with version {}".format(info.compatible_version))
-            continue
-
-        choices = all_host_compatible_impls[info.compatible_version]
-        platform_keys = [
-            # We have to prepend the offset because the same platform
-            # name might occur across different versions
-            "{}_{}".format(i, entry.platform_name)
-            for i, entry in enumerate(choices)
-        ]
-        platform_keys = sorted_host_platform_names(platform_keys)
-
-        all_host_compatible_repo_names.append(host_repo_name)
-        host_compatible_python_repo(
-            name = host_repo_name,
-            base_name = host_repo_name,
-            platforms = platform_keys,
-            impl_repo_names = {
-                str(i): entry.impl_repo_name
-                for i, entry in enumerate(choices)
-            },
-            os_names = {str(i): entry.platform.os_name for i, entry in enumerate(choices)},
-            arch_names = {str(i): entry.platform.arch for i, entry in enumerate(choices)},
-            python_versions = {str(i): entry.full_python_version for i, entry in enumerate(choices)},
-        )
+    for kwargs in host_repo_kwargs(host_toolchains):
+        host_compatible_repo_platforms[kwargs["name"]] = host_repo_platforms(kwargs)
+        host_compatible_python_repo(**kwargs)
 
     # list[str] The infix to use for the resulting toolchain() `name` arg.
     toolchain_names = []
@@ -461,7 +381,10 @@ def _python_impl(module_ctx):
         toolchain_platform_keys = toolchain_platform_keys,
         toolchain_python_versions = toolchain_python_versions,
         toolchain_set_python_version_constraints = toolchain_set_python_version_constraints,
-        host_compatible_repo_names = sorted(all_host_compatible_repo_names),
+        host_compatible_repo_platforms = {
+            name: host_compatible_repo_platforms[name]
+            for name in sorted(host_compatible_repo_platforms)
+        },
         default_python_version = py.default_python_version,
         minor_mapping = py.config.minor_mapping,
         python_versions = list(py.config.default["tool_versions"].keys()),
@@ -488,10 +411,111 @@ def _python_impl(module_ctx):
     else:
         return None
 
-def _is_compatible_with_host(mctx, platform_info):
-    os_name = repo_utils.get_platforms_os_name(mctx)
-    cpu_name = repo_utils.get_platforms_cpu_name(mctx)
-    return platform_info.os_name == os_name and platform_info.arch == cpu_name
+def host_repo_kwargs(toolchains):
+    """Computes the `host_compatible_python_repo` arguments of each toolchain.
+
+    Every platform's runtime is listed, so the result does not depend on the
+    host; the repo picks the host's runtime when it is fetched.
+
+    Args:
+        toolchains: list of structs with `name`, `compatible_version`,
+            `full_python_version` and `impl_repos`, the
+            `python_register_toolchains` result.
+
+    Returns:
+        list of dicts, the keyword arguments for each host repo.
+    """
+
+    # dict[str version, list[struct]] of every runtime in registration
+    # order, keyed by the full and the major.minor version.
+    all_impls = {}
+    own_impls = []
+    for toolchain in toolchains:
+        own = {}
+        for repo_name, (platform_name, platform_info) in toolchain.impl_repos.items():
+            entry = struct(
+                full_python_version = toolchain.full_python_version,
+                platform = platform_info,
+                platform_name = platform_name,
+                impl_repo_name = repo_name,
+            )
+            own[platform_name] = entry
+            all_impls.setdefault(toolchain.full_python_version, []).append(entry)
+            parsed_version = pypackaging.version.parse(toolchain.full_python_version)
+            all_impls.setdefault(
+                "{}.{}".format(*parsed_version.release[0:2]),
+                [],
+            ).append(entry)
+        own_impls.append(own)
+
+    result = []
+    for toolchain, own in zip(toolchains, own_impls):
+        # Other runtimes of the compatible version serve hosts that this
+        # toolchain has no runtime for: newest release first and, within a
+        # release, in registration order, except that a freethreaded build
+        # never comes before a regular one.
+        # dict[str full version, list[struct]] in registration order.
+        releases = {}
+        for e in all_impls.get(toolchain.compatible_version, []):
+            if e.full_python_version != toolchain.full_python_version:
+                releases.setdefault(e.full_python_version, []).append(e)
+        others = []
+        for version in sorted(
+            releases,
+            reverse = True,
+            key = lambda v: pypackaging.version.parse(v).key,
+        ):
+            # A stable sort, so the registration order stays otherwise.
+            others.extend(sorted(
+                releases[version],
+                key = lambda e: 1 if FREETHREADED in e.platform_name else 0,
+            ))
+
+        # NOTE: Order matters. The first found to be compatible is
+        # (usually) used.
+        platforms = sorted_host_platforms(own)
+        for i, entry in enumerate(others):
+            # We have to prepend the offset because the same platform
+            # name might occur across different versions.
+            key = "{}_{}".format(i, entry.platform_name)
+
+            # An own platform may be named like a fallback key; it keeps the
+            # name. Each extra offset makes a new key, and there are only
+            # `len(own)` own names to collide with.
+            for _ in range(len(own)):
+                if key not in platforms:
+                    break
+                key = "{}_{}".format(i, key)
+            platforms[key] = entry
+        entries = platforms.values()
+        host_repo_name = toolchain.name + "_host"
+        result.append(dict(
+            name = host_repo_name,
+            base_name = host_repo_name,
+            platforms = list(platforms.keys()),
+            os_names = {str(i): e.platform.os_name for i, e in enumerate(entries)},
+            arch_names = {str(i): e.platform.arch for i, e in enumerate(entries)},
+            python_versions = {str(i): e.full_python_version for i, e in enumerate(entries)},
+            impl_repo_names = {str(i): e.impl_repo_name for i, e in enumerate(entries)},
+        ))
+    return result
+
+def host_repo_platforms(kwargs):
+    """Returns the hosts that a host repo has a runtime for.
+
+    The pip extension uses this to skip the versions that can't run on the
+    host, without fetching the host repo.
+
+    Args:
+        kwargs: {type}`dict` a `host_repo_kwargs` result.
+
+    Returns:
+        {type}`list[str]` the sorted, unique `{os}_{arch}` names.
+    """
+    return sorted({
+        "{}_{}".format(os_name, kwargs["arch_names"][key]): None
+        for key, os_name in kwargs["os_names"].items()
+    })
 
 def _one_or_the_same(first, second, *, onerror = None):
     if not first:
@@ -1671,8 +1695,6 @@ python = module_extension(
         "toolchain": _toolchain,
     },
     environ = ["RULES_PYTHON_BZLMOD_DEBUG"],
-    os_dependent = True,
-    arch_dependent = True,
 )
 
 _DEBUG_BUILD_CONTENT = """

@@ -375,6 +375,7 @@ bzl_library(
     name = "pypi_repo_utils",
     srcs = ["pypi_repo_utils.bzl"],
     deps = [
+        "//python/private:host_python_unavailable",
         "//python/private:repo_utils",
         "//python/private:util",
     ],

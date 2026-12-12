@@ -17,7 +17,7 @@
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "subjects")
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:extension.bzl", "build_config", "parse_modules")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:extension.bzl", "build_config", "host_interpreters", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:platform.bzl", _plat = "platform")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:mocks.bzl", "mocks")
@@ -201,6 +201,7 @@ def _test_simple(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -257,6 +258,10 @@ def _test_pip_parse_pyproject_toml(env):
                 },
             ),
             available_interpreters = available_interpreters,
+            interpreter_platforms = {
+                name: ["linux_x86_64"]
+                for name in available_interpreters
+            },
             minor_mapping = {"3.15": "3.15.19"},
         )
 
@@ -310,6 +315,7 @@ def _test_simple_isolated(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -422,6 +428,7 @@ def _test_multiple_default_tags(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
     pypi.exposed_packages().contains_exactly({"pypi": ["simple"]})
@@ -451,6 +458,7 @@ def _test_name_collision_no_env(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -483,6 +491,7 @@ def _test_name_collision_with_env(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -529,6 +538,7 @@ def _test_default_hub_precedence(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -554,6 +564,7 @@ def _parse_unified_hub_requirements_bzl(env, *modules):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -620,6 +631,7 @@ def _test_extension_dep(env):
             arch_name = "x86_64",
         ),
         available_interpreters = {},
+        interpreter_platforms = {},
         minor_mapping = {},
     )
 
@@ -659,6 +671,7 @@ def _test_extension_dep_coexists_with_concrete_hub(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -833,6 +846,7 @@ simple==0.0.1 \
             available_interpreters = {
                 "python_3_15_host": "unit_test_interpreter_target",
             },
+            interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
             minor_mapping = {"3.15": "3.15.19"},
             simpleapi_download = mock_simpleapi_download,
         )
@@ -909,6 +923,7 @@ simple==0.0.1 \
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
         simpleapi_download = lambda *args, **kwargs: downloads.append(kwargs),
     )
@@ -947,6 +962,7 @@ def _configure_parse_modules(env, *modules):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -1006,6 +1022,7 @@ def _test_configure_platform_specific(env):
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
         minor_mapping = {"3.15": "3.15.19"},
     )
 
@@ -1050,6 +1067,79 @@ def _test_not_configured_exposes_all(env):
     pypi.configured_hubs().contains_exactly({})
 
 _tests.append(_test_not_configured_exposes_all)
+
+def _test_host_interpreters(env):
+    got = host_interpreters(
+        _pypi_mock_mctx(os_name = "windows", arch_name = "aarch64"),
+        {
+            "python_3_13_host": "@python_3_13_host//:python",
+            "python_3_9_host": "@python_3_9_host//:python",
+        },
+        {
+            "python_3_13_host": ["linux_x86_64", "windows_aarch64"],
+            "python_3_9_host": ["linux_x86_64", "windows_x86_64"],
+        },
+    )
+
+    # 3.9 has no runtime for windows aarch64, so pip.parse skips it there.
+    env.expect.that_dict(got).contains_exactly({
+        "python_3_13_host": "@python_3_13_host//:python",
+    })
+
+_tests.append(_test_host_interpreters)
+
+def _test_skips_version_without_host_runtime(env):
+    pypi = _parse_modules(
+        env,
+        module_ctx = _pypi_mock_mctx(
+            _mod(
+                name = "rules_python",
+                parse = [
+                    _parse(
+                        hub_name = "pypi",
+                        python_version = python_version,
+                        simpleapi_skip = ["simple"],
+                        requirements_lock = "requirements.txt",
+                    )
+                    for python_version in ["3.13", "3.12"]
+                ],
+            ),
+            os_name = "windows",
+            arch_name = "aarch64",
+        ),
+        available_interpreters = {
+            "python_3_12_host": "python_3_12_interpreter",
+            "python_3_13_host": "python_3_13_interpreter",
+        },
+        interpreter_platforms = {
+            "python_3_12_host": ["linux_x86_64", "windows_x86_64"],
+            "python_3_13_host": ["linux_x86_64", "windows_aarch64"],
+        },
+        minor_mapping = {"3.12": "3.12.11", "3.13": "3.13.5"},
+    )
+
+    # Here 3.12 has no runtime for windows aarch64, so the hub only has 3.13.
+    # (3.9 would not show the check: the default `win_arm64` platform needs
+    # 3.11 or newer.)
+    pypi.hub_whl_map().contains_exactly({"pypi": {
+        "simple": {
+            "pypi_313_simple": [
+                whl_config_setting(
+                    version = "3.13",
+                ),
+            ],
+        },
+    }})
+    pypi.whl_libraries().contains_exactly({
+        "pypi_313_simple": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "python_interpreter_target": "python_3_13_interpreter",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef --hash=sha256:deadbaaf",
+        },
+    })
+
+_tests.append(_test_skips_version_without_host_runtime)
 
 def extension_test_suite(name):
     """Create the test suite.

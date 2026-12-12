@@ -427,6 +427,11 @@ bzl_library(
 )
 
 bzl_library(
+    name = "host_python_unavailable",
+    srcs = ["host_python_unavailable.bzl"],
+)
+
+bzl_library(
     name = "internal_config_repo",
     srcs = ["internal_config_repo.bzl"],
     deps = [
@@ -914,6 +919,7 @@ bzl_library(
     name = "toolchains_repo",
     srcs = ["toolchains_repo.bzl"],
     deps = [
+        ":host_python_unavailable",
         ":pbs_manifest",
         ":repo_utils",
         ":text_util",

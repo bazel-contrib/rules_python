@@ -1,0 +1,23 @@
+module(name = "module_under_test")
+
+bazel_dep(name = "rules_python", version = "0.0.0")
+local_path_override(
+    module_name = "rules_python",
+    path = "../../..",
+)
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.13")
+
+# A Python version with a runtime only for riscv64, so the hosts that run
+# this test have none.
+python.single_version_override(
+    python_version = "3.12.99",
+    sha256 = {
+        "riscv64-unknown-linux-gnu": "0" * 64,
+    },
+    strip_prefix = "python",
+    urls = ["https://invalid.example/python-3.12.99.tar.gz"],
+)
+python.toolchain(python_version = "3.12.99")
+use_repo(python, "python_3_12_99_host")
