@@ -307,18 +307,17 @@ def _unavailable_config_settings(actual, target_platforms):
 
     unavailable = []
     for python_version, platforms in target_platforms.items():
-        if "//_config" + get_config_settings(
+        if _config_setting_labels(
             target_platforms = [],
             python_version = python_version,
         )[0] in available:
             # The repo is used for all of the platforms of the Python version.
             continue
 
-        for setting in get_config_settings(
+        for setting in _config_setting_labels(
             target_platforms = platforms,
             python_version = python_version,
         ):
-            setting = "//_config" + setting
             if setting not in available:
                 unavailable.append(setting)
 
@@ -352,15 +351,31 @@ def multiplatform_whl_aliases(
             continue
 
         # This is if we are using `whl_config_setting` struct
-        config_settings = get_config_settings(
+        for setting in _config_setting_labels(
             target_platforms = alias.target_platforms,
             python_version = alias.version,
-        )
-
-        for setting in config_settings:
-            ret["//_config" + setting] = repo
+        ):
+            ret[setting] = repo
 
     return ret
+
+def _config_setting_labels(*, target_platforms, python_version):
+    """Get the labels of the config settings in the `//_config` package.
+
+    Args:
+        target_platforms: {type}`list[str] | None` the target platforms.
+        python_version: {type}`str` the Python version.
+
+    Returns:
+        {type}`list[str]` the labels, see {obj}`get_config_settings`.
+    """
+    return [
+        "//_config" + setting
+        for setting in get_config_settings(
+            target_platforms = target_platforms,
+            python_version = python_version,
+        )
+    ]
 
 def get_config_settings(
         *,

@@ -321,95 +321,44 @@ calls and select which platforms they want to target via the
 (unavailable-packages)=
 ### Packages that are not available for a platform
 
-A package may have no wheel for the configuration that is being built. There
-are two cases:
+A package may have no wheel for the configuration that is being built:
 
-1. The hub is configured for the current platform and Python version, i.e.
-   the platform is in {attr}`pip.parse.target_platforms` of the `pip.parse`
-   call for the Python version, but the package is not available for it, e.g.
-   a package that is only locked for Linux is used when building for Windows.
-   All of the targets of the package (`pkg`, `whl`, `data`, `dist_info`,
-   etc.) are then
-   [incompatible](https://bazel.build/extending/platforms#skipping-incompatible-targets)
-   with the target platform and so are the targets that depend on them.
-2. The hub is not configured for the current platform or Python version at
-   all. The analysis of the targets that depend on any package of the hub
-   fails with the `No matching wheel for current configuration's Python
-   version and platform` error, because this is a mistake in the
-   configuration, e.g. a platform is missing from
-   {attr}`pip.parse.target_platforms`.
+1. The hub is configured for the platform and Python version (see
+   {attr}`pip.parse.target_platforms`), but the package has no wheel there,
+   e.g. a Linux-only package when building for Windows. The targets of the
+   package and their dependents are then
+   [incompatible](https://bazel.build/extending/platforms#skipping-incompatible-targets):
+   `bazel build //...` and `bazel test //...` skip them, and an explicitly
+   requested target fails with a dependency chain that names the reason:
 
-In the first case:
+   ```
+   ERROR: Target //foo:foo_test is incompatible and cannot be built, but was explicitly requested.
+   Dependency chain:
+       //foo:foo_test (...)
+       @@rules_python+pip+my_hub//numpy:pkg (...)
+       @@rules_python+pip+my_hub//numpy:_no_wheel_for_current_config (...)   <-- target platform (//:my_platform) didn't satisfy constraint @@rules_python+//python/private/pypi:wheel_available_for_current_config
+   ```
+2. The hub is not configured for the platform or Python version at all. This
+   is a configuration mistake and the analysis fails as before.
 
-* `bazel build //...` and `bazel test //...` skip the targets that depend on
-  the package and `bazel test` prints them as `SKIPPED`, so the same command
-  works on all of the platforms.
-* A target that is requested explicitly, e.g. `bazel test //foo:foo_test`,
-  fails with an error that shows the dependency chain to the
-  `_no_wheel_for_current_config` target of the package, unless
-  `--skip_incompatible_explicit_targets` is used:
+To keep the targets of the first case analysable, e.g. for an aspect, set the
+{flag}`--unavailable_package_mode` flag to `fail_at_execution`. Then building
+the package, or a binary or a test that depends on it, fails with an error
+that lists the configurations that the package is available for.
 
-  ```
-  ERROR: Analysis of target '//foo:foo_test' failed; build aborted: Target //foo:foo_test is incompatible and cannot be built, but was explicitly requested.
-  Dependency chain:
-      //foo:foo_test (a1b2c3)
-      @@rules_python++pip+my_hub//numpy:pkg (a1b2c3)
-      @@rules_python++pip+my_hub//numpy:_no_wheel_for_current_config (a1b2c3)   <-- target platform (//:my_platform) didn't satisfy constraint @@rules_python+//python/private/pypi:wheel_available_for_current_config
-  ```
-
-:::{note}
-A target that is skipped is not built or tested, so a platform that is in
-{attr}`pip.parse.target_platforms` without the requirements for it results in
-skipped targets instead of an error. Check the `SKIPPED` targets in the
-output of `bazel test //...` when adding a platform.
-:::
-
-If you want the analysis of such targets to succeed, e.g. to run `bazel
-cquery` or an aspect over them, set the {flag}`--unavailable_package_mode`
-flag to `fail_at_execution`. Then the targets
-are compatible and anything that needs the files of the package, i.e. the
-package itself and the binaries and tests that depend on it, fails to build
-with an error that lists the configurations that the package is available
-for. Building only a `py_library` that depends on the package succeeds,
-because its default outputs do not include the files of its dependencies,
-unless an output group with them is requested, e.g.
-`--output_groups=compilation_outputs`. The second case is an analysis error
-regardless of the flag.
-
-To see which configurations a package is available for, build the
-`_no_wheel_for_current_config_error` target that is next to the last target
-of the dependency chain for the same configuration. It prints the values of
-the flags that are used to select the wheels and fails with the list of the
-supported configurations:
+To see that list, build the error target of the package:
 
 ```shell
 bazel build @my_hub//numpy:_no_wheel_for_current_config_error --platforms=//:my_platform
 ```
 
-Use the name of the hub from the dependency chain here, because the
-{ref}`unified @pypi hub <unified-pypi-hub>` has no such target.
-
-The same applies to the `multi_pip_parse` hubs in `WORKSPACE`: the targets
-of a package that is not in the requirements of one of the Python versions of
-the hub are incompatible with that Python version. If the package is in the
-requirements of the default Python version, then that is still used for the
-Python versions without the package, as before. The `pip_parse` hubs in
-`WORKSPACE` have a single set of requirements, so all of their packages are
-always available.
-
-Depending on a package that is not in the hub at all, e.g. because of a typo,
-is still an error, and so is using a package that is missing from the hub
-that the unified `@pypi` hub selects. The packages of a
-[dependency cycle group](./circular-dependencies) are incompatible if any
-package of the group is not available.
-
-If only some of your targets need such a package, you can still use `select()`
-to depend on it only on the platforms where it is available.
+In `WORKSPACE`, only the Python versions of a `multi_pip_parse` hub that do not
+have the package make its targets incompatible; there is no per-platform
+handling.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-The targets of a package that has no wheel for a platform that the hub is
-configured for are incompatible, previously the analysis of the targets that
-depend on such a package failed. Added the
+The targets of a package without a wheel for a configured platform are
+incompatible instead of failing the analysis. Added the
 {flag}`--unavailable_package_mode` flag.
 :::
 

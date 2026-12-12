@@ -17,6 +17,8 @@ The current configuration is:
 
 This is an error at execution and not an incompatible target because of:
     --{flag}=fail_at_execution
+
+See https://rules-python.readthedocs.io/en/latest/pypi/download.html#unavailable-packages
 """
 
 def _unavailable_package_impl(ctx):
