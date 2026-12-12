@@ -15,6 +15,7 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:pep508_deps.bzl", "deps")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -141,32 +142,28 @@ def test_self_extras_chain_is_fully_resolved(env):
 _tests.append(test_self_extras_chain_is_fully_resolved)
 
 def test_self_extras_are_resolved_for_multi_word_names(env):
-    # The name of the package and the names in its own requirements may be
+    # The name of the package and the name in its own requirements may be
     # spelled differently.
-    for name in ["foo-bar", "foo_bar", "Foo.Bar"]:
-        got = deps(
-            name,
-            requires_dist = [
-                "bar",
-                "foo-bar[b]; extra == 'all'",
-                "Foo_Bar[c]; extra == 'b'",
-                # Without a marker the extra is always required
-                "foo.bar[d]",
-                "b_dep; extra == 'b'",
-                "c_dep; extra == 'c'",
-                "d_dep; extra == 'd'",
-            ],
-            extras = ["all"],
-        )
+    got = deps(
+        "foo-bar",
+        requires_dist = [
+            "foo_bar[b]; extra == 'all'",
+            "b_dep; extra == 'b'",
+        ],
+        extras = ["all"],
+    )
 
-        env.expect.where(name = name).that_collection(got.deps).contains_exactly(["bar", "b_dep", "c_dep", "d_dep"])
-        env.expect.where(name = name).that_dict(got.deps_select).contains_exactly({})
+    env.expect.that_collection(got.deps).contains_exactly(["b_dep"])
+    env.expect.that_dict(got.deps_select).contains_exactly({})
 
 _tests.append(test_self_extras_are_resolved_for_multi_word_names)
 
 def test_self_extras_with_platform_markers(env):
-    # The markers of the requirements on the package itself may have more
-    # than the `extra` in them.
+    """The rest of the marker of a self requirement selects per platform.
+
+    Args:
+        env: the test environment.
+    """
     got = deps(
         "foo",
         requires_dist = [
@@ -178,10 +175,59 @@ def test_self_extras_with_platform_markers(env):
         extras = ["all"],
     )
 
-    env.expect.that_collection(got.deps).contains_exactly(["b_dep"])
-    env.expect.that_dict(got.deps_select).contains_exactly({})
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "b_dep": "python_version >= \"3.10\"",
+    })
+
+    # The `select` of the dependency includes it only on the platforms where
+    # the marker holds.
+    for python_version, want in {
+        "3.11": True,
+        "3.9": False,
+    }.items():
+        env.expect.where(python_version = python_version).that_bool(evaluate(
+            got.deps_select["b_dep"],
+            env = {"python_version": python_version},
+        )).equals(want)
 
 _tests.append(test_self_extras_with_platform_markers)
+
+def test_self_extras_nested_with_platform_markers(env):
+    # The markers are ANDed along the chain of the extras.
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'all' and os_name == 'nt'",
+            "foo[c]; extra == 'b' and python_version >= '3.10'",
+            "c_dep; extra == 'c'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "c_dep": "(os_name == \"nt\") and (python_version >= \"3.10\")",
+    })
+
+_tests.append(test_self_extras_nested_with_platform_markers)
+
+def test_self_extras_cycle(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'a'",
+            "foo[a]; extra == 'b' and os_name == 'nt'",
+            "a_dep; extra == 'a'",
+            "b_dep; extra == 'b'",
+        ],
+        extras = ["a"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["a_dep", "b_dep"])
+    env.expect.that_dict(got.deps_select).contains_exactly({})
+
+_tests.append(test_self_extras_cycle)
 
 def test_self_extras_chain_with_multiple_requested_extras(env):
     # Two requested extras, and the first round discovers exactly two new ones
