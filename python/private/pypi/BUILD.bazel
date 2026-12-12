@@ -194,6 +194,7 @@ bzl_library(
         ":attrs",
         ":hash",
         ":parse_requirements",
+        ":parse_whl_name",
         ":pep508_env",
         ":pep508_evaluate",
         ":python_tag",
@@ -526,7 +527,9 @@ bzl_library(
     srcs = ["whl_overrides.bzl"],
     deps = [
         ":parse_whl_name",
+        ":version_eq",
         "//python/private:normalize_name",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 

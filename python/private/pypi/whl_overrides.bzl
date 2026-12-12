@@ -1,11 +1,13 @@
 """Parse the `pip.override` tags into the patches for each hub."""
 
+load("@pypackaging.bzl", "pypackaging")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load(":parse_whl_name.bzl", "parse_whl_name")
+load(":version_eq.bzl", "version_eq")
 
-# The characters that are not a part of a `<name>` or a `<name>@<version>`,
-# e.g. the ones of a requirement specifier.
-_INVALID_PACKAGE_CHARS = "=<>!~ ;["
+# The characters that are not a part of a package name, e.g. the ones of a
+# requirement specifier.
+_INVALID_NAME_CHARS = "=<>!~ ;["
 
 def _patch_args(patch_strip):
     return struct(
@@ -80,15 +82,25 @@ def _add_package_override(packages, seen_packages, attr, *, _fail):
     name, sep, version = attr.package.partition("@")
     has_invalid_chars = bool([
         c
-        for c in _INVALID_PACKAGE_CHARS.elems()
-        if c in attr.package
+        for c in _INVALID_NAME_CHARS.elems()
+        if c in name
     ])
     if (sep and not version) or not name or has_invalid_chars:
         _fail("pip.override(package = '{}') needs to be a package name or '<name>@<version>'".format(attr.package))
         return
 
+    # The key of the version, so that equal versions (`1.2` and `1.2.0`) are
+    # duplicates.
+    version_key = None
+    if version:
+        parsed = pypackaging.version.try_parse(version)
+        if not parsed:
+            _fail("pip.override(package = '{}') needs a valid PEP 440 version, got '{}'; wildcards and version specifiers are not supported".format(attr.package, version))
+            return
+        version_key = parsed.key
+
     whl_name = normalize_name(name)
-    key = (attr.hub_name, whl_name, version)
+    key = (attr.hub_name, whl_name, version_key)
     if key in seen_packages:
         _fail("Duplicate module overrides for package '{}'{}".format(
             attr.package,
@@ -105,12 +117,18 @@ def _add_package_override(packages, seen_packages, attr, *, _fail):
             continue
         args.versions.append(version or "*")
 
-def whl_overrides_for_hub(overrides, hub_name, *, _fail = fail):
+def whl_overrides_for_hub(overrides, hub_names, *, _fail = fail):
     """Get the patches of the packages in a hub.
+
+    The patches are in the order that they are applied in: the wheel file
+    overrides, the package overrides for all hubs and then the package
+    overrides for the hub.
 
     Args:
         overrides: {type}`struct` the result of {obj}`parse_whl_overrides`.
-        hub_name: {type}`str` the name of the hub.
+        hub_names: {type}`list[str]` the names that `pip.override.hub_name`
+            can use for the hub: the name of the hub and the name declared in
+            `pip.parse` if the hub was renamed.
         _fail: {type}`callable` the function to call on errors, for tests.
 
     Returns:
@@ -122,7 +140,12 @@ def whl_overrides_for_hub(overrides, hub_name, *, _fail = fail):
     for whl_name, patches in overrides.files.items():
         ret[whl_name] = dict(patches)
 
-    for key in ["", hub_name]:
+    keys = [""]
+    for hub_name in hub_names:
+        if hub_name not in keys:
+            keys.append(hub_name)
+
+    for key in keys:
         for whl_name, patches in overrides.packages.get(key, {}).items():
             whl_patches = ret.setdefault(whl_name, {})
             for patch, args in patches.items():
@@ -164,29 +187,68 @@ def encode_whl_patches(patches):
         ret[patch] = json.encode(encoded)
     return ret
 
-def unmatched_whl_overrides(overrides, hub_packages):
+def unmatched_whl_overrides(overrides, hubs):
     """Find the package overrides that do not match any package.
 
     Args:
         overrides: {type}`struct` the result of {obj}`parse_whl_overrides`.
-        hub_packages: {type}`dict[str, list[str]]` the normalized package names of
-            each hub.
+        hubs: {type}`dict[str, struct]` the hubs by name with:
+            * `declared_name`: {type}`str` the name declared in `pip.parse`,
+              which differs from the name of the hub if the hub was renamed.
+            * `packages`: {type}`dict[str, list[str]]` the versions of each
+              package by the normalized name, with an empty string for a
+              version that is not known.
+            * `is_partial`: {type}`bool` whether a part of the hub was
+              skipped, e.g. a Python version without a host interpreter. Such
+              a hub may have more packages and versions than `packages`.
 
     Returns:
         {type}`list[str]` the error messages, empty if all overrides match.
     """
     errors = []
     for hub_name, packages in sorted(overrides.packages.items()):
-        if hub_name and hub_name not in hub_packages:
+        selected = [
+            hub
+            for name, hub in hubs.items()
+            if not hub_name or hub_name in (name, hub.declared_name)
+        ]
+        if hub_name and not selected:
             errors.append("pip.override(hub_name = '{}') refers to a hub that does not exist".format(hub_name))
             continue
 
-        hubs = [hub_name] if hub_name else hub_packages.keys()
-        for whl_name in sorted(packages):
-            if not [h for h in hubs if whl_name in hub_packages[h]]:
-                errors.append("pip.override(package = '{}') does not match any package{}".format(
-                    whl_name,
-                    " in hub '{}'".format(hub_name) if hub_name else "",
-                ))
+        # The skipped part of a hub may have the package or the version, so
+        # only the overrides of the fully evaluated hubs can be checked.
+        if [hub for hub in selected if hub.is_partial]:
+            continue
+
+        suffix = " in hub '{}'".format(hub_name) if hub_name else ""
+        for whl_name, patches in sorted(packages.items()):
+            versions = {}
+            is_found = False
+            for hub in selected:
+                if whl_name in hub.packages:
+                    is_found = True
+                    versions.update({v: None for v in hub.packages[whl_name]})
+
+            if not is_found:
+                errors.append("pip.override(package = '{}') does not match any package{}".format(whl_name, suffix))
+                continue
+
+            if "" in versions:
+                # The version is not known, e.g. for a VCS requirement.
+                continue
+
+            wanted = {}
+            for args in patches.values():
+                wanted.update({v: None for v in args.versions if v != "*"})
+
+            for want in wanted:
+                if not [v for v in versions if version_eq(v, want)]:
+                    errors.append("pip.override(package = '{}@{}') does not match any version of the package{}, got: {}".format(
+                        whl_name,
+                        want,
+                        suffix,
+                        ", ".join(sorted(versions)),
+                    ))
 
     return errors

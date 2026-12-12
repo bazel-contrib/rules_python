@@ -236,7 +236,8 @@ def _test_simple(env):
 
 _tests.append(_test_simple)
 
-def _override_package_modules(*, package):
+def _override_package_modules(*, package, hub_name = "pypi", environ = {}):
+    """Mock a root module with the `pypi` and `skipped` hubs and a dependency with the `pypi` hub."""
     return _pypi_mock_mctx(
         _mod(
             name = "rules_python",
@@ -247,19 +248,64 @@ def _override_package_modules(*, package):
                     simpleapi_skip = ["simple"],
                     requirements_lock = "requirements.txt",
                 ),
+                # There is no host interpreter for this version.
+                _parse(
+                    hub_name = "skipped",
+                    python_version = "3.16",
+                    simpleapi_skip = ["simple"],
+                    requirements_lock = "requirements.txt",
+                ),
             ],
             override = [
                 _override(
                     package = package,
-                    hub_name = "pypi",
+                    hub_name = hub_name,
                     patches = ["//:simple.patch"],
                     patch_strip = 1,
                 ),
             ],
         ),
+        _mod(
+            name = "dep",
+            is_root = False,
+            parse = [
+                _parse(
+                    # The same hub name in two modules is only supported
+                    # when the reserved `pypi` hubs are renamed.
+                    hub_name = "pypi" if environ else "dep_pypi",
+                    python_version = "3.15",
+                    simpleapi_skip = ["other"],
+                    requirements_lock = "dep.txt",
+                ),
+            ],
+        ),
         os_name = "linux",
         arch_name = "x86_64",
+        environ = environ,
+        mock_files = {
+            "dep.txt": "other==0.0.2 --hash=sha256:deadb00f",
+        },
     )
+
+def _parse_override_package_modules(env, *, want_failures = [], **kwargs):
+    failures = []
+    got = parse_modules(
+        module_ctx = _override_package_modules(**kwargs),
+        available_interpreters = {
+            "python_3_15_host": "unit_test_interpreter_target",
+        },
+        minor_mapping = {"3.15": "3.15.19", "3.16": "3.16.9"},
+        _fail = failures.append,
+    )
+    env.expect.where(**kwargs).that_collection(failures).contains_exactly(want_failures)
+    if want_failures:
+        env.expect.where(**kwargs).that_collection([got]).contains_exactly([None])
+        return {}
+
+    return {
+        name: json.decode(args.get("whl_patches", {}).get("//:simple.patch", "null"))
+        for name, args in got.whl_libraries.items()
+    }
 
 def _test_override_package(env):
     pypi = _parse_modules(
@@ -272,6 +318,12 @@ def _test_override_package(env):
     )
 
     pypi.whl_libraries().contains_exactly({
+        "dep_pypi_315_other": {
+            "config_load": "@dep_pypi//:config.bzl",
+            "dep_template": "@dep_pypi//{name}:{target}",
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "other==0.0.2 --hash=sha256:deadb00f",
+        },
         "pypi_315_simple": {
             "config_load": "@pypi//:config.bzl",
             "dep_template": "@pypi//{name}:{target}",
@@ -285,21 +337,96 @@ def _test_override_package(env):
 
 _tests.append(_test_override_package)
 
-def _test_override_package_unmatched(env):
-    failures = []
-    got = parse_modules(
-        module_ctx = _override_package_modules(package = "other"),
-        available_interpreters = {
-            "python_3_15_host": "unit_test_interpreter_target",
-        },
-        minor_mapping = {"3.15": "3.15.19"},
-        _fail = failures.append,
+def _test_override_package_version(env):
+    env.expect.that_dict(_parse_override_package_modules(
+        env,
+        package = "simple@0.0.1.0",
+    )).contains_exactly({
+        "dep_pypi_315_other": None,
+        "pypi_315_simple": {"patch_strip": 1, "versions": ["0.0.1.0"]},
+    })
+
+    _parse_override_package_modules(
+        env,
+        package = "simple@0.0.2",
+        want_failures = [
+            "pip.override(package = 'simple@0.0.2') does not match any version of the package in hub 'pypi', got: 0.0.1",
+        ],
     )
 
-    env.expect.that_bool(got == None).equals(True)
-    env.expect.that_collection(failures).contains_exactly([
-        "pip.override(package = 'other') does not match any package in hub 'pypi'",
-    ])
+_tests.append(_test_override_package_version)
+
+def _test_override_package_all_hubs(env):
+    # The package needs to be in one of the hubs only.
+    env.expect.that_dict(_parse_override_package_modules(
+        env,
+        package = "other",
+        hub_name = "",
+    )).contains_exactly({
+        "dep_pypi_315_other": {"patch_strip": 1, "versions": ["*"]},
+        "pypi_315_simple": None,
+    })
+
+_tests.append(_test_override_package_all_hubs)
+
+def _test_override_package_renamed_hub(env):
+    # Both modules declare the `pypi` hub, which is renamed, and the package is
+    # only in the hub of the root module. The hub can be referred to by the
+    # declared and by the renamed name.
+    environ = {"RULES_PYTHON_PYPI_HUB_RESERVED": "1"}
+    for hub_name in ["pypi", "rules_python_pypi"]:
+        env.expect.where(hub_name = hub_name).that_dict(_parse_override_package_modules(
+            env,
+            package = "simple",
+            hub_name = hub_name,
+            environ = environ,
+        )).contains_exactly({
+            "dep_pypi_315_other": None,
+            "rules_python_pypi_315_simple": {"patch_strip": 1, "versions": ["*"]},
+        })
+
+    _parse_override_package_modules(
+        env,
+        package = "simple",
+        hub_name = "dep_pypi",
+        environ = environ,
+        want_failures = [
+            "pip.override(package = 'simple') does not match any package in hub 'dep_pypi'",
+        ],
+    )
+
+_tests.append(_test_override_package_renamed_hub)
+
+def _test_override_package_skipped_hub(env):
+    # The hub has no host interpreter, so its packages are not known and the
+    # override cannot be checked.
+    env.expect.that_dict(_parse_override_package_modules(
+        env,
+        package = "simple@0.0.2",
+        hub_name = "skipped",
+    )).contains_exactly({
+        "dep_pypi_315_other": None,
+        "pypi_315_simple": None,
+    })
+
+_tests.append(_test_override_package_skipped_hub)
+
+def _test_override_package_unmatched(env):
+    _parse_override_package_modules(
+        env,
+        package = "other",
+        want_failures = [
+            "pip.override(package = 'other') does not match any package in hub 'pypi'",
+        ],
+    )
+    _parse_override_package_modules(
+        env,
+        package = "simple",
+        hub_name = "pypy",
+        want_failures = [
+            "pip.override(hub_name = 'pypy') refers to a hub that does not exist",
+        ],
+    )
 
 _tests.append(_test_override_package_unmatched)
 

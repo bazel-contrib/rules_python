@@ -10,6 +10,7 @@ load("//python/private:version_label.bzl", "version_label")
 load(":attrs.bzl", "use_isolated")
 load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "parse_requirements")
+load(":parse_whl_name.bzl", "parse_whl_name")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":python_tag.bzl", "python_tag")
@@ -77,6 +78,14 @@ def hub_builder(
         # setting originated from.
         # dict[str whl_name, dict[str config_setting, str repo_name]]
         _whl_map = {},  # modified by _add_whl_library
+        # The versions of each package, an empty string for a version that
+        # is not known. The nested dict is a dict acting as a set.
+        # dict[str whl_name, dict[str version, None]]
+        _whl_versions = {},  # modified by _add_whl_library
+        # The Python versions that are ignored, e.g. because there is no
+        # host interpreter for them.
+        # list[str]
+        _skipped_python_versions = [],  # modified by _pip_parse
 
         # Internal
 
@@ -115,6 +124,8 @@ def _build(self):
         extra_aliases = {},
         exposed_packages = [],
         whl_libraries = {},
+        whl_versions = {},
+        is_partial = True,
     )
     if self._logger.failed():
         return ret
@@ -144,6 +155,17 @@ def _build(self):
         # Mapping of whl_library repo names and their kwargs.
         # dict[str repo_name, dict[str, object] kwargs]
         whl_libraries = self._whl_libraries,
+        # The versions of each package, an empty string for a version that
+        # is not known.
+        # dict[str whl_name, list[str]]
+        whl_versions = {
+            whl: sorted(versions)
+            for whl, versions in self._whl_versions.items()
+        },
+        # Whether a part of the hub was skipped, e.g. a Python version without
+        # a host interpreter, so that the hub may have more packages.
+        # bool
+        is_partial = bool(self._skipped_python_versions),
     )
 
 def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version = None):
@@ -178,6 +200,7 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
             module = self.module_name,
             version = python_version,
         ))
+        self._skipped_python_versions.append(python_version)
         return
 
     if (pip_attr.python_interpreter_target == None and
@@ -201,6 +224,7 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
             module = self.module_name,
             version = python_version,
         ))
+        self._skipped_python_versions.append(python_version)
         return
 
     _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
@@ -373,6 +397,29 @@ def _add_whl_library(self, *, python_version, whl, repo):
         )
     else:
         mapping[repo.config_setting] = repo_name
+        self._whl_versions.setdefault(whl.name, {})[_whl_version(repo.args)] = None
+
+def _whl_version(args):
+    """Get the version of a package from the `whl_library` args.
+
+    Args:
+        args: {type}`dict[str, object]` the `whl_library` kwargs.
+
+    Returns:
+        {type}`str` the version of the wheel file or of the pinned
+        requirement, an empty string if it is not known, e.g. for a VCS
+        requirement.
+    """
+    filename = args.get("filename", "")
+    if filename.endswith(".whl"):
+        return parse_whl_name(filename).version
+
+    requirement, _, _ = args["requirement"].partition(";")
+    if "@" in requirement:
+        return ""
+
+    _, _, version = requirement.partition("==")
+    return version.lstrip("=").strip().partition(" ")[0]
 
 ### end of setters, below we have various functions to implement the public methods
 
