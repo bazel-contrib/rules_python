@@ -98,20 +98,36 @@ _BSD_PLATFORM_MACHINE = {
     "x86_64": "amd64",
 }
 
+# The 32-bit Linux values are the values of `uname -m` that are used in the
+# platform tags of the wheels, see
+# https://peps.python.org/pep-0599/#the-manylinux2014-policy
+_LINUX_32_BIT_PLATFORM_MACHINE = {
+    "aarch32": "armv7l",
+    "armv7": "armv7l",
+    "i386": "i686",
+    "x86_32": "i686",
+}
+
 _platform_machine_os_values = {
+    # Android has the Linux kernel and the same `uname -m` values, the 64-bit
+    # ones are the same as what `uv` uses for its Android targets (see below)
+    # and PEP 738 lists the ABIs: https://peps.python.org/pep-0738/
+    "android": _LINUX_32_BIT_PLATFORM_MACHINE,
     "freebsd": _BSD_PLATFORM_MACHINE,
     "ios": _APPLE_PLATFORM_MACHINE,
     # The values for 64-bit Linux, macOS, iOS and Windows are the same as
     # what `uv` uses for its `--python-platform` targets:
     # https://github.com/astral-sh/uv/blob/02f0d85f2358964a18114c08cb2260cc06684c43/crates/uv-configuration/src/target_triple.rs#L1304
-    "linux": {
-        # `uv` has no 32-bit Linux targets, these are the values of `uname -m`
-        # that are used in the platform tags of the wheels, see
-        # https://peps.python.org/pep-0599/#the-manylinux2014-policy
-        "aarch32": "armv7l",
-        "armv7": "armv7l",
-        "i386": "i686",
-        "x86_32": "i686",
+    # `uv` has no 32-bit Linux targets.
+    "linux": _LINUX_32_BIT_PLATFORM_MACHINE,
+    # `uname -m` is the name of the NetBSD port (`MACHINE`), e.g. `amd64`, and
+    # `uname -p` is the CPU (`MACHINE_ARCH`), e.g. `x86_64`, see
+    # https://www.netbsd.org/ports/ and the `-m evbarm -a aarch64` example in
+    # https://www.netbsd.org/docs/guide/en/chap-build.html
+    "netbsd": {
+        "aarch64": "evbarm",
+        "x86_32": "i386",
+        "x86_64": "amd64",
     },
     "openbsd": _BSD_PLATFORM_MACHINE,
     "osx": _APPLE_PLATFORM_MACHINE,
@@ -120,6 +136,8 @@ _platform_machine_os_values = {
     "watchos": _APPLE_PLATFORM_MACHINE,
     "windows": {
         "aarch64": "ARM64",
+        # Python reports `x86` for all of the 32-bit x86 CPUs.
+        "i386": "x86",
         "x86_32": "x86",
         "x86_64": "AMD64",
     },
@@ -139,42 +157,120 @@ def _platform_machine(os, cpu):
     os_values = _platform_machine_os_values.get(os, {})
     return os_values.get(cpu, _platform_machine_values.get(cpu, ""))
 
-def _platform_machine_conditions():
-    """Return when the `platform_machine` has each of the values.
-
-    Returns:
-        {type}`dict[str, dict[str, list[str]]]` the `@platforms//cpu` names
-        that the value is used for by the `@platforms//os` name, where the
-        `//conditions:default` key is for the OSes that are not in the dict.
-        The list is empty if the OS does not use the value.
-    """
-    conditions = {}
-    for cpu, value in _platform_machine_values.items():
-        conditions.setdefault(value, {}).setdefault(_DEFAULT, []).append(cpu)
-
-    for os in _platform_machine_os_values:
-        cpus_by_value = {}
-        for cpu in _platform_machine_values:
-            cpus_by_value.setdefault(_platform_machine(os, cpu), []).append(cpu)
-
-        for value, cpus in cpus_by_value.items():
-            if cpus != conditions.setdefault(value, {}).get(_DEFAULT, []):
-                conditions[value][os] = cpus
-
-        for value, os_cpus in conditions.items():
-            if value not in cpus_by_value and os_cpus.get(_DEFAULT):
-                # The OS does not use the value.
-                os_cpus[os] = []
-
-    return conditions
-
-# See {obj}`_platform_machine_conditions`, this is used to define the
+# When the `platform_machine` has each of the values: the `@platforms//cpu`
+# names that the value is used for by the `@platforms//os` name, where the
+# `//conditions:default` key is for the OSes that are not in the dict. The
+# list is empty if the OS does not use the value. The test checks that the
+# table matches `_platform_machine`.
+#
+# This is used to define the
 # `//python/config_settings/platform_machine:<value>` targets.
-platform_machine_conditions = _platform_machine_conditions()
+platform_machine_conditions = {
+    "AMD64": {"windows": ["x86_64"]},
+    "ARM64": {"windows": ["aarch64"]},
+    "aarch32": {
+        "android": [],
+        "linux": [],
+        "//conditions:default": ["aarch32"],
+    },
+    "aarch64": {
+        "freebsd": [],
+        "ios": [],
+        "netbsd": [],
+        "openbsd": [],
+        "osx": [],
+        "tvos": [],
+        "visionos": [],
+        "watchos": [],
+        "windows": [],
+        "//conditions:default": ["aarch64"],
+    },
+    "amd64": {
+        "freebsd": ["x86_64"],
+        "netbsd": ["x86_64"],
+        "openbsd": ["x86_64"],
+    },
+    "arm64": {
+        "freebsd": ["aarch64"],
+        "ios": ["aarch64", "arm64e"],
+        "openbsd": ["aarch64"],
+        "osx": ["aarch64", "arm64e"],
+        "tvos": ["aarch64", "arm64e"],
+        "visionos": ["aarch64", "arm64e"],
+        "watchos": ["aarch64", "arm64e"],
+    },
+    "arm64_32": {"//conditions:default": ["arm64_32"]},
+    "arm64e": {
+        "ios": [],
+        "osx": [],
+        "tvos": [],
+        "visionos": [],
+        "watchos": [],
+        "//conditions:default": ["arm64e"],
+    },
+    "armv6-m": {"//conditions:default": ["armv6-m"]},
+    "armv7": {
+        "android": [],
+        "linux": [],
+        "//conditions:default": ["armv7"],
+    },
+    "armv7-m": {"//conditions:default": ["armv7-m"]},
+    "armv7e-m": {"//conditions:default": ["armv7e-m"]},
+    "armv7e-mf": {"//conditions:default": ["armv7e-mf"]},
+    "armv7k": {"//conditions:default": ["armv7k"]},
+    "armv7l": {
+        "android": ["aarch32", "armv7"],
+        "linux": ["aarch32", "armv7"],
+    },
+    "armv8-m": {"//conditions:default": ["armv8-m"]},
+    "cortex-r52": {"//conditions:default": ["cortex-r52"]},
+    "cortex-r82": {"//conditions:default": ["cortex-r82"]},
+    "evbarm": {"netbsd": ["aarch64"]},
+    "i386": {
+        "android": [],
+        "freebsd": ["i386", "x86_32"],
+        "linux": [],
+        "netbsd": ["i386", "x86_32"],
+        "openbsd": ["i386", "x86_32"],
+        "windows": [],
+        "//conditions:default": ["i386"],
+    },
+    "i686": {
+        "android": ["i386", "x86_32"],
+        "linux": ["i386", "x86_32"],
+    },
+    "mips64": {"//conditions:default": ["mips64"]},
+    "ppc": {"//conditions:default": ["ppc"]},
+    "ppc32": {"//conditions:default": ["ppc32"]},
+    "ppc64le": {"//conditions:default": ["ppc64le"]},
+    "riscv32": {"//conditions:default": ["riscv32"]},
+    "riscv64": {"//conditions:default": ["riscv64"]},
+    "s390x": {"//conditions:default": ["s390x"]},
+    "wasm32": {"//conditions:default": ["wasm32"]},
+    "wasm64": {"//conditions:default": ["wasm64"]},
+    "x86": {
+        "windows": ["i386", "x86_32"],
+    },
+    "x86_32": {
+        "android": [],
+        "freebsd": [],
+        "linux": [],
+        "netbsd": [],
+        "openbsd": [],
+        "windows": [],
+        "//conditions:default": ["x86_32"],
+    },
+    "x86_64": {
+        "freebsd": [],
+        "netbsd": [],
+        "openbsd": [],
+        "windows": [],
+        "//conditions:default": ["x86_64"],
+    },
+}
 
-# The labels are absolute, because the map is also used outside this repo.
 platform_machine_select_map = {
-    str(Label("//python/config_settings/platform_machine:" + value)): value
+    "//python/config_settings/platform_machine:" + value: value
     for value in platform_machine_conditions
 } | {
     # The value is empty string if it cannot be determined:
@@ -201,7 +297,7 @@ platform_system_values = {
 }
 
 platform_system_select_map = {
-    str(Label("//python/config_settings/platform_system:" + py_system)): py_system
+    "//python/config_settings/platform_system:" + py_system: py_system
     for py_system in platform_system_values.values()
 } | {
     # The value is empty string if it cannot be determined:
@@ -254,6 +350,8 @@ sys_platform_values = {
     "windows": "win32",
 }
 
+# The labels are absolute, because `py_cc_toolchain` uses the map in the
+# repositories of the toolchains.
 sys_platform_select_map = {
     # These values are decided by the sys.platform docs.
     str(Label("//python/config_settings/sys_platform:" + py_platform)): py_platform

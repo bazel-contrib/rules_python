@@ -1,7 +1,7 @@
 """Tests to check for env construction."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:pep508_env.bzl", "platform_machine_conditions", "platform_machine_cpu_select_map", "platform_machine_select_map", pep508_env = "env")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_env.bzl", "platform_machine_conditions", "platform_machine_cpu_select_map", "platform_machine_select_map", "platform_system_values", "sys_platform_values", pep508_env = "env")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -64,6 +64,8 @@ def _test_env_platform_machine(env):
     want = {
         # buildifier: keep sorted
         ("android", "aarch64"): "aarch64",
+        ("android", "armv7"): "armv7l",
+        ("android", "x86_32"): "i686",
         ("android", "x86_64"): "x86_64",
         ("freebsd", "aarch64"): "arm64",
         ("freebsd", "x86_32"): "i386",
@@ -81,7 +83,9 @@ def _test_env_platform_machine(env):
         ("linux", "x86_32"): "i686",
         ("linux", "x86_64"): "x86_64",
         ("macos", "arm64"): "arm64",
-        ("netbsd", "x86_64"): "x86_64",
+        ("netbsd", "aarch64"): "evbarm",
+        ("netbsd", "x86_32"): "i386",
+        ("netbsd", "x86_64"): "amd64",
         ("openbsd", "aarch64"): "arm64",
         ("openbsd", "x86_64"): "amd64",
         ("osx", "aarch64"): "arm64",
@@ -92,6 +96,7 @@ def _test_env_platform_machine(env):
         ("watchos", "aarch64"): "arm64",
         ("windows", "aarch64"): "ARM64",
         ("windows", "arm64"): "ARM64",
+        ("windows", "i386"): "x86",
         ("windows", "x86_32"): "x86",
         ("windows", "x86_64"): "AMD64",
         # No OS, the name of the CPU is used.
@@ -117,48 +122,42 @@ def _test_env_platform_machine_override(env):
 _tests.append(_test_env_platform_machine_override)
 
 def _test_platform_machine_conditions(env):
-    """Test when the `platform_machine` config settings match."""
-    env.expect.that_dict({
-        value: platform_machine_conditions[value]
-        for value in ["AMD64", "aarch64", "amd64", "arm64", "i386", "i686", "s390x", "x86_64"]
-    }).contains_exactly({
-        "AMD64": {"windows": ["x86_64"]},
-        "aarch64": {
-            "freebsd": [],
-            "ios": [],
-            "openbsd": [],
-            "osx": [],
-            "tvos": [],
-            "visionos": [],
-            "watchos": [],
-            "windows": [],
-            "//conditions:default": ["aarch64"],
-        },
-        "amd64": {"freebsd": ["x86_64"], "openbsd": ["x86_64"]},
-        "arm64": {
-            "freebsd": ["aarch64"],
-            "ios": ["aarch64", "arm64e"],
-            "openbsd": ["aarch64"],
-            "osx": ["aarch64", "arm64e"],
-            "tvos": ["aarch64", "arm64e"],
-            "visionos": ["aarch64", "arm64e"],
-            "watchos": ["aarch64", "arm64e"],
-        },
-        "i386": {
-            "freebsd": ["i386", "x86_32"],
-            "linux": [],
-            "openbsd": ["i386", "x86_32"],
-            "//conditions:default": ["i386"],
-        },
-        "i686": {"linux": ["i386", "x86_32"]},
-        "s390x": {"//conditions:default": ["s390x"]},
-        "x86_64": {
-            "freebsd": [],
-            "openbsd": [],
-            "windows": [],
-            "//conditions:default": ["x86_64"],
-        },
+    """Test that the `platform_machine` config settings match the env."""
+    default = "//conditions:default"
+    cpus = sorted({
+        cpu: None
+        for conditions in platform_machine_conditions.values()
+        for os_cpus in conditions.values()
+        for cpu in os_cpus
     })
+
+    # `emscripten` is an OS that is not in the table.
+    for os in [
+        "android",
+        "emscripten",
+        "freebsd",
+        "ios",
+        "linux",
+        "netbsd",
+        "openbsd",
+        "osx",
+        "tvos",
+        "visionos",
+        "watchos",
+        "windows",
+    ]:
+        want = {}
+        for cpu in cpus:
+            value = pep508_env(os = os, arch = cpu)["platform_machine"]
+            want.setdefault(value, []).append(cpu)
+
+        got = {}
+        for value, conditions in platform_machine_conditions.items():
+            os_cpus = conditions.get(os, conditions.get(default, []))
+            if os_cpus:
+                got[value] = sorted(os_cpus)
+
+        env.expect.where(os = os).that_dict(got).contains_exactly(want)
 
     # `py_cc_toolchain` uses the name of the CPU.
     env.expect.that_dict({
@@ -182,6 +181,15 @@ def _test_platform_machine_conditions(env):
     )
 
 _tests.append(_test_platform_machine_conditions)
+
+def _test_os_values_are_unique(env):
+    """Test that there is one target for each value."""
+    for values in [platform_system_values, sys_platform_values]:
+        env.expect.that_collection(values.values()).contains_exactly(
+            {v: None for v in values.values()}.keys(),
+        )
+
+_tests.append(_test_os_values_are_unique)
 
 def env_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(

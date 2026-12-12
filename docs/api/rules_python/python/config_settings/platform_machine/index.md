@@ -3,6 +3,7 @@
 :::{bzl:currentfile} //python/config_settings/platform_machine:BUILD.bazel
 :::
 
+(platform-machine-config-settings)=
 # //python/config_settings/platform_machine
 
 The targets in this package are named after the values of the
@@ -15,14 +16,14 @@ The value does not only depend on the CPU, the same hardware has a different
 name on each OS. A target does not match the platforms that use a different
 value for the same CPU, e.g. `:aarch64` does not match macOS or Windows.
 
-| CPU | Linux | Apple OSes | Windows | FreeBSD, OpenBSD | other OSes |
-|---|---|---|---|---|---|
-| `aarch64` | `aarch64` | `arm64` | `ARM64` | `arm64` | `aarch64` |
-| `x86_64` | `x86_64` | `x86_64` | `AMD64` | `amd64` | `x86_64` |
-| `x86_32` | `i686` | `x86_32` | `x86` | `i386` | `x86_32` |
-| `i386` | `i686` | `i386` | `i386` | `i386` | `i386` |
-| `armv7`, `aarch32` | `armv7l` | CPU name | CPU name | CPU name | CPU name |
-| `arm64e` | `arm64e` | `arm64` | `arm64e` | `arm64e` | `arm64e` |
+| CPU | Linux, Android | Apple OSes | Windows | FreeBSD, OpenBSD | NetBSD | other OSes |
+|---|---|---|---|---|---|---|
+| `aarch64` | `aarch64` | `arm64` | `ARM64` | `arm64` | `evbarm` | `aarch64` |
+| `x86_64` | `x86_64` | `x86_64` | `AMD64` | `amd64` | `amd64` | `x86_64` |
+| `x86_32` | `i686` | `x86_32` | `x86` | `i386` | `i386` | `x86_32` |
+| `i386` | `i686` | `i386` | `x86` | `i386` | `i386` | `i386` |
+| `armv7`, `aarch32` | `armv7l` | CPU name | CPU name | CPU name | CPU name | CPU name |
+| `arm64e` | `arm64e` | `arm64` | `arm64e` | `arm64e` | `arm64e` | `arm64e` |
 
 The CPUs are the `@platforms//cpu` constraints and the Apple OSes are macOS,
 iOS, tvOS, visionOS and watchOS. The name of the CPU is the value for all of
@@ -46,18 +47,20 @@ Matches the Windows platforms with the `@platforms//cpu:aarch64` CPU.
 
 ::::{bzl:target} aarch32
 
-Matches the platforms with the `@platforms//cpu:aarch32` CPU, except for Linux.
+Matches the platforms with the `@platforms//cpu:aarch32` CPU, except for
+Android and Linux.
 ::::
 
 ::::{bzl:target} aarch64
 
 Matches the platforms with the `@platforms//cpu:aarch64` CPU, except for
-FreeBSD, OpenBSD, Windows, iOS, macOS, tvOS, visionOS and watchOS.
+FreeBSD, NetBSD, OpenBSD, Windows, iOS, macOS, tvOS, visionOS and watchOS.
 ::::
 
 ::::{bzl:target} amd64
 
-Matches the FreeBSD and OpenBSD platforms with the `@platforms//cpu:x86_64` CPU.
+Matches the FreeBSD, NetBSD and OpenBSD platforms with the
+`@platforms//cpu:x86_64` CPU.
 ::::
 
 ::::{bzl:target} arm64
@@ -85,7 +88,8 @@ Matches the platforms with the `@platforms//cpu:armv6-m` CPU.
 
 ::::{bzl:target} armv7
 
-Matches the platforms with the `@platforms//cpu:armv7` CPU, except for Linux.
+Matches the platforms with the `@platforms//cpu:armv7` CPU, except for Android
+and Linux.
 ::::
 
 ::::{bzl:target} armv7-m
@@ -110,7 +114,7 @@ Matches the platforms with the `@platforms//cpu:armv7k` CPU.
 
 ::::{bzl:target} armv7l
 
-Matches the Linux platforms with the `@platforms//cpu:aarch32` and
+Matches the Android and Linux platforms with the `@platforms//cpu:aarch32` and
 `@platforms//cpu:armv7` CPUs.
 ::::
 
@@ -129,16 +133,21 @@ Matches the platforms with the `@platforms//cpu:cortex-r52` CPU.
 Matches the platforms with the `@platforms//cpu:cortex-r82` CPU.
 ::::
 
+::::{bzl:target} evbarm
+
+Matches the NetBSD platforms with the `@platforms//cpu:aarch64` CPU.
+::::
+
 ::::{bzl:target} i386
 
-Matches the platforms with the `@platforms//cpu:i386` CPU, except for Linux.
-Also matches the FreeBSD and OpenBSD platforms with the `@platforms//cpu:i386`
-and `@platforms//cpu:x86_32` CPUs.
+Matches the platforms with the `@platforms//cpu:i386` CPU, except for Android,
+Linux and Windows. Also matches the FreeBSD, NetBSD and OpenBSD platforms with
+the `@platforms//cpu:i386` and `@platforms//cpu:x86_32` CPUs.
 ::::
 
 ::::{bzl:target} i686
 
-Matches the Linux platforms with the `@platforms//cpu:i386` and
+Matches the Android and Linux platforms with the `@platforms//cpu:i386` and
 `@platforms//cpu:x86_32` CPUs.
 ::::
 
@@ -189,17 +198,18 @@ Matches the platforms with the `@platforms//cpu:wasm64` CPU.
 
 ::::{bzl:target} x86
 
-Matches the Windows platforms with the `@platforms//cpu:x86_32` CPU.
+Matches the Windows platforms with the `@platforms//cpu:i386` and
+`@platforms//cpu:x86_32` CPUs.
 ::::
 
 ::::{bzl:target} x86_32
 
-Matches the platforms with the `@platforms//cpu:x86_32` CPU, except for FreeBSD,
-Linux, OpenBSD and Windows.
+Matches the platforms with the `@platforms//cpu:x86_32` CPU, except for
+Android, FreeBSD, Linux, NetBSD, OpenBSD and Windows.
 ::::
 
 ::::{bzl:target} x86_64
 
-Matches the platforms with the `@platforms//cpu:x86_64` CPU, except for FreeBSD,
-OpenBSD and Windows.
+Matches the platforms with the `@platforms//cpu:x86_64` CPU, except for
+FreeBSD, NetBSD, OpenBSD and Windows.
 ::::

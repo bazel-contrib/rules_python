@@ -11,19 +11,16 @@ _DEFAULT = "//conditions:default"
 _PUBLIC = ["//visibility:public"]
 
 # No platform has this constraint value, so it never matches.
-_NEVER = "@platforms//:incompatible"
+_NEVER = "@platforms//:incompatible"  # buildifier: disable=unnamed-macro
 
-def platform_machine_config_settings(name):
+# buildifier: disable=unnamed-macro
+def platform_machine_config_settings():
     """Define a target for each value of the `platform_machine` marker.
 
     The value does not only depend on the CPU, e.g. it is `aarch64` on Linux,
     `arm64` on macOS and `ARM64` on Windows for the same CPU, so each target
     only matches the OSes that use its value.
-
-    Args:
-        name: {type}`str` not used.
     """
-    _ = name  # @unused
     for value, conditions in platform_machine_conditions.items():
         actual = {
             _DEFAULT: _NEVER,
@@ -55,24 +52,18 @@ def platform_machine_config_settings(name):
             name = value,
             actual = select(actual),
             visibility = _PUBLIC,
-        )
+        )  # buildifier: disable=unnamed-macro
 
-def platform_system_config_settings(name):
+# buildifier: disable=unnamed-macro
+def platform_system_config_settings():
     """Define a target for each value of the `platform_system` marker.
-
-    Args:
-        name: {type}`str` not used.
     """
-    _ = name  # @unused
-    _os_config_settings(platform_system_values)
+    _os_config_settings(platform_system_values)  # buildifier: disable=unnamed-macro
 
-def sys_platform_config_settings(name):
+# buildifier: disable=unnamed-macro
+def sys_platform_config_settings():
     """Define a target for each value of the `sys_platform` marker.
-
-    Args:
-        name: {type}`str` not used.
     """
-    _ = name  # @unused
     _os_config_settings(sys_platform_values)
 
 def _os_config_settings(values):

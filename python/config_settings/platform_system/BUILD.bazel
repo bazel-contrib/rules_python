@@ -9,6 +9,4 @@ distribution_filegroup(
 
 # The targets are named after the values of the `platform_system` environment
 # marker and match the platforms that have the value.
-platform_system_config_settings(
-    name = "platform_system",
-)
+platform_system_config_settings()

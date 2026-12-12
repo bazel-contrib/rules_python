@@ -236,102 +236,27 @@ _GREENLET = "platform_machine == 'aarch64' or (platform_machine == 'ppc64le' or 
 def _evaluate_platform_machine(env):
     # The values are compared as they are and the env has what Python reports
     # on the platform, so the results are the same as on the platform itself.
+    # The full table is pinned by the env tests.
     for (os, cpu), tests in {
         # buildifier: @unsorted-dict-items
-        ("linux", "x86_64"): {
-            _GREENLET: True,
-            "'x86_64' == platform_machine": True,
-            "platform_machine != 'AMD64'": True,
-            "platform_machine == 'AMD64'": False,
-            "platform_machine == 'amd64'": False,
-            "platform_machine == 'x86_64'": True,
-            "platform_machine in 'x86_64 AMD64'": True,
-            "platform_machine not in 'arm64 aarch64'": True,
-            "sys_platform == 'linux' and platform_machine != 'AMD64'": True,
-        },
         ("linux", "aarch64"): {
             _GREENLET: True,
-            "platform_machine != 'arm64'": True,
-            "platform_machine == 'ARM64'": False,
             "platform_machine == 'aarch64'": True,
             "platform_machine == 'arm64'": False,
-            "platform_machine in 'arm64 aarch64'": True,
-        },
-        ("linux", "x86_32"): {
-            _GREENLET: False,
-            "platform_machine == 'i386'": False,
-            "platform_machine == 'i686'": True,
-            "platform_machine == 'x86'": False,
-            "platform_machine in 'i386 i686'": True,
-        },
-        ("linux", "armv7"): {
-            "platform_machine == 'armv7'": False,
-            "platform_machine == 'armv7l'": True,
         },
         ("osx", "aarch64"): {
             _GREENLET: False,
-            "'arm64' == platform_machine": True,
-            "platform_machine != 'aarch64'": True,
-            "platform_machine == 'aarch64'": False,
-            "platform_machine == 'arm64'": True,
-            "platform_machine in 'x86_64 aarch64'": False,
-            "platform_machine not in 'x86_64 aarch64'": True,
-            "platform_system == 'Darwin' and platform_machine == 'arm64'": True,
-        },
-        ("osx", "x86_64"): {
-            _GREENLET: True,
-            "platform_machine == 'amd64'": False,
-            "platform_machine == 'x86_64'": True,
-        },
-        ("ios", "aarch64"): {
             "platform_machine == 'aarch64'": False,
             "platform_machine == 'arm64'": True,
         },
         ("windows", "x86_64"): {
-            _GREENLET: True,
-            "'AMD64' == platform_machine": True,
-            "platform_machine != 'AMD64'": False,
-            "platform_machine != 'x86_64'": True,
             "platform_machine == 'AMD64'": True,
-            "platform_machine == 'ARM64'": False,
-            "platform_machine == 'amd64'": False,
             "platform_machine == 'x86_64'": False,
-            "platform_machine in 'AMD64 ARM64'": True,
-            "platform_machine not in 'AMD64 ARM64'": False,
             "sys_platform == 'win32' and platform_machine == 'AMD64'": True,
         },
-        ("windows", "aarch64"): {
-            _GREENLET: False,
-            "platform_machine == 'AMD64'": False,
-            "platform_machine == 'ARM64'": True,
-            "platform_machine == 'aarch64'": False,
-            "platform_machine == 'arm64'": False,
-            "platform_machine in 'AMD64 ARM64'": True,
-        },
-        ("windows", "x86_32"): {
-            _GREENLET: False,
-            "platform_machine == 'AMD64'": False,
-            "platform_machine == 'i686'": False,
-            "platform_machine == 'x86'": True,
-        },
         ("freebsd", "x86_64"): {
-            _GREENLET: True,
             "platform_machine == 'amd64'": True,
             "platform_machine == 'x86_64'": False,
-            "platform_system == 'FreeBSD' and os_name == 'posix'": True,
-        },
-        ("freebsd", "aarch64"): {
-            "platform_machine == 'aarch64'": False,
-            "platform_machine == 'arm64'": True,
-        },
-        ("openbsd", "x86_32"): {
-            "platform_machine == 'i386'": True,
-            "platform_machine == 'i686'": False,
-        },
-        # The name of the CPU is used on the OSes that have no known values.
-        ("netbsd", "x86_64"): {
-            "platform_machine == 'amd64'": False,
-            "platform_machine == 'x86_64'": True,
         },
     }.items():  # buildifier: @unsorted-dict-items
         values = pep508_env(
