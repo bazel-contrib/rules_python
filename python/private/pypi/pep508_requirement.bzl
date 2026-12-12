@@ -60,7 +60,8 @@ def requirement(spec):
 def strip_extras(requirement_line):
     """Remove the extras from the requirement line.
 
-    The rest of the line is kept as it is written.
+    The rest of the line, e.g. the hashes and the other options, is kept
+    byte for byte as it is written.
 
     Args:
         requirement_line: {type}`str` the requirement line, e.g.
@@ -69,21 +70,14 @@ def strip_extras(requirement_line):
     Returns:
         The requirement line without the extras, e.g. `foo==1.0 --hash=sha256:...`.
     """
-    in_name = False
-    after_name = False
-    for i, c in enumerate(requirement_line.elems()):
-        if c == "[":
-            _, _, tail = requirement_line[i:].partition("]")
-            return requirement_line[:i] + tail
-        elif c in " \t":
-            # The extras may be separated from the name with whitespace.
-            after_name = in_name
-        elif after_name or c in "=<>!~;@(":
-            break
-        else:
-            in_name = True
+    if not requirement(requirement_line).extras:
+        return requirement_line
 
-    return requirement_line
+    # The extras follow the name and an optional whitespace, and the name
+    # cannot have a `[`, so the first `[` starts the extras.
+    head, _, tail = requirement_line.partition("[")
+    _, _, tail = tail.partition("]")
+    return head + tail
 
 def _strip_options(line):
     """Remove the `requirements.txt` options, which are not a part of PEP 508.

@@ -357,6 +357,24 @@ def test_deps_with_extras_excludes_and_includes(env):
 
 _tests.append(test_deps_with_extras_excludes_and_includes)
 
+def test_self_extras_are_resolved_before_self_edges_are_dropped(env):
+    # The self edges are dropped by name, so the extras of the package that it
+    # requires from itself have to be resolved first.
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'all'",
+            "b_dep; extra == 'b'",
+        ],
+        extras = ["all"],
+        keep_extras = True,
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["b_dep"])
+    env.expect.that_dict(got.deps_select).contains_exactly({})
+
+_tests.append(test_self_extras_are_resolved_before_self_edges_are_dropped)
+
 def deps_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(
         name = name,

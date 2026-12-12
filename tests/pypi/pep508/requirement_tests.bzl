@@ -61,10 +61,14 @@ def _test_strip_extras(env):
         "foo": "foo",
         "foo -C key[0]": "foo -C key[0]",
         "foo @ https://example.org/foo[1].whl": "foo @ https://example.org/foo[1].whl",
+        "foo [bar]==1": "foo ==1",
         "foo [bar]==1.0": "foo ==1.0",
+        "foo==1.0 --hash=sha256:deadbeef": "foo==1.0 --hash=sha256:deadbeef",
         "foo==1.0 ; python_version < '3.12' --hash=sha256:deadbeef": "foo==1.0 ; python_version < '3.12' --hash=sha256:deadbeef",
         "foo[bar,baz] @ https://example.org/foo.whl": "foo @ https://example.org/foo.whl",
         "foo[bar]": "foo",
+        "foo[bar] @ https://example.org/a[1]/foo.whl --hash=sha256:deadbeef": "foo @ https://example.org/a[1]/foo.whl --hash=sha256:deadbeef",
+        "foo[bar] @ https://example.org/foo.whl": "foo @ https://example.org/foo.whl",
         "foo[bar]==1.0 --hash=sha256:deadbeef": "foo==1.0 --hash=sha256:deadbeef",
     }.items():
         env.expect.where(line = line).that_str(strip_extras(line)).equals(want)
