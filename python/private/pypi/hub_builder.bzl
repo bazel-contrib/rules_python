@@ -9,6 +9,7 @@ load("//python/private:text_util.bzl", "render")
 load("//python/private:version_label.bzl", "version_label")
 load(":attrs.bzl", "use_isolated")
 load(":hash.bzl", "hash")
+load(":labels.bzl", "group_member", "group_name_by_package")
 load(":parse_requirements.bzl", "parse_requirements")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
@@ -259,18 +260,17 @@ def _add_group_map(self, group_map):
     # assume the same groups across all versions/platforms until we start
     # using an alternative cycle resolution strategy.
     group_map = {
-        name: [normalize_name(whl_name) for whl_name in whls]
+        name: [group_member(whl_name) for whl_name in whls]
         for name, whls in group_map.items()
     }
     self._group_map.clear()
     self._group_name_by_whl.clear()
 
     self._group_map.update(group_map)
-    self._group_name_by_whl.update({
-        whl_name: group_name
-        for group_name, group_whls in self._group_map.items()
-        for whl_name in group_whls
-    })
+    self._group_name_by_whl.update(group_name_by_package(
+        self._group_map,
+        fail = lambda msg: self._logger.fail(lambda: msg),
+    ))
 
 def _add_extra_aliases(self, extra_hub_aliases):
     """Adds per-package aliases to the hub.

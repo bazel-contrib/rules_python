@@ -1920,6 +1920,83 @@ Attempting to create a duplicate library pypi_315_foo for foo with different arg
 
 _tests.append(_test_err_duplicate_repos)
 
+def _test_groups_with_extras(env):
+    builder = hub_builder(env)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+            mock_files = {
+                "requirements.txt": """\
+simple==0.0.1 --hash=sha256:deadbeef
+other==0.0.1 --hash=sha256:deadbaaf
+""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            experimental_requirement_cycles = {
+                "group": ["Simple[Foo]", "other"],
+            },
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.group_map().contains_exactly({
+        "group": ["simple[foo]", "other"],
+    })
+    pypi.whl_libraries().contains_at_least({
+        "pypi_315_simple": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "group_deps": ["simple[foo]", "other"],
+            "group_name": "group",
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef",
+        },
+    })
+
+_tests.append(_test_groups_with_extras)
+
+def _test_err_package_in_multiple_groups(env):
+    logs = {}
+    log_printer = lambda key, message: logs.setdefault(key.strip(), []).append(message)
+    builder = hub_builder(env, log_printer = log_printer)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+            mock_files = {
+                "requirements.txt": """\
+simple==0.0.1 --hash=sha256:deadbeef
+other==0.0.1 --hash=sha256:deadbaaf
+another==0.0.1 --hash=sha256:deadb00f
+""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            # The extras of a package cannot be in different groups.
+            experimental_requirement_cycles = {
+                "one": ["simple[a]", "other"],
+                "two": ["Simple[b]", "another"],
+            },
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.whl_map().contains_exactly({})
+    env.expect.that_dict(logs).keys().contains_exactly(["rules_python:unit-test FAIL:"])
+    env.expect.that_collection(logs["rules_python:unit-test FAIL:"]).contains_exactly([
+        "The package 'simple' cannot be in the groups 'one' and 'two' of 'experimental_requirement_cycles'; merge the groups.",
+    ])
+
+_tests.append(_test_err_package_in_multiple_groups)
+
 def hub_builder_test_suite(name):
     """Create the test suite.
 

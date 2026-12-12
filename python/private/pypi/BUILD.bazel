@@ -194,6 +194,7 @@ bzl_library(
     deps = [
         ":attrs",
         ":hash",
+        ":labels",
         ":parse_requirements",
         ":pep508_env",
         ":pep508_evaluate",
@@ -335,6 +336,7 @@ bzl_library(
     deps = [
         ":default_platforms",
         ":hash",
+        ":labels",
         ":parse_requirements",
         ":pep508_env",
         ":pep508_requirement",

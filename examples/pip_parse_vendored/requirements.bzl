@@ -107,8 +107,9 @@ def install_deps(**whl_library_kwargs):
     # Set up the requirement groups
     all_requirement_groups = {}
 
+    # A member may be an extra of a package, e.g. `foo[bar]`.
     requirement_group_mapping = {
-        requirement: group_name
+        requirement.partition("[")[0]: group_name
         for group_name, group_requirements in all_requirement_groups.items()
         for requirement in group_requirements
     }
