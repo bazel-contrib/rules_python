@@ -188,6 +188,11 @@ def _mocks(graph, package):
 
 def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, group_name, groups):
     native, rules = _mocks(graph, package)
+
+    # The packages of the hub are the ones that are locked on any platform.
+    included = {}
+    for packages in graph.locked.values():
+        included.update(packages)
     whl_library_deps_targets(
         name = "{}-{}-py3-none-any.whl".format(name, version),
         metadata_name = name,
@@ -195,7 +200,7 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
         provides_extra = pkg.provides_extra,
         # The extras are passed to the whl repositories.
         extras = list(extras),
-        include = graph.versions.keys(),
+        include = included.keys(),
         deps_without_extras = graph.deps_without_extras,
         dep_template = dep_template,
         group_name = group_name,
@@ -617,9 +622,16 @@ def expect_contains_installed(env, graph, name):
     for platform, packages in graph.locked.items():
         if normalize_name(name) not in packages:
             continue
+        got = closure(graph, root, platform)
+
+        # The target can only bring the packages if it can be built.
         env.expect.where(
             target = root,
             platform = platform,
-        ).that_collection(closure(graph, root, platform)).contains_at_least(
+        ).that_collection(got).not_contains(NO_MATCH)
+        env.expect.where(
+            target = root,
+            platform = platform,
+        ).that_collection(got).contains_at_least(
             installed(graph, name, platform),
         )

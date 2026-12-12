@@ -303,6 +303,43 @@ def _test_requested_extras_not_known(env):
 
 _tests.append(_test_requested_extras_not_known)
 
+def _test_requested_extra_not_provided_is_the_package(env):
+    py_library_calls = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "foo",
+        dep_template = "@pip_{name}//:{target}",
+        # The requirement is only for the package without extras.
+        requires_dist = ["bar; extra == ''"],
+        provides_extra = [],
+        extras = ["ghost"],
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: None,
+            alias = lambda **kwargs: None,
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: None,
+            warn = lambda msg: None,
+        ),
+    )
+
+    # The extra that is not provided has no dependencies, so its target is
+    # the same as the package without extras.
+    env.expect.that_collection([
+        (c["name"], c["deps"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("pkg", ["srcs", "@pip_bar//:pkg"]),
+        ("[ghost]", ["srcs", "@pip_bar//:pkg"]),
+        ("[]", ["srcs", "@pip_bar//:pkg"]),
+    ])
+
+_tests.append(_test_requested_extra_not_provided_is_the_package)
+
 def _test_requested_extras_no_deps(env):
     alias_calls = []
     py_library_calls = []
