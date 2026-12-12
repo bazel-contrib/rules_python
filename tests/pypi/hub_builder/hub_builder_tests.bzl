@@ -204,9 +204,17 @@ def _test_uv_lock_conflicting_versions(env):
     )
 
     failures = logs.get("rules_python:unit-test FAIL:", [])
-    env.expect.that_collection(failures).has_size(1)
-    env.expect.that_str(failures[0]).contains("of 'foo' for the same platform")
-    env.expect.that_str(failures[0]).contains("`[tool.uv] conflicts`")
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'foo' for Python 3.15 on the same platforms (cp315_osx_aarch64): " +
+        "'foo-0.0.1-py3-none-any.whl' and 'foo-0.0.2-py3-none-any.whl'. This happens e.g. with the uv `[tool.uv] conflicts` setting, which is not " +
+        "supported in one hub; use a separate lock file (project) and hub for each of the conflicting groups.",
+    ])
+
+    # A hub that failed does not create any repositories.
+    pypi = builder.build()
+    pypi.exposed_packages().contains_exactly([])
+    pypi.whl_map().contains_exactly({})
+    pypi.whl_libraries().contains_exactly({})
 
 _tests.append(_test_uv_lock_conflicting_versions)
 
