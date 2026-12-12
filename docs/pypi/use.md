@@ -117,11 +117,11 @@ platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
 
 The dependencies of the packages use the extras written in the wheel
 `METADATA`, so if `foo` depends on `bar[socks]`, then `@pypi//foo` depends on
-`@pypi//bar:[socks]`. If the extra is not in the lock file, then building
-`@pypi//foo` fails with a message asking you to add `bar[socks]` to the
-requirements or the lock file. For example, when compiling the requirements
-with `uv pip compile`, pass `--no-strip-extras` to keep the extras in the
-output.
+`@pypi//bar:[socks]`. If the extra is not in the lock file, then building the
+binaries and tests that depend on `@pypi//foo` fails with a message asking you
+to add `bar[socks]` to the requirements or the lock file. For example, when
+compiling the requirements with `uv pip compile`, pass `--no-strip-extras` to
+keep the extras in the output.
 
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
@@ -156,8 +156,8 @@ member without extras, e.g. `foo`, is only the package without extras, so a
 cycle that goes through `foo[bar]` needs `foo[bar]` as a member.
 
 :::{versionadded} VERSION_NEXT_FEATURE
-The `[]` and `[extra]` targets, the support for extras in the `requirement`
-helper and the `requirements` helper were added.
+The `[]` and `[extra]` targets and the support for extras in the `requirement`
+helper were added.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE

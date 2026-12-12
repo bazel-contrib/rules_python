@@ -75,6 +75,13 @@ Warning:
   If a dependency participates in multiple cycles, all of those cycles must be
   collapsed down to one. For instance `a <-> b` and `a <-> c` cannot be listed
   as two separate cycles.
+
+A requirement can also be a single extra of a package, e.g. `foo[bar]`, then
+only the target of that extra, e.g. `@pypi//foo:[bar]`, is part of the cycle.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The requirements can be the extras of the packages, e.g. `foo[bar]`.
+:::
 """,
     ),
     "extra_hub_aliases": attr.string_list_dict(
