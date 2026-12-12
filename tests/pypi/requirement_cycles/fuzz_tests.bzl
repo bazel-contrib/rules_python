@@ -66,14 +66,23 @@ def _package_graph(state):
         for name in names
     }
 
+    groups = _groups(names, edges)
+    members = {}
+    for group in groups.values():
+        members.update({name: None for name in group})
+
+    # The members of a group are the packages without extras, so the
+    # dependencies of the locked extras of the other members would be
+    # missing, see `_test_members_that_depend_on_extras`.
     lock = {}
     for platform in PLATFORMS:
         lock[platform] = {}
         for name in names:
             state, with_extra = _rand(state, 2)
-            lock[platform][name] = "[x]" if with_extra and provides[name] else ""
+            locked_extra = with_extra and provides[name] and name not in members
+            lock[platform][name] = "[x]" if locked_extra else ""
 
-    return state, packages, lock, _groups(names, edges)
+    return state, packages, lock, groups
 
 def _reachable(edges, start):
     """Return the nodes that can be reached from the start node."""
