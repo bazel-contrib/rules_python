@@ -126,8 +126,9 @@ file, so the `[]` target of a member includes them as well.
 
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
-an unknown extra does not have any dependencies. A warning is printed when the
-package is loaded, e.g. `WARNING: foo 1.0 does not provide the extra 'nope'`,
+an unknown extra does not have any dependencies. A warning that names the hub,
+or the repository of the wheel if there is no hub, is printed when the package
+is loaded, e.g. `WARNING: @pypi: foo 1.0 does not provide the extra 'nope'`,
 which is how `pip` handles the unknown extras. The extras that a package
 provides are the `Provides-Extra` fields of the wheel `METADATA` and the extras
 that are used in the markers of its requirements, e.g. `extra == "socks"`,

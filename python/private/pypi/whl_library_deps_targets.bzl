@@ -182,8 +182,18 @@ def whl_library_deps_targets(
         for t in tags
         if t.startswith("pypi_version=")
     ])
+
+    # The hub or, if the whl repositories depend on each other, the whl
+    # repository of this package, which the warnings name.
+    repo_desc = ""
+    if dep_template:
+        repo_desc = dep_template.format(name = self_name, target = "").partition("//")[0] + ": "
     for extra in unknown_extras if provides_extra != None else []:
-        rules.warn("WARNING: {} does not provide the extra '{}'".format(self_desc, extra))
+        rules.warn("WARNING: {}{} does not provide the extra '{}'".format(
+            repo_desc,
+            self_desc,
+            extra,
+        ))
     whl_file_label = ("_" if group_label and is_member("") else "") + WHEEL_FILE_PUBLIC_LABEL
 
     # The `pkg` target includes the requested extras, so the package without
