@@ -32,6 +32,7 @@ setting maps to and their precedence, refer to documentation on that page.
 """
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
+load("//python:py_library.bzl", "py_library")
 load("//python/private:common_labels.bzl", "labels")
 load("//python/private:text_util.bzl", "render")
 load(
@@ -42,6 +43,7 @@ load(
     "PY_LIBRARY_IMPL_LABEL",
     "PY_LIBRARY_PUBLIC_LABEL",
     "PY_SRCS_LABEL",
+    "TESTONLY_IMPL_PREFIX",
     "WHEEL_FILE",
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
@@ -86,6 +88,8 @@ def pkg_aliases(
         extras = [],
         include = [],
         group_deps = [],
+        testonly = False,
+        testonly_visibility = ["//visibility:private"],
         **kwargs):
     """Create aliases for an actual package.
 
@@ -107,10 +111,18 @@ def pkg_aliases(
             dependencies when parsing the requires_dist. Comes from METADATA or a lock file.
         include: {type}`list[str]` The subset of packages to include.
             Comes from `//:config.bzl#packages`
+        testonly: {type}`bool` Whether the public targets should be testonly.
+            Bazel does not enforce `testonly` on aliases, so the main public
+            targets are testonly wrappers around the aliases.
+        testonly_visibility: {type}`list[str]` The visibility of the hidden
+            targets that the testonly `pkg` and `whl` targets wrap. Only the
+            whl repositories of the hub need them, because depending on them
+            bypasses `testonly`.
         **kwargs: extra kwargs to pass to {bzl:obj}`get_config_settings`.
     """
     _native = kwargs.pop("native", native)
     rules = kwargs.pop("rules", struct(
+        py_library = py_library,
         whl_library_deps_targets = whl_library_deps_targets,
     ))
     select = kwargs.pop("select", selects.with_or)
@@ -118,9 +130,21 @@ def pkg_aliases(
     _native.alias(
         name = name,
         actual = ":" + PY_LIBRARY_PUBLIC_LABEL,
+        **({"testonly": True} if testonly else {})
     )
 
     if requires_dist:
+        # NOTE: `requires_dist` is not passed by the hub repositories yet. To
+        # support it together with `testonly`, the targets created below have
+        # to be wrapped in testonly targets and they have to depend on the
+        # wrapped targets of the testonly packages (see `testonly_deps` of
+        # `whl_library_deps_targets`), which then have to be visible here.
+        if testonly:
+            fail((
+                "pkg_aliases(name = {name!r}): `testonly` is not supported " +
+                "together with `requires_dist`"
+            ).format(name = name))
+
         # if it has a group_name set, then it will create the impl label target in the
         # current macro, we still need to do the aliases to the actual groups package as
         # per below
@@ -210,20 +234,91 @@ def pkg_aliases(
         elif target_name in (WHEEL_FILE, PY_SRCS_LABEL):
             kwargs["visibility"] = ["//visibility:private"]
 
-        _native.alias(
+        # The private targets are used by the non-testonly `//_groups` libraries.
+        _alias(
+            _native,
+            rules,
             name = target_name,
             actual = _actual,
+            testonly = testonly and not target_name.startswith("_"),
+            testonly_visibility = testonly_visibility,
             **kwargs
         )
 
     if group_name:
-        _native.alias(
+        _alias(
+            _native,
+            rules,
             name = PY_LIBRARY_PUBLIC_LABEL,
             actual = "//_groups:{}_pkg".format(group_name),
+            testonly = testonly,
+            testonly_visibility = testonly_visibility,
         )
-        _native.alias(
+        _alias(
+            _native,
+            rules,
             name = WHEEL_FILE_PUBLIC_LABEL,
             actual = "//_groups:{}_whl".format(group_name),
+            testonly = testonly,
+            testonly_visibility = testonly_visibility,
+        )
+
+# The public targets that are wrapped in testonly targets, because Bazel does
+# not enforce `testonly` on aliases.
+_TESTONLY_WRAPPED = [
+    PY_LIBRARY_PUBLIC_LABEL,
+    WHEEL_FILE_PUBLIC_LABEL,
+    DATA_LABEL,
+    DIST_INFO_LABEL,
+    EXTRACTED_WHEEL_FILES,
+]
+
+# The wrapped targets that the whl repositories depend on.
+_TESTONLY_DEPS = [
+    PY_LIBRARY_PUBLIC_LABEL,
+    WHEEL_FILE_PUBLIC_LABEL,
+]
+
+def _alias(_native, rules, *, name, actual, testonly, testonly_visibility, **kwargs):
+    if not testonly:
+        _native.alias(name = name, actual = actual, **kwargs)
+        return
+
+    if name not in _TESTONLY_WRAPPED:
+        # E.g. the extra aliases, which may point to executables. This only
+        # documents the intent, because Bazel does not enforce `testonly` on
+        # aliases.
+        _native.alias(name = name, actual = actual, testonly = True, **kwargs)
+        return
+
+    # The whl repositories are not `testonly`, so they depend on the wrapped
+    # targets of the `pkg` and `whl` instead. The wrapped targets are not
+    # public, because depending on them bypasses `testonly`.
+    impl = TESTONLY_IMPL_PREFIX + name
+    _native.alias(
+        name = impl,
+        actual = actual,
+        visibility = testonly_visibility if name in _TESTONLY_DEPS else ["//visibility:private"],
+    )
+    if name == PY_LIBRARY_PUBLIC_LABEL:
+        rules.py_library(
+            name = name,
+            # Include as srcs, so that `$(locations :pkg)` expands to the same
+            # files as for the `pkg` target of the whl repository.
+            srcs = [":" + impl],
+            # Include as deps, so that `PyInfo` gets propagated.
+            deps = [":" + impl],
+            # The wrapped target handles the precompilation.
+            precompile = "disabled",
+            testonly = True,
+            **kwargs
+        )
+    else:
+        _native.filegroup(
+            name = name,
+            srcs = [":" + impl],
+            testonly = True,
+            **kwargs
         )
 
 def multiplatform_whl_aliases(

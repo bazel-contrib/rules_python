@@ -88,6 +88,8 @@ def py_console_script_binary(
         console_script = script,
         console_script_guess = name,
         shebang = shebang,
+        # The `dist_info` target of a testonly package is testonly.
+        testonly = kwargs.get("testonly"),
         visibility = ["//visibility:private"],
     )
 

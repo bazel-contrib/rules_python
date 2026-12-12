@@ -243,6 +243,66 @@ the `pyproject.toml` selects the optional dependencies of the project. The
 packages that are not part of the hub are ignored, so a single `pyproject.toml`
 can list tools that are missing from the lock file.
 
+### Testonly Packages
+
+Set {attr}`pip.configure.testonly` to make the selected packages testonly, so
+that they can only be used by tests and other testonly targets:
+
+```starlark
+pip.configure(
+    hub_name = "pypi_hub",
+    dependency_groups = ["default"],
+)
+pip.configure(
+    hub_name = "pypi_hub",
+    dependency_groups = ["group:test"],
+    testonly = True,
+)
+```
+
+A package that is also selected by a tag without `testonly` is not testonly.
+In the [Unified @pypi Hub](unified-pypi-hub), the targets of a package point to
+the hub that is selected, so the package is testonly when it is testonly in
+that hub.
+
+Only the targets of the hub are testonly. The other packages of the hub can
+depend on the testonly packages, so a testonly package is still a transitive
+dependency of the packages that need it, even if they are not testonly.
+
+The extra aliases of a testonly package, see
+{obj}`pip.parse.extra_hub_aliases`, are marked as testonly, but Bazel does not
+enforce `testonly` on aliases, so targets that are not testonly can still
+depend on them.
+
+The testonly packages are left out of the `all_requirements`,
+`all_whl_requirements`, `all_whl_requirements_by_package` and
+`all_data_requirements` lists in the hub's `requirements.bzl`. They are listed
+in `all_testonly_requirements`, `all_testonly_whl_requirements` and
+`all_testonly_data_requirements` instead, and the targets that use these lists
+have to be testonly. For example, to include the testonly packages in the
+Gazelle manifest:
+
+```starlark
+load(
+    "@pypi_hub//:requirements.bzl",
+    "all_testonly_whl_requirements",
+    "all_whl_requirements",
+)
+
+modules_mapping(
+    name = "modules_map",
+    testonly = True,
+    wheels = all_whl_requirements + all_testonly_whl_requirements,
+)
+
+gazelle_python_manifest(
+    name = "gazelle_python_manifest",
+    testonly = True,
+    modules_mapping = ":modules_map",
+    pip_repository_name = "pypi_hub",
+)
+```
+
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
 

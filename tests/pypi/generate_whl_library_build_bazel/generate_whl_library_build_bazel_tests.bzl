@@ -21,7 +21,7 @@ _tests = []
 
 def _test_all_workspace(env):
     want = """\
-load("@pypi//:config.bzl", "packages")
+load("@pypi//:config.bzl", "packages", "testonly_packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 load("@rules_python//python/private/pypi:whl_package_metadata.bzl", "whl_package_metadata")
 
@@ -59,6 +59,7 @@ whl_library_targets(
         "pypi_name=foo",
         "pypi_version=0",
     ],
+    testonly_deps = testonly_packages,
 )
 
 whl_package_metadata(
@@ -95,7 +96,7 @@ _tests.append(_test_all_workspace)
 
 def _test_all(env):
     want = """\
-load("@pypi//:config.bzl", "packages")
+load("@pypi//:config.bzl", "packages", "testonly_packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 load("@rules_python//python/private/pypi:whl_package_metadata.bzl", "whl_package_metadata")
 
@@ -133,6 +134,7 @@ whl_library_targets(
         "pypi_name=foo",
         "pypi_version=0",
     ],
+    testonly_deps = testonly_packages,
 )
 
 whl_package_metadata(
@@ -169,7 +171,7 @@ _tests.append(_test_all)
 
 def _test_all_with_loads(env):
     want = """\
-load("@pypi//:config.bzl", "packages")
+load("@pypi//:config.bzl", "packages", "testonly_packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 load("@rules_python//python/private/pypi:whl_package_metadata.bzl", "whl_package_metadata")
 
@@ -207,6 +209,7 @@ whl_library_targets(
         "pypi_name=foo",
         "pypi_version=0",
     ],
+    testonly_deps = testonly_packages,
 )
 
 whl_package_metadata(

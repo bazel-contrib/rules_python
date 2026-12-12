@@ -1,4 +1,11 @@
 load("@pypi//:requirements.bzl", "requirement")
+load(
+    "@pypi_testonly//:requirements.bzl",
+    "all_requirements",
+    "all_testonly_data_requirements",
+    "all_testonly_requirements",
+    "all_testonly_whl_requirements",
+)
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_test.bzl", "py_test")
 
@@ -122,4 +129,75 @@ py_binary(
     main = "bin_six_a.py",
     tags = ["manual"],
     deps = ["@pypi_filtered//six"],
+)
+
+# The `test` packages of the pypi_testonly hub are testonly.
+py_test(
+    name = "test_testonly",
+    srcs = ["test_iniconfig.py"],
+    main = "test_iniconfig.py",
+    deps = ["@pypi_testonly//iniconfig"],
+)
+
+# A package that is not testonly can depend on a testonly package.
+py_test(
+    name = "test_testonly_dep",
+    srcs = ["test_dateutil.py"],
+    main = "test_dateutil.py",
+    deps = ["@pypi_testonly//python_dateutil"],
+)
+
+py_binary(
+    name = "bin_testonly_dep",
+    srcs = ["test_dateutil.py"],
+    main = "test_dateutil.py",
+    deps = ["@pypi_testonly//python_dateutil"],
+)
+
+py_test(
+    name = "test_testonly_unified",
+    srcs = ["test_iniconfig.py"],
+    config_settings = {
+        "@rules_python//python/config_settings:venv": "pypi_testonly",
+    },
+    main = "test_iniconfig.py",
+    deps = ["@pypi//iniconfig"],
+)
+
+py_test(
+    name = "test_all_testonly_requirements",
+    srcs = ["test_iniconfig.py"],
+    main = "test_iniconfig.py",
+    deps = all_testonly_requirements,
+)
+
+# The testonly packages are not in `all_requirements`.
+py_binary(
+    name = "bin_all_requirements",
+    srcs = ["test_default.py"],
+    main = "test_default.py",
+    deps = ["@pypi//colorama"] + all_requirements,
+)
+
+filegroup(
+    name = "all_testonly_whl_and_data",
+    testonly = True,
+    srcs = all_testonly_whl_requirements + all_testonly_data_requirements,
+)
+
+py_binary(
+    name = "bin_testonly",
+    srcs = ["test_iniconfig.py"],
+    main = "test_iniconfig.py",
+    tags = ["manual"],
+    deps = ["@pypi_testonly//iniconfig"],
+)
+
+# The targets that the testonly targets wrap are not public.
+py_binary(
+    name = "bin_testonly_wrapped",
+    srcs = ["bin_six_a.py"],
+    main = "bin_six_a.py",
+    tags = ["manual"],
+    deps = ["@pypi_testonly//six:_testonly_pkg"],
 )
