@@ -285,8 +285,14 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
         sdist_struct = None
         sdist = pkg.get("sdist", None)
         if sdist:
-            url = sdist["url"]
-            _, _, filename = url.rpartition("/")
+            if "url" in sdist:
+                url = sdist["url"]
+                _, _, filename = url.rpartition("/")
+            else:
+                # uv only records the hash for the sdist of a direct URL
+                # source, the URL is in the source itself.
+                url = source["url"]
+                filename = _uv_lock_url_sdist_filename(name, version, url)
             sdist_struct = struct(
                 filename = filename,
                 url = url,
@@ -393,6 +399,30 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
 
     logger.debug(lambda: "Parsed {} packages from uv.lock".format(len(ret)))
     return ret
+
+def _uv_lock_url_sdist_filename(name, version, url):
+    """Return the filename to download the sdist of a direct URL source to.
+
+    The URL can be anything, e.g. `https://github.com/org/foo/archive/<commit>.tar.gz`,
+    but `pip` only finds the downloaded file for the `foo==<version>`
+    requirement if it is named as an sdist of the package.
+
+    Args:
+        name: {type}`str` the name of the package.
+        version: {type}`str` the version of the package.
+        url: {type}`str` the `source.url` value from uv.lock.
+
+    Returns:
+        {type}`str` the filename.
+    """
+    path, _, _ = url.partition("#")
+    path, _, _ = path.partition("?")
+    _, _, basename = path.rpartition("/")
+    for ext in [".tar.gz", ".tgz", ".zip", ".tar.bz2", ".tar.xz", ".tar"]:
+        if basename.endswith(ext):
+            return "{}-{}{}".format(normalize_name(name), version, ext)
+
+    return basename
 
 def _uv_lock_git_requirement(git_source):
     """Turn a uv.lock git source into a pip direct reference.
