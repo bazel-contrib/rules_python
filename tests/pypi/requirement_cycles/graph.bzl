@@ -179,8 +179,11 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
         metadata_name = name,
         requires_dist = pkg.requires_dist,
         provides_extra = pkg.provides_extra,
-        # The extras are passed to the whl repositories.
+        # The extras are only passed to the whl repositories without a hub,
+        # which selects the targets of the extras that are in its
+        # `config.bzl` otherwise.
         extras = list(extras),
+        hub_extras = graph.hub_extras,
         include = graph.versions.keys(),
         dep_template = dep_template,
         group_name = group_name,
@@ -255,7 +258,14 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
         versions = versions,
         locked = locked,
         legacy = legacy,
+        # The extras of each package that are locked on any platform.
+        hub_extras = {name: [] for name in versions},
     )
+    for packages in locked.values():
+        for name, locked_pkg in packages.items():
+            for extra in locked_pkg.extras:
+                if extra not in graph.hub_extras[name]:
+                    graph.hub_extras[name].append(extra)
 
     # The members that are not in the lock file are ignored when the
     # repositories are created.
@@ -308,8 +318,6 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
 
             locked_pkg = packages[name]
             repo = "repo_{}_{}".format(name, locked_pkg.version.replace(".", "_"))
-            if locked_pkg.extras:
-                repo += "_" + "_".join(locked_pkg.extras)
             repos[platform] = repo
             package = "@{}//".format(repo)
             if package in graph.repos:
@@ -322,7 +330,7 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
                 name = name,
                 version = locked_pkg.version,
                 pkg = versions[name][locked_pkg.version],
-                extras = locked_pkg.extras,
+                extras = [],
                 dep_template = "@pypi//{name}:{target}",
                 group_name = group_names.get(name),
                 groups = groups,

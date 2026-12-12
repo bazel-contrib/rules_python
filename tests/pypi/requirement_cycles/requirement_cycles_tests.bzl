@@ -421,12 +421,13 @@ def _test_members_with_extras(env):
     graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
     expect_no_cycle(env, graph)
 
-    # The members have the extras that are locked for the platform.
-    for name in ["a", "b"]:
-        expect_closure(env, graph, name, {
-            "linux": ["a", "b", "c", "d"],
-            "osx": ["a", "b", "c"],
-        })
+    # The members of the group are the packages without extras, so a
+    # package only brings its own locked extras.
+    expect_closure(env, graph, "a", {"linux osx": ["a", "b", "c"]})
+    expect_closure(env, graph, "b", {
+        "linux": ["a", "b", "d"],
+        "osx": ["a", "b"],
+    })
 
 _tests.append(_test_members_with_extras)
 
@@ -445,23 +446,20 @@ def _test_member_with_extra_on_one_platform(env):
 
     graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
     expect_no_cycle(env, graph)
-    for name in ["a", "b"]:
-        expect_closure(env, graph, name, {
-            "linux": ["a", "b", "c"],
-            "osx": ["a", "b"],
-        })
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b", "c"],
+        "osx": ["a", "b"],
+    })
+
+    # The members of the group are the packages without extras.
+    expect_closure(env, graph, "b", {"linux osx": ["a", "b"]})
 
     # All of the targets of a member bring the group.
     expect_closure(env, graph, "a", {
         "linux": ["a", "b", "c"],
         "osx": ["a", "b"],
     }, target = "[x]")
-
-    # NOTE: the members of the group have the locked extras.
-    expect_closure(env, graph, "a", {
-        "linux": ["a", "b", "c"],
-        "osx": ["a", "b"],
-    }, target = "[]")
+    expect_closure(env, graph, "a", {"linux osx": ["a", "b"]}, target = "[]")
 
 _tests.append(_test_member_with_extra_on_one_platform)
 
