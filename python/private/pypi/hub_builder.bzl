@@ -12,6 +12,7 @@ load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "parse_requirements")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
+load(":pep508_requirement.bzl", "requirement")
 load(":python_tag.bzl", "python_tag")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
 load(":whl_config_setting.bzl", "whl_config_setting")
@@ -727,6 +728,7 @@ def _whl_repo(
                 config_setting = whl_config_setting(
                     version = python_version,
                     target_platforms = target_platforms or None,
+                    extras = requirement(src.requirement_line).extras,
                 ),
             )
 
@@ -760,6 +762,7 @@ def _whl_repo(
         config_setting = whl_config_setting(
             version = python_version,
             target_platforms = src.target_platforms,
+            extras = requirement(src.requirement_line).extras,
         ),
     )
 
