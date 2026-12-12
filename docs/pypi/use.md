@@ -65,13 +65,51 @@ be automatically added as transitive dependencies of the package. In the
 example above, you'd just put `requirement("useful_dep")` or
 `@pypi//useful_dep`.
 
+If you need only some of the extras, the hub repo also has a target for the
+package without any extras and a target for each extra used in the lock file,
+in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
+has the same targets. For example, if the lock file has
+`google-api-core[async_rest,grpc]`, then the hub has:
+
+```
+@pypi//google_api_core               # The package with the requested extras
+@pypi//google_api_core:[]            # The package without any extras
+@pypi//google_api_core:[async_rest]  # The package with the async_rest extra
+@pypi//google_api_core:[grpc]        # The package with the grpc extra
+```
+
+Extra names are normalized in the same way as the package names, so
+`async-rest` becomes `async_rest`.
+
+There are no targets for combinations of extras, because each `[extra]` target
+already includes the package. To request more than one extra, depend on the
+target of each extra:
+
+```starlark
+py_library(
+    name = "my_lib",
+    deps = [
+        ":other_lib",
+        "@pypi//google_api_core:[async_rest]",
+        "@pypi//google_api_core:[grpc]",
+        "@pypi//numpy",
+    ],
+)
+```
+
+If the lock file requests different extras for a package on different
+platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
+`@pypi//foo` includes only the extras requested for the target platform and
+`@pypi//foo:[bar]` on macOS is the same as `@pypi//foo:[]`.
+
 If the lock file requests an extra that the package does not provide, e.g.
-`foo[nope]`, a warning is printed when the package is loaded, e.g.
-`WARNING: foo 1.0 does not provide the extra 'nope'`, which is how `pip`
-handles the unknown extras. The extras that a package provides are the
-`Provides-Extra` fields of the wheel `METADATA` and the extras that are used in
-the markers of its requirements, e.g. `extra == "socks"`, because the old
-metadata versions do not have the `Provides-Extra` fields.
+`foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
+an unknown extra does not have any dependencies. A warning is printed when the
+package is loaded, e.g. `WARNING: foo 1.0 does not provide the extra 'nope'`,
+which is how `pip` handles the unknown extras. The extras that a package
+provides are the `Provides-Extra` fields of the wheel `METADATA` and the extras
+that are used in the markers of its requirements, e.g. `extra == "socks"`,
+because the old metadata versions do not have the `Provides-Extra` fields.
 
 When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
