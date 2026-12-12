@@ -273,6 +273,10 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
         # Prepare candidates
         candidates = []
         for wheel in pkg.get("wheels", []):
+            # A local wheel, e.g. of a `path` source, only has the `filename`
+            # or the `path` and cannot be downloaded.
+            if "url" not in wheel:
+                continue
             url = wheel["url"]
             _, _, filename = url.rpartition("/")
             candidates.append(struct(
@@ -295,7 +299,8 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
             url = source["url"]
             filename = _uv_lock_url_sdist_filename(name, version, url)
 
-        # A local sdist, e.g. of a `path` source, cannot be downloaded.
+        # A local sdist, e.g. of a `path` source, only has the hash and cannot
+        # be downloaded.
         if url:
             sdist_struct = struct(
                 filename = filename,
