@@ -21,6 +21,7 @@ _RENDER = {
     "copy_files": render.dict,
     "data": render.list,
     "data_exclude": render.list,
+    "dep_map": render.dict,
     "entry_points": render.dict_dict,
     "extras": render.list,
     "group_deps": render.list,
@@ -55,6 +56,8 @@ def generate_whl_library_build_bazel(
         metadata_version,
         annotation = None,
         config_load,
+        dep_map = {},
+        is_shared_spoke = False,
         purl = None,
         requires_dist = [],
         **kwargs):
@@ -64,6 +67,10 @@ def generate_whl_library_build_bazel(
         metadata_version: The version to use for tag generation.
         annotation: The annotation for the build file.
         config_load: {type}`str` The location from where to load the config.
+        dep_map: {type}`dict[str, str]` Direct dependency label templates keyed
+            by normalized package name.
+        is_shared_spoke: {type}`bool` Whether the generated repo is a shared
+            spoke.
         purl: {type}`dict[str, str] | None` The fields of the PyPI PURL passed
             to {obj}`whl_package_metadata`.
         requires_dist: {type}`list[str]` The list of dependencies from the METADATA file.
@@ -75,6 +82,11 @@ def generate_whl_library_build_bazel(
     """
 
     loads = []
+
+    if dep_map or is_shared_spoke:
+        kwargs["dep_map"] = dict(sorted(dep_map.items()))
+    if is_shared_spoke:
+        kwargs["is_shared_spoke"] = True
 
     if kwargs.get("repo"):
         fn = "whl_library_deps_targets"

@@ -1,0 +1,3 @@
+load(":venv_reset_tests.bzl", "venv_reset_test_suite")
+
+venv_reset_test_suite(name = "venv_reset_tests")

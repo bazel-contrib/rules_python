@@ -22,6 +22,11 @@ load("//python/private:auth.bzl", "AUTH_ATTRS")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:pyproject_utils.bzl", "read_pyproject", "version_from_requires_python")
 load("//python/private:repo_utils.bzl", "repo_utils")
+load(
+    ":closure_key.bzl",
+    "compute_hub_closure_keys",
+    "filter_multi_hub_closures",
+)
 load(":default_platforms.bzl", "default_platforms")
 load(":hub_builder.bzl", "hub_builder")
 load(":hub_exposure.bzl", "hub_exposure")
@@ -272,6 +277,15 @@ You cannot use both the additive_build_content and additive_build_content_file a
 
     is_pypi_hub_reserved = module_ctx.getenv("RULES_PYTHON_PYPI_HUB_RESERVED", "0") == "1"
     renamed_default_hub = None
+    uv_hub_names = {}
+    for mod in module_ctx.modules:
+        for pip_attr in mod.tags.parse:
+            if pip_attr.uv_lock and "*" not in pip_attr.simpleapi_skip:
+                h_name = (
+                    mod.name + "_pypi" if (pip_attr.hub_name == "pypi" and is_pypi_hub_reserved) else pip_attr.hub_name
+                )
+                uv_hub_names[h_name] = True
+    enable_shared_spokes = len(uv_hub_names) >= 2
 
     for mod in module_ctx.modules:
         for pip_attr in mod.tags.parse:
@@ -321,6 +335,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
                     whl_overrides = whl_overrides,
                     simpleapi_download_fn = simpleapi_download,
                     simpleapi_cache = simpleapi_cache,
+                    enable_shared_spokes = enable_shared_spokes,
                     # TODO @aignas 2025-09-06: do not use kwargs
                     minor_mapping = kwargs.get("minor_mapping", MINOR_MAPPING),
                     available_interpreters = kwargs.get("available_interpreters", INTERPRETER_LABELS),
@@ -363,6 +378,22 @@ You cannot use both the additive_build_content and additive_build_content_file a
             for target in dep_attr.extra_targets:
                 targets[target] = None
 
+    per_hub_closures = {}
+    if enable_shared_spokes:
+        for hub_name, hub in pip_hub_map.items():
+            for uv_slice in hub.uv_slices():
+                closures = compute_hub_closure_keys(
+                    packages = uv_slice.packages,
+                    python_version_tag = uv_slice.python_version_tag,
+                    freethreaded = uv_slice.freethreaded,
+                    target_platform = uv_slice.target_platform,
+                    whl_modifications = uv_slice.whl_modifications,
+                    whl_overrides = whl_overrides,
+                )
+                uv_slice.closures.update(closures)
+                per_hub_closures.setdefault(hub_name, []).append(closures)
+    shared_eligible_repos = filter_multi_hub_closures(per_hub_closures)
+
     # Keeps track of all the hub's whl repos across the different versions.
     # dict[hub, dict[whl, dict[version, str pip]]]
     # Where hub, whl, and pip are the repo names
@@ -373,13 +404,20 @@ You cannot use both the additive_build_content and additive_build_content_file a
     whl_libraries = {}
     hubs = {}
     for hub in pip_hub_map.values():
-        out = hub.build()
+        out = hub.build(shared_eligible_repos = shared_eligible_repos)
 
         for whl_name, lib in out.whl_libraries.items():
-            if whl_name in whl_libraries:
-                fail("'{}' already in created".format(whl_name))
-            else:
+            if whl_name not in whl_libraries:
                 whl_libraries[whl_name] = lib
+            elif whl_name not in shared_eligible_repos:
+                fail("'{}' already in created".format(whl_name))
+            elif (
+                whl_libraries[whl_name].get("filename") != lib.get("filename") or
+                whl_libraries[whl_name].get("integrity") != lib.get("integrity") or
+                whl_libraries[whl_name].get("requirement") != lib.get("requirement") or
+                whl_libraries[whl_name]["dep_map"] != lib["dep_map"]
+            ):
+                fail("Closure key collision on shared spoke '{}'".format(whl_name))
 
         exposed_packages[hub.name] = out.exposed_packages
         extra_aliases[hub.name] = out.extra_aliases
@@ -425,6 +463,8 @@ You cannot use both the additive_build_content and additive_build_content_file a
         facts = simpleapi_cache.get_facts(),
         hub_group_map = hub_group_map,
         hub_whl_map = hub_whl_map,
+        # dict[str, bool]: shared spoke repo names referenced by >=2 hubs.
+        shared_repos = shared_eligible_repos,
         unified_hub_requirements_bzl = config.unified_hub_requirements_bzl,
         whl_libraries = whl_libraries,
         whl_mods = whl_mods,
@@ -565,6 +605,14 @@ def _pip_impl(module_ctx):
         whl_library(name = name, **args)
 
     for hub_name, whl_map in mods.hub_whl_map.items():
+        hub_shared_repos = []
+        if mods.shared_repos:
+            hub_shared_set = {}
+            for pkg_repos in whl_map.values():
+                for repo_name in pkg_repos:
+                    if repo_name in mods.shared_repos:
+                        hub_shared_set[repo_name] = True
+            hub_shared_repos = sorted(hub_shared_set)
         hub_repository(
             name = hub_name,
             repo_name = hub_name,
@@ -579,6 +627,7 @@ def _pip_impl(module_ctx):
             # The hubs configured with `pip.configure` hide the other packages.
             hide_unexposed_packages = hub_name in mods.configured_hubs,
             public_packages = mods.configured_hubs.get(hub_name, []),
+            shared_repos = hub_shared_repos,
         )
 
     _create_unified_hub_repo(mods)
@@ -1029,6 +1078,11 @@ Package platforms follow dependency markers from virtual and editable workspace
 roots, including development dependency groups. All recorded optional extras
 remain enabled, and their dependency markers are respected. Locks without
 workspace roots use package-level resolution markers.
+:::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+Identical untainted wheel closures are shared across `uv_lock`-backed hubs; see
+{ref}`Cross-Hub Wheel Deduplication <cross-hub-wheel-deduplication>`.
 :::
 """,
         ),

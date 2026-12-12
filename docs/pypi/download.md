@@ -48,9 +48,10 @@ The {obj}`pip.parse` `bzlmod` extension by default uses the hermetic Python tool
 platform, but you can customize the interpreter using {attr}`pip.parse.python_interpreter` and
 {attr}`pip.parse.python_interpreter_target`.
 
-You can use the pip extension multiple times. This configuration will create
-multiple external repos that have no relation to one another and may result in
-downloading the same wheels numerous times.
+You can define multiple hubs in the `pip` extension. With `requirements.txt`
+hubs, each hub extracts and analyzes its own copy of every wheel repository;
+with `uv_lock` hubs, identical untainted wheel subgraphs are shared across hubs
+(see {ref}`cross-hub-wheel-deduplication`).
 
 (unified-pypi-hub)=
 ## Unified `@pypi` Hub for Multi-Hub Configurations
@@ -133,6 +134,64 @@ rename, and `requirement("numpy")` routes through the active hub like
 `@pypi//numpy`. It has no `all_requirements` or other `all_*` lists: those are
 fixed at loading time, before the active hub is known, so load them from a
 concrete hub instead. Prefer `@pypi//<pkg>` labels in new code.
+
+(cross-hub-wheel-deduplication)=
+### Cross-Hub Wheel Deduplication
+
+In monorepos with multiple PyPI hubs, hubs often differ on only a few
+conflicting packages while resolving the exact same versions for most of their
+dependencies (such as `numpy`, `pydantic`, or `boto3`). Without deduplication,
+Bazel's download cache still avoids re-downloading the `.whl` file, but every
+hub extracts, loads, analyzes, and precompiles its own duplicate copy of each
+wheel.
+
+When two or more {obj}`pip.parse` hubs in the same `pip` extension use
+{attr}`pip.parse.uv_lock`, `rules_python` automatically shares identical wheel
+subgraphs and resets {flag}`--venv` on those shared wheels, reducing:
+
+* **Wheel extraction and `BUILD` loading:** Each shared wheel is extracted onto
+  disk and loaded as a Bazel package once instead of once per hub.
+* **Analysis time and Skyframe memory:** Binaries that select different hubs via
+  {flag}`--venv` transitions converge on a single configured target and
+  `PyInfo` / `site-packages` symlink graph for every shared wheel instead of
+  re-analyzing a separate copy per hub.
+* **Build and precompilation actions:** `.pyc` precompilation (such as with
+  {flag}`--precompile=enabled`) and wheel metadata actions run once per shared
+  wheel rather than once per hub.
+
+A package on a given platform is shared only when **all** of the following
+conditions hold:
+
+* At least two distinct {obj}`pip.parse` hubs use {attr}`pip.parse.uv_lock`
+  without setting `simpleapi_skip = ["*"]` (single-hub workspaces and packages
+  unique to one hub incur no extra wrapper targets or transitions).
+* The hubs match on Python `major.minor` version, free-threaded ABI variant,
+  resolved target platform, and hub extraction/download settings
+  (`enable_implicit_namespace_pkgs`, `pip_data_exclude`, `envsubst`, `netrc`,
+  and `auth_patterns`).
+* The package and every package in its resolved transitive dependency subgraph
+  on that platform resolve to pre-built `.whl` files with identical
+  `sha256`/`sha384`/`sha512` digests and identical enabled extras.
+
+A package automatically falls back to a standard per-hub wheel repository on a
+platform when any of the following apply:
+
+* The hub uses `requirements_lock` / `requirements.txt` files instead of
+  {attr}`pip.parse.uv_lock`.
+* The package resolves to a source distribution (`sdist`), VCS (`git`), or
+  local/editable dependency, lacks an SRI-compatible digest, has multiple
+  resolved versions on the same platform, or is listed in
+  {attr}`pip.parse.simpleapi_skip`.
+* The package is customized via {obj}`pip.whl_mods` /
+  {attr}`pip.parse.whl_modifications`, patched via {obj}`pip.override`, grouped
+  in `experimental_requirement_cycles`, or part of a dependency cycle.
+* Any transitive dependency of the package on that platform falls back for one
+  of the reasons above. Unmodified transitive wheel dependencies beneath a
+  fallback package—and unaffected platforms of the same package—still remain
+  eligible for sharing.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
 
 ### Declaring Abstract Dependencies (pip.dep)
 

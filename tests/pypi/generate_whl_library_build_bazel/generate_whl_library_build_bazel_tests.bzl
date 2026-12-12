@@ -268,6 +268,57 @@ whl_library_deps_targets(
 
 _tests.append(_test_deps_targets)
 
+def _test_shared_spoke_build_bazel(env):
+    want = """\
+load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
+
+package(default_visibility = ["//visibility:public"])
+
+whl_library_targets(
+    dep_map = {
+        "urllib3": "@pypi_shared_312_urllib3_abc//:{target}",
+    },
+    dep_template = "",
+    is_shared_spoke = True,
+    metadata_name = "requests",
+    name = "requests-2.32.3-py3-none-any.whl",
+    requires_dist = [
+        "urllib3",
+        "excluded-by-uv-override",
+    ],
+    tags = [
+        "pypi_name=requests",
+        "pypi_version=2.32.3",
+    ],
+)
+"""
+    actual = generate_whl_library_build_bazel(
+        metadata_version = "2.32.3",
+        metadata_name = "requests",
+        name = "requests-2.32.3-py3-none-any.whl",
+        config_load = "",
+        dep_template = "",
+        is_shared_spoke = True,
+        dep_map = {"urllib3": "@pypi_shared_312_urllib3_abc//:{target}"},
+        requires_dist = ["urllib3", "excluded-by-uv-override"],
+    )
+    env.expect.that_str(actual.replace("@@", "@")).equals(want)
+    env.expect.that_bool("config.bzl" in actual).equals(False)
+
+    non_shared_actual = generate_whl_library_build_bazel(
+        metadata_version = "0",
+        metadata_name = "foo",
+        name = "foo.whl",
+        repo = "@some_repo",
+        config_load = "",
+        dep_map = {},
+        is_shared_spoke = False,
+    )
+    env.expect.that_bool("dep_map" in non_shared_actual).equals(False)
+    env.expect.that_bool("is_shared_spoke" in non_shared_actual).equals(False)
+
+_tests.append(_test_shared_spoke_build_bazel)
+
 def generate_whl_library_build_bazel_test_suite(name):
     """Create the test suite.
 
