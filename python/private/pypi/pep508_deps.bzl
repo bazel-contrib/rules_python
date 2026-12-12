@@ -36,6 +36,27 @@ def parse_requires_dist(requires_dist):
         key = lambda x: "{}:{}:{}".format(x.name, sorted(x.extras), x.marker),
     )
 
+def deps_cache(include = []):
+    """Create the cache for the {obj}`deps` calls for the targets of a package.
+
+    A package with many extras has a target for each of them, so the same
+    markers would be evaluated for each target.
+
+    Args:
+        include: {type}`list[str]` the packages to include, see {obj}`deps`.
+
+    Returns:
+        {type}`struct` the cache to pass as `cache` to {obj}`deps`.
+    """
+    return struct(
+        # The normalized names of the packages to include.
+        # {type}`dict[str, None]`
+        include = {normalize_name(n): None for n in include},
+        # The results of the markers keyed by the marker and the extra.
+        # {type}`dict[tuple[str, str], bool | str]`
+        markers = {},
+    )
+
 def deps(
         name,
         *,
@@ -44,7 +65,8 @@ def deps(
         excludes = [],
         include = [],
         keep_extras = False,
-        empty_extras = False):
+        empty_extras = False,
+        cache = None):
     """Get the dependencies from the RequiresDist of the wheel METADATA
 
     Args:
@@ -62,6 +84,9 @@ def deps(
             without extras as `foo[]`, so that the package without extras
             can be used for them instead of the package with all of the
             requested extras.
+        cache: {type}`struct | None` the result of {obj}`deps_cache` to reuse
+            across the calls with the same `reqs`. Its `include` is used
+            instead of the `include` arg.
 
     Returns:
         A struct with attributes:
@@ -85,8 +110,10 @@ def deps(
     deps = {}
     deps_select = {}
     name = normalize_name(name)
-    want_extras = _resolve_extras(name, reqs, extras)
-    include = [normalize_name(n) for n in include]
+    if cache == None:
+        cache = deps_cache(include)
+    want_extras = _resolve_extras(name, reqs, extras, cache.markers)
+    include = cache.include
     excludes = {group_member(x): None for x in excludes}
 
     reqs_by_dep = {}
@@ -118,6 +145,7 @@ def deps(
             dep,
             dep_reqs,
             extras = want_extras,
+            results = cache.markers,
         )
 
     return struct(
@@ -136,7 +164,7 @@ def _add(deps, deps_select, dep, markers = None):
     else:
         deps_select[dep] = "({})".format(") or (".join(sorted(markers)))
 
-def _resolve_extras(self_name, reqs, extras):
+def _resolve_extras(self_name, reqs, extras, results):
     """Resolve extras which are due to depending on self[some_other_extra].
 
     Some packages may have cyclic dependencies resulting from extras being used, one example is
@@ -181,7 +209,7 @@ def _resolve_extras(self_name, reqs, extras):
         # handles packages with up to 10000 recursive extras
         new_extras = {}
         for req in self_reqs:
-            if _evaluate_any(req, extras):
+            if _evaluate_any(req, extras, results):
                 new_extras.update({x: None for x in req.extras})
             else:
                 continue
@@ -202,17 +230,27 @@ def _resolve_extras(self_name, reqs, extras):
     # Poor mans set
     return sorted(extras)
 
-def _evaluate_any(req, extras):
+def _evaluate(results, marker, extra):
+    """Evaluate the marker for the extra, reusing the results.
+
+    Only the `extra` is known here, so the rest of the marker (e.g.
+    `python_version >= "3.10"`) is left unevaluated.
+    """
+    key = (marker, extra)
+    if key not in results:
+        results[key] = evaluate(marker, env = {"extra": extra}, strict = False)
+    return results[key]
+
+def _evaluate_any(req, extras, results):
     for extra in extras:
-        # Only the `extra` is known here, so the rest of the marker (e.g.
-        # `python_version >= "3.10"`) is left unevaluated. The extras are not
-        # resolved per platform, so such a requirement counts as needed.
-        if evaluate(req.marker, env = {"extra": extra}, strict = False) != False:
+        # The extras are not resolved per platform, so a requirement with a
+        # marker that is not fully evaluated counts as needed.
+        if _evaluate(results, req.marker, extra) != False:
             return True
 
     return False
 
-def _add_reqs(deps, deps_select, dep, reqs, *, extras):
+def _add_reqs(deps, deps_select, dep, reqs, *, extras, results):
     for req in reqs:
         if not req.marker:
             _add(deps, deps_select, dep)
@@ -222,7 +260,7 @@ def _add_reqs(deps, deps_select, dep, reqs, *, extras):
     found_unconditional = False
     for req in reqs:
         for x in extras:
-            m = evaluate(req.marker, env = {"extra": x}, strict = False)
+            m = _evaluate(results, req.marker, x)
             if m == False:
                 continue
             elif m == True:
