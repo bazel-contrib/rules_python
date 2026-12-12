@@ -692,16 +692,21 @@ _UNLISTED = (
 )
 
 def _test_extras_of_members_outside_group(env):
+    # The extra that is not in the hub is missing like outside of a group.
+    missing = (
+        "WARNING: @pypi: baz requires foo[gone], but these extras are not in " +
+        "the lock file; add them to the requirements or the lock file"
+    )
     for group_deps, want in {
-        # The extras that are members or that are not in the hub and the
-        # extras of the packages that are not members are fine.
-        ("foo", "baz", "foo[bar]", "foo[win]"): [],
-        ("foo", "baz"): [_UNLISTED.format("foo[bar]", "bar", "foo[bar]"), _UNLISTED.format("foo[win]", "win", "foo[win]")],
-        ("foo", "baz", "foo[bar]"): [_UNLISTED.format("foo[win]", "win", "foo[win]")],
+        # The extras that are members and the extras of the packages that
+        # are not members are fine.
+        ("foo", "baz", "foo[bar]", "foo[win]"): [missing],
+        ("foo", "baz"): [_UNLISTED.format("foo[bar]", "bar", "foo[bar]"), _UNLISTED.format("foo[win]", "win", "foo[win]"), missing],
+        ("foo", "baz", "foo[bar]"): [_UNLISTED.format("foo[win]", "win", "foo[win]"), missing],
         # The members can have markers.
-        ("foo", "baz", "foo[bar,win]; sys_platform == 'win32'"): [],
+        ("foo", "baz", "foo[bar,win]; sys_platform == 'win32'"): [missing],
         # The package of the extra is in the group through its other extra.
-        ("baz", "foo[win]"): [_UNLISTED.format("foo[bar]", "bar", "foo[bar]")],
+        ("baz", "foo[win]"): [_UNLISTED.format("foo[bar]", "bar", "foo[bar]"), missing],
     }.items():
         warnings = []
         whl_library_deps_targets(
