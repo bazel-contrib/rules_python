@@ -68,9 +68,9 @@ example above, you'd just put `requirement("useful_dep")` or
 If you need only some of the extras, the hub repo also has a target for the
 package without any extras and a target for each extra used in the lock file,
 in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
-has the same targets with bzlmod and only the `[]` target in `WORKSPACE`. The
-hubs of `multi_pip_parse` do not have them. For example, if the lock file has
-`google-api-core[async_rest,grpc]`, then the hub has:
+has the same targets. The hubs of `multi_pip_parse` do not have them. For
+example, if the lock file has `google-api-core[async_rest,grpc]`, then the hub
+has:
 
 ```
 @pypi//google_api_core               # The package with the requested extras

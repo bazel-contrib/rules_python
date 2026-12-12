@@ -50,6 +50,7 @@ _CONFIG_REPO_TEMPLATE = """"{name}__config"
         name = "{name}__config",
         repo_prefix = "{name}_",
         groups = all_requirement_groups,
+        deps_without_extras = {deps_without_extras},
         whl_map = {{
             p: ""
             for p in all_whl_requirements_by_package
@@ -280,6 +281,13 @@ def _pip_repository_impl(rctx):
         rctx.file(path, contents)
 
     rctx.file("BUILD.bazel", _BUILD_FILE_CONTENTS)
+
+    # The extras of the packages, so that the unified hub can have the
+    # `[<extra>]` targets of the packages of this hub.
+    rctx.file("extras.json", json.encode_indent({
+        pkg: sorted(selected_extras.get(pkg, []))
+        for pkg in bzl_packages
+    }))
     if rctx.attr.use_hub_alias_dependencies:
         rctx.template(
             "config.bzl",
@@ -300,7 +308,11 @@ def _pip_repository_impl(rctx):
         )
         config_repo_template = repr(rctx.attr.name)
     else:
-        config_repo_template = _CONFIG_REPO_TEMPLATE.format(name = rctx.attr.name)
+        config_repo_template = _CONFIG_REPO_TEMPLATE.format(
+            name = rctx.attr.name,
+            # The same as in the `config.bzl` of the hub above.
+            deps_without_extras = repr(bool(rctx.attr.uv_lock)),
+        )
 
     rctx.template("requirements.bzl", rctx.attr._template, substitutions = {
         "%%ALL_DATA_REQUIREMENTS%%": render.list([
