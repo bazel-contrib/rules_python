@@ -30,6 +30,7 @@ def whl_library_targets(
         extras = [],
         entry_points = {},
         include = [],
+        hub_extras = None,
         group_deps = [],
         group_name = None,
         dep_template = None,
@@ -61,6 +62,8 @@ def whl_library_targets(
             {obj}`whl_library_deps_targets`.
         entry_points: {type}`list[dict]` A list of parsed entry point definitions.
         include: {type}`list[str]` The list of packages to include.
+        hub_extras: {type}`dict[str, list[str] | None] | None` The extras of
+            each package that are requested in the hub.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         data_exclude: {type}`list[str]` The globs for data attribute exclusion.
@@ -103,6 +106,7 @@ def whl_library_targets(
             provides_extra = provides_extra,
             extras = extras,
             include = include,  # only needed if requires_dist is present
+            hub_extras = hub_extras,
             repo = None,  # set aliases in the same repo
             aliases = {},
             **kwargs

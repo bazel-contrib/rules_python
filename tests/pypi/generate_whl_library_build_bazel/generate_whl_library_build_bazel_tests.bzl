@@ -46,7 +46,8 @@ whl_library_targets(
         "qux",
     ],
     group_name = "qux",
-    include = packages,
+    hub_extras = packages,
+    include = list(packages),
     metadata_name = "foo",
     name = "foo.whl",
     requires_dist = [
@@ -121,7 +122,8 @@ whl_library_targets(
         "qux",
     ],
     group_name = "qux",
-    include = packages,
+    hub_extras = packages,
+    include = list(packages),
     metadata_name = "foo",
     name = "foo.whl",
     requires_dist = [
@@ -196,7 +198,8 @@ whl_library_targets(
         "qux",
     ],
     group_name = "qux",
-    include = packages,
+    hub_extras = packages,
+    include = list(packages),
     metadata_name = "foo",
     name = "foo.whl",
     requires_dist = [
@@ -254,7 +257,8 @@ package(default_visibility = ["//visibility:public"])
 
 whl_library_targets(
     dep_template = "@pypi//{name}:{target}",
-    include = packages,
+    hub_extras = packages,
+    include = list(packages),
     metadata_name = "foo",
     name = "foo.whl",
     tags = [

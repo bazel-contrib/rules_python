@@ -24,8 +24,10 @@ _RENDER = {
     "entry_points": render.dict_dict,
     "extras": render.list,
     "group_deps": render.list,
+    "hub_extras": str,
     "include": str,
-    "provides_extra": render.list,
+    # `None` means that the extras that the package provides are not known.
+    "provides_extra": lambda extras: "None" if extras == None else render.list(extras),
     "repo": lambda maybe_label: repr(str(maybe_label)),
     "requires_dist": render.list,
     "srcs_exclude": render.list,
@@ -96,7 +98,8 @@ def generate_whl_library_build_bazel(
         # The config is also needed without any deps, because it has the
         # extras that are requested from this package.
         loads.append("""load("{}", "{}")""".format(config_load, "packages"))
-        kwargs["include"] = "packages"
+        kwargs["hub_extras"] = "packages"
+        kwargs["include"] = "list(packages)"
     if requires_dist:
         kwargs["requires_dist"] = requires_dist
 
