@@ -97,14 +97,12 @@ def render_whl_library_alias_build(
         _is_python(python_version, minor_mapping, rules_python): None
         for python_version in version_map
     }
-    unavailable = [] if default_repo_prefix else {
-        config_setting: None
-        for config_setting in [
-            _is_python(python_version, minor_mapping, rules_python)
-            for python_version in sorted(python_versions)
-        ]
-        if config_setting not in available
-    }.keys()
+    unavailable = []
+    for python_version in ([] if default_repo_prefix else sorted(python_versions)):
+        config_setting = _is_python(python_version, minor_mapping, rules_python)
+        if config_setting not in available and config_setting not in unavailable:
+            unavailable.append(config_setting)
+
     if default_version and not default_repo_prefix:
         # The default version is used if the Python version is not set.
         unavailable.append(

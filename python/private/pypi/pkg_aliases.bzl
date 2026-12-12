@@ -281,11 +281,15 @@ def pkg_aliases(
         )
 
 def _config_settings(actual):
-    return sorted([
-        str(setting)
-        for key in actual
-        for setting in (key if type(key) == "tuple" else [key])
-    ])
+    # The keys are passed to `selects.with_or`, so they can be tuples.
+    config_settings = []
+    for key in actual:
+        if type(key) == "tuple":
+            config_settings.extend([str(setting) for setting in key])
+        else:
+            config_settings.append(str(key))
+
+    return sorted(config_settings)
 
 def _unavailable_config_settings(actual, target_platforms):
     """Get the config settings of the hub that the package has no repo for.
