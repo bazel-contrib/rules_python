@@ -54,6 +54,19 @@ def _test_requirement_label_version_fails(env):
 
 _tests.append(_test_requirement_label_version_fails)
 
+def _test_requirement_label_unclosed_extra_fails(env):
+    errors = []
+    requirement_label(
+        _TMPL,
+        "foo[bar",
+        fail = lambda msg: errors.append(msg),
+    )
+    env.expect.that_collection(errors).contains_exactly([
+        "Only the name and an extra are supported by 'requirement', got 'foo[bar'.",
+    ])
+
+_tests.append(_test_requirement_label_unclosed_extra_fails)
+
 def _test_extra_label(env):
     env.expect.that_str(extra_label("foo")).equals("[foo]")
 

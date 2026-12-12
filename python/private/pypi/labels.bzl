@@ -63,13 +63,13 @@ def requirement_label(tmpl, requirement, *, fail = fail):
     if not bracket:
         return tmpl.format(name, PY_LIBRARY_PUBLIC_LABEL)
 
-    extras, _, trailing = rest.partition("]")
+    extras, closing, trailing = rest.partition("]")
     extras = sorted({
         normalize_name(extra.strip()): None
         for extra in extras.split(",")
         if extra.strip()
     })
-    if trailing.strip():
+    if not closing or trailing.strip():
         fail("Only the name and an extra are supported by 'requirement', got '{}'.".format(requirement))
     if len(extras) > 1:
         fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
