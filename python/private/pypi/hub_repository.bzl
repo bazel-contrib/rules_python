@@ -57,8 +57,8 @@ def _impl(rctx):
         "config.bzl",
         rctx.attr._config_template,
         substitutions = {
-            # The extras of each package that are requested in the hub for
-            # the spoke repositories to create the targets for them.
+            # The available extras of each package for the spoke repositories
+            # to check if the extras of their dependencies are available.
             "%%PACKAGES%%": render.dict(available_extras(whl_map), value_repr = render.list),
         },
     )

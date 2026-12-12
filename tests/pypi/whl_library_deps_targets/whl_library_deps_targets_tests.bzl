@@ -180,19 +180,19 @@ def _test_extras(env):
 
     # The `pkg` target has no extras because none were requested and there is
     # a target for each extra that the package provides. The `whl` target does
-    # not use the extras. The dependencies use the `pkg` targets and their
-    # extras are ignored.
+    # not use the extras. Without the extras available in the hub, the
+    # dependencies use the targets with the extras directly.
     env.expect.that_collection([
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs", "@pypi//bar:pkg"]),
-        ("[all]", ["srcs", "@pypi//bar:pkg", "@pypi//grpc:pkg"]),
-        ("[async]", ["srcs", "@pypi//bar:pkg", "@pypi//uvloop:pkg"] + select({
+        ("pkg", ["srcs", "@pypi//bar:[socks]"]),
+        ("[all]", ["srcs", "@pypi//bar:[socks]", "@pypi//grpc:pkg"]),
+        ("[async]", ["srcs", "@pypi//bar:[socks]", "@pypi//uvloop:pkg"] + select({
             ":is_include_aiohttp_true": ["@pypi//aiohttp:pkg"],
             "//conditions:default": [],
         })),
-        ("[grpc]", ["srcs", "@pypi//bar:pkg", "@pypi//grpc:pkg"]),
+        ("[grpc]", ["srcs", "@pypi//bar:[socks]", "@pypi//grpc:pkg"]),
     ])
     env.expect.that_collection([
         (c["name"], c["data"])
@@ -446,6 +446,134 @@ def _test_requested_extras_in_group_legacy(env):
 
 _tests.append(_test_requested_extras_in_group_legacy)
 
+def _test_deps_with_extras(env):
+    filegroup_calls = []
+    py_library_calls = []
+    env_marker_setting_calls = []
+    warnings = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        requires_dist = [
+            "bar[socks]",
+            "baz[a,b]; sys_platform == 'linux'",
+            "baz; sys_platform == 'darwin'",
+            # The name is the same as the old name of the second setting of `baz`.
+            "baz-2; sys_platform == 'win32'",
+            "qux[missing]",
+            # The same missing extra on different platforms and in an extra.
+            "quux[gone]; sys_platform == 'linux'",
+            "quux[gone,here]; sys_platform == 'win32'",
+            "quux[gone]; extra == 'x'",
+        ],
+        provides_extra = ["x"],
+        tags = ["pypi_name=foo", "pypi_version=1.0"],
+        # The values are the extras that are available in the hub
+        include = {
+            "bar": ["socks"],
+            "baz": ["a", "b"],
+            "baz_2": [],
+            "quux": ["here"],
+            "qux": [],
+        },
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
+            alias = lambda **kwargs: None,
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: env_marker_setting_calls.append(kwargs),
+            warn = warnings.append,
+        ),
+    )
+
+    # The dependencies use the targets with the extras. The extras that are
+    # not in the hub are dropped, so that the build works like before.
+    base_deps = ["srcs", "@pypi//bar:[socks]", "@pypi//qux:pkg"] + select({
+        ":is_include_baz.2_true": ["@pypi//baz:pkg"],
+        "//conditions:default": [],
+    }) + select({
+        ":is_include_baz[a]_true": ["@pypi//baz:[a]"],
+        "//conditions:default": [],
+    }) + select({
+        ":is_include_baz[b]_true": ["@pypi//baz:[b]"],
+        "//conditions:default": [],
+    }) + select({
+        ":is_include_baz_2_true": ["@pypi//baz_2:pkg"],
+        "//conditions:default": [],
+    })
+    env.expect.that_collection([
+        (c["name"], c["deps"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("pkg", base_deps + select({
+            ":is_include_quux.2_true": ["@pypi//quux:pkg"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_quux[here]_true": ["@pypi//quux:[here]"],
+            "//conditions:default": [],
+        })),
+        ("[x]", ["srcs", "@pypi//bar:[socks]", "@pypi//quux:pkg", "@pypi//qux:pkg"] + select({
+            ":is_include_baz.2_true": ["@pypi//baz:pkg"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_baz[a]_true": ["@pypi//baz:[a]"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_baz[b]_true": ["@pypi//baz:[b]"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_baz_2_true": ["@pypi//baz_2:pkg"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_quux[here]_true": ["@pypi//quux:[here]"],
+            "//conditions:default": [],
+        })),
+    ])
+
+    # The warning is printed once for each missing extra and not for each
+    # target or platform that uses it.
+    env.expect.that_collection(warnings).contains_exactly([
+        "WARNING: foo 1.0 requires quux[gone], but the extra 'gone' is not in the lock file; add quux[gone] to the requirements or the lock file",
+        "WARNING: foo 1.0 requires qux[missing], but the extra 'missing' is not in the lock file; add qux[missing] to the requirements or the lock file",
+    ])
+
+    # The whl targets do not use the extras.
+    env.expect.that_collection([
+        (c["name"], c["data"])
+        for c in filegroup_calls
+    ]).contains_exactly([
+        ("whl", ["@pypi//bar:whl", "@pypi//qux:whl"] + select({
+            ":is_include_baz_true": ["@pypi//baz:whl"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_baz_2_true": ["@pypi//baz_2:whl"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_quux_true": ["@pypi//quux:whl"],
+            "//conditions:default": [],
+        })),
+    ])
+    env.expect.that_collection([
+        (c["name"], c["expression"])
+        for c in env_marker_setting_calls
+    ]).contains_exactly([
+        ("include_baz", "(sys_platform == \"darwin\") or (sys_platform == \"linux\")"),
+        ("include_baz.2", "sys_platform == \"darwin\""),
+        ("include_baz_2", "sys_platform == \"win32\""),
+        ("include_baz[a]", "sys_platform == \"linux\""),
+        ("include_baz[b]", "sys_platform == \"linux\""),
+        ("include_quux", "(sys_platform == \"linux\") or (sys_platform == \"win32\")"),
+        ("include_quux.2", "sys_platform == \"linux\""),
+        ("include_quux[here]", "sys_platform == \"win32\""),
+    ])
+
+_tests.append(_test_deps_with_extras)
+
 def _test_setting_names_are_unique_across_extras(env):
     py_library_calls = []
     env_marker_setting_calls = []
@@ -503,6 +631,48 @@ def _test_setting_names_are_unique_across_extras(env):
     ])
 
 _tests.append(_test_setting_names_are_unique_across_extras)
+
+def _test_deps_with_extras_legacy(env):
+    py_library_calls = []
+    warnings = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "foo",
+        # Without the hub, e.g. with the vendored `requirements.bzl`.
+        dep_template = "@pip_{name}//:{target}",
+        requires_dist = [
+            "bar[socks]",
+            "baz[a]; sys_platform == 'linux'",
+            "qux[missing]",
+        ],
+        repo = None,
+        aliases = {},
+        native = struct(
+            alias = lambda **kwargs: None,
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: None,
+            warn = warnings.append,
+        ),
+    )
+
+    # The dependencies use the `pkg` targets, which include the extras from
+    # the requirement lines of the dependencies, so the extras that are not
+    # provided or not requested do not result in warnings.
+    env.expect.that_collection([
+        (c["name"], c["deps"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("pkg", ["srcs", "@pip_bar//:pkg", "@pip_qux//:pkg"] + select({
+            ":is_include_baz_true": ["@pip_baz//:pkg"],
+            "//conditions:default": [],
+        })),
+    ])
+    env.expect.that_collection(warnings).contains_exactly([])
+
+_tests.append(_test_deps_with_extras_legacy)
 
 def whl_library_deps_targets_test_suite(name):
     """create the test suite.
