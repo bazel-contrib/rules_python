@@ -163,13 +163,14 @@ _tests.append(_test_group_name_by_package)
 def _test_group_name_by_package_in_multiple_groups_fails(env):
     # This is what the `WORKSPACE` `pip_parse` and the hub repository use.
     errors = []
-    group_name_by_package(
+    got = group_name_by_package(
         {
             "one": ["foo[a]", "bar"],
             "two": ["Foo[b]", "baz"],
         },
-        fail = errors.append,
+        _fail = errors.append,
     )
+    env.expect.that_bool(got == None).equals(True)
     env.expect.that_collection(errors).contains_exactly([
         "The package 'foo' cannot be in the groups 'one' and 'two' of 'experimental_requirement_cycles'; merge the groups.",
     ])

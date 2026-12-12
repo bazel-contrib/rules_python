@@ -178,7 +178,7 @@ def group_nodes(members):
             markers[extra] = "({}) or ({})".format(markers[extra], marker)
     return nodes
 
-def group_name_by_package(groups, *, fail = fail):
+def group_name_by_package(groups, *, _fail = fail):
     """Return the group that each package is a member of.
 
     A package and its extras can only be members of a single group, because
@@ -187,20 +187,21 @@ def group_name_by_package(groups, *, fail = fail):
     Args:
         groups: {type}`dict[str, list[str]]` the group names and their
             members, see {obj}`group_members`.
-        fail: the function to call on errors, used in tests.
+        _fail: the function to call on errors, used in tests.
 
     Returns:
-        {type}`dict[str, str]` the normalized package names and the names of
-        their groups.
+        {type}`dict[str, str] | None` the normalized package names and the
+        names of their groups, or `None` on errors.
     """
     result = {}
     for group_name, members in groups.items():
         for package in group_nodes(members):
             other = result.setdefault(package, group_name)
             if other != group_name:
-                fail((
+                _fail((
                     "The package '{}' cannot be in the groups '{}' and '{}' " +
                     "of 'experimental_requirement_cycles'; merge the groups."
                 ).format(package, other, group_name))
+                return None
 
     return result
