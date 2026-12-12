@@ -3,13 +3,14 @@
 load("//python/private:py_info.bzl", "PyInfo")
 load("//python/private:reexports.bzl", "BuiltinPyInfo")
 
-def _error(ctx, message):
+def _fail_at_execution(ctx, message):
+    """Return the providers of a target that fails with the message when it is built."""
     out = ctx.actions.declare_file(ctx.label.name + ".error")
 
     # Register an action that fails when Bazel attempts to stage/build this file
     ctx.actions.run_shell(
         outputs = [out],
-        command = "echo \"$1\" >&2 && exit 1",
+        command = "printf '%s\\n' \"$1\" >&2; exit 1",
         arguments = ["ERROR: " + message],
     )
 
@@ -33,7 +34,7 @@ def _missing_package_error_impl(ctx):
     else:
         hub_clause = ' because no default PyPI hub was configured. Try designating a default hub via pip.default(default_hub = "...") or select a hub using --@rules_python//python/config_settings:venv'
 
-    return _error(ctx, 'PyPI package "{pkg}" is not available{hub_clause}.'.format(
+    return _fail_at_execution(ctx, 'PyPI package "{pkg}" is not available{hub_clause}.'.format(
         pkg = ctx.attr.package_name,
         hub_clause = hub_clause,
     ))
@@ -47,7 +48,7 @@ missing_package_error = rule(
 )
 
 def _missing_extra_error_impl(ctx):
-    return _error(ctx, (
+    return _fail_at_execution(ctx, (
         'The PyPI package "{pkg}" requires "{dep}[{extra}]", but the extra "{extra}" of ' +
         '"{dep}" is not available in the hub. Add "{dep}[{extra}]" to the requirements or ' +
         "the lock file of the hub, e.g. by compiling the requirements with the extras kept " +
