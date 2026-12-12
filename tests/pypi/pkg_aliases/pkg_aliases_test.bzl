@@ -223,7 +223,7 @@ def _test_group_aliases(env):
         },
         {
             "name": "_pkg",
-            "actual": "@repo//:pkg",
+            "actual": "@repo//:[]",
             "visibility": ["//_groups:__subpackages__"],
         },
         {
@@ -701,7 +701,7 @@ def _test_extras_aliases_union_single_repo_group(env):
     # the group, so the targets of the extras are used, which do.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_dict(got).contains_at_least({
-        "_pkg": "@repo//:pkg",
+        "_pkg": "@repo//:[]",
         "[]": "//_groups:group_pkg",
         "[a]": "@repo//:[a]",
         "[b]": "@repo//:[b]",
@@ -769,8 +769,7 @@ def _test_extras_aliases_group(env):
     )
 
     # The package without extras is the member of the group by default, the
-    # `[bar]` extra is not a member of the group. The group library uses the
-    # `pkg` targets of the repos, which include the extras from the lock file.
+    # `[bar]` extra is not a member of the group.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_dict(got).contains_at_least({
         "pkg": {
@@ -780,8 +779,8 @@ def _test_extras_aliases_group(env):
         },
         "[]": "//_groups:group_pkg",
         "_pkg": {
-            _LINUX: "@repo//:pkg",
-            _OSX: "@repo//:pkg",
+            _LINUX: "@repo//:[]",
+            _OSX: "@repo//:[]",
             "//conditions:default": "_no_matching_repository",
         },
         "[bar]": {

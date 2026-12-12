@@ -315,35 +315,30 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
             all_extras[extra] = None
 
     for extra in [""] + sorted(all_extras):
-        if group_name and not extra:
-            # The group library uses the implementation targets of the
-            # members. The `pkg` targets of the whl repositories are used,
-            # because they include the extras from the lock file, which the
-            # group library needs to provide.
-            native.alias(
-                name = "_" + PY_LIBRARY_PUBLIC_LABEL,
-                actual = _select({
-                    setting: _target(repo, PY_LIBRARY_PUBLIC_LABEL)
-                    for setting, repo in actual.items()
-                }),
-                visibility = ["//_groups:__subpackages__"],
-            )
-            native.alias(name = extra_label(extra), actual = group_label)
-            continue
-
         # The platforms that do not request the extra get the package without
         # extras. The `pkg` targets of the whl repositories are not used,
         # because they may include the requested extras.
+        targets = _select({
+            setting: _target(
+                repo,
+                extra_label(extra if extra in extras_by_setting.get(setting, ()) else ""),
+            )
+            for setting, repo in actual.items()
+        })
+
+        if extra or not group_name:
+            native.alias(name = extra_label(extra), actual = targets)
+            continue
+
+        # The group library uses the implementation targets of the members,
+        # which is the package without extras, because the extras are
+        # selected by the hub and are not members of the group.
         native.alias(
-            name = extra_label(extra),
-            actual = _select({
-                setting: _target(
-                    repo,
-                    extra_label(extra if extra in extras_by_setting.get(setting, ()) else ""),
-                )
-                for setting, repo in actual.items()
-            }),
+            name = "_" + PY_LIBRARY_PUBLIC_LABEL,
+            actual = targets,
+            visibility = ["//_groups:__subpackages__"],
         )
+        native.alias(name = extra_label(extra), actual = group_label)
 
     # The `[]` and `[<extra>]` targets have the no match error, so we do not
     # need to handle the incompatible platforms here.

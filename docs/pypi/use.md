@@ -132,6 +132,11 @@ and include only the wheels of the package and its dependencies without extras.
 In `WORKSPACE` they include the wheels of the dependencies of the extras
 requested in the lock file like before.
 
+With bzlmod the members of the `experimental_requirement_cycles` groups are
+the packages without extras. The dependencies of the extras from the lock file
+are included by depending on the package itself, e.g. `@pypi//foo`, and not by
+depending on another member of its group.
+
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets were added.
 :::
