@@ -86,6 +86,7 @@ def pkg_aliases(
         group_extras = None,
         extra_aliases = None,
         requires_dist = [],
+        provides_extra = None,
         extras = [],
         include = [],
         group_deps = [],
@@ -110,6 +111,9 @@ def pkg_aliases(
         extra_aliases: {type}`list[str]` The extra aliases to be created.
         requires_dist: {type}`list[str]` The list of dependencies. Comes from METADATA or a lock
             file.
+        provides_extra: {type}`list[str] | None` The extras that the package
+            provides, used together with `requires_dist`. `None` means that
+            they are not known.
         extras: {type}`list[str]` The requested extras of the package when
             `actual` is the name of a single repo. When `actual` is a dict, the
             requested extras come from the {obj}`whl_config_setting` keys.
@@ -134,7 +138,18 @@ def pkg_aliases(
         actual = ":" + PY_LIBRARY_PUBLIC_LABEL,
     )
 
+    extras_by_setting = _extras_by_setting(actual, extras)
     if requires_dist:
+        # The `pkg`, `[]` and `[<extra>]` targets are created here and not in
+        # the whl repositories, which only need to have the sources. All of
+        # the requested extras are included in `pkg` on all of the platforms,
+        # because the dependencies of the extras are selected by the markers
+        # of `requires_dist`.
+        requested_extras = {}
+        for setting_extras in extras_by_setting.values():
+            for extra in setting_extras:
+                requested_extras[extra] = None
+
         # if it has a group_name set, then it will create the impl label target in the
         # current macro, we still need to do the aliases to the actual groups package as
         # per below
@@ -143,10 +158,13 @@ def pkg_aliases(
             aliases = {},  # not none
             metadata_name = name,
             requires_dist = requires_dist,
+            provides_extra = provides_extra,
+            extras = sorted(requested_extras),
             include = include,
             group_deps = group_deps,
             group_name = group_name,
             dep_template = "//{name}:{target}",  # this is const in this setting
+            deps_with_extras = True,
             visibility = ["//visibility:public"],
             native = _native,
             rules = rules,
@@ -171,7 +189,6 @@ def pkg_aliases(
         for x in extra_aliases or []
     }
 
-    extras_by_setting = _extras_by_setting(actual, extras)
     actual = multiplatform_whl_aliases(aliases = actual, **kwargs)
     if type(actual) == type({}) and "//conditions:default" not in actual:
         _native.alias(
@@ -254,15 +271,18 @@ def _extras_by_setting(aliases, extras):
         # A single repo is used for all of the platforms, e.g. in `WORKSPACE`.
         return {_DEFAULT: tuple(sorted(extras))}
 
-    return {
-        "//_config" + setting: alias.extras
-        for alias in aliases
-        if type(alias) == "struct" and alias.extras
+    ret = {}
+    for alias in aliases:
+        if type(alias) != "struct" or not alias.extras:
+            continue
+
         for setting in get_config_settings(
             target_platforms = alias.target_platforms,
             python_version = alias.version,
-        )
-    }
+        ):
+            ret["//_config" + setting] = alias.extras
+
+    return ret
 
 def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, native, rules, select):
     """Create the `pkg`, `[]` and `[<extra>]` targets.
@@ -270,6 +290,11 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, native,
     The whl repositories have an `[<extra>]` target for every extra that the
     package provides and the hub exposes only the extras requested on each
     platform. The `pkg` target includes the extras requested on each platform.
+
+    If two or more extras are requested on a platform, `pkg` is a
+    {obj}`py_library` that depends on the targets of the extras. It does not
+    have the `pypi_name` and `pypi_version` tags, because the version depends
+    on the platform; the targets in the whl repositories have them.
 
     Args:
         actual: {type}`str | dict[str, str]` the repo name or the config
@@ -299,13 +324,13 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, native,
     def _hub_label(extra):
         return group_label if extra in group_extras else ":" + extra_label(extra)
 
-    all_extras = sorted({
-        extra: None
-        for extras in list(extras_by_setting.values()) + [group_extras]
-        for extra in extras
-        if extra
-    })
-    for extra in [""] + all_extras:
+    all_extras = {}
+    for extras in list(extras_by_setting.values()) + [group_extras]:
+        for extra in extras:
+            if extra:
+                all_extras[extra] = None
+
+    for extra in [""] + sorted(all_extras):
         # The platforms that do not request the extra get the package without
         # extras. The `pkg` targets of the whl repositories are not used,
         # because they may include the requested extras.
@@ -331,14 +356,15 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, native,
 
     # The `[]` and `[<extra>]` targets have the no match error, so we do not
     # need to handle the incompatible platforms here.
-    targets = {
-        setting: sorted({
+    targets = {}
+    unique = {}
+    for setting in actual:
+        targets[setting] = sorted({
             _hub_label(e): None
             for e in extras_by_setting.get(setting, ()) or [""]
         })
-        for setting in actual
-    }
-    unique = {label: None for t in targets.values() for label in t}
+        unique.update({label: None for label in targets[setting]})
+
     if len(unique) == 1:
         native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0])
     elif all([len(t) == 1 for t in targets.values()]):
@@ -346,9 +372,11 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, native,
             name = PY_LIBRARY_PUBLIC_LABEL,
             actual = _select({setting: t[0] for setting, t in targets.items()}),
         )
-    elif single_repo and group_label not in unique:
+    elif single_repo and not group_extras:
         # The extras are passed to the repo if it is used for all of the
-        # platforms, so its `pkg` target already includes all of them.
+        # platforms, so its `pkg` target already includes all of them. This
+        # cannot be used if the package or its extras are members of a group,
+        # because the `pkg` target of the repo does not use the group library.
         native.alias(
             name = PY_LIBRARY_PUBLIC_LABEL,
             actual = _target(single_repo, PY_LIBRARY_PUBLIC_LABEL),

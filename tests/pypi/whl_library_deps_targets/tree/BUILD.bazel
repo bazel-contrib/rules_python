@@ -1,0 +1,5 @@
+load(":tree_tests.bzl", "tree_test_suite")
+
+tree_test_suite(
+    name = "tree_tests",
+)
