@@ -32,6 +32,7 @@ setting maps to and their precedence, refer to documentation on that page.
 """
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_skylib//lib:types.bzl", "types")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:common_labels.bzl", "labels")
 load("//python/private:text_util.bzl", "render")
@@ -279,13 +280,15 @@ def pkg_aliases(
 
 def _extras_by_setting(aliases, extras):
     """Return the requested extras for each config setting label."""
-    if type(aliases) == type(""):
+    if types.is_string(aliases):
         # A single repo is used for all of the platforms, e.g. in `WORKSPACE`.
         return {_DEFAULT: tuple(sorted(extras))}
 
     ret = {}
     for alias in aliases:
-        if type(alias) != "struct" or not alias.extras:
+        # The keys are config setting labels or `whl_config_setting` structs,
+        # only the latter have the extras.
+        if not hasattr(alias, "extras") or not alias.extras:
             continue
 
         for setting in get_config_settings(
@@ -336,7 +339,7 @@ def _extras_targets(*, actual, extras_by_setting, group_name, kind, native, sele
         select: the select function.
     """
     single_repo = None
-    if type(actual) == type(""):
+    if types.is_string(actual):
         single_repo = actual
         actual = {_DEFAULT: actual}
 

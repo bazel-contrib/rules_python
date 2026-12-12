@@ -187,6 +187,17 @@ load("@pypi_beta//:requirements.bzl", pypi_beta_install_deps = "install_deps", p
 
 pypi_beta_install_deps()
 
+# The hub for //tests/pypi/extras_e2e
+pip_parse(
+    name = "pypi_extras_e2e",
+    python_interpreter_target = interpreter,
+    uv_lock = "//tests/pypi/extras_e2e:uv.lock",
+)
+
+load("@pypi_extras_e2e//:requirements.bzl", pypi_extras_e2e_install_deps = "install_deps")
+
+pypi_extras_e2e_install_deps()
+
 load(
     "//python/private/pypi:unified_hub_repo.bzl",
     "unified_workspace_hub_repo",

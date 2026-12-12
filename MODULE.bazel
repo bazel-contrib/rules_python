@@ -478,7 +478,12 @@ dev_pip.parse(
     python_version = "3.14",
     uv_lock = "//tests/multi_pypi/beta:uv.lock",
 )
-use_repo(dev_pip, "dev_pip", "pypi_alpha", "pypi_beta", "pypiserver")
+dev_pip.parse(
+    hub_name = "pypi_extras_e2e",
+    python_version = "3.14",
+    uv_lock = "//tests/pypi/extras_e2e:uv.lock",
+)
+use_repo(dev_pip, "dev_pip", "pypi_alpha", "pypi_beta", "pypi_extras_e2e", "pypiserver")
 
 # Bazel integration test setup below
 

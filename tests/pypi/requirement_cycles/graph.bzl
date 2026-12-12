@@ -10,6 +10,7 @@ conditions are kept, so that the packages that a target brings on a platform
 can be compared with what an installer would install.
 """
 
+load("@bazel_skylib//lib:types.bzl", "types")
 load("//python/private:normalize_name.bzl", "normalize_name")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:generate_group_library_build_bazel.bzl", "group_library")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:labels.bzl", "extra_label", "whl_extra_label")  # buildifier: disable=bzl-visibility
@@ -51,17 +52,34 @@ def pkg(requires_dist = [], provides_extra = []):
         provides_extra: {type}`list[str]` the `Provides-Extra` of the package.
 
     Returns:
-        A struct.
+        A struct with the `versions` of the package, which is version `1.0`.
     """
     return struct(
-        requires_dist = requires_dist,
-        provides_extra = provides_extra,
+        # dict[str, struct]: the versions of the package.
+        versions = {"1.0": struct(
+            requires_dist = requires_dist,
+            provides_extra = provides_extra,
+        )},
+    )
+
+def pkg_versions(versions):
+    """A package with several versions.
+
+    Args:
+        versions: {type}`dict[str, struct]` the versions mapped to the values
+            returned by `pkg`.
+
+    Returns:
+        A struct like `pkg` returns.
+    """
+    return struct(
+        versions = {version: value.versions["1.0"] for version, value in versions.items()},
     )
 
 def _versions(packages):
     """Return the packages by name and version."""
     return {
-        normalize_name(name): value if type(value) == type({}) else {"1.0": value}
+        normalize_name(name): value.versions
         for name, value in packages.items()
     }
 
@@ -79,7 +97,9 @@ def _locked(versions, lock):
         {type}`dict[str, dict[str, struct]]`
     """
     if lock == None:
-        lock = {platform: {name: "" for name in versions} for platform in PLATFORMS}
+        lock = {}
+        for platform in PLATFORMS:
+            lock[platform] = {name: "" for name in versions}
 
     ret = {}
     for platform, packages in lock.items():
@@ -125,7 +145,7 @@ def _select(values, **_):
     conditions = [k for k in values if k != _DEFAULT]
     ret = []
     for condition, value in values.items():
-        for label in value if type(value) == type([]) else [value]:
+        for label in value if types.is_list(value) else [value]:
             ret.append(struct(
                 condition = condition,
                 conditions = conditions,
@@ -136,7 +156,7 @@ def _select(values, **_):
 def _conditions(package, condition):
     return [
         _abs(package, c)
-        for c in (condition if type(condition) == type(()) else [condition])
+        for c in (condition if types.is_tuple(condition) else [condition])
     ]
 
 def _add(graph, package, name, deps):
@@ -150,11 +170,14 @@ def _add(graph, package, name, deps):
             branches.
     """
     edges = []
-    for dep in deps if type(deps) == type([]) else [deps]:
-        if type(dep) == "struct":
+    for dep in deps if types.is_list(deps) else [deps]:
+        if not types.is_string(dep):
+            # A branch of a `select`, see `_select`.
             label = dep.label
             condition = _DEFAULT if dep.condition == _DEFAULT else _conditions(package, dep.condition)
-            others = [c for o in dep.conditions for c in _conditions(package, o)]
+            others = []
+            for other in dep.conditions:
+                others.extend(_conditions(package, other))
         else:
             label = dep
             condition = None
@@ -294,7 +317,9 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_with
 
     # The members that are not in the lock file are ignored when the
     # repositories are created.
-    all_locked = {name: None for packages in locked.values() for name in packages}
+    all_locked = {}
+    for packages in locked.values():
+        all_locked.update({name: None for name in packages})
     groups = {
         group_name: [m for m in members if normalize_name(m.partition("[")[0]) in all_locked]
         for group_name, members in groups.items()
