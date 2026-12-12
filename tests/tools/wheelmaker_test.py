@@ -1,6 +1,8 @@
 import io
+import tempfile
 import unittest
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import tools.wheelmaker as wheelmaker
 
@@ -200,6 +202,36 @@ class GetNewRequirementLineTest(unittest.TestCase):
         self.assertEqual(
             result,
             "Requires-Dist: somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; (sys_platform == \"linux\") and extra == 'cuda'",
+        )
+
+
+class StampedVersionTest(unittest.TestCase):
+    def test_version_is_normalized_after_stamping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            volatile = Path(tmp) / "volatile-status.txt"
+            volatile.write_text("BUILD_TIMESTAMP 123456\n")
+            stable = Path(tmp) / "stable-status.txt"
+            stable.write_text("BUILD_USER Alice\n")
+
+            version = wheelmaker.resolve_argument_stamp(
+                "v01.0-DEV_{BUILD_TIMESTAMP}+Ubuntu_{BUILD_USER}",
+                volatile,
+                stable,
+            )
+
+        maker = wheelmaker.WheelMaker(
+            name="mydist",
+            version=version,
+            build_tag=None,
+            python_tag="py3",
+            abi="none",
+            platform="any",
+            compress=True,
+        )
+
+        self.assertEqual(
+            maker.wheelname(),
+            "mydist-1.0.dev123456+ubuntu.alice-py3-none-any.whl",
         )
 
 

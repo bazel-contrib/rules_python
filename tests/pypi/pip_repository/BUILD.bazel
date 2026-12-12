@@ -1,0 +1,3 @@
+load(":pip_repository_tests.bzl", "pip_repository_test_suite")
+
+pip_repository_test_suite(name = "pip_repository_tests")
