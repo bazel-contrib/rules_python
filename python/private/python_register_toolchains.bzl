@@ -74,6 +74,11 @@ def python_register_toolchains(
         register_coverage_tool: {type}`bool` Whether or not to register the
             downloaded coverage tool to the toolchains. Only used with
             WORKSPACE.
+
+            :::{versionchanged} VERSION_NEXT_FEATURE
+            The `coverage` wheels that are locked in the `uv.lock` file of
+            `rules_python` are used, which are the same as with bzlmod.
+            :::
         set_python_version_constraint: {type}`bool` When set to `True`,
             `target_compatible_with` for the toolchains will include a version
             constraint.
