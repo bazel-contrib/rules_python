@@ -28,6 +28,18 @@ load("//python/private/pypi:whl_library_deps_targets.bzl", "whl_library_deps_tar
 
 _tests = []
 
+def _wheels_call(kwargs):
+    """Return the args of a `filegroup` with the wheels without the `data`.
+
+    The targets with the wheels are also `data`, so that their runfiles are
+    forwarded without `--incompatible_filegroup_runfiles_for_data`.
+    """
+    kwargs = dict(kwargs)
+    data = kwargs.pop("data", None)
+    if data != kwargs["srcs"]:
+        fail("Expected the srcs as the data, got: {}".format(data))
+    return kwargs
+
 def _test_legacy_aliases(env):
     got = {}
     pkg_aliases(
@@ -690,7 +702,7 @@ def _test_extras_aliases_union(env):
         }),
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-            filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
+            filegroup = lambda **kwargs: filegroup_calls.append(_wheels_call(kwargs)),
         ),
         rules = struct(
             py_library = lambda **kwargs: py_library_calls.append(kwargs),
