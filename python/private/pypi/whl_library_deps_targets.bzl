@@ -372,14 +372,18 @@ def whl_library_deps_targets(
             visibility = ["//visibility:private"],
         )
 
-    for dep in sorted(missing_extras):
+    if missing_extras:
+        # A single line for all of the targets and the platforms of this
+        # repository. The dependencies are only known here, where the
+        # `METADATA` of the wheel is read, so the warnings of the whl
+        # repositories of a hub cannot be combined.
         rules.warn((
-            "WARNING: {} requires {dep}, but the extra '{extra}' is not in the " +
-            "lock file; add {dep} to the requirements or the lock file"
+            "WARNING: {hub}: {} requires {deps}, but these extras are not in " +
+            "the lock file; add them to the requirements or the lock file"
         ).format(
             self_desc,
-            dep = dep,
-            extra = dep.partition("[")[2].rstrip("]"),
+            hub = dep_template.partition("//")[0] or "hub",
+            deps = ", ".join(sorted(missing_extras)),
         ))
 
 def _conditions(settings, package_deps):

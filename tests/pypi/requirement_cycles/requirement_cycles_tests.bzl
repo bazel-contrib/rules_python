@@ -524,8 +524,8 @@ def _test_dependencies_on_extras(env):
 
     # The extras that are not locked are not used.
     env.expect.that_collection(graph.warnings).contains_exactly([
-        "WARNING: user2 requires a[nope], but the extra 'nope' is not in the " +
-        "lock file; add a[nope] to the requirements or the lock file",
+        "WARNING: @pypi: user2 requires a[nope], but these extras are not in " +
+        "the lock file; add them to the requirements or the lock file",
     ])
 
 _tests.append(_test_dependencies_on_extras)

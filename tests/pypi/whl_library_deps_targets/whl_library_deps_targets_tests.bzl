@@ -661,12 +661,12 @@ def _test_deps_with_extras(env):
         ("_whl[x]", want.x),
     ])
 
-    # The warning is printed once for each missing extra and not for each
-    # target or platform that uses it. The `[x]` target is not used, because
-    # the extra is not requested, so there is no warning for `corge[nope]`.
+    # A single warning names the hub and lists each missing extra once, not
+    # for each target or platform that uses it. The `[x]` target is not
+    # used, because the extra is not requested, so `corge[nope]` is not
+    # listed.
     env.expect.that_collection(warnings).contains_exactly([
-        "WARNING: foo 1.0 requires quux[gone], but the extra 'gone' is not in the lock file; add quux[gone] to the requirements or the lock file",
-        "WARNING: foo 1.0 requires qux[missing], but the extra 'missing' is not in the lock file; add qux[missing] to the requirements or the lock file",
+        "WARNING: @pypi: foo 1.0 requires quux[gone], qux[missing], but these extras are not in the lock file; add them to the requirements or the lock file",
     ])
     env.expect.that_collection([
         (c["name"], c["expression"])
@@ -889,8 +889,8 @@ def _test_deps_with_and_without_extras(env):
         ("pkg", ["srcs", "@pypi//bar:[]", "@pypi//baz:[socks]", "@pypi//qux:[]"]),
     ])
     env.expect.that_collection(warnings).contains_exactly([
-        "WARNING: foo requires qux[gone], but the extra 'gone' is not in the " +
-        "lock file; add qux[gone] to the requirements or the lock file",
+        "WARNING: @pypi: foo requires qux[gone], but these extras are not in " +
+        "the lock file; add them to the requirements or the lock file",
     ])
 
 _tests.append(_test_deps_with_and_without_extras)
