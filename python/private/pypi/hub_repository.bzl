@@ -64,8 +64,8 @@ def _impl(rctx):
         },
     )
 
-    # The testonly packages are only listed in `all_testonly_requirements`,
-    # which also leaves out the packages that are not available on all of the
+    # The testonly packages are only listed in the `all_testonly_*requirements`,
+    # which also leave out the packages that are not available on all of the
     # platforms.
     all_packages = [p for p in bzl_packages if p not in testonly_packages]
     all_testonly_packages = [p for p in bzl_packages if p in testonly_packages]
@@ -78,8 +78,16 @@ def _impl(rctx):
             macro_tmpl.format(p, "pkg")
             for p in all_packages
         ]),
+        "%%ALL_TESTONLY_DATA_REQUIREMENTS%%": render.list([
+            macro_tmpl.format(p, "data")
+            for p in all_testonly_packages
+        ]),
         "%%ALL_TESTONLY_REQUIREMENTS%%": render.list([
             macro_tmpl.format(p, "pkg")
+            for p in all_testonly_packages
+        ]),
+        "%%ALL_TESTONLY_WHL_REQUIREMENTS%%": render.list([
+            macro_tmpl.format(p, "whl")
             for p in all_testonly_packages
         ]),
         "%%ALL_WHL_REQUIREMENTS_BY_PACKAGE%%": render.dict({

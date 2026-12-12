@@ -76,6 +76,10 @@ pkg_aliases(
     name = "foo",
     actual = "pypi_foo",
     testonly = True,
+    testonly_visibility = [
+        "@pypi_bar//:__pkg__",
+        "@pypi_foo//:__pkg__",
+    ],
 )""")
     env.expect.that_str(actual["bar/BUILD.bazel"]).equals("""\
 load("@rules_python//python/private/pypi:pkg_aliases.bzl", "pkg_aliases")
@@ -88,6 +92,41 @@ pkg_aliases(
 )""")
 
 _tests.append(_test_testonly_aliases)
+
+def _test_testonly_aliases_in_groups(env):
+    actual = render_pkg_aliases(
+        aliases = {
+            "bar": "pypi_bar",
+            "foo": "pypi_foo",
+        },
+        requirement_cycles = {
+            "group": ["bar", "foo"],
+        },
+        testonly_packages = ["foo"],
+    )
+
+    env.expect.that_str(actual["foo/BUILD.bazel"]).equals("""\
+load("@rules_python//python/private/pypi:pkg_aliases.bzl", "pkg_aliases")
+
+package(default_visibility = ["//visibility:public"])
+
+pkg_aliases(
+    name = "foo",
+    actual = "pypi_foo",
+    group_name = "group",
+    testonly = True,
+    testonly_visibility = [
+        "@pypi_bar//:__pkg__",
+        "@pypi_foo//:__pkg__",
+        "//_groups:__pkg__",
+    ],
+)""")
+
+    # The group libraries are not testonly, because the other packages of the
+    # group may not be testonly.
+    env.expect.that_bool("testonly" in actual["_groups/BUILD.bazel"]).equals(False)
+
+_tests.append(_test_testonly_aliases_in_groups)
 
 def _test_hidden_aliases(env):
     actual = render_pkg_aliases(

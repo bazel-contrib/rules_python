@@ -82,12 +82,23 @@ pip.configure(
 )
 use_repo(pip, "pypi_filtered")
 
-# `pypi_testonly` only exposes testonly packages.
+# The `test` packages of `pypi_testonly` are testonly. `python-dateutil` is not
+# testonly and depends on `six`, which is testonly and in a requirement cycle.
 pip.parse(
+    experimental_requirement_cycles = {
+        "testonly_cycle": [
+            "iniconfig",
+            "six",
+        ],
+    },
     hub_name = "pypi_testonly",
     pyproject_toml = "//:pyproject_testonly.toml",
     python_version = "3.11",
     requirements_lock = "//:requirements_testonly.txt",
+)
+pip.configure(
+    dependency_groups = ["default"],
+    hub_name = "pypi_testonly",
 )
 pip.configure(
     testonly = True,

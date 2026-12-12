@@ -1257,11 +1257,17 @@ selected by a `pip.configure` tag without `testonly` is not testonly. It can't
 be used with `["*", "transitive"]`, which exposes all of the packages.
 
 The testonly packages are left out of the `all_requirements`,
-`all_whl_requirements` and `all_data_requirements` lists in the hub's
-`requirements.bzl` and listed in `all_testonly_requirements` instead. In the
+`all_whl_requirements`, `all_whl_requirements_by_package` and
+`all_data_requirements` lists in the hub's `requirements.bzl` and listed in
+`all_testonly_requirements`, `all_testonly_whl_requirements` and
+`all_testonly_data_requirements` instead. In the
 [Unified @pypi Hub](unified-pypi-hub), the targets of a package point to the
 hub that is selected, so the package is testonly when it is testonly in that
 hub.
+
+Bazel does not enforce `testonly` on aliases, so the extra aliases from
+{obj}`pip.parse.extra_hub_aliases` of a testonly package can still be used by
+targets that are not testonly.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::

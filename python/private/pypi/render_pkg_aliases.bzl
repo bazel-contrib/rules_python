@@ -65,12 +65,15 @@ def _repr_actual(aliases):
     else:
         return render.dict(aliases, key_repr = _repr_config_setting)
 
-def _render_common_aliases(*, name, aliases, visibility, **kwargs):
+def _render_common_aliases(*, name, aliases, visibility, testonly_visibility = None, **kwargs):
+    rendered_kwargs = _repr_dict(**kwargs)
+    if testonly_visibility:
+        rendered_kwargs["testonly_visibility"] = render.list(testonly_visibility)
     pkg_aliases = render.call(
         "pkg_aliases",
         name = repr(name),
         actual = _repr_actual(aliases),
-        **_repr_dict(**kwargs)
+        **rendered_kwargs
     )
     extra_loads = ""
     if "whl_config_setting" in pkg_aliases:
@@ -161,13 +164,17 @@ def render_pkg_aliases(
         visibility = public
         if exposed_packages != None and name not in exposed_packages:
             visibility = internal_visibility
+        testonly = name in testonly_packages
         files["{}/BUILD.bazel".format(name)] = _render_common_aliases(
             name = name,
             aliases = pkg_aliases,
             extra_aliases = extra_hub_aliases.get(name, []),
             group_name = whl_group_mapping.get(name),
             visibility = visibility,
-            testonly = name in testonly_packages,
+            testonly = testonly,
+            # The whl repositories depend on the targets that the testonly
+            # targets wrap.
+            testonly_visibility = internal_visibility if testonly else None,
             **kwargs
         ).strip()
 
@@ -176,10 +183,11 @@ def render_pkg_aliases(
     return files
 
 def _internal_visibility(aliases, has_groups = False):
-    """Return the visibility list for packages that are not exposed.
+    """Return the visibility list for the targets that are not public.
 
     The wheel repositories depend on the aliases of the hub, so the aliases
-    have to be visible to them.
+    of the packages that are not exposed and the targets that the testonly
+    targets wrap have to be visible to them.
 
     Args:
         aliases: {type}`dict[str, str | dict[struct, str]]` package-to-repo

@@ -15,6 +15,10 @@ all_whl_requirements = all_whl_requirements_by_package.values()
 
 all_data_requirements = %%ALL_DATA_REQUIREMENTS%%
 
+all_testonly_whl_requirements = %%ALL_TESTONLY_WHL_REQUIREMENTS%%
+
+all_testonly_data_requirements = %%ALL_TESTONLY_DATA_REQUIREMENTS%%
+
 def requirement(name):
     return "%%MACRO_TMPL%%".format(pip_utils.normalize_name(name), "pkg")
 

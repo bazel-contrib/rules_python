@@ -1,6 +1,7 @@
 [project]
 name = "unified-pypi"
 version = "0.0.0"
+dependencies = ["python-dateutil"]
 
 [dependency-groups]
-test = ["iniconfig", "python-dateutil", "six"]
+test = ["colorama", "iniconfig", "six"]
