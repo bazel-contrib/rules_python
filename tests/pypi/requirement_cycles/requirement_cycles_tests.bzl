@@ -720,6 +720,15 @@ def _test_members_that_depend_on_extras(env):
         expect_closure(env, graph, "b", {"linux": ["a", "b", "c", "d"]})
         env.expect.that_collection(graph.warnings).contains_exactly([])
 
+    # Without a hub the extras of the members do not depend on each other
+    # either. The requirement lines request the locked extras, so the group
+    # library has them.
+    expect_cycle(env, build_graph(packages = packages, lock = lock, legacy = True))
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]}, legacy = True)
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "a", {"linux": ["a", "b", "c", "d"]}, target = "[x]")
+    env.expect.that_collection(graph.warnings).contains_exactly([])
+
 _tests.append(_test_members_that_depend_on_extras)
 
 def _test_member_extra_on_one_platform(env):
