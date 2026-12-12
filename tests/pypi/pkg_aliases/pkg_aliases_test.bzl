@@ -223,7 +223,7 @@ def _test_group_aliases(env):
         },
         {
             "name": "_pkg",
-            "actual": "@repo//:[]",
+            "actual": "@repo//:pkg",
             "visibility": ["//_groups:__subpackages__"],
         },
         {
@@ -679,6 +679,75 @@ def _test_extras_aliases_union_single_repo(env):
 
 _tests.append(_test_extras_aliases_union_single_repo)
 
+def _test_extras_aliases_union_single_repo_group(env):
+    got = {}
+    py_library_calls = []
+
+    # This is `WORKSPACE` with `use_hub_alias_dependencies = True`.
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        extras = ["b", "a"],
+        group_name = "group",
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+        ),
+    )
+
+    # The `pkg` target of the repo does not depend on the other members of
+    # the group, so the targets of the extras are used, which do.
+    # buildifier: disable=unsorted-dict-items
+    env.expect.that_dict(got).contains_at_least({
+        "_pkg": "@repo//:pkg",
+        "[]": "//_groups:group_pkg",
+        "[a]": "@repo//:[a]",
+        "[b]": "@repo//:[b]",
+    })
+    env.expect.that_dict(got).keys().not_contains("pkg")
+    env.expect.that_collection(py_library_calls).contains_exactly([
+        {
+            "name": "pkg",
+            "srcs": [":srcs"],
+            "deps": [":[a]", ":[b]"],
+            "precompile": "disabled",
+        },
+    ])  # buildifier: @unsorted-dict-items
+
+_tests.append(_test_extras_aliases_union_single_repo_group)
+
+def _test_extras_with_deps(env):
+    got = {}
+
+    # The hub creates the `pkg` targets if it has the dependencies, then the
+    # extras need to be passed to the macro creating them.
+    pkg_aliases(
+        name = "foo",
+        actual = _extras_actual({
+            "linux_x86_64": ("repo", ["b"]),
+            "osx_aarch64": ("repo", ["a"]),
+        }),
+        requires_dist = ["bar; extra == 'a'"],
+        provides_extra = ["a", "b"],
+        native = struct(
+            alias = lambda **_: None,
+        ),
+        rules = struct(
+            whl_library_deps_targets = lambda **kwargs: got.update(kwargs),
+        ),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    env.expect.that_dict(got).contains_at_least({
+        "extras": ["a", "b"],
+        "provides_extra": ["a", "b"],
+        "requires_dist": ["bar; extra == 'a'"],
+    })
+
+_tests.append(_test_extras_with_deps)
+
 def _test_extras_aliases_group(env):
     got = {}
     got_visibility = {}
@@ -700,7 +769,8 @@ def _test_extras_aliases_group(env):
     )
 
     # The package without extras is the member of the group by default, the
-    # `[bar]` extra is not a member of the group.
+    # `[bar]` extra is not a member of the group. The group library uses the
+    # `pkg` targets of the repos, which include the extras from the lock file.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_dict(got).contains_at_least({
         "pkg": {
@@ -710,8 +780,8 @@ def _test_extras_aliases_group(env):
         },
         "[]": "//_groups:group_pkg",
         "_pkg": {
-            _LINUX: "@repo//:[]",
-            _OSX: "@repo//:[]",
+            _LINUX: "@repo//:pkg",
+            _OSX: "@repo//:pkg",
             "//conditions:default": "_no_matching_repository",
         },
         "[bar]": {

@@ -473,12 +473,11 @@ def unified_hub_args(mods):
 
             # The `[<extra>]` targets only exist in the hubs that request
             # the extra.
-            extras = {
-                extra_label(extra): None
-                for settings in mods.hub_whl_map[hub_name].get(pkg_name, {}).values()
-                for setting in settings
-                for extra in setting.extras or []
-            }
+            extras = {}
+            for settings in mods.hub_whl_map[hub_name].get(pkg_name, {}).values():
+                for setting in settings:
+                    for extra in setting.extras or []:
+                        extras[extra_label(extra)] = None
             extra = mods.extra_aliases.get(hub_name, {}).get(norm_pkg, [])
             for alias_name in sorted(extras) + extra:
                 qual_alias = "%s:%s" % (norm_pkg, alias_name)
