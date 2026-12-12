@@ -305,11 +305,14 @@ def _add_group_map(self, group_map):
             return
         self._group_map[name] = members
 
-    self._group_name_by_whl.clear()
-    self._group_name_by_whl.update(group_name_by_package(
+    group_name_by_whl = group_name_by_package(
         self._group_map,
-        fail = lambda msg: self._logger.fail(lambda: msg),
-    ))
+        _fail = lambda msg: self._logger.fail(lambda: msg),
+    )
+    if group_name_by_whl == None:
+        return
+    self._group_name_by_whl.clear()
+    self._group_name_by_whl.update(group_name_by_whl)
 
 def _add_extra_aliases(self, extra_hub_aliases):
     """Adds per-package aliases to the hub.
