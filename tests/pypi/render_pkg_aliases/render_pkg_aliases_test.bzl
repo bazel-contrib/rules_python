@@ -198,6 +198,7 @@ def _test_hidden_aliases_extra_internal_visibility(env):
         },
         exposed_packages = ["foo"],
         extra_internal_visibility = ["@pypi//:__subpackages__"],
+        testonly_packages = ["foo"],
     )
 
     env.expect.that_str(actual["bar/BUILD.bazel"]).equals("""\
@@ -212,6 +213,23 @@ package(default_visibility = [
 pkg_aliases(
     name = "bar",
     actual = "pypi_bar",
+)""")
+
+    # Only the whl repositories need the targets that the testonly targets
+    # wrap.
+    env.expect.that_str(actual["foo/BUILD.bazel"]).equals("""\
+load("@rules_python//python/private/pypi:pkg_aliases.bzl", "pkg_aliases")
+
+package(default_visibility = ["//visibility:public"])
+
+pkg_aliases(
+    name = "foo",
+    actual = "pypi_foo",
+    testonly = True,
+    testonly_visibility = [
+        "@pypi_bar//:__pkg__",
+        "@pypi_foo//:__pkg__",
+    ],
 )""")
 
 _tests.append(_test_hidden_aliases_extra_internal_visibility)

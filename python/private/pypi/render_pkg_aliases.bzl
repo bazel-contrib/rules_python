@@ -153,10 +153,11 @@ def render_pkg_aliases(
             normalize_name(name): None
             for name in exposed_packages
         }
-    internal_visibility = _internal_visibility(
+    whl_repo_visibility = _internal_visibility(
         aliases,
         has_groups = bool(requirement_cycles),
-    ) + extra_internal_visibility
+    )
+    internal_visibility = whl_repo_visibility + extra_internal_visibility
 
     files = {}
     for name, pkg_aliases in aliases.items():
@@ -174,7 +175,7 @@ def render_pkg_aliases(
             testonly = testonly,
             # The whl repositories depend on the targets that the testonly
             # targets wrap.
-            testonly_visibility = internal_visibility if testonly else None,
+            testonly_visibility = whl_repo_visibility if testonly else None,
             **kwargs
         ).strip()
 
