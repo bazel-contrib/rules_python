@@ -1,5 +1,11 @@
 load("@pypi//:requirements.bzl", "requirement")
-load("@pypi_testonly//:requirements.bzl", "all_requirements", "all_testonly_requirements")
+load(
+    "@pypi_testonly//:requirements.bzl",
+    "all_requirements",
+    "all_testonly_data_requirements",
+    "all_testonly_requirements",
+    "all_testonly_whl_requirements",
+)
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_test.bzl", "py_test")
 
@@ -125,7 +131,7 @@ py_binary(
     deps = ["@pypi_filtered//six"],
 )
 
-# The pypi_testonly hub only exposes testonly packages.
+# The `test` packages of the pypi_testonly hub are testonly.
 py_test(
     name = "test_testonly",
     srcs = ["test_iniconfig.py"],
@@ -133,9 +139,16 @@ py_test(
     deps = ["@pypi_testonly//iniconfig"],
 )
 
-# A testonly package can depend on another testonly package.
+# A package that is not testonly can depend on a testonly package.
 py_test(
     name = "test_testonly_dep",
+    srcs = ["test_dateutil.py"],
+    main = "test_dateutil.py",
+    deps = ["@pypi_testonly//python_dateutil"],
+)
+
+py_binary(
+    name = "bin_testonly_dep",
     srcs = ["test_dateutil.py"],
     main = "test_dateutil.py",
     deps = ["@pypi_testonly//python_dateutil"],
@@ -166,10 +179,25 @@ py_binary(
     deps = ["@pypi//colorama"] + all_requirements,
 )
 
+filegroup(
+    name = "all_testonly_whl_and_data",
+    testonly = True,
+    srcs = all_testonly_whl_requirements + all_testonly_data_requirements,
+)
+
 py_binary(
     name = "bin_testonly",
     srcs = ["test_iniconfig.py"],
     main = "test_iniconfig.py",
     tags = ["manual"],
     deps = ["@pypi_testonly//iniconfig"],
+)
+
+# The targets that the testonly targets wrap are not public.
+py_binary(
+    name = "bin_testonly_wrapped",
+    srcs = ["bin_six_a.py"],
+    main = "bin_six_a.py",
+    tags = ["manual"],
+    deps = ["@pypi_testonly//six:_testonly_pkg"],
 )
