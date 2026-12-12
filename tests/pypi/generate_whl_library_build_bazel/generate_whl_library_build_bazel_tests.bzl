@@ -21,7 +21,7 @@ _tests = []
 
 def _test_all_workspace(env):
     want = """\
-load("@pypi//:config.bzl", "packages")
+load("@pypi//:config.bzl", "deps_without_extras", "packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 load("@rules_python//python/private/pypi:whl_package_metadata.bzl", "whl_package_metadata")
 
@@ -40,6 +40,7 @@ whl_library_targets(
         "data_exclude_all",
     ],
     dep_template = "@pypi//{name}:{target}",
+    deps_without_extras = deps_without_extras,
     group_deps = [
         "foo",
         "fox",
@@ -96,7 +97,7 @@ _tests.append(_test_all_workspace)
 
 def _test_all(env):
     want = """\
-load("@pypi//:config.bzl", "packages")
+load("@pypi//:config.bzl", "deps_without_extras", "packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 load("@rules_python//python/private/pypi:whl_package_metadata.bzl", "whl_package_metadata")
 
@@ -115,6 +116,7 @@ whl_library_targets(
         "data_exclude_all",
     ],
     dep_template = "@pypi//{name}:{target}",
+    deps_without_extras = deps_without_extras,
     extras = ["extra"],
     group_deps = [
         "foo",
@@ -173,7 +175,7 @@ _tests.append(_test_all)
 
 def _test_all_with_loads(env):
     want = """\
-load("@pypi//:config.bzl", "packages")
+load("@pypi//:config.bzl", "deps_without_extras", "packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 load("@rules_python//python/private/pypi:whl_package_metadata.bzl", "whl_package_metadata")
 
@@ -192,6 +194,7 @@ whl_library_targets(
         "data_exclude_all",
     ],
     dep_template = "@pypi//{name}:{target}",
+    deps_without_extras = deps_without_extras,
     group_deps = [
         "foo",
         "fox",
@@ -250,13 +253,14 @@ def _test_no_deps_with_config(env):
     # The config is loaded without any deps, because it has the extras that
     # are requested from the package in the hub.
     want = """\
-load("@pypi//:config.bzl", "packages")
+load("@pypi//:config.bzl", "deps_without_extras", "packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 
 package(default_visibility = ["//visibility:public"])
 
 whl_library_targets(
     dep_template = "@pypi//{name}:{target}",
+    deps_without_extras = deps_without_extras,
     hub_extras = packages,
     include = list(packages),
     metadata_name = "foo",

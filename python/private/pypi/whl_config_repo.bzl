@@ -14,6 +14,8 @@ def _whl_config_repo_impl(rctx):
         "config.bzl",
         rctx.attr._config_template,
         substitutions = {
+            # There is no hub, the whl repositories depend on each other.
+            "%%DEPS_WITHOUT_EXTRAS%%": "False",
             "%%PACKAGES%%": render.dict(rctx.attr.whl_map or {}, value_repr = lambda x: "[]"),
         },
     )

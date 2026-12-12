@@ -108,6 +108,17 @@ If the lock file requests two or more extras for a package on a platform, then
 instead of an alias. It does not have the `pypi_name` and `pypi_version` tags,
 only the targets in the whl repositories have them.
 
+With a `uv.lock` file a package has all of the extras that are recorded for
+it in the lock file, so `@pypi//foo` may have more extras than any one of the
+packages that depend on it requests. The dependencies between the packages
+then use the `[]` targets if the wheel `METADATA` requests the dependency
+without extras, e.g. `Requires-Dist: foo`, and the targets with all of the
+extras if it requests any, e.g. `Requires-Dist: foo[bar]`. With a requirements
+file the dependencies always use the targets with all of the extras, because
+`pip` installs the extras of a requirement for everything that depends on it.
+A hub that uses both kinds of lock files is like a hub with only requirements
+files.
+
 All of the targets of a package that is in an
 {attr}`pip.parse.experimental_requirement_cycles` group include the whole
 group.
@@ -154,6 +165,11 @@ The `[]` and `[extra]` targets were added.
 With bzlmod the `whl` targets no longer include the wheels of the dependencies
 of the extras. A warning is printed for the extras that the package does not
 provide.
+:::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+With a `uv.lock` file the dependencies that are requested without extras use
+the packages without extras.
 :::
 
 ## Consuming Wheel Dists Directly

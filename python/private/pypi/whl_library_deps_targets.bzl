@@ -31,6 +31,7 @@ def whl_library_deps_targets(
         extras = [],
         include = [],
         hub_extras = None,
+        deps_without_extras = False,
         group_deps = [],
         group_name = None,
         dep_template,
@@ -85,6 +86,13 @@ def whl_library_deps_targets(
             `packages` value of the hub `config.bzl`. The `[<extra>]` targets
             are created for the extras of this package, because the hub has
             aliases to them.
+        deps_without_extras: {type}`bool` Use the `[]` targets for the
+            dependencies that are written without extras in `requires_dist`,
+            e.g. `Requires-Dist: bar` is a dependency on the `[]` target of
+            `bar`. This needs `dep_template` to point to a hub repository,
+            which is where the value comes from. Without it the `pkg`
+            targets of the dependencies are used, which include all of the
+            extras from their requirement lines.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         tags: {type}`list[str]` The tags set on the targets.
@@ -249,7 +257,16 @@ def whl_library_deps_targets(
 
     reqs = parse_requires_dist(requires_dist)
     select_fn = rules.select if hasattr(rules, "select") else select
-    pkg_label = lambda dep: dep_template.format(name = dep, target = PY_LIBRARY_PUBLIC_LABEL)
+
+    def _pkg_label(dep):
+        # The dependencies without extras are returned as `foo[]`, if they
+        # need to use the package without extras.
+        dep_name, bracket, _ = dep.partition("[")
+        return dep_template.format(
+            name = dep_name,
+            target = extra_label("") if bracket else PY_LIBRARY_PUBLIC_LABEL,
+        )
+
     whl_label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL)
 
     if hasattr(native, "filegroup"):
@@ -286,6 +303,7 @@ def whl_library_deps_targets(
             include = include,
             excludes = _excludes(extra),
             extras = want_extras,
+            empty_extras = deps_without_extras,
         )
         rules.py_library(
             name = name,
@@ -298,7 +316,7 @@ def whl_library_deps_targets(
                 deps = [repo_label(PY_SRCS_LABEL)],
                 package_deps = package_deps,
                 conditions = _conditions(settings, package_deps),
-                label = pkg_label,
+                label = _pkg_label,
                 select = select_fn,
             ),
             # Disable precompilation on this wrapper target to prevent duplicate
