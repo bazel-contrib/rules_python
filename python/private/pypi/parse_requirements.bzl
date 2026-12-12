@@ -284,15 +284,19 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
 
         sdist_struct = None
         sdist = pkg.get("sdist", None)
-        if sdist:
-            if "url" in sdist:
-                url = sdist["url"]
-                _, _, filename = url.rpartition("/")
-            else:
-                # uv only records the hash for the sdist of a direct URL
-                # source, the URL is in the source itself.
-                url = source["url"]
-                filename = _uv_lock_url_sdist_filename(name, version, url)
+        url = None
+        filename = None
+        if sdist and "url" in sdist:
+            url = sdist["url"]
+            _, _, filename = url.rpartition("/")
+        elif sdist and "url" in source:
+            # uv only records the hash for the sdist of a direct URL source;
+            # the URL is in the source itself.
+            url = source["url"]
+            filename = _uv_lock_url_sdist_filename(name, version, url)
+
+        # A local sdist, e.g. of a `path` source, cannot be downloaded.
+        if url:
             sdist_struct = struct(
                 filename = filename,
                 url = url,
