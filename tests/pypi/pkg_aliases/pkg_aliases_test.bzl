@@ -921,6 +921,75 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
 
 _tests.append(_test_extras_aliases_group_with_extras_and_markers)
 
+def _test_pkg_without_extras(env):
+    got = {}
+    created = []
+    pkg_aliases(
+        name = "foo",
+        actual = _extras_actual({
+            "linux_x86_64": ("repo", ["a", "b"]),
+            "osx_aarch64": ("repo", ["c"]),
+        }),
+        pkg_without_extras = True,
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            filegroup = lambda **kwargs: created.append(kwargs),
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: created.append(kwargs),
+        ),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    # The `pkg` and `whl` targets do not have the requested extras, which
+    # still have their targets.
+    # buildifier: disable=unsorted-dict-items
+    env.expect.that_dict(got).contains_at_least({
+        "foo": ":pkg",
+        "pkg": ":[]",
+        "whl": ":_whl[]",
+        "[a]": {
+            _LINUX: "@repo//:[a]",
+            _OSX: "@repo//:[]",
+            "//conditions:default": "_no_matching_repository",
+        },
+        "_whl[c]": {
+            _LINUX: "@repo//:_whl[]",
+            _OSX: "@repo//:_whl[c]",
+            "//conditions:default": "_no_matching_repository",
+        },
+    })
+    env.expect.that_collection(created).contains_exactly([])
+
+_tests.append(_test_pkg_without_extras)
+
+def _test_pkg_without_extras_group(env):
+    got = _group_targets(
+        actual = _extras_actual({
+            "linux_x86_64": ("repo", ["bar"]),
+        }),
+        group_name = "group",
+        pkg_without_extras = True,
+    )
+
+    # The `pkg` target is the same as the `[]` target.
+    group = "//_groups:group_pkg"
+    without_extras = [{
+        _LINUX: [group, "@repo//:[]"],
+        "//conditions:default": [group, "_no_matching_repository"],
+    }]
+    env.expect.that_dict(got.libraries).contains_at_least({
+        "[]": without_extras,
+        "[bar]": [{
+            _LINUX: [group, "@repo//:[bar]"],
+            "//conditions:default": [group, "_no_matching_repository"],
+        }],
+        "pkg": without_extras,
+    })
+    env.expect.that_collection(got.wheels["whl"]).contains_exactly(got.wheels["_whl[]"])
+
+_tests.append(_test_pkg_without_extras_group)
+
 def pkg_aliases_test_suite(name):
     """Create the test suite.
 

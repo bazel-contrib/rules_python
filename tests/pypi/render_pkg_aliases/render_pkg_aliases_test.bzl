@@ -332,6 +332,32 @@ pkg_aliases(
 
 _tests.append(_test_aliases_with_extras)
 
+def _test_aliases_with_pkg_without_extras(env):
+    aliases = {
+        "foo": {
+            whl_config_setting(version = "3.2", extras = ["a"]): "pypi_32_foo",
+        },
+    }
+    actual = render_pkg_aliases(aliases = aliases, pkg_without_extras = True)
+
+    env.expect.that_str(actual["foo/BUILD.bazel"]).contains("""\
+pkg_aliases(
+    name = "foo",
+    actual = {
+        whl_config_setting(
+            extras = ("a",),
+            version = "3.2",
+        ): "pypi_32_foo",
+    },
+    pkg_without_extras = True,
+)""")
+
+    # It is only rendered if it is set.
+    actual = render_pkg_aliases(aliases = aliases, pkg_without_extras = False)
+    env.expect.that_bool("pkg_without_extras" in actual["foo/BUILD.bazel"]).equals(False)
+
+_tests.append(_test_aliases_with_pkg_without_extras)
+
 def _test_available_extras(env):
     got = available_extras({
         "bar": {

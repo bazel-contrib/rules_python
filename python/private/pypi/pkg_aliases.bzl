@@ -93,6 +93,7 @@ def pkg_aliases(
         requires_dist = [],
         provides_extra = None,
         extras = [],
+        pkg_without_extras = False,
         include = [],
         group_deps = [],
         **kwargs):
@@ -125,6 +126,10 @@ def pkg_aliases(
         extras: {type}`list[str]` The requested extras of the package when
             `actual` is the name of a single repo. When `actual` is a dict, the
             requested extras come from the {obj}`whl_config_setting` keys.
+        pkg_without_extras: {type}`bool` Do not include the requested extras
+            in the `pkg` and `whl` targets, which are then the same as the
+            targets without extras. The targets of the requested extras are
+            still created.
         include: {type}`list[str]` The subset of packages to include.
             Comes from `//:config.bzl#packages`
         **kwargs: extra kwargs to pass to {bzl:obj}`get_config_settings`.
@@ -173,7 +178,7 @@ def pkg_aliases(
             metadata_name = name,
             requires_dist = requires_dist,
             provides_extra = provides_extra,
-            extras = sorted(requested_extras),
+            extras = [] if pkg_without_extras else sorted(requested_extras),
             include = include,
             group_deps = group_deps,
             group_name = group_name,
@@ -336,6 +341,7 @@ def pkg_aliases(
             group_markers = group_markers,
             kind = kind,
             native = _native,
+            pkg_without_extras = pkg_without_extras,
             select = select,
         )
 
@@ -371,6 +377,7 @@ def _extras_targets(
         group_markers,
         kind,
         native,
+        pkg_without_extras,
         select):
     """Create the `pkg`, `[]` and `[<extra>]` targets or the ones for the wheels.
 
@@ -415,6 +422,9 @@ def _extras_targets(
             * `combine`: the function creating a public target with the given
               name from a list of targets.
         native: the native struct.
+        pkg_without_extras: {type}`bool` whether the `pkg` target is the
+            package without extras instead of with the extras requested on
+            each platform.
         select: the select function.
     """
     single_repo = None
@@ -441,12 +451,15 @@ def _extras_targets(
         requested = extra in extras_by_setting.get(setting, ())
         return _target(repo, kind.extra_label(extra if requested else ""))
 
+    # The extras that the `pkg` target has on each platform.
+    pkg_extras = {} if pkg_without_extras else extras_by_setting
+
     if group_extras:
         _group_targets(
             actual = actual,
             all_extras = sorted(all_extras),
             extra_target = _extra_target,
-            extras_by_setting = extras_by_setting,
+            pkg_extras = pkg_extras,
             group_name = group_name,
             group_extras = group_extras,
             group_markers = group_markers,
@@ -472,7 +485,7 @@ def _extras_targets(
     for setting in actual:
         targets[setting] = sorted([
             ":" + kind.extra_label(e)
-            for e in extras_by_setting.get(setting, ()) or [""]
+            for e in pkg_extras.get(setting, ()) or [""]
         ])
         unique.update({label: None for label in targets[setting]})
 
@@ -500,7 +513,7 @@ def _group_targets(
         actual,
         all_extras,
         extra_target,
-        extras_by_setting,
+        pkg_extras,
         group_name,
         group_extras,
         group_markers,
@@ -532,8 +545,8 @@ def _group_targets(
         all_extras: {type}`list[str]` the extras to create the targets for.
         extra_target: the function returning the label of the target of an
             extra in the whl repository for the config setting.
-        extras_by_setting: {type}`dict[str, tuple[str]]` the config setting
-            labels to the extras requested on that platform.
+        pkg_extras: {type}`dict[str, tuple[str]]` the config setting
+            labels to the extras that the `pkg` target has on that platform.
         group_name: {type}`str` the group name that the pkg belongs to.
         group_extras: {type}`list[str]` the members of the group in this
             package, where an empty string is the package without extras.
@@ -584,12 +597,13 @@ def _group_targets(
             for setting, repo in actual.items()
         }
 
-    # The `pkg` target has the extras that are requested on the platform.
+    # The `pkg` target has the extras that are requested on the platform,
+    # unless it is configured to not have them.
     targets[kind.public] = {}
     for setting, repo in actual.items():
         targets[kind.public][setting] = [group_label] + sorted([
             extra_target(setting, repo, extra)
-            for extra in extras_by_setting.get(setting, ()) or [""]
+            for extra in pkg_extras.get(setting, ()) or [""]
         ])
 
     for name, deps in targets.items():
