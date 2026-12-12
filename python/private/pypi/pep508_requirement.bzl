@@ -28,7 +28,7 @@ def requirement(spec):
         A struct with the information.
     """
 
-    spec = _strip_options(spec)
+    spec, _ = split_options(spec)
 
     head, semicolon, marker = spec.partition(";")
     name, at, url = head.partition("@")
@@ -57,15 +57,21 @@ def requirement(spec):
         extras = [e.replace("-", "_") for e in req.extras],
     )
 
-def _strip_options(line):
-    """Remove the `requirements.txt` options, which are not a part of PEP 508.
+def split_options(line):
+    """Split the `requirements.txt` options, which are not a part of PEP 508.
 
     The options, e.g. `--hash=sha256:...` or `-C key=value`, start with a `-`
     that follows a whitespace. The quoted strings of the markers are skipped,
     because they may have such text as well.
+
+    Args:
+        line: {type}`str` the requirement line.
+
+    Returns:
+        {type}`tuple[str, str]` the PEP 508 requirement and the options.
     """
     if " -" not in line and "\t-" not in line:
-        return line
+        return line, ""
 
     quote = None
     prev = ""
@@ -76,7 +82,7 @@ def _strip_options(line):
         elif c in ("\"", "'"):
             quote = c
         elif c == "-" and prev in (" ", "\t"):
-            return line[:i]
+            return line[:i], line[i:]
         prev = c
 
-    return line
+    return line, ""

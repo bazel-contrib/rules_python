@@ -1349,7 +1349,7 @@ def _test_uv_lock_path_source(env):
         printer = lambda _, message: logs.append(message),
     )
     env.expect.that_collection(logs).contains_exactly([
-        "uv.lock: the files of '{}' that have no URL are not supported, e.g. of a `path` source. They are ignored and the package may not be available in the hub.".format(name)
+        "uv.lock: the files of '{}' that have no URL are not supported yet, e.g. of a `path` source. They are ignored and the package may not be available in the hub. Support for the local wheels is planned.".format(name)
         for name in ["bar", "foo"]
     ])
     env.expect.that_collection(got).contains_exactly([

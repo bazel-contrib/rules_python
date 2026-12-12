@@ -342,8 +342,9 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
             # the requirement.
             logger.warn(lambda: (
                 "uv.lock: the files of '{}' that have no URL are not " +
-                "supported, e.g. of a `path` source. They are ignored and " +
-                "the package may not be available in the hub."
+                "supported yet, e.g. of a `path` source. They are ignored and " +
+                "the package may not be available in the hub. Support for " +
+                "the local wheels is planned."
             ).format(name))
 
         plat_to_src = {}
