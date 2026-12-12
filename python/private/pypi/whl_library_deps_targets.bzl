@@ -366,10 +366,12 @@ def whl_library_deps_targets(
         if not extra or extra in used_extras:
             missing_extras.update({dep: None for dep in package_deps.missing_extras})
             if is_hub_member:
-                unlisted_extras.update({
-                    dep: None
-                    for dep in _unlisted_extras(package_deps, nodes, hub_extras)
-                })
+                excluded = _excluded_extras(package_deps, nodes, hub_extras)
+                unlisted_extras.update({dep: None for dep in excluded.unlisted})
+
+                # The extras that are not locked are missing like they are
+                # for the packages outside of the group.
+                missing_extras.update({dep: None for dep in excluded.missing})
         conditions = _conditions(settings, package_deps)
 
         # Each library has a target with its wheel and the wheels of its
@@ -463,7 +465,7 @@ def whl_library_deps_targets(
             deps = ", ".join(sorted(missing_extras)),
         ))
 
-def _unlisted_extras(package_deps, nodes, hub_extras):
+def _excluded_extras(package_deps, nodes, hub_extras):
     """Return the excluded deps on the extras that are not members of the group.
 
     The dependencies on the packages of the group are excluded and the group
@@ -480,17 +482,28 @@ def _unlisted_extras(package_deps, nodes, hub_extras):
             the package without extras.
 
     Returns:
-        {type}`list[str]` the dependencies, e.g. `["foo[bar]"]`.
+        {type}`struct` with the dependencies, e.g. `foo[bar]`:
+        * `unlisted`: {type}`list[str]` the extras that are locked, but are
+          not members of the group.
+        * `missing`: {type}`list[str]` the extras that are not locked.
     """
     unlisted = []
+    missing = []
     for dep in package_deps.excluded_extras:
         name, _, extra = dep.partition("[")
         extra = extra.rstrip("]")
         if extra in nodes[name]:
             continue
-        if hub_extras == None or extra in hub_extras.get(name, []):
+        if hub_extras == None or extra in (hub_extras.get(name) or []):
             unlisted.append(dep)
-    return unlisted
+        else:
+            missing.append(dep)
+    return struct(
+        # list[str]: the locked extras that are not members of the group.
+        unlisted = unlisted,
+        # list[str]: the extras that are not locked.
+        missing = missing,
+    )
 
 def _conditions(settings, package_deps):
     return {
