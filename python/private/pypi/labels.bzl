@@ -39,29 +39,12 @@ def extra_label(extra):
     """
     return "[{}]".format(extra)
 
-def _labels(tmpl, requirement):
-    name, bracket, extras = requirement.partition("[")
-    name = normalize_name(name.strip())
-    if not bracket:
-        return [tmpl.format(name, PY_LIBRARY_PUBLIC_LABEL)]
-
-    extras, _, _ = extras.partition("]")
-    extras = sorted([
-        normalize_name(extra.strip())
-        for extra in extras.split(",")
-        if extra.strip()
-    ])
-    return [tmpl.format(name, extra_label(extra)) for extra in extras or [""]]
-
 def requirement_label(tmpl, requirement, *, fail = fail):
-    """Return the label for a requirement in a hub repository.
+    """Return the label for a requirement given a label template.
 
     This is public API as `pip_utils.requirement_label` in
     `@rules_python//python:pip.bzl`, because the generated `requirements.bzl`
     files, which may be vendored, use it.
-
-    :::{versionadded} VERSION_NEXT_FEATURE
-    :::
 
     Args:
         tmpl: {type}`str` the label template with two `{}` placeholders for
@@ -75,11 +58,23 @@ def requirement_label(tmpl, requirement, *, fail = fail):
         label of the `[]` target if empty extras are given, or the label of
         the `[extra]` target if one extra is given.
     """
-    labels = _labels(tmpl, requirement)
-    if len(labels) > 1:
+    name, bracket, rest = requirement.partition("[")
+    name = normalize_name(name.strip())
+    if not bracket:
+        return tmpl.format(name, PY_LIBRARY_PUBLIC_LABEL)
+
+    extras, _, trailing = rest.partition("]")
+    extras = sorted({
+        normalize_name(extra.strip()): None
+        for extra in extras.split(",")
+        if extra.strip()
+    })
+    if trailing.strip():
+        fail("Only the name and an extra are supported by 'requirement', got '{}'.".format(requirement))
+    if len(extras) > 1:
         fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
 
-    return labels[0]
+    return tmpl.format(name, extra_label(extras[0] if extras else ""))
 
 def group_member(spec):
     """Normalize a member of a dependency group.

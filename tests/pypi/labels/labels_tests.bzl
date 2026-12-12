@@ -14,6 +14,7 @@ def _test_requirement_label(env):
         "foo[ grpc ]": "@@pypi//foo:[grpc]",
         "foo[Async-Rest]": "@@pypi//foo:[async_rest]",
         "foo[]": "@@pypi//foo:[]",
+        "foo[grpc,Grpc]": "@@pypi//foo:[grpc]",
         "foo[grpc]": "@@pypi//foo:[grpc]",
     }.items():
         env.expect.where(requirement = requirement).that_str(requirement_label(_TMPL, requirement)).equals(want)
@@ -39,6 +40,19 @@ def _test_requirement_label_multiple_extras_fails(env):
     env.expect.that_str(errors[0]).contains("got 'google-api-core[grpc,async_rest]'")
 
 _tests.append(_test_requirement_label_multiple_extras_fails)
+
+def _test_requirement_label_version_fails(env):
+    errors = []
+    requirement_label(
+        _TMPL,
+        "foo[bar]==1.0",
+        fail = lambda msg: errors.append(msg),
+    )
+    env.expect.that_collection(errors).contains_exactly([
+        "Only the name and an extra are supported by 'requirement', got 'foo[bar]==1.0'.",
+    ])
+
+_tests.append(_test_requirement_label_version_fails)
 
 def _test_extra_label(env):
     env.expect.that_str(extra_label("foo")).equals("[foo]")

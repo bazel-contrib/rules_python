@@ -37,15 +37,34 @@ package_annotation = _package_annotation
 pip_parse = pip_repository
 whl_filegroup = _whl_filegroup
 
+def _requirement_label(tmpl, requirement):
+    """Return the label for a requirement given a label template.
+
+    The generated `requirements.bzl` files use it for the `requirement` macro.
+
+    :::{versionadded} VERSION_NEXT_FEATURE
+    :::
+
+    Args:
+        tmpl: {type}`str` the label template with two `{}` placeholders for
+            the package name and the target name, e.g. `@pypi//{}:{}`.
+        requirement: {type}`str` the name of the package with at most one
+            extra, e.g. `foo`, `foo[]` or `foo[bar]`.
+
+    Returns:
+        {type}`str` the label of the `pkg` target if no extras are given, the
+        label of the `[]` target if empty extras are given, or the label of
+        the `[extra]` target if one extra is given.
+    """
+    return requirement_label(tmpl, requirement)
+
 # Extra utilities visible to rules_python users.
 pip_utils = struct(
     # Normalize a PyPI package name, e.g. `Foo.Bar` to `foo_bar`.
     normalize_name = normalize_name,
     # Return the label for a requirement with at most one extra, e.g.
-    # `foo[bar]`, given a label template with two `{}` placeholders for the
-    # package and the target names. Used by the generated `requirements.bzl`
-    # files. Added in VERSION_NEXT_FEATURE.
-    requirement_label = requirement_label,
+    # `foo[bar]`, see the docs of the function above.
+    requirement_label = _requirement_label,
 )
 
 # The following are only exported here because they are used from
