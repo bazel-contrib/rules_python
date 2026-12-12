@@ -46,6 +46,7 @@ load(
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
 )
+load(":unavailable_package.bzl", "unavailable_package")
 load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
 
 _NO_MATCH_ERROR_TEMPLATE = """\
@@ -78,9 +79,11 @@ However, the command above will hide the `bazel config <config id>` message.
 _LABEL_NONE = labels.NONE
 _LABEL_CURRENT_CONFIG = Label("//python/config_settings:current_config")
 _LABEL_CURRENT_CONFIG_NO_MATCH = Label("//python/config_settings:is_not_matching_current_config")
+_LABEL_FAIL_AT_EXECUTION = Label("//python/config_settings:_is_unavailable_package_mode_fail_at_execution")
 _LABEL_WHEEL_AVAILABLE = Label("//python/private/pypi:wheel_available_for_current_config")
 _INCOMPATIBLE = "_no_wheel_for_current_config"
 _NO_MATCH_ERROR = "_no_wheel_for_current_config_error"
+_DEFAULT = "//conditions:default"
 
 def pkg_aliases(
         *,
@@ -105,7 +108,9 @@ def pkg_aliases(
       the targets of the package are incompatible (see
       `target_compatible_with`), so the targets that depend on them are
       skipped by `bazel build //...` and fail only if they are requested
-      explicitly.
+      explicitly. If the `unavailable_package_mode` flag is
+      `fail_at_execution`, then the targets are analysed and building them
+      fails instead.
     * The hub is not configured for the current Python version or platform.
       Then the analysis of the targets fails with an error that lists the
       supported configurations.
@@ -200,11 +205,7 @@ def pkg_aliases(
                 {_LABEL_CURRENT_CONFIG_NO_MATCH: _LABEL_NONE},
                 no_match_error = _NO_MATCH_ERROR_TEMPLATE.format(
                     config_settings = render.indent(
-                        "\n".join(sorted([
-                            value
-                            for key in actual
-                            for value in (key if type(key) == "tuple" else [key])
-                        ])),
+                        "\n".join(_config_settings(actual)),
                     ).lstrip(),
                     current_flags = str(_LABEL_CURRENT_CONFIG),
                 ),
@@ -219,16 +220,24 @@ def pkg_aliases(
             # is not available for them, so the targets are incompatible and
             # the targets that depend on them are skipped, unless they are
             # requested explicitly. No platform has the constraint value.
-            _native.filegroup(
+            #
+            # In the `fail_at_execution` mode the target is compatible and
+            # building it fails.
+            getattr(rules, "unavailable_package", unavailable_package)(
                 name = _INCOMPATIBLE,
-                target_compatible_with = [_LABEL_WHEEL_AVAILABLE],
+                package = name,
+                config_settings = _config_settings(actual),
+                target_compatible_with = select({
+                    _LABEL_FAIL_AT_EXECUTION: [],
+                    _DEFAULT: [_LABEL_WHEEL_AVAILABLE],
+                }),
                 visibility = ["//visibility:private"],
                 tags = ["manual"],
             )
             actual = actual | {setting: _INCOMPATIBLE for setting in unavailable}
 
         # The hub is not configured for anything else, which is an error.
-        actual["//conditions:default"] = _NO_MATCH_ERROR
+        actual[_DEFAULT] = _NO_MATCH_ERROR
 
     for name, target_name in target_names.items():
         if type(actual) == type(""):
@@ -271,6 +280,13 @@ def pkg_aliases(
             actual = "//_groups:{}_whl".format(group_name),
         )
 
+def _config_settings(actual):
+    return sorted([
+        str(setting)
+        for key in actual
+        for setting in (key if type(key) == "tuple" else [key])
+    ])
+
 def _unavailable_config_settings(actual, target_platforms):
     """Get the config settings of the hub that the package has no repo for.
 
@@ -283,11 +299,7 @@ def _unavailable_config_settings(actual, target_platforms):
     Returns:
         {type}`list[str]` The config settings in a deterministic order.
     """
-    available = {
-        str(setting): None
-        for key in actual
-        for setting in (key if type(key) == "tuple" else [key])
-    }
+    available = {setting: None for setting in _config_settings(actual)}
 
     unavailable = []
     for python_version, platforms in target_platforms.items():

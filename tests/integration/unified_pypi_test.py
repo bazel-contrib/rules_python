@@ -8,6 +8,9 @@ from tests.integration import runner
 
 _IS_WINDOWS = sys.platform == "win32"
 _VENV_PYPI_C = "--@rules_python//python/config_settings:venv=pypi_c"
+_FAIL_AT_EXECUTION = (
+    "--@rules_python//python/config_settings:unavailable_package_mode=fail_at_execution"
+)
 _INCOMPATIBLE_OUTPUT = "--output=starlark"
 _INCOMPATIBLE_EXPR = (
     "--starlark:expr=str(target.label) + ' incompatible='"
@@ -175,6 +178,80 @@ class UnifiedPypiTest(runner.TestCase):
             rf"{hub}//six:_no_wheel_for_current_config .*didn't satisfy "
             r"constraint .*//python/private/pypi:wheel_available_for_current_config",
         )
+
+    def test_platform_specific_package_fails_at_execution(self):
+        # With the flag the targets are compatible and the analysis succeeds.
+        result = self.run_bazel(
+            "cquery",
+            "--platforms=//:windows_x86_64",
+            _FAIL_AT_EXECUTION,
+            _INCOMPATIBLE_OUTPUT,
+            _INCOMPATIBLE_EXPR,
+            "set(@pypi//six @pypi//six:whl @pypi//six:data @pypi//six:dist_info)",
+        )
+        self.assertNotIn("incompatible=True", result.stdout)
+        self.assertEqual(result.stdout.count("incompatible=False"), 4, result.stdout)
+
+        # Building any of them fails with the explanation.
+        for target in ("@pypi//six", "@pypi//six:whl", "@pypi//six:dist_info"):
+            with self.subTest(target=target):
+                result = self.run_bazel(
+                    "build",
+                    "--platforms=//:windows_x86_64",
+                    _FAIL_AT_EXECUTION,
+                    target,
+                    check=False,
+                )
+                self._assert_fails_at_execution(result, platform="windows_x86_64")
+
+    @unittest.skipIf(_IS_WINDOWS, "six is available on Windows in pypi_c")
+    def test_platform_specific_package_dependents_fail_at_execution(self):
+        result = self.run_bazel(
+            "cquery",
+            _VENV_PYPI_C,
+            _FAIL_AT_EXECUTION,
+            _INCOMPATIBLE_OUTPUT,
+            _INCOMPATIBLE_EXPR,
+            "//unavailable:all",
+        )
+        for want in ("lib", "lib_test"):
+            with self.subTest(target=want):
+                self.assert_result_matches(
+                    result, f"(?m)//unavailable:{want} incompatible=False$"
+                )
+
+        # The `py_test` needs the sources of the package to be built.
+        for target in ("//unavailable:lib_test", "//unavailable/..."):
+            with self.subTest(target=target):
+                result = self.run_bazel(
+                    "build", _VENV_PYPI_C, _FAIL_AT_EXECUTION, target, check=False
+                )
+                self._assert_fails_at_execution(result)
+
+    def test_platform_not_configured_in_hub_fails_analysis_in_all_modes(self):
+        result = self.run_bazel(
+            "cquery",
+            "--platforms=//:linux_s390x",
+            _FAIL_AT_EXECUTION,
+            "@pypi//six",
+            check=False,
+        )
+        self.assertNotEqual(result.exit_code, 0)
+        self.assert_result_matches(result, "No matching wheel")
+        self.assert_result_matches(result, "_no_wheel_for_current_config_error")
+
+    def _assert_fails_at_execution(self, result, *, platform=""):
+        self.assertNotEqual(result.exit_code, 0)
+        output = result.stdout + result.stderr
+        self.assertNotIn("is incompatible and cannot be built", output)
+        self.assert_result_matches(
+            result,
+            r"ERROR: No matching wheel for current configuration's Python "
+            r"version and platform\.",
+        )
+        self.assert_result_matches(result, r'the distribution\s+"six" has no wheel')
+        self.assert_result_matches(result, rf"target platform: .*{platform}")
+        self.assert_result_matches(result, "unavailable_package_mode=fail_at_execution")
 
     def test_platform_specific_package_error_target_explains(self):
         result = self.run_bazel(

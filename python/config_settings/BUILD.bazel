@@ -13,6 +13,7 @@ load(
     "PrecompileFlag",
     "PrecompileSourceRetentionFlag",
     "PyiDepsToRunfilesFlag",
+    "UnavailablePackageModeFlag",
     "ValidateTestMainFlag",
     "VenvsSitePackages",
     "VenvsUseDeclareSymlinkFlag",
@@ -214,6 +215,22 @@ config_setting(
         ":venvs_site_packages": VenvsSitePackages.YES,
     },
     # NOTE: Only public because it is used in whl_library repos.
+    visibility = NOT_ACTUALLY_PUBLIC,
+)
+
+string_flag(
+    name = "unavailable_package_mode",
+    build_setting_default = UnavailablePackageModeFlag.INCOMPATIBLE,
+    values = UnavailablePackageModeFlag.flag_values(),
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "_is_unavailable_package_mode_fail_at_execution",
+    flag_values = {
+        ":unavailable_package_mode": UnavailablePackageModeFlag.FAIL_AT_EXECUTION,
+    },
+    # NOTE: Only public because it is used in pip hub repos.
     visibility = NOT_ACTUALLY_PUBLIC,
 )
 

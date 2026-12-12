@@ -29,7 +29,7 @@ exports_files(
 # No platform has this constraint value. The hub repositories use it in
 # `target_compatible_with` of the targets of the packages that have no wheel
 # for the current configuration, so that Bazel names it as the reason why a
-# target is incompatible.
+# target is incompatible. See also the `unavailable_package_mode` flag.
 constraint_setting(
     name = "wheel_availability",
     visibility = ["//visibility:private"],
@@ -373,6 +373,7 @@ bzl_library(
     srcs = ["pkg_aliases.bzl"],
     deps = [
         ":labels",
+        ":unavailable_package",
         ":whl_library_deps_targets",
         "//python/private:common_labels",
         "//python/private:text_util",
@@ -432,6 +433,15 @@ bzl_library(
         "//python/private:auth",
         "//python/private:envsubst",
         "//python/private:normalize_name",
+    ],
+)
+
+bzl_library(
+    name = "unavailable_package",
+    srcs = ["unavailable_package.bzl"],
+    deps = [
+        "//python/private:py_info",
+        "//python/private:reexports",
     ],
 )
 

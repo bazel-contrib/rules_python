@@ -58,7 +58,7 @@ _tests.append(_test_legacy_aliases)
 def _test_config_setting_aliases(env):
     # Use this function as it is used in pip_repository
     got = {}
-    filegroups = {}
+    unavailable = {}
     actual_no_match_error = []
 
     def mock_select(value, no_match_error = None):
@@ -74,7 +74,9 @@ def _test_config_setting_aliases(env):
         extra_aliases = ["my_special"],
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-            filegroup = lambda *, name, **kwargs: filegroups.update({name: kwargs}),
+        ),
+        rules = struct(
+            unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
         ),
         select = mock_select,
     )
@@ -98,7 +100,7 @@ def _test_config_setting_aliases(env):
             "//:my_config_setting": "@bar_baz_repo//:" + name,
             "//conditions:default": "_no_wheel_for_current_config_error",
         })
-    env.expect.that_dict(filegroups).contains_exactly({})
+    env.expect.that_dict(unavailable).contains_exactly({})
     env.expect.that_collection(actual_no_match_error).has_size(1)
     env.expect.that_str(actual_no_match_error[0]).contains("""\
 configuration settings:
@@ -113,7 +115,7 @@ _tests.append(_test_config_setting_aliases)
 
 def _test_unavailable_platforms(env):
     got = {}
-    filegroups = {}
+    unavailable = {}
     actual_no_match_error = []
 
     def mock_select(value, no_match_error = None):
@@ -139,7 +141,9 @@ def _test_unavailable_platforms(env):
         },
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-            filegroup = lambda *, name, **kwargs: filegroups.update({name: kwargs}),
+        ),
+        rules = struct(
+            unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
         ),
         select = mock_select,
     )
@@ -155,10 +159,21 @@ def _test_unavailable_platforms(env):
             "//_config:is_cp313_linux_x86_64_freethreaded": "_no_wheel_for_current_config",
             "//conditions:default": "_no_wheel_for_current_config_error",
         })
-    env.expect.that_dict(filegroups).contains_exactly({
+
+    # The target is incompatible by default and it is compatible, but fails
+    # to build with the `unavailable_package_mode=fail_at_execution` flag.
+    env.expect.that_dict(unavailable).contains_exactly({
         "_no_wheel_for_current_config": {
+            "config_settings": [
+                "//_config:is_cp311_linux_x86_64",
+                "//_config:is_cp312",
+            ],
+            "package": "bar_baz",
             "tags": ["manual"],
-            "target_compatible_with": [Label("//python/private/pypi:wheel_available_for_current_config")],
+            "target_compatible_with": {
+                Label("//python/config_settings:_is_unavailable_package_mode_fail_at_execution"): [],
+                "//conditions:default": [Label("//python/private/pypi:wheel_available_for_current_config")],
+            },
             "visibility": ["//visibility:private"],
         },
     })
@@ -175,7 +190,7 @@ configuration settings:
 _tests.append(_test_unavailable_platforms)
 
 def _test_available_on_all_platforms(env):
-    filegroups = {}
+    unavailable = {}
 
     pkg_aliases(
         name = "bar_baz",
@@ -190,12 +205,14 @@ def _test_available_on_all_platforms(env):
         },
         native = struct(
             alias = lambda **_: None,
-            filegroup = lambda *, name, **kwargs: filegroups.update({name: kwargs}),
+        ),
+        rules = struct(
+            unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
         ),
         select = lambda value, no_match_error = None: value,
     )
 
-    env.expect.that_dict(filegroups).contains_exactly({})
+    env.expect.that_dict(unavailable).contains_exactly({})
 
 _tests.append(_test_available_on_all_platforms)
 
@@ -221,7 +238,6 @@ def _test_config_setting_aliases_many(env):
         extra_aliases = ["my_special"],
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-            filegroup = lambda **_: None,
             config_setting = lambda **_: None,
         ),
         select = mock_select,
@@ -274,7 +290,6 @@ def _test_multiplatform_whl_aliases(env):
         extra_aliases = [],
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-            filegroup = lambda **_: None,
         ),
         select = mock_select,
     )
@@ -378,7 +393,9 @@ def _test_group_aliases_no_match(env):
         },
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-            filegroup = lambda **_: None,
+        ),
+        rules = struct(
+            unavailable_package = lambda **_: None,
         ),
         select = lambda value, no_match_error = None: value,
     )
