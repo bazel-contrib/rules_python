@@ -1,0 +1,3 @@
+load(":requirement_cycles_tests.bzl", "requirement_cycles_test_suite")
+
+requirement_cycles_test_suite(name = "requirement_cycles_tests")
