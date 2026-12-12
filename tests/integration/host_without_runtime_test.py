@@ -1,7 +1,8 @@
 """Integration test for a `_host` repo without a runtime for the host.
 
 The `python_3_12_99_host` repo only has a riscv64 runtime. Fetching and
-vendoring it must work on any host; only building its interpreter fails.
+vendoring it must work on any host, and so must building with the default
+version; only building its interpreter fails.
 """
 
 import unittest
@@ -17,6 +18,9 @@ class HostWithoutRuntimeTest(runner.TestCase):
             f"--vendor_dir={self.test_tmp_dir / 'vendor'}",
             "--repo=@python_3_12_99_host",
         )
+
+        # The default version has a runtime for the host, so it still builds.
+        self.run_bazel("build", "//:main")
 
         result = self.run_bazel("build", "@python_3_12_99_host//:python", check=False)
         self.assertNotEqual(result.exit_code, 0, "Expected build to fail")

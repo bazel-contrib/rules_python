@@ -1,1 +1,7 @@
-# Intentionally empty; the test only uses the `python_3_12_99_host` repo.
+load("@rules_python//python:py_binary.bzl", "py_binary")
+
+# Uses the default 3.13 toolchain, which has a runtime for the host.
+py_binary(
+    name = "main",
+    srcs = ["main.py"],
+)
