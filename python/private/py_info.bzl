@@ -720,6 +720,7 @@ def _PyInfoBuilder_typedef():
 
     :::{field} venv_symlinks
     :type: DepsetBuilder[tuple[str | None, str]]
+    :::
     """
 
 def _new_raw_py_info_builder(type_checking_info = None):

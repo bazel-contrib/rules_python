@@ -7,14 +7,14 @@ load(":patch_whl.bzl", "get_whl_patches", "patch_whl")
 load(":pep508_requirement.bzl", "requirement")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
 load(":whl_extract.bzl", "whl_extract")
-load(":whl_metadata.bzl", "parse_entry_points", "whl_metadata")
+load(":whl_metadata.bzl", "find_whl_metadata", "parse_entry_points", "whl_metadata")
 
-def _get_entry_points(rctx, install_dir_path, metadata):
-    dist_info_dir = "{}-{}.dist-info".format(
-        metadata.name.replace("-", "_"),
-        metadata.version.replace("-", "_"),
-    )
-    entry_points_txt = install_dir_path.get_child(dist_info_dir).get_child("entry_points.txt")
+def _get_entry_points(rctx, install_dir_path, logger):
+    # Use the .dist-info directory that holds METADATA instead of building its
+    # name from the METADATA Name, whose case can differ from the directory
+    # (e.g. `Name: Pygments` in `pygments-2.21.0.dist-info`).
+    metadata_file = find_whl_metadata(install_dir = install_dir_path, logger = logger)
+    entry_points_txt = metadata_file.dirname.get_child("entry_points.txt")
     if entry_points_txt.exists:
         return parse_entry_points(rctx.read(entry_points_txt))
     return {}
@@ -120,7 +120,7 @@ def patch_and_extract_whl(rctx, *, whl_path, logger, sdist_filename = None, whl_
     }))
     namespace_package_files = pypi_repo_utils.find_namespace_package_files(rctx, install_dir_path)
 
-    entry_points = _get_entry_points(rctx, install_dir_path, metadata)
+    entry_points = _get_entry_points(rctx, install_dir_path, logger)
     _move_scripts_needing_shebang_rewrite(rctx, entry_points)
 
     build_file_contents = generate_whl_library_build_bazel(

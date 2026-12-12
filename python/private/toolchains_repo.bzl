@@ -338,7 +338,7 @@ def _host_compatible_python_repo_impl(rctx):
     rctx.file("BUILD.bazel", _HOST_TOOLCHAIN_BUILD_CONTENT)
 
     os_name = repo_utils.get_platforms_os_name(rctx)
-    impl_repo_name = _get_host_impl_repo_name(
+    impl_repo_name = get_host_impl_repo_name(
         rctx = rctx,
         logger = repo_utils.logger(rctx),
         python_version = rctx.attr.python_version,
@@ -563,7 +563,7 @@ def sorted_host_platforms(platform_map):
         for key in sorted_host_platform_names(platform_map.keys())
     }
 
-def _get_host_impl_repo_name(*, rctx, logger, python_version, os_name, cpu_name, platforms):
+def get_host_impl_repo_name(*, rctx, logger, python_version, os_name, cpu_name, platforms):
     """Gets the host platform.
 
     Args:
@@ -615,20 +615,21 @@ def _get_host_impl_repo_name(*, rctx, logger, python_version, os_name, cpu_name,
 
     if candidates:
         env_var = "RULES_PYTHON_REPO_TOOLCHAIN_{}_{}_{}".format(
-            python_version.replace(".", "_"),
+            (python_version or candidates[0][1].python_version).replace(".", "_"),
             os_name.upper(),
             cpu_name.upper(),
         )
+        candidate_names = [platform for platform, _ in candidates]
         preference = rctx.getenv(env_var)
         if preference == None:
             logger.info("Consider using '{}' to select from one of the platforms: {}".format(
                 env_var,
-                candidates,
+                candidate_names,
             ))
-        elif preference not in candidates:
-            return logger.fail("Please choose a preferred interpreter out of the following platforms: {}".format(candidates))
+        elif preference not in candidate_names:
+            return logger.fail("Please choose a preferred interpreter out of the following platforms: {}".format(candidate_names))
         else:
-            candidates = [preference]
+            candidates = [candidates[candidate_names.index(preference)]]
 
     if candidates:
         platform_name, meta = candidates[0]

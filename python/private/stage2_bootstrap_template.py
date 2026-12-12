@@ -60,9 +60,16 @@ _COVERAGE_RCFILES = "%coverage_rcfiles%"
 # The name of the main repository in the runfiles.
 _WORKSPACE_NAME = "%workspace_name%"
 
-# runfiles-root-relative path to a file with binary-specific build information
+# runfiles-root-relative path to a file with the `TARGET` and `STAMPED` lines
+# of the build data.
 # It uses forward slashes, so must be converted for proper usage on Windows.
 BUILD_DATA_FILE = "%build_data_file%"
+
+# runfiles-root-relative paths to Bazel's volatile and stable workspace status
+# files. Empty if the binary isn't stamped.
+# They use forward slashes, so must be converted for proper usage on Windows.
+_VOLATILE_STATUS_FILE = "%volatile_status_file%"
+_STABLE_STATUS_FILE = "%stable_status_file%"
 
 # ===== Template substitutions end =====
 
@@ -107,6 +114,34 @@ if IS_WINDOWS:
     VENV_ROOT = norm_slashes(VENV_ROOT)
     VENV_SITE_PACKAGES = norm_slashes(VENV_SITE_PACKAGES)
     BUILD_DATA_FILE = norm_slashes(BUILD_DATA_FILE)
+    _VOLATILE_STATUS_FILE = norm_slashes(_VOLATILE_STATUS_FILE)
+    _STABLE_STATUS_FILE = norm_slashes(_STABLE_STATUS_FILE)
+
+
+def _read_runfile(rf, rlocation_path):
+    """Reads a runfile as text.
+
+    Args:
+        rf: The `Runfiles` object to resolve the path with.
+        rlocation_path: Runfiles-root-relative path of the file.
+
+    Returns:
+        The content of the file, decoded as UTF-8 without a leading BOM.
+    """
+    path = rf.Rlocation(rlocation_path)
+    if IS_WINDOWS:
+        path = os.path.normpath(path)
+    try:
+        # Use utf-8-sig to handle Windows BOM
+        with open(path, encoding="utf-8-sig") as fp:
+            return fp.read()
+    except Exception as exc:
+        if hasattr(exc, "add_note"):
+            exc.add_note(f"runfiles lookup path: {rlocation_path}")
+            exc.add_note(f"exists: {os.path.exists(path)}")
+            can_read = os.access(path, os.R_OK)
+            exc.add_note(f"readable: {can_read}")
+        raise
 
 
 class BazelBinaryInfoModule(types.ModuleType):
@@ -114,27 +149,34 @@ class BazelBinaryInfoModule(types.ModuleType):
 
     @cache
     def get_build_data(self):
-        """Returns a string of the raw build data."""
+        """Returns a string of the raw build data.
+
+        The build data consists of the lines of the build data file followed by
+        the lines of the volatile and the stable workspace status files, if the
+        binary is stamped.
+        """
         try:
             # Prefer dep via pypi
             import runfiles
         except ImportError:
             from python.runfiles import runfiles
-        rlocation_path = self.BUILD_DATA_FILE
-        path = runfiles.Create().Rlocation(rlocation_path)
-        if IS_WINDOWS:
-            path = os.path.normpath(path)
-        try:
-            # Use utf-8-sig to handle Windows BOM
-            with open(path, encoding="utf-8-sig") as fp:
-                return fp.read()
-        except Exception as exc:
-            if hasattr(exc, "add_note"):
-                exc.add_note(f"runfiles lookup path: {rlocation_path}")
-                exc.add_note(f"exists: {os.path.exists(path)}")
-                can_read = os.access(path, os.R_OK)
-                exc.add_note(f"readable: {can_read}")
-            raise
+        rf = runfiles.Create()
+        parts = []
+
+        # The status file paths are module globals on purpose: only
+        # `BUILD_DATA_FILE` is part of the `bazel_binary_info` module.
+        for rlocation_path in (
+            self.BUILD_DATA_FILE,
+            _VOLATILE_STATUS_FILE,
+            _STABLE_STATUS_FILE,
+        ):
+            if not rlocation_path:
+                continue
+            content = _read_runfile(rf, rlocation_path)
+            if content and not content.endswith("\n"):
+                content += "\n"
+            parts.append(content)
+        return "".join(parts)
 
 
 sys.modules["bazel_binary_info"] = BazelBinaryInfoModule("bazel_binary_info")
@@ -147,34 +189,46 @@ def get_windows_path_with_unc_prefix(path):
     if not IS_WINDOWS or sys.version_info[0] < 3:
         return path
 
-    # Starting in Windows 10, version 1607(OS build 14393), MAX_PATH limitations have been
-    # removed from common Win32 file and directory functions.
-    # Related doc: https://docs.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=cmd#enable-long-paths-in-windows-10-version-1607-and-later
-    import platform
-
-    win32_version = None
-    # Windows 2022 with Python 3.12.8 gives flakey errors, so try a couple times.
-    for _ in range(3):
-        try:
-            win32_version = platform.win32_ver()[1]
-            break
-        except (ValueError, KeyError):
-            pass
-    if win32_version and win32_version >= "10.0.14393":
-        return path
-
     # import sysconfig only now to maintain python 2.6 compatibility
     import sysconfig
 
     if sysconfig.get_platform() == "mingw":
         return path
 
-    # Lets start the unicode fun
-    if path.startswith(unicode_prefix):  # noqa: F821
+    unicode_prefix = "\\\\?\\"
+    if path.startswith(unicode_prefix):
         return path
 
     # os.path.abspath returns a normalized absolute path
-    return unicode_prefix + os.path.abspath(path)  # noqa: F821
+    path = os.path.abspath(path)
+    # Only add the prefix when it's needed, so that other paths, e.g. __file__,
+    # are unchanged: the prefix turns off normalization, e.g. of "..". 248 is
+    # the limit for directories.
+    if len(path) < 248 or _long_paths_enabled():
+        return path
+    if path.startswith("\\\\"):
+        return unicode_prefix + "UNC\\" + path[2:]
+    return unicode_prefix + path
+
+
+@cache
+def _long_paths_enabled():
+    """Returns whether LongPathsEnabled is set, which is off by default."""
+    # Read the registry instead of calling RtlAreLongPathsEnabled() through
+    # ctypes. ctypes needs to load _ctypes.pyd, and LongPathsEnabled doesn't
+    # apply to loading DLLs, so the import fails when Python itself is under
+    # a long path, e.g. in runfiles. winreg is built in, so it always works.
+    # python.exe opts in to long paths, so the registry value is enough.
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\FileSystem",
+        ) as key:
+            return bool(winreg.QueryValueEx(key, "LongPathsEnabled")[0])
+    except (ImportError, OSError):
+        return False
 
 
 def print_verbose(*args, mapping=None, values=None):
@@ -229,7 +283,9 @@ def find_runfiles_root(main_rel_path):
             runfiles_dir = runfiles_manifest_file[:-9]
     # Be defensive: the runfiles dir should contain our main entry point. If
     # it doesn't, then it must not be our runfiles directory.
-    if runfiles_dir and os.path.exists(os.path.join(runfiles_dir, main_rel_path)):
+    if runfiles_dir and os.path.exists(
+        get_windows_path_with_unc_prefix(os.path.join(runfiles_dir, main_rel_path))
+    ):
         return runfiles_dir
 
     # Clear RUNFILES_DIR & RUNFILES_MANIFEST_FILE since the runfiles dir was
