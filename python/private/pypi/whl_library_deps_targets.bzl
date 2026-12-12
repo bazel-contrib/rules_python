@@ -16,7 +16,7 @@ load(
     "group_nodes",
     "whl_extra_label",
 )
-load(":pep508_deps.bzl", "deps", "parse_requires_dist")
+load(":pep508_deps.bzl", "deps", "deps_cache", "parse_requires_dist")
 
 def _warn(msg):
     # buildifier: disable=print
@@ -89,12 +89,13 @@ def whl_library_deps_targets(
             because an unknown extra has no dependencies. A warning is
             printed for them, like `pip` does.
         include: {type}`list[str]` The list of packages to include.
-        hub_extras: {type}`dict[str, list[str]] | None` The extras of
+        hub_extras: {type}`dict[str, list[str] | None] | None` The extras of
             each package that are available in the hub, which is the
             `packages` value of the hub `config.bzl`. A dependency on an
             extra that is not available uses the package without that extra
             and a warning is printed. The `[<extra>]` targets are created for
             the extras of this package, because the hub has aliases to them.
+            A `None` value means that no extras are available.
         deps_with_extras: {type}`bool` Use the extras written in
             `requires_dist` for the dependencies, e.g. `bar[socks]` is a
             dependency on the `[socks]` target of `bar`. This needs
@@ -207,7 +208,9 @@ def whl_library_deps_targets(
     # NOTE: the hub extras are requested for any version of the package in the
     # hub, so the warning below may be for a version that the extra is not
     # requested for.
-    self_hub_extras = (hub_extras or {}).get(self_name, [])
+    # A `None` value is the format of the `packages` in the hub `config.bzl`
+    # before the extras were recorded.
+    self_hub_extras = (hub_extras or {}).get(self_name) or []
 
     # The group library depends on the targets of the extras that are members
     # of the group, so they are needed even if nothing else requests them.
@@ -252,13 +255,16 @@ def whl_library_deps_targets(
         for extra in extras_targets
     ] + ([(base_label, base_whl_label, "", [])] if has_base_target else [])
 
-    aliases = dict(aliases)
+    # In the legacy mode the public targets of the members are the group
+    # library together with the target of the member, because a member with
+    # a marker is not in the group library on all of the platforms.
+    legacy_members = {}
     if group_label:
         for extra in [""] + extras_targets:
             if is_member(extra):
-                aliases[extra_label(extra) if extra else PY_LIBRARY_PUBLIC_LABEL] = group_label.format(PY_LIBRARY_PUBLIC_LABEL)
-        if is_whl_member:
-            aliases[WHEEL_FILE_PUBLIC_LABEL] = group_label.format(WHEEL_FILE_PUBLIC_LABEL)
+                legacy_members[_name(extra, PY_LIBRARY_PUBLIC_LABEL)[1:]] = _name(extra, PY_LIBRARY_PUBLIC_LABEL)
+
+    aliases = dict(aliases)
 
     if not requires_dist:
         # If the package is in a group but has no deps, we still need the labels to point at
@@ -271,6 +277,21 @@ def whl_library_deps_targets(
         native.alias(
             name = alias,
             actual = actual,
+            visibility = visibility,
+        )
+
+    for public, impl in legacy_members.items() if hasattr(rules, "py_library") else []:
+        rules.py_library(
+            name = public,
+            deps = [":" + impl, group_label.format(PY_LIBRARY_PUBLIC_LABEL)],
+            visibility = visibility,
+        )
+    if group_label and is_whl_member and hasattr(native, "filegroup"):
+        # The wheel of the package is the only default output, the group
+        # library only has the wheels of the members as `data`.
+        native.filegroup(
+            name = WHEEL_FILE_PUBLIC_LABEL,
+            srcs = [":" + whl_file_label, group_label.format(WHEEL_FILE_PUBLIC_LABEL)],
             visibility = visibility,
         )
 
@@ -314,6 +335,10 @@ def whl_library_deps_targets(
         )
 
     reqs = parse_requires_dist(requires_dist)
+
+    # The targets of the extras use the same requirements, so the markers are
+    # evaluated and the included packages are normalized once.
+    cache = deps_cache(include)
     select_fn = rules.select if hasattr(rules, "select") else select
 
     def _whl_label(dep):
@@ -328,7 +353,7 @@ def whl_library_deps_targets(
         package_deps = deps(
             name = self_name,
             reqs = reqs,
-            include = include,
+            cache = cache,
             excludes = _excludes(extra),
             extras = want_extras,
             keep_extras = deps_with_extras,
@@ -357,7 +382,7 @@ def whl_library_deps_targets(
             whl_deps = deps(
                 name = self_name,
                 reqs = reqs,
-                include = include,
+                cache = cache,
                 excludes = nodes.keys(),
                 extras = want_extras,
             )
@@ -431,7 +456,9 @@ def whl_library_deps_targets(
             "the lock file; add them to the requirements or the lock file"
         ).format(
             self_desc,
-            hub = dep_template.partition("//")[0] or "hub",
+            # The hub or, if the whl repositories depend on each other, the
+            # whl repository of this package.
+            hub = dep_template.format(name = self_name, target = "").partition("//")[0],
             deps = ", ".join(sorted(missing_extras)),
         ))
 

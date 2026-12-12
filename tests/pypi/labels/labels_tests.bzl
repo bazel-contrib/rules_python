@@ -2,7 +2,7 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python:pip.bzl", "pip_utils")
-load("//python/private/pypi:labels.bzl", "extra_label", "group_member", "group_members", "group_name_by_package", "group_nodes", "requirement_label")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:labels.bzl", "extra_label", "group_member_error", "group_members", "group_name_by_package", "group_nodes", "requirement_label")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -85,9 +85,25 @@ def _test_group_member(env):
         "foo[]": "foo",
         "foo[bar]": "foo[bar]",
     }.items():
-        env.expect.where(spec = spec).that_str(group_member(spec)).equals(want)
+        env.expect.where(spec = spec).that_collection(group_members([spec])).contains_exactly([want])
 
 _tests.append(_test_group_member)
+
+def _test_group_member_error(env):
+    for spec, want in {
+        "foo": None,
+        "foo @ https://example.org/foo.whl": "version or a URL: foo @ https://example.org/foo.whl",
+        "foo==1.0": "version or a URL: foo==1.0",
+        "foo[bar]; sys_platform == 'linux'": None,
+        "foo[bar]>=1; sys_platform == 'linux'": "version or a URL: foo[bar]>=1; sys_platform == 'linux'",
+    }.items():
+        got = group_member_error(spec)
+        if want == None:
+            env.expect.where(spec = spec).that_bool(got == None).equals(True)
+        else:
+            env.expect.where(spec = spec).that_str(got).contains(want)
+
+_tests.append(_test_group_member_error)
 
 def _test_group_members(env):
     specs = [
@@ -98,14 +114,14 @@ def _test_group_members(env):
     ]
     env.expect.that_collection(group_members(specs)).contains_exactly([
         "foo",
-        "foo[b]; sys_platform == 'linux'",
         "foo[a]; sys_platform == 'linux'",
+        "foo[b]; sys_platform == 'linux'",
         "bar[x]",
     ]).in_order()
     env.expect.that_collection(group_members(specs, keep_markers = False)).contains_exactly([
         "foo",
-        "foo[b]",
         "foo[a]",
+        "foo[b]",
         "bar[x]",
     ]).in_order()
 

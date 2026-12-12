@@ -199,9 +199,10 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
         # `config.bzl` otherwise.
         extras = list(extras),
         hub_extras = graph.hub_extras,
-        # The dependencies use the extras in the `Requires-Dist`, if there is
-        # a hub that has the targets for them.
-        deps_with_extras = not graph.legacy,
+        # The dependencies use the extras in the `Requires-Dist` that are
+        # locked, which the hub or the config repository of `WORKSPACE`
+        # have.
+        deps_with_extras = True,
         include = graph.versions.keys(),
         deps_without_extras = graph.deps_without_extras,
         dep_template = dep_template,
@@ -238,8 +239,16 @@ def _hub_package(graph, *, name, repos, group_name, groups):
 def _group_libraries(graph, *, package, repo_prefix, groups):
     for group_name, members in groups.items():
         lib = group_library(repo_prefix, group_name, members)
-        _add(graph, package, lib.name + "_pkg", lib.lib_deps)
-        _add(graph, package, lib.name + "_whl", lib.whl_deps)
+        for setting, expression in lib.settings.items():
+            graph.settings["{}:is_{}_true".format(package, setting)] = expression
+        lib_deps = list(lib.lib_deps)
+        whl_deps = list(lib.whl_deps)
+        for setting in lib.settings:
+            condition = ":is_{}_true".format(setting)
+            lib_deps.extend(_select({condition: lib.lib_select[setting], _DEFAULT: []}))
+            whl_deps.extend(_select({condition: lib.whl_select[setting], _DEFAULT: []}))
+        _add(graph, package, lib.name + "_pkg", lib_deps)
+        _add(graph, package, lib.name + "_whl", whl_deps)
 
 # buildifier: disable=unnamed-macro
 def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_without_extras = False):
@@ -300,7 +309,7 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_with
     groups = {
         group_name: [
             member
-            for member in group_members(members, keep_markers = not legacy)
+            for member in group_members(members)
             if group_nodes([member]).keys()[0] in all_locked
         ]
         for group_name, members in groups.items()
