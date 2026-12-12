@@ -12,6 +12,7 @@ can be compared with what an installer would install.
 
 load("//python/private:normalize_name.bzl", "normalize_name")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:generate_group_library_build_bazel.bzl", "group_library")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:labels.bzl", "extra_label", "whl_extra_label")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_requirement.bzl", "requirement")  # buildifier: disable=bzl-visibility
@@ -571,12 +572,43 @@ def _any_extra(marker, env, extras):
     return False
 
 def expect_no_cycle(env, graph):
-    """Expect that there are no cycles and that all of the targets exist."""
+    """Expect that there are no cycles and that all of the targets exist.
+
+    The targets with the wheels are a part of the graph, and they are also
+    expected to bring the wheels of the same packages as the libraries.
+
+    Args:
+        env: the test env.
+        graph: the value returned by `build_graph`.
+    """
     cycle = find_cycle(graph)
     env.expect.where(
         cycle = " -> ".join(cycle),
     ).that_bool(bool(cycle)).equals(False)
     env.expect.that_collection(dangling_labels(graph)).contains_exactly([])
+
+    for platform, packages in graph.locked.items():
+        for name in packages:
+            for pkg_target, whl_target in _whl_targets(graph, name).items():
+                env.expect.where(
+                    target = label(graph, name, whl_target),
+                    platform = platform,
+                ).that_collection(
+                    closure(graph, label(graph, name, whl_target), platform),
+                ).contains_exactly(
+                    closure(graph, label(graph, name, pkg_target), platform),
+                )
+
+def _whl_targets(graph, name):
+    """Return the names of the libraries and of the targets with their wheels."""
+    targets = {"pkg": "whl"}
+    if graph.legacy:
+        return targets
+
+    # The hub has the targets for the locked extras.
+    for extra in [""] + graph.hub_extras[name]:
+        targets[extra_label(extra)] = whl_extra_label(extra)
+    return targets
 
 def expect_cycle(env, graph):
     """Expect that there is a cycle, e.g. if the packages are not in a group."""

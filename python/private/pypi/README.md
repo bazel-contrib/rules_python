@@ -21,3 +21,6 @@ all of the whl repositories need to have:
   `Provides-Extra` fields of the wheel `METADATA`. The hub uses the `[]` target
   and the `[<extra>]` targets for the extras that the lock file requests, so
   they are always created, even if the package does not provide the extra.
+* `_whl[]` and `_whl[<extra>]`: the wheels of the `[]` and `[<extra>]` targets
+  and of their dependencies, which are also created by
+  `whl_library_deps_targets`. The hub creates its `whl` target from them.

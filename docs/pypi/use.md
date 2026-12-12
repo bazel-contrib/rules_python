@@ -157,10 +157,9 @@ between the packages use the `pkg` targets and ignore the extras from the wheel
 applies to `pip_parse` in `WORKSPACE`, unless `use_hub_alias_dependencies` is
 set, because the repositories of the wheels depend on each other directly.
 
-With bzlmod the `whl` targets, e.g. `@pypi//foo:whl`, do not use the extras
-and include only the wheels of the package and its dependencies without extras.
-In `WORKSPACE` they include the wheels of the dependencies of the extras
-requested in the lock file like before.
+The `whl` targets, e.g. `@pypi//foo:whl`, include the wheels of the
+dependencies of the extras requested in the lock file, like the `pkg` targets
+include their libraries.
 
 With bzlmod, and in `WORKSPACE` with `use_hub_alias_dependencies = True`, the
 members of the `experimental_requirement_cycles` groups are the packages
@@ -174,10 +173,9 @@ The `[]` and `[extra]` targets were added.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
 The dependencies of the packages use the extras from the wheel `METADATA`,
-previously such extras were ignored. With bzlmod the `whl` targets no longer
-include the wheels of the dependencies of the extras. A warning is printed for
-the extras that the package does not provide and for the extras from the wheel
-`METADATA` that are not in the lock file.
+previously such extras were ignored. A warning is printed for the extras that
+the package does not provide and for the extras from the wheel `METADATA` that
+are not in the lock file.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
