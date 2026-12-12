@@ -15,11 +15,11 @@
 ""
 
 load("@bazel_skylib//lib:sets.bzl", "sets")
+load("@pypackaging.bzl", "pypackaging")
 load("@toml.bzl", "toml")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
 load("//python/private:text_util.bzl", "render")
-load("//python/private:version.bzl", "version")
 load(":default_platforms.bzl", "default_platforms")
 load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "host_platform", "parse_requirements", "select_requirement")
@@ -28,6 +28,21 @@ load(":pip_repository_attrs.bzl", "ATTRS")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
 load(":render_pkg_aliases.bzl", "render_pkg_aliases")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
+
+# The platforms that `pip_parse` resolves the lock files for; the host platform
+# has to be one of them for its packages to be generated.
+PIP_PARSE_PLATFORMS = [
+    "linux_aarch64",
+    "linux_arm",
+    "linux_ppc",
+    "linux_riscv64",
+    "linux_s390x",
+    "linux_x86_64",
+    "osx_aarch64",
+    "osx_x86_64",
+    "windows_aarch64",
+    "windows_x86_64",
+]
 
 _CONFIG_REPO_TEMPLATE = """"{name}__config"
     whl_config_repo(
@@ -101,20 +116,10 @@ def _pip_repository_impl(rctx):
         arguments = ["-c", "import sys; print(sys.version.split()[0])"],
     )
     python_version = result.stdout.strip().splitlines()[-1]
-    platforms = [
-        "linux_aarch64",
-        "linux_arm",
-        "linux_ppc",
-        "linux_riscv64",
-        "linux_s390x",
-        "linux_x86_64",
-        "osx_aarch64",
-        "osx_x86_64",
-        "windows_x86_64",
-    ]
+    platforms = PIP_PARSE_PLATFORMS
 
     marker_env = env(os = rctx.os.name, arch = rctx.os.arch, python_version = python_version)
-    parsed_python_version = version.parse(python_version, strict = True)
+    parsed_python_version = pypackaging.version.parse(python_version)
     platform_defaults = default_platforms()
     requirements_by_platform = parse_requirements(
         rctx,

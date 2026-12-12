@@ -60,9 +60,16 @@ _COVERAGE_RCFILES = "%coverage_rcfiles%"
 # The name of the main repository in the runfiles.
 _WORKSPACE_NAME = "%workspace_name%"
 
-# runfiles-root-relative path to a file with binary-specific build information
+# runfiles-root-relative path to a file with the `TARGET` and `STAMPED` lines
+# of the build data.
 # It uses forward slashes, so must be converted for proper usage on Windows.
 BUILD_DATA_FILE = "%build_data_file%"
+
+# runfiles-root-relative paths to Bazel's volatile and stable workspace status
+# files. Empty if the binary isn't stamped.
+# They use forward slashes, so must be converted for proper usage on Windows.
+_VOLATILE_STATUS_FILE = "%volatile_status_file%"
+_STABLE_STATUS_FILE = "%stable_status_file%"
 
 # ===== Template substitutions end =====
 
@@ -107,6 +114,34 @@ if IS_WINDOWS:
     VENV_ROOT = norm_slashes(VENV_ROOT)
     VENV_SITE_PACKAGES = norm_slashes(VENV_SITE_PACKAGES)
     BUILD_DATA_FILE = norm_slashes(BUILD_DATA_FILE)
+    _VOLATILE_STATUS_FILE = norm_slashes(_VOLATILE_STATUS_FILE)
+    _STABLE_STATUS_FILE = norm_slashes(_STABLE_STATUS_FILE)
+
+
+def _read_runfile(rf, rlocation_path):
+    """Reads a runfile as text.
+
+    Args:
+        rf: The `Runfiles` object to resolve the path with.
+        rlocation_path: Runfiles-root-relative path of the file.
+
+    Returns:
+        The content of the file, decoded as UTF-8 without a leading BOM.
+    """
+    path = rf.Rlocation(rlocation_path)
+    if IS_WINDOWS:
+        path = os.path.normpath(path)
+    try:
+        # Use utf-8-sig to handle Windows BOM
+        with open(path, encoding="utf-8-sig") as fp:
+            return fp.read()
+    except Exception as exc:
+        if hasattr(exc, "add_note"):
+            exc.add_note(f"runfiles lookup path: {rlocation_path}")
+            exc.add_note(f"exists: {os.path.exists(path)}")
+            can_read = os.access(path, os.R_OK)
+            exc.add_note(f"readable: {can_read}")
+        raise
 
 
 class BazelBinaryInfoModule(types.ModuleType):
@@ -114,27 +149,34 @@ class BazelBinaryInfoModule(types.ModuleType):
 
     @cache
     def get_build_data(self):
-        """Returns a string of the raw build data."""
+        """Returns a string of the raw build data.
+
+        The build data consists of the lines of the build data file followed by
+        the lines of the volatile and the stable workspace status files, if the
+        binary is stamped.
+        """
         try:
             # Prefer dep via pypi
             import runfiles
         except ImportError:
             from python.runfiles import runfiles
-        rlocation_path = self.BUILD_DATA_FILE
-        path = runfiles.Create().Rlocation(rlocation_path)
-        if IS_WINDOWS:
-            path = os.path.normpath(path)
-        try:
-            # Use utf-8-sig to handle Windows BOM
-            with open(path, encoding="utf-8-sig") as fp:
-                return fp.read()
-        except Exception as exc:
-            if hasattr(exc, "add_note"):
-                exc.add_note(f"runfiles lookup path: {rlocation_path}")
-                exc.add_note(f"exists: {os.path.exists(path)}")
-                can_read = os.access(path, os.R_OK)
-                exc.add_note(f"readable: {can_read}")
-            raise
+        rf = runfiles.Create()
+        parts = []
+
+        # The status file paths are module globals on purpose: only
+        # `BUILD_DATA_FILE` is part of the `bazel_binary_info` module.
+        for rlocation_path in (
+            self.BUILD_DATA_FILE,
+            _VOLATILE_STATUS_FILE,
+            _STABLE_STATUS_FILE,
+        ):
+            if not rlocation_path:
+                continue
+            content = _read_runfile(rf, rlocation_path)
+            if content and not content.endswith("\n"):
+                content += "\n"
+            parts.append(content)
+        return "".join(parts)
 
 
 sys.modules["bazel_binary_info"] = BazelBinaryInfoModule("bazel_binary_info")
