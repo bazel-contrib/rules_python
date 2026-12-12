@@ -110,14 +110,16 @@ only the targets in the whl repositories have them.
 
 All of the targets of a package that is in an
 {attr}`pip.parse.experimental_requirement_cycles` group include the whole
-group. The members of the group are the packages with the extras from the lock
-file, so the `[]` target of a member includes them as well.
+group.
 
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
 an unknown extra does not have any dependencies. A warning is printed when the
 package is loaded, e.g. `WARNING: foo 1.0 does not provide the extra 'nope'`,
-which is how `pip` handles the unknown extras. The extras that a package
+which is how `pip` handles the unknown extras. With bzlmod the warning is
+printed for all of the versions of the package in the hub that do not provide
+the extra, because the extras are not passed to the repositories of the
+wheels. The extras that a package
 provides are the `Provides-Extra` fields of the wheel `METADATA` and the extras
 that are used in the markers of its requirements, e.g. `extra == "socks"`,
 because the old metadata versions do not have the `Provides-Extra` fields.
@@ -138,8 +140,9 @@ and include only the wheels of the package and its dependencies without extras.
 In `WORKSPACE` they include the wheels of the dependencies of the extras
 requested in the lock file like before.
 
-With bzlmod the members of the `experimental_requirement_cycles` groups are
-the packages without extras. The dependencies of the extras from the lock file
+With bzlmod, and in `WORKSPACE` with `use_hub_alias_dependencies = True`, the
+members of the `experimental_requirement_cycles` groups are the packages
+without extras. The dependencies of the extras from the lock file
 are included by depending on the package itself, e.g. `@pypi//foo`, and not by
 depending on another member of its group.
 

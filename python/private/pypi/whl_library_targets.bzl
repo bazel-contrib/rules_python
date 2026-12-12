@@ -64,7 +64,7 @@ def whl_library_targets(
             {obj}`whl_library_deps_targets`.
         entry_points: {type}`list[dict]` A list of parsed entry point definitions.
         include: {type}`list[str]` The list of packages to include.
-        hub_extras: {type}`dict[str, list[str] | None] | None` The extras of
+        hub_extras: {type}`dict[str, list[str]] | None` The extras of
             each package that are requested in the hub.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
