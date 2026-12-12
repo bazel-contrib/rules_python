@@ -37,9 +37,17 @@ py_console_script_binary_in_a_macro(
     script = "twine",
 )
 
+# The targets of a testonly PyPI package are testonly.
+py_console_script_binary_in_a_macro(
+    name = "testonly_script",
+    testonly = True,
+    pkg = "//tests/entry_points/testonly_pkg:pkg",
+)
+
 build_test(
     name = "build_entry_point",
     targets = [
+        ":testonly_script",
         ":twine",
         ":twine_pkg",
     ],
