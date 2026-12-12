@@ -267,7 +267,6 @@ def _test_uv_lock_extras(env):
             "filename": "simple-0.0.1-py3-none-any.whl",
             "index_url": "https://pypi.org/simple/simple",
             "integrity": "sha256-3q2+7w==",
-            "requirement": "simple[async-rest,grpc]==0.0.1",
             "urls": ["https://files.pythonhosted.org/packages/simple-0.0.1-py3-none-any.whl"],
         },
     })
@@ -470,7 +469,7 @@ _tests.append(_test_simple_multiple_requirements)
 
 def _test_simple_extras_vs_no_extras(env):
     sub_tests = {
-        ("osx", "aarch64"): ("simple[foo]==0.0.1 --hash=sha256:deadbeef", ["foo"]),
+        ("osx", "aarch64"): ("simple==0.0.1 --hash=sha256:deadbeef", ["foo"]),
         ("windows", "aarch64"): ("simple==0.0.1 --hash=sha256:deadbeef", None),
     }
     for (host_os, host_arch), (want_requirement, want_extras) in sub_tests.items():
@@ -560,9 +559,18 @@ def _test_simple_extras_vs_no_extras_simpleapi(env):
 
     pypi.exposed_packages().contains_exactly(["simple"])
     pypi.group_map().contains_exactly({})
+
+    # The same wheel is used on both platforms, so a single repository has the
+    # extras for all of the platforms and the hub selects the extras per platform.
     pypi.whl_map().contains_exactly({
         "simple": {
-            "pypi_315_simple_py3_none_any_deadbeef_osx_aarch64": [
+            "pypi_315_simple_py3_none_any_deadbeef": [
+                whl_config_setting(
+                    target_platforms = [
+                        "cp315_windows_aarch64",
+                    ],
+                    version = "3.15",
+                ),
                 whl_config_setting(
                     target_platforms = [
                         "cp315_osx_aarch64",
@@ -571,33 +579,15 @@ def _test_simple_extras_vs_no_extras_simpleapi(env):
                     extras = ["foo"],
                 ),
             ],
-            "pypi_315_simple_py3_none_any_deadbeef_windows_aarch64": [
-                whl_config_setting(
-                    target_platforms = [
-                        "cp315_windows_aarch64",
-                    ],
-                    version = "3.15",
-                ),
-            ],
         },
     })
     pypi.whl_libraries().contains_exactly({
-        "pypi_315_simple_py3_none_any_deadbeef_osx_aarch64": {
+        "pypi_315_simple_py3_none_any_deadbeef": {
             "config_load": "@pypi//:config.bzl",
             "dep_template": "@pypi//{name}:{target}",
             "filename": "simple-0.0.1-py3-none-any.whl",
             "index_url": "https://example.com/simple/",
             "integrity": "sha256-3q2+7w==",
-            "requirement": "simple[foo]==0.0.1",
-            "urls": ["/simple-0.0.1-py3-none-any.whl"],
-        },
-        "pypi_315_simple_py3_none_any_deadbeef_windows_aarch64": {
-            "config_load": "@pypi//:config.bzl",
-            "dep_template": "@pypi//{name}:{target}",
-            "filename": "simple-0.0.1-py3-none-any.whl",
-            "index_url": "https://example.com/simple/",
-            "integrity": "sha256-3q2+7w==",
-            "requirement": "simple==0.0.1",
             "urls": ["/simple-0.0.1-py3-none-any.whl"],
         },
     })
@@ -669,7 +659,6 @@ def _test_simple_sha512_simpleapi(env):
             "filename": "simple-0.0.1-py3-none-any.whl",
             "index_url": "https://example.com/simple/",
             "integrity": "sha512-3q2+7w==",
-            "requirement": "simple==0.0.1",
             "urls": ["/simple-0.0.1-py3-none-any.whl"],
         },
     })
@@ -1060,7 +1049,6 @@ torch==2.4.1+cpu ; platform_machine == 'x86_64' \
             "filename": "torch-2.4.1+cpu-cp312-cp312-linux_x86_64.whl",
             "index_url": "https://torch.index/torch/",
             "integrity": "sha256-iADe7wAmAR1QLAwlbMS2fQAjR/Y8OjjNjkXx9EXGE2Q=",
-            "requirement": "torch==2.4.1+cpu",
             "urls": ["/whl/cpu/torch-2.4.1%2Bcpu-cp312-cp312-linux_x86_64.whl"],
         },
         "pypi_312_torch_cp312_cp312_manylinux_2_17_aarch64_36109432_linux_aarch64": {
@@ -1069,7 +1057,6 @@ torch==2.4.1+cpu ; platform_machine == 'x86_64' \
             "filename": "torch-2.4.1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
             "index_url": "https://torch.index/torch/",
             "integrity": "sha256-NhCUMrEL1xY8mzDOiW88LMobhrl2X5VqFZTw/0MJHio=",
-            "requirement": "torch==2.4.1",
             "urls": ["/whl/cpu/torch-2.4.1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"],
         },
         "pypi_312_torch_cp312_cp312_win_amd64_3a570e5c_windows_x86_64": {
@@ -1078,7 +1065,6 @@ torch==2.4.1+cpu ; platform_machine == 'x86_64' \
             "filename": "torch-2.4.1+cpu-cp312-cp312-win_amd64.whl",
             "index_url": "https://torch.index/torch/",
             "integrity": "sha256-OlcOXFU0Fc293+Z5IHMns6OAayHGreoU+6d2hNFhnpc=",
-            "requirement": "torch==2.4.1+cpu",
             "urls": ["/whl/cpu/torch-2.4.1%2Bcpu-cp312-cp312-win_amd64.whl"],
         },
         "pypi_312_torch_cp312_none_macosx_11_0_arm64_72b484d5_osx_aarch64": {
@@ -1087,7 +1073,6 @@ torch==2.4.1+cpu ; platform_machine == 'x86_64' \
             "filename": "torch-2.4.1-cp312-none-macosx_11_0_arm64.whl",
             "index_url": "https://torch.index/torch/",
             "integrity": "sha256-crSE1bbOwac1vz+locSIPQF0hpjF6c/b60/6t8eYfg0=",
-            "requirement": "torch==2.4.1",
             "urls": ["/whl/cpu/torch-2.4.1-cp312-none-macosx_11_0_arm64.whl"],
         },
     })
@@ -1230,7 +1215,6 @@ simple==0.0.1 --hash=sha256:deadb00f
             "filename": "simple-0.0.1-py3-none-any.whl",
             "index_url": test.expect_index_url,
             "integrity": "sha256-3q2wDw==",
-            "requirement": "simple==0.0.1",
             "urls": [test.expect_url],
         }
         if getattr(test, "envsubst", []):
@@ -1353,6 +1337,73 @@ simple==0.0.3 \
     pypi.extra_aliases().contains_exactly({})
 
 _tests.append(_test_download_only_multiple)
+
+def _test_same_requirement_different_extra_pip_args(env):
+    # The same requirement that is built with different `pip` args on
+    # different platforms needs a whl repository for each of them.
+    builder = hub_builder(env)
+    builder.pip_parse(
+        mocks.mctx(
+            mock_files = {
+                "requirements.linux.txt": """\
+--extra-index-url https://example.org/simple
+
+simple[foo]==0.0.1 \
+    --hash=sha256:deadbeef
+""",
+                "requirements.windows.txt": """\
+simple==0.0.1 \
+    --hash=sha256:deadbeef
+""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_linux = "requirements.linux.txt",
+            requirements_windows = "requirements.windows.txt",
+            target_platforms = [
+                "linux_x86_64",
+                "windows_aarch64",
+            ],
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.whl_map().contains_exactly({
+        "simple": {
+            "pypi_315_simple_linux_x86_64": [
+                whl_config_setting(
+                    extras = ["foo"],
+                    target_platforms = ["cp315_linux_x86_64"],
+                    version = "3.15",
+                ),
+            ],
+            "pypi_315_simple_windows_aarch64": [
+                whl_config_setting(
+                    target_platforms = ["cp315_windows_aarch64"],
+                    version = "3.15",
+                ),
+            ],
+        },
+    })
+    pypi.whl_libraries().contains_exactly({
+        "pypi_315_simple_linux_x86_64": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "extra_pip_args": ["--extra-index-url", "https://example.org/simple"],
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef",
+        },
+        "pypi_315_simple_windows_aarch64": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef",
+        },
+    })
+
+_tests.append(_test_same_requirement_different_extra_pip_args)
 
 def _test_simple_get_index(env):
     got_simpleapi_download_args = []
@@ -1583,7 +1634,6 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
             "dep_template": "@pypi//{name}:{target}",
             "filename": "direct_without_sha-0.0.1-py3-none-any.whl",
             "integrity": "",
-            "requirement": "direct_without_sha==0.0.1",
             "urls": ["example-direct.org/direct_without_sha-0.0.1-py3-none-any.whl"],
             "whl_patches": {"my_patch": "1"},
         },
@@ -1607,7 +1657,6 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
             "filename": "plat-pkg-0.0.4-py3-none-linux_x86_64.whl",
             "index_url": "https://pypi.org/simple",
             "integrity": "sha256-3q20Tw==",
-            "requirement": "plat_pkg==0.0.4",
             "urls": ["example2.org/index/plat_pkg/"],
         },
         "pypi_315_simple_py3_none_any_deadb00f": {
@@ -1616,7 +1665,6 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
             "filename": "simple-0.0.1-py3-none-any.whl",
             "index_url": "https://pypi.org/simple",
             "integrity": "sha256-3q2wDw==",
-            "requirement": "simple==0.0.1",
             "urls": ["example2.org"],
         },
         "pypi_315_some_pkg_py3_none_any_deadbaaf": {
@@ -1624,7 +1672,6 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
             "dep_template": "@pypi//{name}:{target}",
             "filename": "some_pkg-0.0.1-py3-none-any.whl",
             "integrity": "sha256-3q26rw==",
-            "requirement": "some_pkg==0.0.1",
             "urls": ["example-direct.org/some_pkg-0.0.1-py3-none-any.whl"],
         },
         "pypi_315_some_py3_none_any_deadb33f": {
@@ -1633,7 +1680,6 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
             "filename": "some-other-pkg-0.0.1-py3-none-any.whl",
             "index_url": "https://with_index_url",
             "integrity": "sha256-3q2zPw==",
-            "requirement": "some_other_pkg==0.0.1",
             "urls": ["example2.org/index/some_other_pkg/"],
         },
     })
@@ -1663,8 +1709,8 @@ _tests.append(_test_simple_get_index)
 
 def _test_optimum_sys_platform_extra(env):
     sub_tests = {
-        ("osx", "aarch64"): ("optimum[onnxruntime]==1.17.1", ["onnxruntime"]),
-        ("linux", "aarch64"): ("optimum[onnxruntime-gpu]==1.17.1", ["onnxruntime_gpu"]),
+        ("osx", "aarch64"): ("optimum==1.17.1", ["onnxruntime"]),
+        ("linux", "aarch64"): ("optimum==1.17.1", ["onnxruntime_gpu"]),
     }
     for (host_os, host_arch), (want_requirement, want_extras) in sub_tests.items():
         builder = hub_builder(
@@ -1756,9 +1802,13 @@ optimum[onnxruntime-gpu]==1.17.1 ; sys_platform == 'linux'
 
     pypi.exposed_packages().contains_exactly(["optimum"])
     pypi.group_map().contains_exactly({})
+
+    # The same distribution is requested with different extras on different
+    # platforms, so a single repository has all of the extras and the hub
+    # selects the extras per platform.
     pypi.whl_map().contains_exactly({
         "optimum": {
-            "pypi_315_optimum_mylinuxx86_64": [
+            "pypi_315_optimum": [
                 whl_config_setting(
                     version = "3.15",
                     target_platforms = [
@@ -1766,8 +1816,6 @@ optimum[onnxruntime-gpu]==1.17.1 ; sys_platform == 'linux'
                     ],
                     extras = ["onnxruntime_gpu"],
                 ),
-            ],
-            "pypi_315_optimum_myosxaarch64": [
                 whl_config_setting(
                     version = "3.15",
                     target_platforms = [
@@ -1779,17 +1827,11 @@ optimum[onnxruntime-gpu]==1.17.1 ; sys_platform == 'linux'
         },
     })
     pypi.whl_libraries().contains_exactly({
-        "pypi_315_optimum_mylinuxx86_64": {
+        "pypi_315_optimum": {
             "config_load": "@pypi//:config.bzl",
             "dep_template": "@pypi//{name}:{target}",
             "python_interpreter_target": "unit_test_interpreter_target",
-            "requirement": "optimum[onnxruntime-gpu]==1.17.1",
-        },
-        "pypi_315_optimum_myosxaarch64": {
-            "config_load": "@pypi//:config.bzl",
-            "dep_template": "@pypi//{name}:{target}",
-            "python_interpreter_target": "unit_test_interpreter_target",
-            "requirement": "optimum[onnxruntime]==1.17.1",
+            "requirement": "optimum==1.17.1",
         },
     })
     pypi.extra_aliases().contains_exactly({})
@@ -1856,7 +1898,7 @@ optimum[onnxruntime-gpu]==1.17.1 ; sys_platform == 'linux'
             "config_load": "@pypi//:config.bzl",
             "dep_template": "@pypi//{name}:{target}",
             "python_interpreter_target": "unit_test_interpreter_target",
-            "requirement": "optimum[onnxruntime-gpu]==1.17.1",
+            "requirement": "optimum==1.17.1",
         },
     })
     pypi.extra_aliases().contains_exactly({})

@@ -297,10 +297,12 @@ def _pip_repository_impl(rctx):
                 # is requested with, so only the dependencies with extras
                 # need the `pkg` targets, which include all of them.
                 "%%DEPS_WITHOUT_EXTRAS%%": repr(bool(rctx.attr.uv_lock)),
+                # The extras of each package that are requested in the hub
+                # for the spoke repositories to create the targets for them.
                 "%%PACKAGES%%": render.dict({
-                    pkg: None
+                    pkg: sorted(selected_extras.get(pkg, []))
                     for pkg in bzl_packages
-                }, value_repr = lambda x: "None"),
+                }, value_repr = render.list),
             },
         )
         config_repo_template = repr(rctx.attr.name)

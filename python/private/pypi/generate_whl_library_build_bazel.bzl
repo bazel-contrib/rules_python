@@ -25,6 +25,7 @@ _RENDER = {
     "entry_points": render.dict_dict,
     "extras": render.list,
     "group_deps": render.list,
+    "hub_extras": str,
     "include": str,
     # `None` means that the extras that the package provides are not known.
     "provides_extra": lambda extras: "None" if extras == None else render.list(extras),
@@ -94,18 +95,17 @@ def generate_whl_library_build_bazel(
     if extras:
         kwargs["extras"] = extras
 
-    if not requires_dist:
-        # no deps, we can leave the extra loads out
-        pass
-    elif config_load:
-        # The hub decides if the dependencies that are written without
-        # extras use the package without extras, so that it is not a part of
-        # this repository and the same wheel can be used by different hubs.
+    if config_load:
+        # The config is also needed without any deps, because it has the
+        # extras that are requested from this package. The hub also decides
+        # if the dependencies that are written without extras use the
+        # package without extras, so that it is not a part of this repository
+        # and the same wheel can be used by different hubs.
         loads.append("""load("{}", "deps_without_extras", "packages")""".format(config_load))
         kwargs["deps_without_extras"] = "deps_without_extras"
-        kwargs["include"] = "packages"
-        kwargs["requires_dist"] = requires_dist
-    else:
+        kwargs["hub_extras"] = "packages"
+        kwargs["include"] = "list(packages)"
+    if requires_dist:
         kwargs["requires_dist"] = requires_dist
 
     loads.extend([
