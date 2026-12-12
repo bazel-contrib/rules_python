@@ -913,6 +913,26 @@ def _test_dependencies_without_extras(env):
 
 _tests.append(_test_dependencies_without_extras)
 
+def _test_dependencies_without_extras_on_self_extras(env):
+    packages = {
+        # The package always requests its own extra.
+        "a": pkg(
+            requires_dist = ["a[x]; extra != 'never'", "leaf; extra == 'x'"],
+            provides_extra = ["never", "x"],
+        ),
+        "app": pkg(requires_dist = ["a"]),
+        "leaf": pkg(),
+    }
+    lock = {"linux": {"a": "[x]", "app": "", "leaf": ""}}
+
+    graph = build_graph(packages = packages, lock = lock, deps_without_extras = True)
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "app", {"linux": ["a", "app", "leaf"]})
+    for name in packages:
+        expect_installed(env, graph, name)
+
+_tests.append(_test_dependencies_without_extras_on_self_extras)
+
 def _test_dependencies_without_extras_have_no_cycle_through_an_extra(env):
     packages = {
         "a": pkg(requires_dist = ["b; extra == 'test'"], provides_extra = ["test"]),

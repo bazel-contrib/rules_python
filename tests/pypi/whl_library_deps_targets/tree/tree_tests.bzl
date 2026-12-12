@@ -162,6 +162,12 @@ def _test_hub_pkg_with_many_extras_impl(env, targets):
         targets.whl[DefaultInfo].default_runfiles.files.to_list(),
     ).contains_at_least(targets.dep_whl[DefaultInfo].files.to_list())
 
+    # Also for the targets that use it as `data`, also without
+    # `--incompatible_filegroup_runfiles_for_data`.
+    env.expect.that_collection(
+        targets.whl[DefaultInfo].data_runfiles.files.to_list(),
+    ).contains_at_least(targets.dep_whl[DefaultInfo].files.to_list())
+
 _tests.append(_test_hub_pkg_with_many_extras)
 
 def tree_test_suite(name):
