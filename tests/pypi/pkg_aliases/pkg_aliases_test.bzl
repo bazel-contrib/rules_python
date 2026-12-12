@@ -366,6 +366,11 @@ def _test_deps_and_aliases_integration(env):
             "visibility": ["//:__subpackages__"],
         },
         {
+            "name": "_whl[]",
+            "actual": ":whl",
+            "visibility": ["//:__subpackages__"],
+        },
+        {
             "name": "data",
             "actual": "@repo//:data",
         },
