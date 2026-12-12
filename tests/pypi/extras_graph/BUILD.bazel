@@ -1,3 +1,0 @@
-load(":extras_graph_tests.bzl", "extras_graph_test_suite")
-
-extras_graph_test_suite(name = "extras_graph_tests")

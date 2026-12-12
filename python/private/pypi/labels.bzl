@@ -76,22 +76,83 @@ def requirement_label(tmpl, requirement, *, fail = fail):
 
     return tmpl.format(name, extra_label(extras[0] if extras else ""))
 
+def _split_member(spec):
+    requirement, _, marker = spec.partition(";")
+    name, _, extras = requirement.partition("[")
+    extras = [
+        normalize_name(extra.strip())
+        for extra in extras.partition("]")[0].split(",")
+        if extra.strip()
+    ]
+    return normalize_name(name.strip()), extras, marker.strip()
+
+def _format_member(name, extra, marker):
+    member = "{}[{}]".format(name, extra) if extra else name
+    return "{}; {}".format(member, marker) if marker else member
+
 def group_member(spec):
     """Normalize a member of a dependency group.
 
     Args:
-        spec: {type}`str` the package name, e.g. `Foo`, or the package name
-            with a single extra, e.g. `Foo[Bar]`.
+        spec: {type}`str` the package name, e.g. `Foo`, the package name
+            with a single extra, e.g. `Foo[Bar]`, and optionally the
+            environment marker of the platforms that it is a member on, e.g.
+            `Foo[Bar]; sys_platform == "linux"`.
 
     Returns:
-        The normalized member, e.g. `foo` or `foo[bar]`.
+        The normalized member, e.g. `foo`, `foo[bar]` or
+        `foo[bar]; sys_platform == "linux"`.
     """
-    name, _, extra = spec.partition("[")
-    if "," in extra:
+    name, extras, marker = _split_member(spec)
+    if len(extras) > 1:
         fail("Expected at most one extra, list each of them separately: {}".format(spec))
-    name = normalize_name(name.strip())
-    extra = normalize_name(extra.partition("]")[0].strip()) if extra else ""
-    return "{}[{}]".format(name, extra) if extra else name
+    return _format_member(name, extras[0] if extras else "", marker)
+
+def group_members(specs, *, keep_markers = True):
+    """Normalize the members of a dependency group.
+
+    Args:
+        specs: {type}`list[str]` the members written like requirements, i.e.
+            the package name with optional extras and an optional
+            environment marker, e.g. `Foo[Bar,Baz]; sys_platform == "linux"`.
+        keep_markers: {type}`bool` whether to keep the environment markers.
+
+    Returns:
+        {type}`list[str]` the normalized members with a single extra each,
+        e.g. `foo[bar]; sys_platform == "linux"` and
+        `foo[baz]; sys_platform == "linux"`.
+    """
+    members = {}
+    for spec in specs:
+        name, extras, marker = _split_member(spec)
+        for extra in extras or [""]:
+            members[_format_member(name, extra, marker if keep_markers else "")] = None
+    return members.keys()
+
+def group_nodes(members):
+    """Return the members of a dependency group for each package.
+
+    Args:
+        members: {type}`list[str]` the members, see {obj}`group_members`.
+
+    Returns:
+        {type}`dict[str, dict[str, str]]` the normalized package names to
+        the extras that are members, where an empty string is the package
+        without extras. The value is the environment marker of the platforms
+        that it is a member on, which is empty for all of the platforms.
+    """
+    nodes = {}
+    for member in group_members(members):
+        name, extras, marker = _split_member(member)
+        extra = extras[0] if extras else ""
+        markers = nodes.setdefault(name, {})
+        if extra not in markers:
+            markers[extra] = marker
+        elif not marker or not markers[extra]:
+            markers[extra] = ""
+        elif marker != markers[extra]:
+            markers[extra] = "({}) or ({})".format(markers[extra], marker)
+    return nodes
 
 def group_name_by_package(groups, *, fail = fail):
     """Return the group that each package is a member of.
@@ -101,7 +162,7 @@ def group_name_by_package(groups, *, fail = fail):
 
     Args:
         groups: {type}`dict[str, list[str]]` the group names and their
-            members, e.g. `foo` or `foo[bar]`.
+            members, see {obj}`group_members`.
         fail: the function to call on errors, used in tests.
 
     Returns:
@@ -110,8 +171,7 @@ def group_name_by_package(groups, *, fail = fail):
     """
     result = {}
     for group_name, members in groups.items():
-        for member in members:
-            package = group_member(member).partition("[")[0]
+        for package in group_nodes(members):
             other = result.setdefault(package, group_name)
             if other != group_name:
                 fail((

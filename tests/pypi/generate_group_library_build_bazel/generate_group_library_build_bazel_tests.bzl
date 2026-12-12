@@ -98,7 +98,8 @@ _tests.append(_test_in_hub)
 def _test_in_hub_with_extras(env):
     actual = generate_group_library_build_bazel(
         repo_prefix = "",
-        groups = {"vbap": ["Pcodedmp", "oletools[Full]"]},
+        # The hub has a target with the members of each package.
+        groups = {"vbap": ["Pcodedmp", "oletools[Full]; sys_platform == 'linux'"]},
     )
 
     # There are no whl targets for the extras, so the whl of the package is
@@ -118,7 +119,7 @@ py_library(
     name = "vbap_pkg",
     srcs = [],
     deps = [
-        "//oletools:_[full]",
+        "//oletools:_pkg",
         "//pcodedmp:_pkg",
     ],
     visibility = ["//:__subpackages__"],
@@ -129,7 +130,8 @@ _tests.append(_test_in_hub_with_extras)
 def _test_with_extras_legacy(env):
     actual = generate_group_library_build_bazel(
         repo_prefix = "pip_",
-        groups = {"g": ["foo[a]", "bar"]},
+        # The markers are not used without a hub.
+        groups = {"g": ["foo[a]; sys_platform == 'linux'", "bar"]},
     )
 
     env.expect.that_str(actual).contains("""\

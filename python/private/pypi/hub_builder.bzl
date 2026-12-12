@@ -9,7 +9,7 @@ load("//python/private:text_util.bzl", "render")
 load("//python/private:version_label.bzl", "version_label")
 load(":attrs.bzl", "use_isolated")
 load(":hash.bzl", "hash")
-load(":labels.bzl", "group_member", "group_name_by_package")
+load(":labels.bzl", "group_members", "group_name_by_package")
 load(":parse_requirements.bzl", "parse_requirements")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
@@ -255,12 +255,11 @@ def _add_group_map(self, group_map):
         group_map: {type}`dict[str name, list[str]]`
     """
 
-    # TODO @aignas 2024-04-05: how do we support different requirement
-    # cycles for different abis/oses? For now we will need the users to
-    # assume the same groups across all versions/platforms until we start
-    # using an alternative cycle resolution strategy.
+    # The groups are the same for all of the versions and the platforms of
+    # the hub, the members can have environment markers to only be in the
+    # group on some platforms.
     group_map = {
-        name: [group_member(whl_name) for whl_name in whls]
+        name: group_members(whls)
         for name, whls in group_map.items()
     }
     self._group_map.clear()

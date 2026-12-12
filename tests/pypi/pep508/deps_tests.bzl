@@ -393,13 +393,19 @@ def test_deps_with_extras_excludes_and_includes(env):
     got = deps(
         "foo",
         requires_dist = ["bar", "bar[socks]", "baz[a]", "baz[b]", "qux[b]"],
-        # The excludes are dependencies and the includes are packages
-        excludes = ["Bar", "baz[A]"],
+        # The excludes and the includes are packages, the packages are
+        # excluded with all of their extras.
+        excludes = ["Bar", "baz[A]; sys_platform == 'linux'"],
         include = ["bar", "baz"],
         keep_extras = True,
     )
 
-    env.expect.that_collection(got.deps).contains_exactly(["bar[socks]", "baz[b]"])
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_collection(got.excluded_extras).contains_exactly([
+        "bar[socks]",
+        "baz[a]",
+        "baz[b]",
+    ])
 
 _tests.append(test_deps_with_extras_excludes_and_includes)
 

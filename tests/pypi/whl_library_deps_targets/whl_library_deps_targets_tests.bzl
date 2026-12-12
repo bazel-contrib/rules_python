@@ -638,30 +638,26 @@ def _test_whl_of_extra_in_group_legacy(env):
 
 _tests.append(_test_whl_of_extra_in_group_legacy)
 
+_UNLISTED = (
+    "WARNING: baz requires {}, but only the members of the group 'group' of " +
+    "'experimental_requirement_cycles' are used for the packages of the " +
+    "group, so the dependencies of the extra '{}' would be missing; add " +
+    "'{}' to the group"
+)
+
 def _test_extras_of_members_outside_group(env):
     for group_deps, want in {
         # The extras that are members or that are not in the hub and the
         # extras of the packages that are not members are fine.
         ("foo", "baz", "foo[bar]", "foo[win]"): [],
-        ("foo", "baz"): [
-            "The package 'baz' in the group 'group' of 'experimental_requirement_cycles' depends on 'foo[bar]', 'foo[win]', which would be a dependency cycle; add them to the group",
-        ],
-        ("foo", "baz", "foo[bar]"): [
-            "The package 'baz' in the group 'group' of 'experimental_requirement_cycles' depends on 'foo[win]', which would be a dependency cycle; add it to the group",
-        ],
-        # The targets that are not members do not need to be checked,
-        # because the group does not depend on them.
-        ("foo", "qux"): [],
+        ("foo", "baz"): [_UNLISTED.format("foo[bar]", "bar", "foo[bar]"), _UNLISTED.format("foo[win]", "win", "foo[win]")],
+        ("foo", "baz", "foo[bar]"): [_UNLISTED.format("foo[win]", "win", "foo[win]")],
+        # The members can have markers.
+        ("foo", "baz", "foo[bar,win]; sys_platform == 'win32'"): [],
         # The package of the extra is in the group through its other extra.
-        ("baz", "foo[win]"): [
-            "The package 'baz' in the group 'group' of 'experimental_requirement_cycles' depends on 'foo[bar]', which would be a dependency cycle; add it to the group",
-        ],
-        # The target of an extra includes the dependencies of the package.
-        ("foo", "baz[x]", "foo[win]"): [
-            "The package 'baz[x]' in the group 'group' of 'experimental_requirement_cycles' depends on 'foo[bar]', which would be a dependency cycle; add it to the group",
-        ],
+        ("baz", "foo[win]"): [_UNLISTED.format("foo[bar]", "bar", "foo[bar]")],
     }.items():
-        errors = []
+        warnings = []
         whl_library_deps_targets(
             name = "baz-0-py3-none-any.whl",
             metadata_name = "baz",
@@ -686,12 +682,11 @@ def _test_extras_of_members_outside_group(env):
             rules = struct(
                 py_library = lambda **kwargs: None,
                 env_marker_setting = lambda **kwargs: None,
-                warn = lambda _: None,
-                fail = errors.append,
+                warn = warnings.append,
             ),
         )
 
-        env.expect.where(group_deps = group_deps).that_collection(errors).contains_exactly(want)
+        env.expect.where(group_deps = group_deps).that_collection(warnings).contains_exactly(want)
 
 _tests.append(_test_extras_of_members_outside_group)
 

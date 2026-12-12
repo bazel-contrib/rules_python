@@ -22,7 +22,7 @@ load(
     ":generate_group_library_build_bazel.bzl",
     "generate_group_library_build_bazel",
 )  # buildifier: disable=bzl-visibility
-load(":labels.bzl", "group_member", "group_name_by_package")
+load(":labels.bzl", "group_members", "group_name_by_package", "group_nodes")
 
 NO_MATCH_ERROR_MESSAGE_TEMPLATE = """\
 No matching wheel for current configuration's Python version.
@@ -128,20 +128,31 @@ def render_pkg_aliases(
 
     whl_group_mapping = {}
     group_extras = {}
+    group_markers = {}
     if requirement_cycles:
+        # The members that are not in the hub are ignored, so that the group
+        # libraries do not depend on the targets that do not exist.
+        packages = {normalize_name(name): None for name in aliases}
         requirement_cycles = {
-            name: [group_member(whl_name) for whl_name in whls]
+            name: [
+                member
+                for member in group_members(whls)
+                if group_nodes([member]).keys()[0] in packages
+            ]
             for name, whls in requirement_cycles.items()
         }
 
         whl_group_mapping = group_name_by_package(requirement_cycles)
         for members in requirement_cycles.values():
-            for member in members:
-                whl_name, _, extra = member.partition("[")
-                group_extras.setdefault(whl_name, []).append(extra.rstrip("]"))
-
-        # The package without extras is the default member.
-        group_extras = {k: v for k, v in group_extras.items() if v != [""]}
+            for whl_name, markers in group_nodes(members).items():
+                # The package without extras is the default member.
+                if markers.keys() != [""]:
+                    group_extras[whl_name] = sorted(markers)
+                group_markers[whl_name] = {
+                    extra: marker
+                    for extra, marker in markers.items()
+                    if marker
+                }
 
     public = ["//visibility:public"]
     if exposed_packages != None:
@@ -167,6 +178,7 @@ def render_pkg_aliases(
             extras = extras.get(name, []),
             group_name = whl_group_mapping.get(name),
             group_extras = group_extras.get(name),
+            group_markers = group_markers.get(name),
             visibility = visibility,
             **kwargs
         ).strip()
