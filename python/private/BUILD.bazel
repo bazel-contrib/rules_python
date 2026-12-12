@@ -777,6 +777,7 @@ bzl_library(
         ":runtimes_manifest",
         ":toolchains_repo",
         "//python:versions",
+        "//python/private/coverage:coverage_python_versions",
         "@bazel_features//:features",
         "@pypackaging.bzl//:pypackaging",
     ],

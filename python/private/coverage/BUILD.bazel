@@ -57,3 +57,8 @@ bzl_library(
     name = "uv_lock",
     srcs = ["uv_lock.bzl"],
 )
+
+bzl_library(
+    name = "coverage_python_versions",
+    srcs = ["coverage_python_versions.bzl"],
+)
