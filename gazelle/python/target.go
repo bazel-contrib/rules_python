@@ -159,8 +159,9 @@ func (t *targetBuilder) setAnnotations(val annotations) *targetBuilder {
 
 // generateImportsAttribute generates the imports attribute.
 // These are a list of import directories to be added to the PYTHONPATH. In our
-// case, the value we add is on Bazel sub-packages to be able to perform imports
-// relative to the root project package.
+// case, the value we add is the project root, relative to the Bazel package, to
+// be able to perform imports relative to the root project package. This
+// includes the package that declares the root, where the value is ".".
 func (t *targetBuilder) generateImportsAttribute() *targetBuilder {
 	if t.pythonProjectRoot == "" {
 		// When gazelle:python_root is not set or is at the root of the repo, we don't need
@@ -169,9 +170,6 @@ func (t *targetBuilder) generateImportsAttribute() *targetBuilder {
 	}
 	p, _ := filepath.Rel(t.bzlPackage, t.pythonProjectRoot)
 	p = filepath.Clean(p)
-	if p == "." {
-		return t
-	}
 	t.imports = []string{p}
 	return t
 }
