@@ -238,7 +238,9 @@ def _test_hub_whl_of_a_group_member(name):
         targets = {
             "dep_whl": ":dep_bar_whl",
             "member_whl": name + "_member_wheel",
-            "whl": name + "_whl",
+            # The target with the locked extras, which the `whl` target selects
+            # unless the `pypi_default_extras` flag is `none`.
+            "whl": name + "__whl_locked",
             "whl_file": ":whl_file",
         },
     )

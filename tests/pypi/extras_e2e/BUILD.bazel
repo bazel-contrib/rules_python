@@ -26,6 +26,18 @@ py_test(
 )
 
 py_test(
+    name = "default_extras_none_test",
+    srcs = ["extras_test.py"],
+    # The package has no extras with the flag.
+    config_settings = {
+        "//python/config_settings:pypi_default_extras": "none",
+    },
+    env = {"WANT_SOCKS": "0"},
+    main = "extras_test.py",
+    deps = ["@pypi_extras_e2e//requests"],
+)
+
+py_test(
     name = "without_extras_test",
     srcs = ["extras_test.py"],
     env = {"WANT_SOCKS": "0"},
