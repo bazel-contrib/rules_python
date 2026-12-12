@@ -1,5 +1,5 @@
 {
-  "checksum": "e01d9cbab17917306891c9bbf051cc9fc24e471126d984b3d18f46e82ba86fbd",
+  "checksum": "46ce3581cbfb909c5ce5cf722095d2f0f37d433317bc812a89ee0dbcb853308e",
   "crates": {
     "aho-corasick 1.1.5": {
       "name": "aho-corasick",
@@ -56,14 +56,14 @@
       ],
       "license_file": "LICENSE-MIT"
     },
-    "anyhow 1.0.104": {
+    "anyhow 1.0.105": {
       "name": "anyhow",
-      "version": "1.0.104",
+      "version": "1.0.105",
       "package_url": "https://github.com/dtolnay/anyhow",
       "repository": {
         "Http": {
-          "url": "https://static.crates.io/crates/anyhow/1.0.104/download",
-          "sha256": "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+          "url": "https://static.crates.io/crates/anyhow/1.0.105/download",
+          "sha256": "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
         }
       },
       "targets": [
@@ -111,7 +111,7 @@
           "selects": {}
         },
         "edition": "2021",
-        "version": "1.0.104"
+        "version": "1.0.105"
       },
       "build_script_attrs": {
         "compile_data_glob": [
@@ -5620,7 +5620,7 @@
         "deps": {
           "common": [
             {
-              "id": "anyhow 1.0.104",
+              "id": "anyhow 1.0.105",
               "target": "anyhow"
             },
             {
@@ -8291,7 +8291,7 @@
     ]
   },
   "direct_deps": [
-    "anyhow 1.0.104",
+    "anyhow 1.0.105",
     "argfile 1.0.0",
     "base64 0.23.1",
     "configparser 3.3.0",
