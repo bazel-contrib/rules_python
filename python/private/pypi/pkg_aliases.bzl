@@ -134,6 +134,17 @@ def pkg_aliases(
     )
 
     if requires_dist:
+        # NOTE: `requires_dist` is not passed by the hub repositories yet. To
+        # support it together with `testonly`, the targets created below have
+        # to be wrapped in testonly targets and they have to depend on the
+        # wrapped targets of the testonly packages (see `testonly_deps` of
+        # `whl_library_deps_targets`), which then have to be visible here.
+        if testonly:
+            fail((
+                "pkg_aliases(name = {name!r}): `testonly` is not supported " +
+                "together with `requires_dist`"
+            ).format(name = name))
+
         # if it has a group_name set, then it will create the impl label target in the
         # current macro, we still need to do the aliases to the actual groups package as
         # per below
