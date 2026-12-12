@@ -277,6 +277,7 @@ def _test_unknown_extras_in_hub_no_deps(env):
         metadata_name = "foo",
         dep_template = "@pypi//{name}:{target}",
         requires_dist = [],
+        provides_extra = [],
         hub_extras = {"foo": ["nope"]},
         repo = None,
         aliases = {},
