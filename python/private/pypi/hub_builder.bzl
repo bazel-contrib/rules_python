@@ -74,6 +74,9 @@ def hub_builder(
         # Mapping of whl_library repo names and their kwargs.
         # dict[str repo_name, dict[str, object] kwargs]
         _whl_libraries = {},  # modified by _add_whl_library
+        # The package that each whl_library repo is for.
+        # dict[str repo_name, str whl_name]
+        _whl_library_packages = {},  # modified by _add_whl_library
         # Map of repos and their config settings, and repo the config
         # setting originated from.
         # dict[str whl_name, dict[str config_setting, str repo_name]]
@@ -124,6 +127,20 @@ def _build(self):
     for key, settings in self._whl_map.items():
         for setting, repo in settings.items():
             whl_map.setdefault(key, {}).setdefault(repo, []).append(setting)
+
+    # The groups of all of the `pip.parse` calls of the hub are used for all
+    # of the whl repositories, because the hub has a single set of the group
+    # libraries. Otherwise the whl repositories of a call without the groups
+    # would depend on the packages of their group and result in dependency
+    # cycles.
+    for repo_name, whl_name in self._whl_library_packages.items():
+        group_name = self._group_name_by_whl.get(whl_name)
+        if not group_name:
+            continue
+        self._whl_libraries[repo_name] = self._whl_libraries[repo_name] | {
+            "group_deps": self._group_map[group_name],
+            "group_name": group_name,
+        }
 
     return struct(
         # The config settings for matching repo spokes.
@@ -257,15 +274,20 @@ def _add_group_map(self, group_map):
 
     # The groups are the same for all of the versions and the platforms of
     # the hub, the members can have environment markers to only be in the
-    # group on some platforms.
-    group_map = {
-        name: group_members(whls)
-        for name, whls in group_map.items()
-    }
-    self._group_map.clear()
-    self._group_name_by_whl.clear()
+    # group on some platforms. The groups of all of the `pip.parse` calls are
+    # merged and applied in `_build`.
+    for name, whls in group_map.items():
+        members = group_members(whls)
+        existing = self._group_map.get(name)
+        if existing != None and sorted(existing) != sorted(members):
+            self._logger.fail(lambda name = name, existing = existing, members = members: (
+                "The group '{}' of 'experimental_requirement_cycles' has different members " +
+                "in the 'pip.parse' calls of the hub '{}': {} and {}"
+            ).format(name, self.name, sorted(existing), sorted(members)))
+            return
+        self._group_map[name] = members
 
-    self._group_map.update(group_map)
+    self._group_name_by_whl.clear()
     self._group_name_by_whl.update(group_name_by_package(
         self._group_map,
         fail = lambda msg: self._logger.fail(lambda: msg),
@@ -360,6 +382,7 @@ def _add_whl_library(self, *, python_version, whl, repo):
             ))
             return
     self._whl_libraries[repo_name] = repo.args
+    self._whl_library_packages[repo_name] = whl.name
 
     mapping = self._whl_map.setdefault(whl.name, {})
     if repo.config_setting in mapping and mapping[repo.config_setting] != repo_name:
@@ -749,9 +772,6 @@ def _common_args(self, module_ctx, *, pip_attr):
     return whl_library_args
 
 def _whl_library_args(self, *, whl, whl_modifications):
-    group_name = self._group_name_by_whl.get(whl.name)
-    group_deps = self._group_map.get(group_name, [])
-
     # Construct args separately so that the lock file can be smaller and does not include unused
     # attrs.
     whl_library_args = dict(
@@ -760,8 +780,8 @@ def _whl_library_args(self, *, whl, whl_modifications):
     maybe_args = dict(
         # The following values are safe to omit if they have false like values
         annotation = whl_modifications.get(whl.name),
-        group_deps = group_deps,
-        group_name = group_name,
+        # NOTE: the `group_name` and the `group_deps` are added in `_build`,
+        # when the groups of all of the `pip.parse` calls are known.
         whl_patches = {
             p: json.encode(args)
             for p, args in self._whl_overrides.get(whl.name, {}).items()
