@@ -80,7 +80,11 @@ class UnifiedPypiTest(runner.TestCase):
 
     def test_configure_venvs(self):
         self.run_bazel(
-            "test", "//:test_venv_colorama", "//:test_venv_dev", "//:test_default"
+            "test",
+            "//:test_venv_colorama",
+            "//:test_venv_dev",
+            "//:test_venv_hidden_package",
+            "//:test_default",
         )
         self.run_bazel("cquery", "//:bin_venv_six")
         result = self.run_bazel("build", "//:bin_venv_six", check=False)
@@ -91,7 +95,7 @@ class UnifiedPypiTest(runner.TestCase):
         )
         self.assert_result_matches(
             result,
-            'ERROR: PyPI package "six" is not available when building under PyPI hub "pypi_b_colorama"\\. Try adding it to the requirements of this hub',
+            'ERROR: PyPI package "six" is not available when building under the venv "pypi_b_colorama" of PyPI hub "pypi_b"\\. Try adding it to the dependency_groups of this venv in pip\\.configure',
         )
 
     def test_default_fallback_hub(self):

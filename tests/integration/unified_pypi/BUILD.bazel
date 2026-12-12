@@ -223,6 +223,17 @@ py_test(
     deps = ["@pypi//colorama"],
 )
 
+# The pypi_filtered_dev venv selects six, which pypi_filtered does not expose.
+py_test(
+    name = "test_venv_hidden_package",
+    srcs = ["test_six.py"],
+    config_settings = {
+        "@rules_python//python/config_settings:venv": "pypi_filtered_dev",
+    },
+    main = "test_six.py",
+    deps = ["@pypi//six"],
+)
+
 # six is not selected by the pypi_b_colorama venv:
 py_binary(
     name = "bin_venv_six",

@@ -80,6 +80,14 @@ pip.configure(
     dependency_groups = ["default"],
     hub_name = "pypi_filtered",
 )
+
+# The venv selects `six`, which `pypi_filtered` does not expose.
+pip.configure(
+    dependency_groups = ["dev"],
+    hub_name = "pypi_filtered",
+    pyproject_toml = "//:pyproject_venvs.toml",
+    venv = "pypi_filtered_dev",
+)
 use_repo(pip, "pypi_filtered")
 
 # The `test` packages of `pypi_testonly` are testonly. `python-dateutil` is not
