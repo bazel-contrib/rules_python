@@ -85,6 +85,39 @@ def _test_venv_symlinks_are_preserved_impl(env, targets):
 
 _tests.append(_test_venv_symlinks_are_preserved)
 
+def _test_hub_pkg_with_many_extras(name):
+    _targets()
+
+    # This is the target that `pkg_aliases` creates in the hub repository if
+    # more than one extra is requested on a platform.
+    rt_util.helper_target(
+        py_library,
+        name = name + "_pkg",
+        srcs = [":srcs"],
+        deps = [":[a]", ":[b]"],
+        precompile = "disabled",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_hub_pkg_with_many_extras_impl,
+        targets = {
+            "pkg": name + "_pkg",
+            "srcs": ":srcs",
+        },
+    )
+
+def _test_hub_pkg_with_many_extras_impl(env, targets):
+    want = targets.srcs[PyInfo].venv_symlinks.to_list()
+    env.expect.that_collection(want).has_size(1)
+
+    # The directory is linked once even though it is reachable through the
+    # target of each extra.
+    info = targets.pkg[PyInfo]
+    env.expect.that_collection(info.venv_symlinks.to_list()).contains_exactly(want)
+    env.expect.that_collection(info.imports.to_list()).contains_exactly([])
+
+_tests.append(_test_hub_pkg_with_many_extras)
+
 def tree_test_suite(name):
     test_suite(
         name = name,
