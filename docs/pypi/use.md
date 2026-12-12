@@ -111,18 +111,30 @@ provides are the `Provides-Extra` fields of the wheel `METADATA` and the extras
 that are used in the markers of its requirements, e.g. `extra == "socks"`,
 because the old metadata versions do not have the `Provides-Extra` fields.
 
+In bzlmod the extras are not passed to the repositories of the wheels, so
+changing the extras in the lock file does not refetch them and a wheel that
+is requested with different extras on different platforms uses a single
+repository.
+
 When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
 wheels. Their `pkg` targets include the extras from the lock file and they
 have the `[]` target and the `[extra]` targets for the extras used in the lock
 file and for all of the extras that the package provides.
 
+With bzlmod the `whl` targets, e.g. `@pypi//foo:whl`, do not use the extras
+and include only the wheels of the package and its dependencies without extras.
+In `WORKSPACE` they include the wheels of the dependencies of the extras
+requested in the lock file like before.
+
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets were added.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-A warning is printed for the extras that the package does not provide.
+With bzlmod the `whl` targets no longer include the wheels of the dependencies
+of the extras. A warning is printed for the extras that the package does not
+provide.
 :::
 
 ## Consuming Wheel Dists Directly
