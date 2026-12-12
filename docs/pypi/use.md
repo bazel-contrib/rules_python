@@ -102,6 +102,14 @@ platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
 `@pypi//foo` includes only the extras requested for the target platform and
 `@pypi//foo:[bar]` on macOS is the same as `@pypi//foo:[]`.
 
+The dependencies of the packages use the extras written in the wheel
+`METADATA`, so if `foo` depends on `bar[socks]`, then `@pypi//foo` depends on
+`@pypi//bar:[socks]`. If the extra is not in the lock file, then `@pypi//foo`
+depends on `@pypi//bar` like before and a warning asking you to add
+`bar[socks]` to the requirements or the lock file is printed when the package
+is loaded. For example, when compiling the requirements with
+`uv pip compile`, pass `--no-strip-extras` to keep the extras in the output.
+
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
 an unknown extra does not have any dependencies. A warning is printed when the
@@ -120,7 +128,9 @@ When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
 wheels. Their `pkg` targets include the extras from the lock file and they
 have the `[]` target and the `[extra]` targets for the extras used in the lock
-file and for all of the extras that the package provides.
+file and for all of the extras that the package provides. The dependencies
+between the packages use the `pkg` targets and ignore the extras from the wheel
+`METADATA` like before, so the extras need to be in the lock file.
 
 With bzlmod the `whl` targets, e.g. `@pypi//foo:whl`, do not use the extras
 and include only the wheels of the package and its dependencies without extras.
@@ -132,9 +142,11 @@ The `[]` and `[extra]` targets were added.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-With bzlmod the `whl` targets no longer include the wheels of the dependencies
-of the extras. A warning is printed for the extras that the package does not
-provide.
+The dependencies of the packages use the extras from the wheel `METADATA`,
+previously such extras were ignored. With bzlmod the `whl` targets no longer
+include the wheels of the dependencies of the extras. A warning is printed for
+the extras that the package does not provide and for the extras from the wheel
+`METADATA` that are not in the lock file.
 :::
 
 ## Consuming Wheel Dists Directly
