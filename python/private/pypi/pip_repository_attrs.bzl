@@ -81,7 +81,7 @@ dependencies of those extras is a part of the cycle. If a requirement of the
 cycle depends on `foo[bar]`, then `foo[bar]` should be listed, a warning asking
 to add it is printed otherwise. A package and all of its extras can only be in
 a single cycle, so `foo[a]` and `foo[b]` cannot be listed in two separate
-cycles.
+cycles. Listing a package in two cycles is an error.
 
 With bzlmod a requirement can also have an environment marker, e.g.
 `foo[bar]; sys_platform == "linux"`, then it is only a part of the cycle on the
