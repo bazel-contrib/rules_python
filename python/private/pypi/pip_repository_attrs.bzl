@@ -75,6 +75,23 @@ Warning:
   If a dependency participates in multiple cycles, all of those cycles must be
   collapsed down to one. For instance `a <-> b` and `a <-> c` cannot be listed
   as two separate cycles.
+
+The requirements are the package names without a version or a URL. A
+requirement can have extras, e.g. `foo[bar]`, then the package with the
+dependencies of those extras is a part of the cycle. If a requirement of the
+cycle depends on `foo[bar]`, then `foo[bar]` should be listed, a warning asking
+to add it is printed otherwise. A package and all of its extras can only be in
+a single cycle, so `foo[a]` and `foo[b]` cannot be listed in two separate
+cycles. Listing a package in two cycles is an error.
+
+A requirement can also have an environment marker, e.g.
+`foo[bar]; sys_platform == "linux"`, then it is only a part of the cycle on the
+platforms that the marker matches, see the
+[circular dependencies](/pypi/circular-dependencies) docs.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The requirements can have extras and environment markers.
+:::
 """,
     ),
     "extra_hub_aliases": attr.string_list_dict(

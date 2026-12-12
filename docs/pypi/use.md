@@ -168,11 +168,12 @@ The `whl` targets, e.g. `@pypi//foo:whl`, include the wheels of the
 dependencies of the extras requested in the lock file, like the `pkg` targets
 include their libraries.
 
-With bzlmod, and in `WORKSPACE` with `use_hub_alias_dependencies = True`, the
-members of the `experimental_requirement_cycles` groups are the packages
-without extras. The dependencies of the extras from the lock file
-are included by depending on the package itself, e.g. `@pypi//foo`, and not by
-depending on another member of its group.
+The packages in a dependency group can also have their extras in the group,
+see the [circular dependencies](./circular-dependencies) docs. With bzlmod,
+and in `WORKSPACE` with `use_hub_alias_dependencies = True`, a member without
+extras, e.g. `foo`, is only the package without extras. If a package of the
+group depends on `foo[bar]` and `foo[bar]` is not a member, a warning asking
+you to add `foo[bar]` to the group is printed.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets were added.

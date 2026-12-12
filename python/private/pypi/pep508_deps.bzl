@@ -16,7 +16,7 @@
 """
 
 load("//python/private:normalize_name.bzl", "normalize_name")
-load(":labels.bzl", "group_member")
+load(":labels.bzl", "group_nodes")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement")
 
@@ -74,8 +74,9 @@ def deps(
         name: {type}`str` the name of the wheel.
         reqs: {type}`list[struct]` the `Requires-Dist` lines of the METADATA
             file parsed by {obj}`parse_requires_dist`.
-        excludes: {type}`list[str]` what dependencies should we exclude, e.g.
-            `foo` or `foo[bar]`, in the same format as the returned values.
+        excludes: {type}`list[str]` the packages to exclude, which are
+            excluded with all of their extras. The extras and the markers
+            of the values are ignored, e.g. `foo[bar]` excludes `foo`.
         include: {type}`list[str]` what packages should we exclude. If it is not
             specified, then we will include all deps from `requires_dist`.
         extras: {type}`list[str]` the requested extras to generate targets for.
@@ -103,6 +104,8 @@ def deps(
               subset of target platforms.
         * missing_extras: {type}`list[str]` dependencies on the extras that are
               not available, e.g. `foo[bar]`.
+        * excluded_extras: {type}`list[str]` dependencies on the extras of the
+              excluded packages, e.g. `foo[bar]`, if `keep_extras` is set.
 
         The dependencies are normalized names, e.g. `foo`, or normalized names
         with a single extra, e.g. `foo[bar]`, if the dependency is requested
@@ -116,6 +119,7 @@ def deps(
             deps = [],
             deps_select = {},
             missing_extras = [],
+            excluded_extras = [],
         )
 
     deps = {}
@@ -125,10 +129,11 @@ def deps(
         cache = deps_cache(include)
     want_extras = _resolve_extras(name, reqs, extras, cache.markers)
     include = cache.include
-    excludes = {group_member(x): None for x in excludes}
+    excludes = group_nodes(excludes)
 
     reqs_by_dep = {}
     missing_extras = {}
+    excluded_extras = {}
 
     for req in reqs:
         # drop self edges
@@ -138,12 +143,16 @@ def deps(
         if include and req.name_ not in include:
             continue
 
-        # The excluded packages are excluded with all of their extras,
-        # because the extras depend on the package itself.
         if req.name_ in excludes:
+            # The packages are excluded with all of their extras. Only the
+            # requirements that are used with the given extras are reported.
+            if not req.marker or _evaluate_any(req, want_extras, cache.markers):
+                for e in req.extras if keep_extras else []:
+                    excluded_extras["{}[{}]".format(req.name_, e)] = None
             continue
 
         dep_names = []
+        missing = []
         available = None
         if available_extras != None and req.name_ in available_extras:
             # A `None` value is the format of the `packages` in the hub
@@ -157,7 +166,7 @@ def deps(
             elif not req.marker or _evaluate_any(req, want_extras, cache.markers):
                 # Only the requirements that are used with the given extras
                 # are missing something.
-                missing_extras[dep] = None
+                missing.append(dep)
 
         # Without any extras that can be used, depend on the package itself.
         # If the extras of the requirement are not used at all, then it is
@@ -170,8 +179,10 @@ def deps(
             dep_names = [req.name_]
 
         for dep in dep_names:
-            if dep not in excludes:
-                reqs_by_dep.setdefault(dep, []).append(req)
+            reqs_by_dep.setdefault(dep, []).append(req)
+
+        for dep in missing:
+            missing_extras[dep] = None
 
     for dep, dep_reqs in reqs_by_dep.items():
         _add_reqs(
@@ -190,6 +201,7 @@ def deps(
             for d, markers in sorted(deps_select.items())
         },
         missing_extras = sorted(missing_extras),
+        excluded_extras = sorted(excluded_extras),
     )
 
 def _add(deps, deps_select, dep, markers = None):

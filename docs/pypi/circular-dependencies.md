@@ -65,6 +65,80 @@ be a part of the `airflow` cycle. For instance:
 )
 ```
 
+## Extras and platforms
+
+The members of a group are written like requirements: the name of the
+package, optionally with extras and with an environment marker.
+
+```starlark
+    ...
+    experimental_requirement_cycles = {
+        "foo": [
+            "foo",
+            "foo[bar]; sys_platform == 'linux'",
+            "baz",
+        ]
+    }
+)
+```
+
+The packages of a group never depend on each other directly, whatever their
+extras and on all of the platforms. Instead, all of the targets of the
+packages of the group, e.g. `@pypi//foo`, `@pypi//foo:[other]` and
+`@pypi//baz`, include the library of the group, which has its members:
+
+* A member without extras, e.g. `foo`, is the package without extras.
+* A member with an extra, e.g. `foo[bar]`, is the package with the
+  dependencies of that extra. If a package of the group depends on an extra
+  of another package of the group, e.g. `baz` depends on `foo[bar]`, then list
+  the extra as a member. A warning that asks to add it is printed otherwise,
+  because the dependencies of the extra would be missing. On the platforms
+  where the lock file does not have the extra, the package without extras is
+  used.
+* A member with a marker is only a part of the library of the group on the
+  platforms that the marker matches. A member without a marker is a part of
+  it on all of the platforms that the package is locked for.
+
+Without the markers every package of the group brings all of the members,
+which can be more than an installer would install. For example, if `baz`
+depends on `foo` on all of the platforms, but `foo` depends on `baz` only on
+Linux, then `@pypi//foo` brings `baz` on all of the platforms. To be precise,
+give `baz` the marker of the platforms where the other members depend on it:
+
+```starlark
+    ...
+    experimental_requirement_cycles = {
+        "foo": [
+            "foo",
+            "baz; sys_platform == 'linux'",
+        ]
+    }
+)
+```
+
+The targets of a package always include the package itself with the extras
+that are requested for the platform, so `@pypi//baz` is not affected by its
+own marker. A marker that is too narrow results in missing dependencies,
+because the dependencies between the packages of the group are not used.
+
+Only the listed members are in the group. A member with an extra does not add
+the package without extras, e.g. with only `foo[bar]; sys_platform == 'linux'`
+in the group, `foo` is not a part of the library of the group on the other
+platforms. List `foo` as well if the other members depend on it there.
+
+The `whl` targets, e.g. `@pypi//foo:whl`, include the wheels of the same
+packages as the `pkg` targets, so the extras and the markers of the members
+are used for them in the same way.
+
+Because the packages of a group do not depend on each other on any platform,
+`bazel query`, which follows all of the branches of the `select` expressions,
+does not find cycles between them, also when the cycle is only there on some
+platforms or for some extras. A cycle that goes through a package that is not
+in the group is still an error, so all of the packages of a cycle have to be
+in one group.
+
+## Removing a dependency
+
 Alternatively, one could resolve the cycle by removing one leg of it.
 
 For example, while `apache-airflow-providers-sqlite` is "baked into" the Airflow
@@ -80,3 +154,8 @@ Alternatively, one could use `rules_python`'s patching features to remove one
 leg of the dependency manually, for instance, by making
 `apache-airflow-providers-postgres` not explicitly depend on `apache-airflow` or
 perhaps `apache-airflow-providers-common-sql`.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+Support for the extras and the environment markers of the members of the
+groups.
+:::

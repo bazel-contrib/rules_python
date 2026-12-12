@@ -367,6 +367,40 @@ pkg_aliases(
 
 _tests.append(_test_aliases_with_extras_for_repo_names)
 
+def _test_groups_with_extras(env):
+    actual = render_pkg_aliases(
+        aliases = {
+            "bar": {whl_config_setting(version = "3.1"): "pypi_31_bar"},
+            "foo": {whl_config_setting(version = "3.1"): "pypi_31_foo"},
+        },
+        requirement_cycles = {
+            "group": [
+                "Bar",
+                "foo[Extra]",
+                "foo[Other,Extra]; sys_platform == 'linux'",
+                "not-in-the-hub",
+            ],
+        },
+    )
+
+    env.expect.that_str(actual["foo/BUILD.bazel"]).contains("""\
+    group_name = "group",
+    group_extras = ["extra", "other"],
+    group_markers = {"other": "sys_platform == 'linux'"},
+""")
+    env.expect.that_str(actual["_groups/BUILD.bazel"]).contains("""\
+    deps = [
+        "//bar:_pkg",
+        "//foo:_pkg",
+    ],
+""")
+    env.expect.that_str(actual["bar/BUILD.bazel"]).contains("""\
+    group_name = "group",
+""")
+    env.expect.that_bool("group_extras" in actual["bar/BUILD.bazel"]).equals(False)
+
+_tests.append(_test_groups_with_extras)
+
 def render_pkg_aliases_test_suite(name):
     """Create the test suite.
 

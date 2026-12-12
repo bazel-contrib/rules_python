@@ -1968,6 +1968,213 @@ Attempting to create a duplicate library pypi_315_foo for foo with different arg
 
 _tests.append(_test_err_duplicate_repos)
 
+def _test_groups_with_extras(env):
+    builder = hub_builder(env)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+            mock_files = {
+                "requirements.txt": """\
+simple==0.0.1 --hash=sha256:deadbeef
+other==0.0.1 --hash=sha256:deadbaaf
+""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            experimental_requirement_cycles = {
+                "group": ["Simple[Foo]", "other"],
+            },
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.group_map().contains_exactly({
+        "group": ["simple[foo]", "other"],
+    })
+    pypi.whl_libraries().contains_at_least({
+        "pypi_315_simple": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "group_deps": ["simple[foo]", "other"],
+            "group_name": "group",
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef",
+        },
+    })
+
+_tests.append(_test_groups_with_extras)
+
+def _test_groups_of_all_pip_parse_calls(env):
+    builder = hub_builder(
+        env,
+        available_interpreters = {
+            "python_3_15_host": "unit_test_interpreter_target",
+            "python_3_16_host": "unit_test_interpreter_target",
+        },
+        minor_mapping = {"3.15": "3.15.19", "3.16": "3.16.9"},
+    )
+    requirements = """\
+simple==0.0.1 --hash=sha256:deadbeef
+other==0.0.1 --hash=sha256:deadbaaf
+"""
+
+    # The first call does not have the groups, the second one does.
+    for python_version, cycles in {
+        "3.15": {},
+        "3.16": {"group": ["simple", "other"]},
+    }.items():
+        builder.pip_parse(
+            _mock_mctx(
+                os_name = "osx",
+                arch_name = "aarch64",
+                mock_files = {"requirements.txt": requirements},
+            ),
+            _parse(
+                hub_name = "pypi",
+                python_version = python_version,
+                requirements_lock = "requirements.txt",
+                experimental_requirement_cycles = cycles,
+            ),
+        )
+    pypi = builder.build()
+
+    pypi.group_map().contains_exactly({"group": ["simple", "other"]})
+    want = {}
+    for version in ["315", "316"]:
+        for name, requirement in {
+            "other": "other==0.0.1 --hash=sha256:deadbaaf",
+            "simple": "simple==0.0.1 --hash=sha256:deadbeef",
+        }.items():
+            want["pypi_{}_{}".format(version, name)] = {
+                "config_load": "@pypi//:config.bzl",
+                "dep_template": "@pypi//{name}:{target}",
+                "group_deps": ["simple", "other"],
+                "group_name": "group",
+                "python_interpreter_target": "unit_test_interpreter_target",
+                "requirement": requirement,
+            }
+    pypi.whl_libraries().contains_exactly(want)
+
+_tests.append(_test_groups_of_all_pip_parse_calls)
+
+def _test_err_group_with_different_members(env):
+    logs = {}
+    log_printer = lambda key, message: logs.setdefault(key.strip(), []).append(message)
+    builder = hub_builder(
+        env,
+        log_printer = log_printer,
+        available_interpreters = {
+            "python_3_15_host": "unit_test_interpreter_target",
+            "python_3_16_host": "unit_test_interpreter_target",
+        },
+        minor_mapping = {"3.15": "3.15.19", "3.16": "3.16.9"},
+    )
+    for python_version, members in {
+        "3.15": ["simple", "other"],
+        "3.16": ["simple", "another"],
+    }.items():
+        builder.pip_parse(
+            _mock_mctx(
+                os_name = "osx",
+                arch_name = "aarch64",
+                mock_files = {
+                    "requirements.txt": """\
+simple==0.0.1 --hash=sha256:deadbeef
+other==0.0.1 --hash=sha256:deadbaaf
+another==0.0.1 --hash=sha256:deadb00f
+""",
+                },
+            ),
+            _parse(
+                hub_name = "pypi",
+                python_version = python_version,
+                requirements_lock = "requirements.txt",
+                experimental_requirement_cycles = {"group": members},
+            ),
+        )
+    pypi = builder.build()
+
+    pypi.whl_map().contains_exactly({})
+    env.expect.that_collection(logs["rules_python:unit-test FAIL:"]).contains_exactly([
+        "The group 'group' of 'experimental_requirement_cycles' has different members in the 'pip.parse' calls of the hub 'pypi': [\"other\", \"simple\"] and [\"another\", \"simple\"]",
+    ])
+
+_tests.append(_test_err_group_with_different_members)
+
+def _test_err_package_in_multiple_groups(env):
+    logs = {}
+    log_printer = lambda key, message: logs.setdefault(key.strip(), []).append(message)
+    builder = hub_builder(env, log_printer = log_printer)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+            mock_files = {
+                "requirements.txt": """\
+simple==0.0.1 --hash=sha256:deadbeef
+other==0.0.1 --hash=sha256:deadbaaf
+another==0.0.1 --hash=sha256:deadb00f
+""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            # The extras of a package cannot be in different groups.
+            experimental_requirement_cycles = {
+                "one": ["simple[a]", "other"],
+                "two": ["Simple[b]", "another"],
+            },
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.whl_map().contains_exactly({})
+    env.expect.that_dict(logs).keys().contains_exactly(["rules_python:unit-test FAIL:"])
+    env.expect.that_collection(logs["rules_python:unit-test FAIL:"]).contains_exactly([
+        "The package 'simple' cannot be in the groups 'one' and 'two' of 'experimental_requirement_cycles'; merge the groups.",
+    ])
+
+_tests.append(_test_err_package_in_multiple_groups)
+
+def _test_err_group_member_with_version(env):
+    logs = {}
+    log_printer = lambda key, message: logs.setdefault(key.strip(), []).append(message)
+    builder = hub_builder(env, log_printer = log_printer)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+            mock_files = {
+                "requirements.txt": """\
+simple==0.0.1 --hash=sha256:deadbeef
+other==0.0.1 --hash=sha256:deadbaaf
+""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            experimental_requirement_cycles = {
+                "one": ["simple==0.0.1", "other"],
+            },
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.whl_map().contains_exactly({})
+    env.expect.that_collection(logs["rules_python:unit-test FAIL:"]).contains_exactly([
+        "The members of 'experimental_requirement_cycles' are the package names with optional extras and an environment marker, without a version or a URL: simple==0.0.1 (the hub 'pypi')",
+    ])
+
+_tests.append(_test_err_group_member_with_version)
+
 def hub_builder_test_suite(name):
     """Create the test suite.
 

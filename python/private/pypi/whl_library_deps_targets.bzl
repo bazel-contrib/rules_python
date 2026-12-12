@@ -13,6 +13,7 @@ load(
     "WHEEL_FILE",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
+    "group_nodes",
     "whl_extra_label",
 )
 load(":pep508_deps.bzl", "deps", "deps_cache", "parse_requires_dist")
@@ -64,10 +65,12 @@ def whl_library_deps_targets(
         name: {type}`str` The wheel filename
         metadata_name: {type}`str` The package name as written in wheel
             `METADATA`.
-        group_deps: {type}`list[str]` names of fellow members of the group (if
-            any). These will be excluded from generated deps lists so as to avoid
-            direct cycles. These dependencies will be provided at runtime by the
-            group rules which wrap this library and its fellows together.
+        group_deps: {type}`list[str]` the members of the group (if any), see
+            {obj}`group_members`. None of the targets depend on the packages
+            of the group, whatever their extras and on all of the platforms,
+            so that there are no dependency cycles in any branch of the
+            `select` expressions. These dependencies are provided by the
+            group library, which the targets of the hub repository add.
         requires_dist: {type}`list[str]` The list of `Requires-Dist` values from
             the whl `METADATA`. Optional because some packages don't have them.
         provides_extra: {type}`list[str] | None` The list of extras that the
@@ -132,11 +135,15 @@ def whl_library_deps_targets(
             DATA_LABEL: repo_label(DATA_LABEL),
         }
 
-    # The members of the group are the packages without extras, so the targets
-    # of the extras are not part of the group.
+    # The members of the group are the packages, e.g. `foo`, or the extras of
+    # the packages, e.g. `foo[bar]`, and the targets of the members are the
+    # ones that the group library is built from. The dependencies on the
+    # packages of the group are excluded whatever their extras, and so are
+    # the dependencies of the targets with the wheels.
     self_name = normalize_name(metadata_name)
-    members = {normalize_name(m): None for m in group_deps} if group_name else {}
-    is_member = lambda extra: not extra and self_name in members
+    nodes = group_nodes(group_deps) if group_name else {}
+    is_member = lambda extra: extra in nodes.get(self_name, {})
+    is_whl_member = self_name in nodes
 
     # If this library is a member of a group, its public label aliases need to
     # point to the group implementation rule not the implementation rules. We
@@ -170,14 +177,14 @@ def whl_library_deps_targets(
 
     # The targets of the members do not depend on the other members to avoid
     # cycles. If the group library is in the hub, then none of the targets of
-    # a member depend on the other members and the hub adds the group library
-    # to them. In the legacy mode the `[<extra>]` targets are public and get
-    # the other members through their public `pkg` targets, which are the
-    # group library.
-    is_hub_member = bool(group_name and not group_label and self_name in members)
+    # a package in the group depend on the packages of the group and the hub
+    # adds the group library to them. In the legacy mode the `[<extra>]`
+    # targets that are not members are public and get the other members
+    # through their public `pkg` targets, which are the group library.
+    is_hub_member = bool(group_name and not group_label and is_whl_member)
 
     def _excludes(extra):
-        return members if is_hub_member or is_member(extra) else []
+        return nodes.keys() if is_hub_member or is_member(extra) else []
 
     def _name(extra, public):
         # In the legacy mode the targets of the members are implementation
@@ -204,15 +211,20 @@ def whl_library_deps_targets(
     # A `None` value is the format of the `packages` in the hub `config.bzl`
     # before the extras were recorded.
     self_hub_extras = (hub_extras or {}).get(self_name) or []
+
+    # The group library depends on the targets of the extras that are members
+    # of the group, so they are needed even if nothing else requests them.
+    member_extras = [e for e in nodes.get(self_name, {}) if e]
+    wanted_extras = requested_extras + list(self_hub_extras) + member_extras
     unknown_extras = sorted({
         normalize_name(e): None
-        for e in requested_extras + list(self_hub_extras)
+        for e in wanted_extras
         if normalize_name(e) not in provided_extras
     })
     extras_targets = sorted(provided_extras.keys() + unknown_extras)
     used_extras = {
         normalize_name(e): None
-        for e in requested_extras + list(self_hub_extras)
+        for e in wanted_extras
     }
 
     # The name and the version of the package for the warnings.
@@ -223,7 +235,7 @@ def whl_library_deps_targets(
     ])
     for extra in unknown_extras if provides_extra != None else []:
         rules.warn("WARNING: {} does not provide the extra '{}'".format(self_desc, extra))
-    whl_file_label = ("_" if group_label and is_member("") else "") + WHEEL_FILE_PUBLIC_LABEL
+    whl_file_label = ("_" if group_label and is_whl_member else "") + WHEEL_FILE_PUBLIC_LABEL
 
     # The `pkg` target includes the requested extras, so the package without
     # extras needs a separate target if any are requested. In the legacy mode
@@ -243,10 +255,16 @@ def whl_library_deps_targets(
         for extra in extras_targets
     ] + ([(base_label, base_whl_label, "", [])] if has_base_target else [])
 
+    # In the legacy mode the public targets of the members are the group
+    # library together with the target of the member, because a member with
+    # a marker is not in the group library on all of the platforms.
+    legacy_members = {}
+    if group_label:
+        for extra in [""] + extras_targets:
+            if is_member(extra):
+                legacy_members[_name(extra, PY_LIBRARY_PUBLIC_LABEL)[1:]] = _name(extra, PY_LIBRARY_PUBLIC_LABEL)
+
     aliases = dict(aliases)
-    if group_label and is_member(""):
-        aliases[PY_LIBRARY_PUBLIC_LABEL] = group_label.format(PY_LIBRARY_PUBLIC_LABEL)
-        aliases[WHEEL_FILE_PUBLIC_LABEL] = group_label.format(WHEEL_FILE_PUBLIC_LABEL)
 
     if not requires_dist:
         # If the package is in a group but has no deps, we still need the labels to point at
@@ -259,6 +277,21 @@ def whl_library_deps_targets(
         native.alias(
             name = alias,
             actual = actual,
+            visibility = visibility,
+        )
+
+    for public, impl in legacy_members.items() if hasattr(rules, "py_library") else []:
+        rules.py_library(
+            name = public,
+            deps = [":" + impl, group_label.format(PY_LIBRARY_PUBLIC_LABEL)],
+            visibility = visibility,
+        )
+    if group_label and is_whl_member and hasattr(native, "filegroup"):
+        # The wheel of the package is the only default output, the group
+        # library only has the wheels of the members as `data`.
+        native.filegroup(
+            name = WHEEL_FILE_PUBLIC_LABEL,
+            srcs = [":" + whl_file_label, group_label.format(WHEEL_FILE_PUBLIC_LABEL)],
             visibility = visibility,
         )
 
@@ -287,6 +320,10 @@ def whl_library_deps_targets(
     # The dependencies on the extras that are not available in the hub, they
     # are the same for all of the targets, so they are collected to warn once.
     missing_extras = {}
+
+    # The dependencies on the extras of the other packages of the group that
+    # are not members.
+    unlisted_extras = {}
 
     def _pkg_label(dep):
         # The dependencies on the packages without extras are returned as
@@ -328,10 +365,29 @@ def whl_library_deps_targets(
         # there is nothing to warn about.
         if not extra or extra in used_extras:
             missing_extras.update({dep: None for dep in package_deps.missing_extras})
+            if is_hub_member:
+                excluded = _excluded_extras(package_deps, nodes, hub_extras)
+                unlisted_extras.update({dep: None for dep in excluded.unlisted})
+
+                # The extras that are not locked are missing like they are
+                # for the packages outside of the group.
+                missing_extras.update({dep: None for dep in excluded.missing})
         conditions = _conditions(settings, package_deps)
 
         # Each library has a target with its wheel and the wheels of its
-        # dependencies.
+        # dependencies. In the legacy mode the wheels of a package are only
+        # used through the group library if the package or any of its extras
+        # is a member, so none of them depend on the wheels of the packages
+        # of the group.
+        whl_deps = package_deps
+        if group_label and is_whl_member and not is_member(extra):
+            whl_deps = deps(
+                name = self_name,
+                reqs = reqs,
+                cache = cache,
+                excludes = nodes.keys(),
+                extras = want_extras,
+            )
         if hasattr(native, "filegroup"):
             # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
             # The transitive dependencies are available via the `data` attribute.
@@ -340,12 +396,12 @@ def whl_library_deps_targets(
                 srcs = [repo_label(WHEEL_FILE)],
                 data = _deps(
                     deps = [],
-                    package_deps = package_deps,
-                    conditions = conditions,
+                    package_deps = whl_deps,
+                    conditions = _conditions(settings, whl_deps),
                     label = _whl_label,
                     select = select_fn,
                 ),
-                visibility = _visibility(extra),
+                visibility = visibility if group_label and not is_whl_member else impl_vis,
             )
 
         if not hasattr(rules, "py_library"):
@@ -379,6 +435,20 @@ def whl_library_deps_targets(
             visibility = ["//visibility:private"],
         )
 
+    for dep in sorted(unlisted_extras):
+        rules.warn((
+            "WARNING: {hub}: {} requires {dep}, but only the members of the group " +
+            "'{group}' of 'experimental_requirement_cycles' are used for the " +
+            "packages of the group, so the dependencies of the extra " +
+            "'{extra}' would be missing; add '{dep}' to the group"
+        ).format(
+            self_desc,
+            hub = dep_template.format(name = self_name, target = "").partition("//")[0],
+            dep = dep,
+            group = group_name,
+            extra = dep.partition("[")[2].rstrip("]"),
+        ))
+
     if missing_extras:
         # A single line for all of the targets and the platforms of this
         # repository. The dependencies are only known here, where the
@@ -394,6 +464,46 @@ def whl_library_deps_targets(
             hub = dep_template.format(name = self_name, target = "").partition("//")[0],
             deps = ", ".join(sorted(missing_extras)),
         ))
+
+def _excluded_extras(package_deps, nodes, hub_extras):
+    """Return the excluded deps on the extras that are not members of the group.
+
+    The dependencies on the packages of the group are excluded and the group
+    library is used instead, which only has the extras of the packages that
+    are listed as members. The dependencies of the other extras would be
+    silently missing.
+
+    Args:
+        package_deps: {type}`struct` the value returned by {obj}`deps`.
+        nodes: {type}`dict[str, dict[str, str]]` the members of the group,
+            see {obj}`group_nodes`.
+        hub_extras: {type}`dict[str, list[str]] | None` the extras that are
+            available in the hub, the dependencies on the other extras use
+            the package without extras.
+
+    Returns:
+        {type}`struct` with the dependencies, e.g. `foo[bar]`:
+        * `unlisted`: {type}`list[str]` the extras that are locked, but are
+          not members of the group.
+        * `missing`: {type}`list[str]` the extras that are not locked.
+    """
+    unlisted = []
+    missing = []
+    for dep in package_deps.excluded_extras:
+        name, _, extra = dep.partition("[")
+        extra = extra.rstrip("]")
+        if extra in nodes[name]:
+            continue
+        if hub_extras == None or extra in (hub_extras.get(name) or []):
+            unlisted.append(dep)
+        else:
+            missing.append(dep)
+    return struct(
+        # list[str]: the locked extras that are not members of the group.
+        unlisted = unlisted,
+        # list[str]: the extras that are not locked.
+        missing = missing,
+    )
 
 def _conditions(settings, package_deps):
     return {
