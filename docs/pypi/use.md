@@ -126,8 +126,12 @@ The dependencies of the packages use the extras written in the wheel
 `@pypi//bar:[socks]`. If the extra is not in the lock file, then `@pypi//foo`
 depends on `@pypi//bar` like before and a warning asking you to add
 `bar[socks]` to the requirements or the lock file is printed when the package
-is loaded. For example, when compiling the requirements with
-`uv pip compile`, pass `--no-strip-extras` to keep the extras in the output.
+is loaded. There is one warning for each wheel, which names the hub and lists
+all of the extras that are missing, e.g.
+`WARNING: @pypi: foo 1.0 requires bar[socks], but these extras are not in the
+lock file; add them to the requirements or the lock file`. For example, when
+compiling the requirements with `uv pip compile`, pass `--no-strip-extras` to
+keep the extras in the output.
 
 With a `uv.lock` file a package has all of the extras that are recorded for
 it in the lock file, so `@pypi//foo` may have more extras than any one of the
