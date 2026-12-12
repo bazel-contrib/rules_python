@@ -371,6 +371,7 @@ bzl_library(
         "//python/private:normalize_name",
         "//python/private:text_util",
         "@bazel_skylib//lib:selects",
+        "@bazel_skylib//lib:types",
     ],
 )
 
