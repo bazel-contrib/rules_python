@@ -146,6 +146,26 @@ alias(
 
 _tests.append(_test_unavailable_for_default_version)
 
+def _test_versions_with_the_same_config_setting(env):
+    # `3.11` and `3.11.2` have the same config setting, which can only be used
+    # as a key once, and `3.12` and `3.12.3` are only unavailable once.
+    got = _render(
+        default_version = "",
+        python_versions = ["3.11", "3.11.2", "3.12", "3.12.3"],
+        version_map = {"3.11": "pip_311_"},
+    )
+
+    env.expect.that_str(got).contains("""\
+alias(
+    name = "pkg",
+    actual = select({
+        "@rules_python//python/config_settings:is_python_3.11.2": "@pip_311_foo//:pkg",
+        "@rules_python//python/config_settings:is_python_3.12.3": ":_no_wheel_for_current_config",
+    },
+""")
+
+_tests.append(_test_versions_with_the_same_config_setting)
+
 def whl_library_alias_test_suite(name):
     test_suite(
         name = name,

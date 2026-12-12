@@ -90,12 +90,21 @@ def render_whl_library_alias_build(
     default_repo_prefix = version_map.get(default_version) if default_version else None
 
     # The Python versions that the hub is configured for, but the package is
-    # not in the requirements for them.
-    unavailable = [] if default_repo_prefix else [
-        _is_python(python_version, minor_mapping, rules_python)
-        for python_version in sorted(python_versions)
-        if python_version not in version_map
-    ]
+    # not in the requirements for them. Different versions can have the same
+    # config setting, e.g. `3.11` and `3.11.2`, and the config settings are
+    # used as the keys of a dict.
+    available = {
+        _is_python(python_version, minor_mapping, rules_python): None
+        for python_version in version_map
+    }
+    unavailable = [] if default_repo_prefix else {
+        config_setting: None
+        for config_setting in [
+            _is_python(python_version, minor_mapping, rules_python)
+            for python_version in sorted(python_versions)
+        ]
+        if config_setting not in available
+    }.keys()
     if default_version and not default_repo_prefix:
         # The default version is used if the Python version is not set.
         unavailable.append(
