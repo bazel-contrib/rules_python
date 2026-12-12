@@ -41,6 +41,7 @@ def whl_library_deps_targets(
             py_library = py_library,
             env_marker_setting = env_marker_setting,
             warn = _warn,
+            fail = fail,
         )):
     """Create all of the whl_library targets.
 
@@ -86,7 +87,8 @@ def whl_library_deps_targets(
         visibility: {type}`list[str]` The visibility of the targets.
         native: {type}`native` The native struct for overriding in tests.
         rules: {type}`struct` A struct with references to rules for creating
-            targets and the `warn` function for printing the warnings.
+            targets, the `warn` function for printing the warnings and the
+            `fail` function for the errors.
     """
     repo_label = Label(repo).same_package_label if repo else (lambda x: x)
     if aliases == None:
@@ -277,6 +279,20 @@ def whl_library_deps_targets(
             available_extras = include if type(include) == type({}) else None,
         )
         missing_extras.update({dep: None for dep in package_deps.missing_extras})
+        if is_member(extra):
+            outside = _extras_outside_group(package_deps, members)
+            if outside:
+                rules.fail((
+                    "The package '{}' in the group '{}' of " +
+                    "'experimental_requirement_cycles' depends on {}, which " +
+                    "would be a dependency cycle; add {} to the group"
+                ).format(
+                    "{}[{}]".format(self_name, extra) if extra else self_name,
+                    group_name,
+                    ", ".join(["'{}'".format(d) for d in outside]),
+                    "them" if len(outside) > 1 else "it",
+                ))
+                return
         rules.py_library(
             name = name,
             # We include as srcs to ensure that the (locations :pkg) works as expected.
@@ -313,6 +329,27 @@ def whl_library_deps_targets(
             dep = dep,
             extra = dep.partition("[")[2].rstrip("]"),
         ))
+
+def _extras_outside_group(package_deps, members):
+    """Return the deps on the extras of the members that are not members.
+
+    The members list their extras explicitly, so a dependency on `foo[bar]`
+    is not a part of the group if only `foo` is a member. The target of the
+    extra includes the package and its dependencies, so it would depend back
+    on the group and Bazel would report a dependency cycle.
+
+    Args:
+        package_deps: {type}`struct` the value returned by {obj}`deps`.
+        members: {type}`dict[str, None]` the normalized members of the group.
+
+    Returns:
+        {type}`list[str]` the sorted dependencies, e.g. `["foo[bar]"]`.
+    """
+    return sorted([
+        dep
+        for dep in package_deps.deps + package_deps.deps_select.keys()
+        if "[" in dep and dep not in members and dep.partition("[")[0] in members
+    ])
 
 def _conditions(settings, package_deps):
     return {

@@ -78,6 +78,9 @@ Warning:
 
 A requirement can also be a single extra of a package, e.g. `foo[bar]`, then
 only the target of that extra, e.g. `@pypi//foo:[bar]`, is part of the cycle.
+The extras have to be listed explicitly: if `foo` is in the cycle and another
+requirement of the cycle depends on `foo[bar]`, then `foo[bar]` must also be
+listed, otherwise loading the package fails with an error asking to add it.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
 The requirements can be the extras of the packages, e.g. `foo[bar]`.
