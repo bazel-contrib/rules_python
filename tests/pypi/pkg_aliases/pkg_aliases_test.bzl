@@ -624,19 +624,91 @@ def _test_extras_aliases_union(env):
         select = lambda value, no_match_error = None: value,
     )
 
+    # The sources are the default outputs of the target like they are for the
+    # `pkg` targets of the whl repositories.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_collection(py_library_calls).contains_exactly([{
         "name": "pkg",
+        "srcs": [":srcs"],
         "deps": {
             _LINUX: [":[a]", ":[b]"],
             _OSX: [":[c]"],
             _WINDOWS: [":[]"],
             "//conditions:default": [":[]"],
         },
+        "precompile": "disabled",
+    }])
+    env.expect.that_collection(got.keys()).not_contains("pkg")
+    env.expect.that_dict(got).contains_at_least({
+        "srcs": {
+            _LINUX: "@repo//:srcs",
+            _OSX: "@repo//:srcs",
+            _WINDOWS: "@repo//:srcs",
+            "//conditions:default": "_no_matching_repository",
+        },
+    })
+
+_tests.append(_test_extras_aliases_union)
+
+def _test_extras_aliases_union_single_repo(env):
+    got = {}
+    py_library_calls = []
+
+    # This is how `WORKSPACE` uses a single repo for each package.
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        extras = ["b", "a"],
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+        ),
+    )
+
+    # The `pkg` target of the repo includes all of the requested extras.
+    # buildifier: disable=unsorted-dict-items
+    env.expect.that_dict(got).contains_at_least({
+        "pkg": "@repo//:pkg",
+        "[]": "@repo//:[]",
+        "[a]": "@repo//:[a]",
+        "[b]": "@repo//:[b]",
+    })
+    env.expect.that_collection(py_library_calls).contains_exactly([])
+
+_tests.append(_test_extras_aliases_union_single_repo)
+
+def _test_extras_aliases_union_single_repo_group(env):
+    got = {}
+    py_library_calls = []
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        extras = ["b", "a"],
+        group_name = "group",
+        # Only the `a` extra is the member of the group.
+        group_extras = ["a"],
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+        ),
+    )
+
+    # The `pkg` target of the repo cannot be used, because the member has to
+    # be used through the group library.
+    # buildifier: disable=unsorted-dict-items
+    env.expect.that_collection(py_library_calls).contains_exactly([{
+        "name": "pkg",
+        "srcs": [":srcs"],
+        "deps": ["//_groups:group_pkg", ":[b]"],
+        "precompile": "disabled",
     }])
     env.expect.that_collection(got.keys()).not_contains("pkg")
 
-_tests.append(_test_extras_aliases_union)
+_tests.append(_test_extras_aliases_union_single_repo_group)
 
 def _test_extras_aliases_group(env):
     got = {}

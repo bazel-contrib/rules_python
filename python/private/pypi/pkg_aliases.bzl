@@ -283,7 +283,9 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, native,
         rules: the rules struct.
         select: the select function.
     """
+    single_repo = None
     if type(actual) == type(""):
+        single_repo = actual
         actual = {_DEFAULT: actual}
 
     def _select(values):
@@ -344,10 +346,26 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, native,
             name = PY_LIBRARY_PUBLIC_LABEL,
             actual = _select({setting: t[0] for setting, t in targets.items()}),
         )
+    elif single_repo and group_label not in unique:
+        # The extras are passed to the repo if it is used for all of the
+        # platforms, so its `pkg` target already includes all of them.
+        native.alias(
+            name = PY_LIBRARY_PUBLIC_LABEL,
+            actual = _target(single_repo, PY_LIBRARY_PUBLIC_LABEL),
+        )
     else:
         # Some platforms request more than one extra, so we need to combine
         # the targets.
-        rules.py_library(name = PY_LIBRARY_PUBLIC_LABEL, deps = _select(targets))
+        rules.py_library(
+            name = PY_LIBRARY_PUBLIC_LABEL,
+            # Like in the `pkg` targets of the whl repositories, the sources
+            # are the default outputs, so that `$(locations)` and the rules
+            # that use the files of the target work as expected.
+            srcs = [":" + PY_SRCS_LABEL],
+            deps = _select(targets),
+            # The target that the sources come from handles the precompiling.
+            precompile = "disabled",
+        )
 
 def multiplatform_whl_aliases(
         *,
