@@ -76,16 +76,20 @@ Warning:
   collapsed down to one. For instance `a <-> b` and `a <-> c` cannot be listed
   as two separate cycles.
 
-A requirement can also be a single extra of a package, e.g. `foo[bar]`, then
-only the target of that extra, e.g. `@pypi//foo:[bar]`, is part of the cycle.
-The extras have to be listed explicitly: if `foo` is in the cycle and another
-requirement of the cycle depends on `foo[bar]`, then `foo[bar]` must also be
-listed, otherwise loading the package fails with an error asking to add it.
-A package and all of its extras can only be in a single cycle, so `foo[a]` and
-`foo[b]` cannot be listed in two separate cycles.
+A requirement can have extras, e.g. `foo[bar]`, then the package with the
+dependencies of those extras is a part of the cycle. If a requirement of the
+cycle depends on `foo[bar]`, then `foo[bar]` should be listed, a warning asking
+to add it is printed otherwise. A package and all of its extras can only be in
+a single cycle, so `foo[a]` and `foo[b]` cannot be listed in two separate
+cycles.
+
+With bzlmod a requirement can also have an environment marker, e.g.
+`foo[bar]; sys_platform == "linux"`, then it is only a part of the cycle on the
+platforms that the marker matches, see the
+[circular dependencies](/pypi/circular-dependencies) docs.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-The requirements can be the extras of the packages, e.g. `foo[bar]`.
+The requirements can have extras and environment markers.
 :::
 """,
     ),

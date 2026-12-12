@@ -363,6 +363,7 @@ bzl_library(
     name = "pkg_aliases",
     srcs = ["pkg_aliases.bzl"],
     deps = [
+        ":env_marker_setting",
         ":labels",
         ":whl_library_deps_targets",
         "//python:py_library",

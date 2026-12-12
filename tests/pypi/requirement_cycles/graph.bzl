@@ -12,6 +12,7 @@ can be compared with what an installer would install.
 
 load("//python/private:normalize_name.bzl", "normalize_name")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:generate_group_library_build_bazel.bzl", "group_library")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:labels.bzl", "group_members", "group_name_by_package", "group_nodes")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_requirement.bzl", "requirement")  # buildifier: disable=bzl-visibility
@@ -197,8 +198,9 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
         rules = rules,
     )
 
-def _hub_package(graph, *, name, repos, group_name):
+def _hub_package(graph, *, name, repos, group_name, groups):
     native, rules = _mocks(graph, "@pypi//" + name)
+    markers = group_nodes(groups.get(group_name, [])).get(name, {})
     pkg_aliases(
         name = name,
         actual = {
@@ -211,6 +213,8 @@ def _hub_package(graph, *, name, repos, group_name):
             for platform, repo in repos.items()
         },
         group_name = group_name,
+        group_extras = sorted(markers) or None,
+        group_markers = {extra: marker for extra, marker in markers.items() if marker},
         native = native,
         rules = rules,
         select = _select,
@@ -236,7 +240,8 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
             All of the packages are locked without extras on all of the
             platforms by default.
         groups: {type}`dict[str, list[str]]` the
-            `experimental_requirement_cycles` value.
+            `experimental_requirement_cycles` value. The markers of the
+            members are not used in the legacy mode.
         legacy: {type}`bool` create the targets like the vendored
             `requirements.bzl` does, where there is no hub repository and a
             whl repository per package.
@@ -274,14 +279,14 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
     # repositories are created.
     all_locked = {name: None for packages in locked.values() for name in packages}
     groups = {
-        group_name: [m for m in members if normalize_name(m.partition("[")[0]) in all_locked]
+        group_name: [
+            member
+            for member in group_members(members, keep_markers = not legacy)
+            if group_nodes([member]).keys()[0] in all_locked
+        ]
         for group_name, members in groups.items()
     }
-    group_names = {
-        normalize_name(member.partition("[")[0]): group_name
-        for group_name, members in groups.items()
-        for member in members
-    }
+    group_names = group_name_by_package(groups)
 
     if legacy:
         for name in sorted(all_locked):
@@ -339,7 +344,13 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
                 groups = groups,
             )
 
-        _hub_package(graph, name = name, repos = repos, group_name = group_names.get(name))
+        _hub_package(
+            graph,
+            name = name,
+            repos = repos,
+            group_name = group_names.get(name),
+            groups = groups,
+        )
 
     _group_libraries(graph, package = "@pypi//_groups", repo_prefix = "", groups = groups)
     return graph

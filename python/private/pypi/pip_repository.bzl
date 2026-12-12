@@ -22,7 +22,7 @@ load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
 load("//python/private:text_util.bzl", "render")
 load(":default_platforms.bzl", "default_platforms")
 load(":hash.bzl", "hash")
-load(":labels.bzl", "group_member", "group_name_by_package")
+load(":labels.bzl", "group_members", "group_name_by_package", "group_nodes")
 load(":parse_requirements.bzl", "host_platform", "parse_requirements", "select_requirement")
 load(":pep508_env.bzl", "env")
 load(":pep508_requirement.bzl", parse_requirement = "requirement")
@@ -222,9 +222,10 @@ def _pip_repository_impl(rctx):
     # platform.
     requirement_cycles = {
         normalize_name(name): sorted([
-            group_member(d)
-            for d in group
-            if group_member(d).partition("[")[0] in bzl_packages
+            # The markers of the members are only used with bzlmod.
+            member
+            for member in group_members(group, keep_markers = False)
+            if group_nodes([member]).keys()[0] in bzl_packages
         ])
         for name, group in requirement_cycles.items()
     }

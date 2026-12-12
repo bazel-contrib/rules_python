@@ -126,9 +126,21 @@ def _test_cycle_on_one_platform(env):
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"*": ["a", "b"]})
 
-    # The group library is the same for all of the platforms, so `b` brings
+    # The members are in the group on all of the platforms, so `b` brings
     # `a` also where it does not depend on it.
     expect_closure(env, graph, "b", {"*": ["a", "b"]})
+
+    # The marker of a member is for the platforms where the other members
+    # depend on it.
+    graph = build_graph(packages = packages, groups = {
+        "g": ["a; sys_platform == 'linux'", "b"],
+    })
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "a", {"*": ["a", "b"]})
+    expect_closure(env, graph, "b", {
+        "*": ["b"],
+        "linux linux_py311": ["a", "b"],
+    })
 
 _tests.append(_test_cycle_on_one_platform)
 
@@ -149,6 +161,22 @@ def _test_cycle_across_platforms(env):
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"*": ["a", "b"]})
 
+    # With the markers the targets bring what an installer would install.
+    graph = build_graph(packages = packages, groups = {
+        "g": ["a; sys_platform == 'win32'", "b; sys_platform == 'linux'"],
+    })
+    expect_no_cycle(env, graph)
+    expect_installed(env, graph, "a")
+    expect_installed(env, graph, "b")
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b"],
+        "osx windows": ["a"],
+    })
+    expect_closure(env, graph, "b", {
+        "linux osx": ["b"],
+        "windows": ["a", "b"],
+    })
+
 _tests.append(_test_cycle_across_platforms)
 
 def _test_cycle_on_one_python_version(env):
@@ -162,6 +190,17 @@ def _test_cycle_on_one_python_version(env):
     graph = build_graph(packages = packages, groups = {"g": ["a", "b"]})
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "b", {"*": ["a", "b"]})
+
+    graph = build_graph(packages = packages, groups = {
+        "g": ["a; python_version < '3.12'", "b"],
+    })
+    expect_no_cycle(env, graph)
+    expect_installed(env, graph, "a")
+    expect_installed(env, graph, "b")
+    expect_closure(env, graph, "b", {
+        "linux": ["b"],
+        "linux_py311": ["a", "b"],
+    })
 
 _tests.append(_test_cycle_on_one_python_version)
 
@@ -179,8 +218,12 @@ def _test_member_not_locked_on_a_platform(env):
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {
         "linux": ["a", "b"],
-        # NOTE: the group library needs all of its members, so `a` cannot be
-        # used on the platforms that `b` is not locked for.
+        # The group library only has the members that are locked for the
+        # platform.
+        "osx": ["a"],
+    })
+    expect_closure(env, graph, "b", {
+        "linux": ["a", "b"],
         "osx": ["a", NO_MATCH],
     })
 
@@ -306,7 +349,8 @@ def _test_legacy(env):
 
     expect_cycle(env, build_graph(packages = packages, legacy = True))
 
-    graph = build_graph(packages = packages, groups = {"g": ["a", "b"]}, legacy = True)
+    # The markers of the members are not used.
+    graph = build_graph(packages = packages, groups = {"g": ["a", "b; sys_platform == 'win32'"]}, legacy = True)
     expect_no_cycle(env, graph)
     for target in ["pkg", "whl"]:
         expect_closure(env, graph, "b", {
@@ -547,12 +591,113 @@ def _test_members_that_depend_on_extras(env):
     graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
     expect_no_cycle(env, graph)
 
-    # NOTE: the members of the group are the packages without extras, so the
+    # The members of the group are the packages without extras, so the
     # dependencies of the extras of the other members are not there.
     expect_closure(env, graph, "a", {"linux": ["a", "b", "c"]})
     expect_closure(env, graph, "b", {"linux": ["a", "b", "d"]})
+    env.expect.that_collection(graph.warnings).contains_exactly([
+        "WARNING: a requires b[y], but only the members of the group 'g' of " +
+        "'experimental_requirement_cycles' are used for the packages of the " +
+        "group, so the dependencies of the extra 'y' would be missing; add " +
+        "'b[y]' to the group",
+        "WARNING: b requires a[x], but only the members of the group 'g' of " +
+        "'experimental_requirement_cycles' are used for the packages of the " +
+        "group, so the dependencies of the extra 'x' would be missing; add " +
+        "'a[x]' to the group",
+    ])
+
+    # The extras that the members depend on are listed as members.
+    for groups in [
+        {"g": ["a[x]", "b[y]"]},
+        {"g": ["a", "a[x]", "b", "b[y]"]},
+    ]:
+        graph = build_graph(packages = packages, lock = lock, groups = groups)
+        expect_no_cycle(env, graph)
+        expect_closure(env, graph, "a", {"linux": ["a", "b", "c", "d"]})
+        expect_closure(env, graph, "b", {"linux": ["a", "b", "c", "d"]})
+        env.expect.that_collection(graph.warnings).contains_exactly([])
 
 _tests.append(_test_members_that_depend_on_extras)
+
+def _test_member_extra_on_one_platform(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'", "d; extra == 'z'"], provides_extra = ["x", "z"]),
+        "b": pkg(requires_dist = ["a[x]; sys_platform == 'linux'", "a; sys_platform != 'linux'"]),
+        "c": pkg(),
+        "d": pkg(),
+    }
+    lock = {
+        # The extra that is a member is not locked on all of the platforms.
+        "linux": {"a": "[x]", "b": "", "c": "", "d": ""},
+        "osx": {"a": "[z]", "b": "", "c": "", "d": ""},
+        "windows": {"a": "[x,z]", "b": "", "c": "", "d": ""},
+    }
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock))
+
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a[x]", "b"]})
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "b", {
+        "linux windows": ["a", "b", "c"],
+        # The extra that is not locked for the platform is the package
+        # without extras.
+        "osx": ["a", "b"],
+    })
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b", "c"],
+        "osx": ["a", "b", "d"],
+        "windows": ["a", "b", "c", "d"],
+    })
+
+    # The extra is only needed by the members on Linux.
+    graph = build_graph(packages = packages, lock = lock, groups = {
+        "g": ["a", "a[x]; sys_platform == 'linux'", "b"],
+    })
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "b", {
+        "linux": ["a", "b", "c"],
+        "osx windows": ["a", "b"],
+    })
+    expect_closure(env, graph, "a", {"windows": ["a", "b", "c", "d"]})
+
+    # All of the targets of the packages of the group bring the group.
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b", "c"],
+        "osx windows": ["a", "b"],
+    }, target = "[]")
+
+_tests.append(_test_member_extra_on_one_platform)
+
+def _test_members_with_many_extras_and_markers(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'", "d; extra == 'z'"], provides_extra = ["x", "z"]),
+        "b": pkg(requires_dist = ["a[x,z]"]),
+        "c": pkg(),
+        "d": pkg(),
+    }
+    lock = {
+        platform: {"a": "[x,z]", "b": "", "c": "", "d": ""}
+        for platform in ["linux", "osx", "windows"]
+    }
+
+    graph = build_graph(packages = packages, lock = lock, groups = {
+        # A member is in the group on the platforms that any of its markers
+        # match.
+        "g": [
+            "a[x,z]; sys_platform == 'linux'",
+            "a[z]; sys_platform == 'darwin'",
+            "b",
+        ],
+    })
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "b", {
+        "linux": ["a", "b", "c", "d"],
+        "osx": ["a", "b", "d"],
+        "windows": ["b"],
+    })
+    env.expect.that_collection(graph.warnings).contains_exactly([])
+
+_tests.append(_test_members_with_many_extras_and_markers)
 
 def _test_member_that_depends_on_an_extra_that_is_not_locked(env):
     packages = {

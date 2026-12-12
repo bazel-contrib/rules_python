@@ -23,7 +23,7 @@ load(
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
-    "group_member",
+    "group_nodes",
 )
 
 _PRELUDE = """\
@@ -61,8 +61,8 @@ def group_library(repo_prefix, group_name, group_members):
     Args:
         repo_prefix: str; the pip_parse repo prefix.
         group_name: str; the name which the user provided for the dep group.
-        group_members: list[str]; the names of the _packages_ (not repositories)
-          which make up the group, optionally with a single extra, e.g. `foo[bar]`.
+        group_members: list[str]; the members of the group, see
+          {obj}`group_members`.
 
     Returns:
         A struct with the `name` of the group, which is the prefix of the
@@ -72,30 +72,39 @@ def group_library(repo_prefix, group_name, group_members):
 
     # There are no whl targets for the extras, so the package of each member
     # is a member for the whl targets.
-    group_members = sorted([group_member(d) for d in group_members])
-    packages = sorted({_package(d): None for d in group_members})
+    nodes = group_nodes(group_members)
+    packages = sorted(nodes)
 
     if repo_prefix:
-        lib_dependencies = [
-            "@%s%s//:%s" % (repo_prefix, _package(d), _lib_impl_label(d))
-            for d in group_members
-        ]
+        # Without a hub the group library depends on the targets of the
+        # members in the whl repositories. The markers of the members are
+        # not used.
+        lib_dependencies = []
+        for package in packages:
+            for extra in sorted(nodes[package]):
+                lib_dependencies.append("@%s%s//:%s" % (
+                    repo_prefix,
+                    package,
+                    "_" + extra_label(extra) if extra else PY_LIBRARY_IMPL_LABEL,
+                ))
         whl_file_deps = [
-            "@%s%s//:%s" % (repo_prefix, normalize_name(d), WHEEL_FILE_IMPL_LABEL)
-            for d in packages
+            "@%s%s//:%s" % (repo_prefix, package, WHEEL_FILE_IMPL_LABEL)
+            for package in packages
         ]
         visibility = [
-            "@%s%s//:__pkg__" % (repo_prefix, normalize_name(d))
-            for d in packages
+            "@%s%s//:__pkg__" % (repo_prefix, package)
+            for package in packages
         ]
     else:
+        # The hub has a target for each package with the members that are
+        # selected for the platform.
         lib_dependencies = [
-            "//%s:%s" % (_package(d), _lib_impl_label(d))
-            for d in group_members
+            "//%s:%s" % (package, PY_LIBRARY_IMPL_LABEL)
+            for package in packages
         ]
         whl_file_deps = [
-            "//%s:%s" % (normalize_name(d), WHEEL_FILE_IMPL_LABEL)
-            for d in packages
+            "//%s:%s" % (package, WHEEL_FILE_IMPL_LABEL)
+            for package in packages
         ]
         visibility = ["//:__subpackages__"]
 
@@ -116,13 +125,6 @@ def _generate_group_libraries(repo_prefix, group_name, group_members):
         lib_deps = render.indent(render.list(lib.lib_deps)).lstrip(),
         visibility = render.indent(render.list(lib.visibility)).lstrip(),
     )
-
-def _package(member):
-    return member.partition("[")[0]
-
-def _lib_impl_label(member):
-    _, _, extra = member.partition("[")
-    return "_" + extra_label(extra.rstrip("]")) if extra else PY_LIBRARY_IMPL_LABEL
 
 def generate_group_library_build_bazel(
         repo_prefix,

@@ -155,9 +155,9 @@ requested in the lock file like before.
 The packages in a dependency group can also have their extras in the group,
 see the [circular dependencies](./circular-dependencies) docs. With bzlmod,
 and in `WORKSPACE` with `use_hub_alias_dependencies = True`, a member without
-extras, e.g. `foo`, is only the package without extras. If a member of the
-group depends on `foo[bar]` and `foo[bar]` is not a member, the build fails
-with an error asking you to add `foo[bar]` to the group.
+extras, e.g. `foo`, is only the package without extras. If a package of the
+group depends on `foo[bar]` and `foo[bar]` is not a member, a warning asking
+you to add `foo[bar]` to the group is printed.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets were added.

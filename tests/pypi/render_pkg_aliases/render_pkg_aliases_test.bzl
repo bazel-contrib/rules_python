@@ -374,13 +374,25 @@ def _test_groups_with_extras(env):
             "foo": {whl_config_setting(version = "3.1"): "pypi_31_foo"},
         },
         requirement_cycles = {
-            "group": ["Bar", "foo[Extra]"],
+            "group": [
+                "Bar",
+                "foo[Extra]",
+                "foo[Other,Extra]; sys_platform == 'linux'",
+                "not-in-the-hub",
+            ],
         },
     )
 
     env.expect.that_str(actual["foo/BUILD.bazel"]).contains("""\
     group_name = "group",
-    group_extras = ["extra"],
+    group_extras = ["extra", "other"],
+    group_markers = {"other": "sys_platform == 'linux'"},
+""")
+    env.expect.that_str(actual["_groups/BUILD.bazel"]).contains("""\
+    deps = [
+        "//bar:_pkg",
+        "//foo:_pkg",
+    ],
 """)
     env.expect.that_str(actual["bar/BUILD.bazel"]).contains("""\
     group_name = "group",
