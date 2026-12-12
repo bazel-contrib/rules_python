@@ -33,6 +33,7 @@ def whl_library_deps_targets(
         include = [],
         hub_extras = None,
         deps_with_extras = False,
+        deps_without_extras = False,
         group_deps = [],
         group_name = None,
         dep_template,
@@ -96,6 +97,14 @@ def whl_library_deps_targets(
             `dep_template` to point to a hub repository, which has the
             `[<extra>]` targets for all of the extras in `hub_extras`. Without
             it the `pkg` targets of the dependencies are used, which include
+            the extras from their requirement lines.
+        deps_without_extras: {type}`bool` Use the `[]` targets for the
+            dependencies that are written without extras in `requires_dist`,
+            e.g. `Requires-Dist: bar` is a dependency on the `[]` target of
+            `bar`, and for the dependencies on the extras that are not
+            available. This needs `dep_template` to point to a hub
+            repository, which is where the value comes from. Without it the
+            `pkg` targets of the dependencies are used, which include all of
             the extras from their requirement lines.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
@@ -285,6 +294,8 @@ def whl_library_deps_targets(
     unlisted_extras = {}
 
     def _pkg_label(dep):
+        # The dependencies on the packages without extras are returned as
+        # `foo[]`, if they need to use the `[]` target.
         dep_name, _, extra = dep.partition("[")
         return dep_template.format(
             name = dep_name,
@@ -331,6 +342,7 @@ def whl_library_deps_targets(
             extras = want_extras,
             keep_extras = deps_with_extras,
             available_extras = hub_extras,
+            empty_extras = deps_without_extras,
         )
 
         # The targets of the extras that are not requested are not used, so

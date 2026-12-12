@@ -108,6 +108,7 @@ def hub_builder(
         build = lambda: env.expect.that_struct(
             builder.build(),
             attrs = dict(
+                deps_without_extras = subjects.bool,
                 exposed_packages = subjects.collection,
                 group_map = subjects.dict,
                 whl_map = subjects.dict,
@@ -136,6 +137,10 @@ def _test_simple(env):
 
     pypi.exposed_packages().contains_exactly(["simple"])
     pypi.group_map().contains_exactly({})
+
+    # A requirements file does not have the extras that each dependency is
+    # requested with.
+    pypi.deps_without_extras().equals(False)
     pypi.whl_map().contains_exactly({
         "simple": {
             "pypi_315_simple": [
@@ -178,8 +183,51 @@ def _test_uv_lock_only(env):
 
     pypi.exposed_packages().contains_exactly(["simple"])
     pypi.group_map().contains_exactly({})
+    pypi.deps_without_extras().equals(True)
 
 _tests.append(_test_uv_lock_only)
+
+def _test_uv_lock_and_requirements(env):
+    builder = hub_builder(
+        env,
+        minor_mapping = {"3.15": "3.15.19", "3.16": "3.16.9"},
+        available_interpreters = {
+            "python_3_15_host": "unit_test_interpreter_target",
+            "python_3_16_host": "unit_test_interpreter_target",
+        },
+    )
+    mctx = _mock_mctx(
+        os_name = "osx",
+        arch_name = "aarch64",
+        mock_files = {
+            "requirements.txt": "simple==0.0.1 --hash=sha256:deadbeef",
+            "uv.lock": """{"package":[{"name":"simple","source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/simple-0.0.1-py3-none-any.whl"}]}]}""",
+        },
+    )
+    builder.pip_parse(
+        mctx,
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = None,
+            uv_lock = "uv.lock",
+        ),
+    )
+    builder.pip_parse(
+        mctx,
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.16",
+            requirements_lock = "requirements.txt",
+        ),
+    )
+    pypi = builder.build()
+
+    # The dependencies of the packages from the requirements file need the
+    # `pkg` targets and the whl repositories use the same hub.
+    pypi.deps_without_extras().equals(False)
+
+_tests.append(_test_uv_lock_and_requirements)
 
 def _test_uv_lock_extras(env):
     builder = hub_builder(env)
