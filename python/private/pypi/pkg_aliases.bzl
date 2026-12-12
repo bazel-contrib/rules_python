@@ -316,15 +316,20 @@ def pkg_aliases(
             impl = WHEEL_FILE_IMPL_LABEL,
             extra_label = whl_extra_label,
             member_label = lambda extra: WHEEL_FILE_IMPL_LABEL + "_member" + extra_label(extra),
+            # The targets are also `data` to forward their runfiles, see
+            # `combine`.
             library = lambda name, deps, visibility: _native.filegroup(
                 name = name,
                 srcs = deps,
+                data = deps,
                 visibility = visibility,
             ),
             # The wheel of the package is the same file in all of the
             # targets, so it is the only default output unless the wheels of
-            # a group are added.
-            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps),
+            # a group are added. The targets are also `data`, because a
+            # `filegroup` does not forward the `data` runfiles of its `srcs`
+            # without `--incompatible_filegroup_runfiles_for_data`.
+            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps),
         ),
     ]
     for kind in kinds:
@@ -341,7 +346,7 @@ def pkg_aliases(
 
 def _member_setting(extra):
     """Return the name of the marker setting of a member of a group."""
-    return "group_member" + ("_" + extra if extra else "")
+    return "_group_member" + ("_" + extra if extra else "")
 
 def _extras_by_setting(aliases, extras):
     """Return the requested extras for each config setting label."""
