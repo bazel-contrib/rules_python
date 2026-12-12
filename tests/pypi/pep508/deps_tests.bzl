@@ -14,9 +14,12 @@
 """Tests for construction of Python version matching config settings."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:pep508_deps.bzl", "deps")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_deps.bzl", "parse_requires_dist", _deps = "deps")  # buildifier: disable=bzl-visibility
 
 _tests = []
+
+def deps(name, *, requires_dist, **kwargs):
+    return _deps(name, reqs = parse_requires_dist(requires_dist), **kwargs)
 
 def test_simple_deps(env):
     got = deps(
