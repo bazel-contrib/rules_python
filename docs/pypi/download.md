@@ -318,6 +318,52 @@ calls and select which platforms they want to target via the
 )
 ```
 
+(unavailable-packages)=
+### Packages that are not available for a platform
+
+A package may have no wheel for the configuration that is being built, e.g. a
+package that is only locked for Linux is used when building for macOS, or the
+build uses a Python version or a platform that the hub is not configured for.
+All of the targets of such a package (`pkg`, `whl`, `data`, `dist_info`, etc.)
+are then
+[incompatible](https://bazel.build/extending/platforms#skipping-incompatible-targets)
+with the target platform, like the targets that use
+`target_compatible_with = ["@platforms//:incompatible"]`, and so are the
+targets that depend on them:
+
+* `bazel build //...` and `bazel test //...` skip the targets that depend on
+  the package and print them as `SKIPPED`, so the same command works on all
+  of the platforms.
+* A target that is requested explicitly, e.g. `bazel test //foo:foo_test`,
+  fails with an error that shows the dependency chain to the
+  `_no_matching_repository` target of the package, unless
+  `--skip_incompatible_explicit_targets` is used.
+
+This also means that a mistake in the configuration, e.g. a platform missing
+from {attr}`pip.parse.target_platforms`, results in skipped targets instead
+of an error. To see why a package is incompatible, build its
+`_no_matching_repository_error` target for the same configuration, which
+fails with the list of the supported configurations and the values of the
+flags that are used to select the wheels:
+
+```shell
+bazel build @pypi//numpy:_no_matching_repository_error --platforms=//:my_platform
+```
+
+Depending on a package that is not in the hub at all, e.g. because of a typo,
+is still an error, and so is using a package that is missing from the hub
+that the {ref}`unified @pypi hub <unified-pypi-hub>` selects. The packages of
+a [dependency cycle group](./circular-dependencies) are incompatible if any
+package of the group is not available.
+
+If only some of your targets need such a package, you can still use `select()`
+to depend on it only on the platforms where it is available.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The targets are incompatible, previously the analysis of the targets that
+depend on such a package failed.
+:::
+
 ### Using `download_only` attribute
 
 Let's say you have two requirements files:

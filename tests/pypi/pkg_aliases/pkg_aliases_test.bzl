@@ -58,6 +58,7 @@ _tests.append(_test_legacy_aliases)
 def _test_config_setting_aliases(env):
     # Use this function as it is used in pip_repository
     got = {}
+    filegroups = {}
     actual_no_match_error = []
 
     def mock_select(value, no_match_error = None):
@@ -73,6 +74,7 @@ def _test_config_setting_aliases(env):
         extra_aliases = ["my_special"],
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            filegroup = lambda *, name, **kwargs: filegroups.update({name: kwargs}),
         ),
         select = mock_select,
     )
@@ -83,11 +85,25 @@ def _test_config_setting_aliases(env):
             "//:my_config_setting": "@bar_baz_repo//:pkg",
             "//conditions:default": "_no_matching_repository",
         },
-        # This will be printing the current config values and will make sure we
-        # have an error.
-        "_no_matching_repository": {Label("//python/config_settings:is_not_matching_current_config"): labels.NONE},
+        # Building this prints the current config values and fails with an
+        # error that explains why the package is incompatible.
+        "_no_matching_repository_error": {Label("//python/config_settings:is_not_matching_current_config"): labels.NONE},
     }
     env.expect.that_dict(got).contains_at_least(want)
+
+    # All of the targets of the package are incompatible if there is no
+    # match, so that the targets depending on them are skipped.
+    for name in ["pkg", "whl", "data", "dist_info", "extracted_whl_files", "srcs", "whl_file", "my_special"]:
+        env.expect.that_dict(got[name]).contains_at_least({
+            "//conditions:default": "_no_matching_repository",
+        })
+    env.expect.that_dict(filegroups).contains_exactly({
+        "_no_matching_repository": {
+            "tags": ["manual"],
+            "target_compatible_with": [Label("@platforms//:incompatible")],
+            "visibility": ["//visibility:private"],
+        },
+    })
     env.expect.that_collection(actual_no_match_error).has_size(1)
     env.expect.that_str(actual_no_match_error[0]).contains("""\
 configuration settings:
@@ -122,6 +138,7 @@ def _test_config_setting_aliases_many(env):
         extra_aliases = ["my_special"],
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            filegroup = lambda **_: None,
             config_setting = lambda **_: None,
         ),
         select = mock_select,
@@ -174,6 +191,7 @@ def _test_multiplatform_whl_aliases(env):
         extra_aliases = [],
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            filegroup = lambda **_: None,
         ),
         select = mock_select,
     )
@@ -262,6 +280,40 @@ def _test_group_aliases(env):
     env.expect.that_collection(actual).contains_exactly(want)
 
 _tests.append(_test_group_aliases)
+
+def _test_group_aliases_no_match(env):
+    got = {}
+
+    pkg_aliases(
+        name = "foo",
+        actual = {
+            "//:my_config_setting": "repo",
+        },
+        group_name = "my_group",
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            filegroup = lambda **_: None,
+        ),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    # The group library depends on the implementation targets of all of the
+    # members, so the whole group is incompatible if one of the members has
+    # no match.
+    env.expect.that_dict(got).contains_at_least({
+        "pkg": "//_groups:my_group_pkg",
+        "whl": "//_groups:my_group_whl",
+        "_pkg": {
+            "//:my_config_setting": "@repo//:pkg",
+            "//conditions:default": "_no_matching_repository",
+        },
+        "_whl": {
+            "//:my_config_setting": "@repo//:whl",
+            "//conditions:default": "_no_matching_repository",
+        },
+    })
+
+_tests.append(_test_group_aliases_no_match)
 
 def _test_deps_and_aliases(env):
     # Use this function as it is used in pip_repository

@@ -1014,6 +1014,11 @@ any custom platforms configured with {obj}`pip.default`.
 :::{versionchanged} VERSION_NEXT_FEATURE
 Added support for `"*"` to select all of the configured platforms.
 :::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The targets of the packages are incompatible with the platforms that are not
+listed here instead of failing the analysis, see {ref}`unavailable-packages`.
+:::
 """,
         ),
         "uv_lock": attr.label(

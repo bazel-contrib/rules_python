@@ -51,6 +51,9 @@ load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
 _NO_MATCH_ERROR_TEMPLATE = """\
 No matching wheel for current configuration's Python version and platform.
 
+The targets of this distribution are incompatible with the current
+configuration (see `target_compatible_with`) and this target explains why.
+
 The current build configuration's Python version doesn't match any of the Python
 wheels available for this distribution. This distribution supports the following Python
 configuration settings:
@@ -74,7 +77,9 @@ However, the command above will hide the `bazel config <config id>` message.
 _LABEL_NONE = labels.NONE
 _LABEL_CURRENT_CONFIG = Label("//python/config_settings:current_config")
 _LABEL_CURRENT_CONFIG_NO_MATCH = Label("//python/config_settings:is_not_matching_current_config")
+_LABEL_INCOMPATIBLE = Label("@platforms//:incompatible")
 _INCOMPATIBLE = "_no_matching_repository"
+_INCOMPATIBLE_ERROR = "_no_matching_repository_error"
 
 def pkg_aliases(
         *,
@@ -90,6 +95,14 @@ def pkg_aliases(
     """Create aliases for an actual package.
 
     Exposed only to be used from the hub repositories created by `rules_python`.
+
+    If `actual` has no repo for the current configuration, e.g. the package
+    has no wheel for the target platform, then all of the targets of the
+    package are incompatible (see `target_compatible_with`), so the targets
+    that depend on them are skipped by `bazel build //...` and fail only if
+    they are requested explicitly. Building the
+    `_no_matching_repository_error` target of the package fails with an error
+    that lists the supported configurations.
 
     Args:
         name: {type}`str` The name of the package.
@@ -165,8 +178,21 @@ def pkg_aliases(
 
     actual = multiplatform_whl_aliases(aliases = actual, **kwargs)
     if type(actual) == type({}) and "//conditions:default" not in actual:
-        _native.alias(
+        # The package is not available for the current configuration, so the
+        # targets are incompatible and the targets that depend on them are
+        # skipped, unless they are requested explicitly.
+        _native.filegroup(
             name = _INCOMPATIBLE,
+            target_compatible_with = [_LABEL_INCOMPATIBLE],
+            visibility = ["//visibility:private"],
+            tags = ["manual"],
+        )
+
+        # Bazel only prints the label of the incompatible target, so this
+        # target can be built to see the supported config settings and the
+        # values of the flags in the current configuration.
+        _native.alias(
+            name = _INCOMPATIBLE_ERROR,
             actual = select(
                 {_LABEL_CURRENT_CONFIG_NO_MATCH: _LABEL_NONE},
                 no_match_error = _NO_MATCH_ERROR_TEMPLATE.format(
