@@ -102,6 +102,11 @@ platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
 `@pypi//foo` includes only the extras requested for the target platform and
 `@pypi//foo:[bar]` on macOS is the same as `@pypi//foo:[]`.
 
+If the lock file requests two or more extras for a package on a platform, then
+`@pypi//foo` is a `py_library` that depends on the targets of the extras
+instead of an alias. It does not have the `pypi_name` and `pypi_version` tags,
+only the targets in the whl repositories have them.
+
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
 an unknown extra does not have any dependencies. A warning is printed when the

@@ -43,6 +43,16 @@ def whl_library_deps_targets(
         )):
     """Create all of the whl_library targets.
 
+    The hub repositories point to the following targets of a whl repository,
+    so anything that is used instead of a whl repository needs to have them:
+    * `pkg`, `[]`, `[<extra>]` and `whl`, which are created by this macro. The
+      `[<extra>]` targets are created for all of the extras that are provided
+      or requested and the `[]` target is always created.
+    * `srcs`, which this macro wraps and which can be any target with
+      `PyInfo`, e.g. a rule that installs the wheel to a directory in a build
+      action.
+    * `whl_file`, `data`, `dist_info` and `extracted_whl_files`.
+
     Args:
         name: {type}`str` The wheel filename
         metadata_name: {type}`str` The package name as written in wheel
