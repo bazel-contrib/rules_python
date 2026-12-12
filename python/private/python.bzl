@@ -743,12 +743,14 @@ def _process_global_overrides(*, tag, default, _fail = fail):
 
     if tag.minor_mapping:
         for minor_version, full_version in tag.minor_mapping.items():
-            parsed = pypackaging.version.parse(minor_version)
-            if len(parsed.release) > 2 or parsed.pre or parsed.post or parsed.dev or parsed.local:
-                fail("Expected the key to be of `X.Y` format but got `{}`".format(minor_version))
+            parsed = pypackaging.version.try_parse(minor_version)
+            if parsed == None or len(parsed.release) > 2 or parsed.pre or parsed.post or parsed.dev or parsed.local:
+                _fail("Expected the key to be of `X.Y` format but got `{}`".format(minor_version))
+                return
 
-            # Ensure that the version is valid
-            pypackaging.version.parse(full_version)
+            if pypackaging.version.try_parse(full_version) == None:
+                _fail("Expected the value to be a valid PEP 440 version but got `{}`".format(full_version))
+                return
 
         default["minor_mapping"] = tag.minor_mapping
 
