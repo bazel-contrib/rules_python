@@ -721,6 +721,64 @@ def _test_deps_with_extras(env):
 
 _tests.append(_test_deps_with_extras)
 
+def _test_setting_names_are_unique_across_extras(env):
+    py_library_calls = []
+    env_marker_setting_calls = []
+
+    whl_library_deps_targets(
+        name = "pkg-0-py3-none-any.whl",
+        metadata_name = "pkg",
+        dep_template = "@pypi//{name}:{target}",
+        # The targets of the package and of the extra use different
+        # expressions for `foo` and the second one must not get the name of
+        # the setting for `foo-2`.
+        requires_dist = [
+            "foo; extra != 'x' and python_version < '3.12'",
+            "foo; extra == 'x' and python_version < '3.11'",
+            "foo-2; python_version < '3.10'",
+        ],
+        provides_extra = ["x"],
+        repo = None,
+        aliases = {},
+        native = struct(
+            alias = lambda **kwargs: None,
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: env_marker_setting_calls.append(kwargs),
+        ),
+    )
+
+    env.expect.that_collection([
+        (c["name"], c["expression"])
+        for c in env_marker_setting_calls
+    ]).contains_exactly([
+        ("include_foo", "python_version < \"3.12\""),
+        ("include_foo.2", "python_version < \"3.11\""),
+        ("include_foo_2", "python_version < \"3.10\""),
+    ])
+    env.expect.that_collection([
+        (c["name"], c["deps"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("pkg", ["srcs"] + select({
+            ":is_include_foo_true": ["@pypi//foo:pkg"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_foo_2_true": ["@pypi//foo_2:pkg"],
+            "//conditions:default": [],
+        })),
+        ("[x]", ["srcs"] + select({
+            ":is_include_foo.2_true": ["@pypi//foo:pkg"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_foo_2_true": ["@pypi//foo_2:pkg"],
+            "//conditions:default": [],
+        })),
+    ])
+
+_tests.append(_test_setting_names_are_unique_across_extras)
+
 def _test_deps_with_extras_legacy(env):
     py_library_calls = []
     warnings = []
