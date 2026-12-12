@@ -530,6 +530,35 @@ def _test_dependencies_on_extras(env):
 
 _tests.append(_test_dependencies_on_extras)
 
+def _test_legacy_dependencies_on_extras(env):
+    packages = {
+        "a": pkg(requires_dist = ["b; extra == 'x'", "c; extra == 'y'"], provides_extra = ["x", "y"]),
+        "b": pkg(),
+        "c": pkg(),
+        "user": pkg(requires_dist = ["a[x]"]),
+        "user2": pkg(requires_dist = ["a[x,nope]", "a[y]; sys_platform == 'linux'"]),
+    }
+    lock = {
+        platform: {"a": "[x,y]", "b": "", "c": "", "user": "", "user2": ""}
+        for platform in ["linux", "osx"]
+    }
+
+    # The whl repositories that depend on each other use the locked extras
+    # from the config repository like the hub does.
+    graph = build_graph(packages = packages, lock = lock, legacy = True)
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "user", {"linux osx": ["a", "b", "user"]})
+    expect_closure(env, graph, "user2", {
+        "linux": ["a", "b", "c", "user2"],
+        "osx": ["a", "b", "user2"],
+    })
+    env.expect.that_collection(graph.warnings).contains_exactly([
+        "WARNING: @pip_user2: user2 requires a[nope], but these extras are " +
+        "not in the lock file; add them to the requirements or the lock file",
+    ])
+
+_tests.append(_test_legacy_dependencies_on_extras)
+
 def _test_dependency_on_an_extra_of_a_member(env):
     packages = {
         "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),

@@ -199,9 +199,10 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
         # `config.bzl` otherwise.
         extras = list(extras),
         hub_extras = graph.hub_extras,
-        # The dependencies use the extras in the `Requires-Dist`, if there is
-        # a hub that has the targets for them.
-        deps_with_extras = not graph.legacy,
+        # The dependencies use the extras in the `Requires-Dist` that are
+        # locked, which the hub or the config repository of `WORKSPACE`
+        # have.
+        deps_with_extras = True,
         include = graph.versions.keys(),
         deps_without_extras = graph.deps_without_extras,
         dep_template = dep_template,

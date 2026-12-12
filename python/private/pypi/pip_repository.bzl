@@ -51,6 +51,7 @@ _CONFIG_REPO_TEMPLATE = """"{name}__config"
         repo_prefix = "{name}_",
         groups = all_requirement_groups,
         deps_without_extras = {deps_without_extras},
+        extras = {extras},
         whl_map = {{
             p: ""
             for p in all_whl_requirements_by_package
@@ -312,6 +313,11 @@ def _pip_repository_impl(rctx):
             name = rctx.attr.name,
             # The same as in the `config.bzl` of the hub above.
             deps_without_extras = repr(bool(rctx.attr.uv_lock)),
+            extras = render.indent(render.dict({
+                pkg: sorted(selected_extras.get(pkg, []))
+                for pkg in bzl_packages
+                if selected_extras.get(pkg)
+            }, value_repr = render.list), indent = " " * 8).lstrip(),
         )
 
     rctx.template("requirements.bzl", rctx.attr._template, substitutions = {
