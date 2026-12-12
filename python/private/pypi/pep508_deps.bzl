@@ -27,7 +27,8 @@ def deps(
         extras = [],
         excludes = [],
         include = [],
-        keep_extras = False):
+        keep_extras = False,
+        available_extras = None):
     """Parse the RequiresDist from wheel METADATA
 
     Args:
@@ -41,12 +42,19 @@ def deps(
         extras: {type}`list[str]` the requested extras to generate targets for.
         keep_extras: {type}`bool` keep the extras of the dependencies, if
             `True`, the dependencies with extras are returned as `foo[bar]`.
+        available_extras: {type}`dict[str, list[str]] | None` the extras that
+            are available for each package. A dependency on an extra that is
+            not available is returned as a dependency on the package without
+            that extra. All of the extras are available if it is `None`. Only
+            used if `keep_extras` is set.
 
     Returns:
         A struct with attributes:
         * deps: {type}`list[str]` dependencies to include unconditionally.
         * deps_select: {type}`dict[str, list[str]]` dependencies to include on particular
               subset of target platforms.
+        * missing_extras: {type}`list[str]` dependencies on the extras that are
+              not available, e.g. `foo[bar]`.
 
         The dependencies are normalized names, e.g. `foo`, or normalized names
         with a single extra, e.g. `foo[bar]`, if the dependency is requested
@@ -57,6 +65,7 @@ def deps(
         return struct(
             deps = [],
             deps_select = {},
+            missing_extras = [],
         )
 
     reqs = sorted(
@@ -71,6 +80,7 @@ def deps(
     excludes = {group_member(x): None for x in excludes}
 
     reqs_by_dep = {}
+    missing_extras = {}
 
     for req in reqs:
         # drop self edges
@@ -80,10 +90,17 @@ def deps(
         if include and req.name_ not in include:
             continue
 
-        if keep_extras and req.extras:
-            dep_names = ["{}[{}]".format(req.name_, e) for e in req.extras]
-        else:
-            dep_names = [req.name_]
+        dep_names = []
+        available = (available_extras or {}).get(req.name_)
+        for e in req.extras if keep_extras else []:
+            dep = "{}[{}]".format(req.name_, e)
+            if available == None or e in available:
+                dep_names.append(dep)
+            else:
+                missing_extras[dep] = None
+
+        # Without any extras that can be used, depend on the package itself.
+        dep_names = dep_names or [req.name_]
 
         for dep in dep_names:
             if dep not in excludes:
@@ -104,6 +121,7 @@ def deps(
             d: markers
             for d, markers in sorted(deps_select.items())
         },
+        missing_extras = sorted(missing_extras),
     )
 
 def _add(deps, deps_select, dep, markers = None):
