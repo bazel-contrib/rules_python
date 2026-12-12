@@ -5,6 +5,7 @@ load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
 load("//python:py_binary.bzl", "py_binary")
+load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 
 # The version that has `python.toolchain(configure_coverage_tool = True)` in
@@ -97,4 +98,9 @@ def coverage_test_suite(name):
     Args:
         name: the name of the test suite
     """
+    if not BZLMOD_ENABLED:
+        # The `rules_python_coverage` and `dev_pip` hubs are only created
+        # with bzlmod.
+        return
+
     test_suite(name = name, tests = _tests)
