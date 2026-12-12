@@ -352,7 +352,10 @@ def _test_configure_venv_with_pypi_hub(env):
         _module(configure = [
             _configure(hub_name = "pypi", dependency_groups = ["dev"]),
         ]),
-        hubs = hubs,
+        hubs = {
+            "hub": _hub(pyproject = "pyproject.toml"),
+            "pypi": _hub(pyproject = "pyproject.toml"),
+        },
     )
     env.expect.that_collection(failures).contains_exactly([])
     env.expect.that_dict(_packages(got)).contains_exactly({"pypi": ["other_pkg"]})
