@@ -225,7 +225,12 @@ def shared_whl_srcs(whl_libraries, *, hub_whl_map, extra_aliases):
         key = _srcs_key(args, srcs_args)
         srcs_name = srcs_name_by_key.get(key)
         if srcs_name == None:
-            srcs_name = _srcs_name(args["filename"], srcs, whl_libraries)
+            srcs_name = _srcs_name(
+                args["filename"],
+                srcs,
+                whl_libraries,
+                hub_whl_map,
+            )
             srcs_name_by_key[key] = srcs_name
             srcs[srcs_name] = srcs_args
 
@@ -316,11 +321,12 @@ def _escape(value):
         value = value.replace(char, "_")
     return value
 
-def _srcs_name(filename, srcs, whl_libraries):
+def _srcs_name(filename, srcs, whl_libraries, hub_whl_map):
     """Return a unique repository name for the extracted wheel.
 
     Wheels with the same filename but different URLs or integrity get a numeric
-    suffix in the order they are registered.
+    suffix in the order they are registered, and so do the wheels that would
+    be named like a `whl_library` or a hub repository.
     """
     parsed = parse_whl_name(filename)
 
@@ -337,8 +343,8 @@ def _srcs_name(filename, srcs, whl_libraries):
         parsed.platform_tag.partition(".")[0],
     ])
     name = base
-    for i in range(2, len(srcs) + len(whl_libraries) + 3):
-        if name not in srcs and name not in whl_libraries:
+    for i in range(2, len(srcs) + len(whl_libraries) + len(hub_whl_map) + 3):
+        if name not in srcs and name not in whl_libraries and name not in hub_whl_map:
             break
         name = "{}_{}".format(base, i)
     return name

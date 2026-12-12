@@ -205,6 +205,25 @@ def _test_name_collision_with_whl_library(env):
 
 _tests.append(_test_name_collision_with_whl_library)
 
+def _test_name_collision_with_hub(env):
+    got = shared_whl_srcs(
+        {
+            "whl_foo_0_0_1_py3_none_any_312_foo": _whl(),
+        },
+        hub_whl_map = {
+            "whl_foo_0_0_1_py3_none_any": {
+                "foo": {"whl_foo_0_0_1_py3_none_any_312_foo": ["cp312"]},
+            },
+        },
+        extra_aliases = {},
+    )
+
+    env.expect.that_collection(got.srcs.keys()).contains_exactly([
+        "whl_foo_0_0_1_py3_none_any_2",
+    ])
+
+_tests.append(_test_name_collision_with_hub)
+
 def _test_stable_abi_wheels_are_shared_across_python_versions(env):
     def _abi_whl(abi):
         filename = "foo-0.0.1-cp315-{}-manylinux_2_28_x86_64.whl".format(abi)
