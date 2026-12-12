@@ -27,7 +27,12 @@ For example if your whl depends on `numpy` and your Python package repo is named
         doc = "Name of the group, if any.",
     ),
     "requirement": attr.string(
-        doc = "Python requirement string describing the package, e.g. `foo[bar]==1.0`. Only the extras are used and it is not needed if no extras are requested.",
+        doc = """
+Python requirement string describing the package, e.g. `foo[bar]==1.0`. Only the
+extras are used: the `pkg` target includes the dependencies of the requested
+extras and the `[<extra>]` targets are created for them even if the package does
+not provide them.
+""",
     ),
 }
 
@@ -61,6 +66,7 @@ def _whl_deps_repo_impl(rctx):
         repo = rctx.attr.repo or (
             str(rctx.attr.metadata_file) if rctx.attr.metadata_file else None
         ),
+        provides_extra = getattr(metadata, "provides_extra", []),
         extras = requirement(rctx.attr.requirement).extras if rctx.attr.requirement else [],
     )
     rctx.file("BUILD.bazel", build_file_contents)
