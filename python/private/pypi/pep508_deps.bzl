@@ -33,28 +33,24 @@ def parse_requires_dist(requires_dist):
     """
     return sorted(
         [requirement(r) for r in requires_dist],
-        key = lambda x: "{}:{}:".format(x.name, sorted(x.extras), x.marker),
+        key = lambda x: "{}:{}:{}".format(x.name, sorted(x.extras), x.marker),
     )
 
 def deps(
         name,
         *,
-        requires_dist = [],
-        reqs = None,
+        reqs,
         extras = [],
         excludes = [],
         include = [],
         keep_extras = False,
         available_extras = None):
-    """Parse the RequiresDist from wheel METADATA
+    """Get the dependencies from the RequiresDist of the wheel METADATA
 
     Args:
         name: {type}`str` the name of the wheel.
-        requires_dist: {type}`list[str]` the list of RequiresDist lines from the
-            METADATA file.
-        reqs: {type}`list[struct] | None` the result of
-            {obj}`parse_requires_dist`, used instead of `requires_dist` by the
-            callers that need the dependencies for many sets of extras.
+        reqs: {type}`list[struct]` the `Requires-Dist` lines of the METADATA
+            file parsed by {obj}`parse_requires_dist`.
         excludes: {type}`list[str]` what dependencies should we exclude, e.g.
             `foo` or `foo[bar]`, in the same format as the returned values.
         include: {type}`list[str]` what packages should we exclude. If it is not
@@ -81,8 +77,6 @@ def deps(
         with extras and `keep_extras` is set. A dependency with multiple
         extras, e.g. `foo[bar,baz]`, is returned as `foo[bar]` and `foo[baz]`.
     """
-    if reqs == None:
-        reqs = parse_requires_dist(requires_dist)
     if not reqs:
         return struct(
             deps = [],
@@ -109,6 +103,7 @@ def deps(
             continue
 
         dep_names = []
+        missing = []
         available = (available_extras or {}).get(req.name_)
         for e in req.extras if keep_extras else []:
             dep = "{}[{}]".format(req.name_, e)
@@ -117,14 +112,19 @@ def deps(
             elif not req.marker or _evaluate_any(req, want_extras):
                 # Only the requirements that are used with the given extras
                 # are missing something.
-                missing_extras[dep] = None
+                missing.append(dep)
 
         # Without any extras that can be used, depend on the package itself.
         dep_names = dep_names or [req.name_]
 
+        dep_names = [dep for dep in dep_names if dep not in excludes]
         for dep in dep_names:
-            if dep not in excludes:
-                reqs_by_dep.setdefault(dep, []).append(req)
+            reqs_by_dep.setdefault(dep, []).append(req)
+
+        # If the requirement is excluded, then adding the missing extras to
+        # the lock file would not change anything.
+        for dep in missing if dep_names else []:
+            missing_extras[dep] = None
 
     for dep, dep_reqs in reqs_by_dep.items():
         _add_reqs(

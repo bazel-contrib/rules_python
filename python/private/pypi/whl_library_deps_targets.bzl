@@ -28,7 +28,7 @@ def whl_library_deps_targets(
         aliases = None,
         metadata_name,
         requires_dist = [],
-        provides_extra = [],
+        provides_extra = None,
         extras = [],
         include = [],
         hub_extras = None,
@@ -78,13 +78,12 @@ def whl_library_deps_targets(
             and `whl` targets include them, which is how the extras are used
             when there is no hub repository to select them, e.g. when using a
             vendored `requirements.bzl`. The `[<extra>]` targets are also
-            created for
-            the requested extras that the package does not provide and they
-            are the same as the package without extras, because an unknown
-            extra has no dependencies. A warning is printed for them, like
-            `pip` does.
+            created for the requested extras that the package does not
+            provide and they are the same as the package without extras,
+            because an unknown extra has no dependencies. A warning is
+            printed for them, like `pip` does.
         include: {type}`list[str]` The list of packages to include.
-        hub_extras: {type}`dict[str, list[str] | None] | None` The extras of
+        hub_extras: {type}`dict[str, list[str]] | None` The extras of
             each package that are available in the hub, which is the
             `packages` value of the hub `config.bzl`. A dependency on an
             extra that is not available uses the package without that extra
@@ -122,7 +121,7 @@ def whl_library_deps_targets(
 
     # The members of the group are the packages, e.g. `foo`, or the extras of
     # the packages, e.g. `foo[bar]`. Only the targets of the members are part
-    # of the group and they do not depend on the other members to avoid cycles.
+    # of the group.
     self_name = normalize_name(metadata_name)
     members = {group_member(m): None for m in group_deps} if group_name else {}
     member = lambda extra: "{}[{}]".format(self_name, extra) if extra else self_name
@@ -133,10 +132,12 @@ def whl_library_deps_targets(
     whl_members = {m.partition("[")[0]: None for m in members}
     is_whl_member = self_name in whl_members
 
-    # Without the extras in the dependencies, e.g. with the vendored
-    # `requirements.bzl`, a dependency on `foo[bar]` is a dependency on `foo`,
-    # so the members are compared by the package name as well.
-    dep_members = members if deps_with_extras else whl_members
+    # The target of an extra includes the package, so a member `foo[bar]`
+    # also provides `foo` and the dependencies on the packages are compared
+    # by the package name. Without the extras in the dependencies, e.g. with
+    # the vendored `requirements.bzl`, a dependency on `foo[bar]` is a
+    # dependency on `foo`, so only the package names are compared.
+    dep_members = members | whl_members if deps_with_extras else whl_members
 
     # If this library is a member of a group, its public label aliases need to
     # point to the group implementation rule not the implementation rules. We
@@ -168,6 +169,23 @@ def whl_library_deps_targets(
     else:
         impl_vis = visibility
 
+    # The targets of the members do not depend on the other members to avoid
+    # cycles. If the group library is in the hub, then none of the targets of
+    # a member depend on the other members and the hub adds the group library
+    # to them. In the legacy mode the `[<extra>]` targets are public and get
+    # the other members through their public `pkg` targets, which are the
+    # group library.
+    is_hub_member = bool(group_name and not group_label and is_whl_member)
+
+    def _excludes(extra):
+        return dep_members if is_hub_member or is_member(extra) else []
+
+    def _is_in_group_library(extra):
+        # In the hub the implementation target of a member with an extra is
+        # the package without extras on the platforms that do not request the
+        # extra, so the package is always a part of the group library.
+        return is_member(extra) or (is_hub_member and not extra)
+
     def _name(extra, public):
         # In the legacy mode the targets of the members are implementation
         # targets and the public targets are aliases to the group.
@@ -186,7 +204,11 @@ def whl_library_deps_targets(
     # result in a warning, which is how `pip` treats unknown extras.
     requested_extras = sorted({normalize_name(e): None for e in extras})
     provided_extras = {normalize_name(e): None for e in provides_extra or []}
-    self_hub_extras = (hub_extras or {}).get(self_name) or []
+
+    # NOTE: the hub extras are requested for any version of the package in the
+    # hub, so the warning below may be for a version that the extra is not
+    # requested for.
+    self_hub_extras = (hub_extras or {}).get(self_name, [])
     unknown_extras = sorted({
         normalize_name(e): None
         for e in requested_extras + list(self_hub_extras)
@@ -214,7 +236,8 @@ def whl_library_deps_targets(
     # the implementation targets that include the requested extras, so `[]`
     # is the same as `pkg` there.
     base_label = extra_label("")
-    has_base_target = bool(requires_dist and requested_extras and not (group_label and is_member("")))
+    is_legacy_member = bool(group_label and is_member(""))
+    has_base_target = bool(requires_dist and requested_extras and not is_legacy_member)
 
     # The targets to create as tuples of the name, the member of the group
     # that the target is and the extras to include.
@@ -307,7 +330,7 @@ def whl_library_deps_targets(
             name = self_name,
             reqs = reqs,
             include = include,
-            excludes = dep_members if is_member(extra) else [],
+            excludes = _excludes(extra),
             extras = want_extras,
             keep_extras = deps_with_extras,
             available_extras = hub_extras,
@@ -317,8 +340,8 @@ def whl_library_deps_targets(
         # there is nothing to warn about.
         if not extra or extra in used_extras:
             missing_extras.update({dep: None for dep in package_deps.missing_extras})
-        if is_member(extra):
-            outside = _extras_outside_group(package_deps, members)
+        if _is_in_group_library(extra):
+            outside = _extras_outside_group(package_deps, whl_members)
             if outside:
                 rules.fail((
                     "The package '{}' in the group '{}' of " +
@@ -368,17 +391,20 @@ def whl_library_deps_targets(
             extra = dep.partition("[")[2].rstrip("]"),
         ))
 
-def _extras_outside_group(package_deps, members):
+def _extras_outside_group(package_deps, whl_members):
     """Return the deps on the extras of the members that are not members.
 
     The members list their extras explicitly, so a dependency on `foo[bar]`
-    is not a part of the group if only `foo` is a member. The target of the
-    extra includes the package and its dependencies, so it would depend back
-    on the group and Bazel would report a dependency cycle.
+    is not a part of the group if only `foo` or another extra of `foo` is a
+    member. The target of the extra in the hub includes the group library, so
+    it would depend back on the group and Bazel would report a dependency
+    cycle.
 
     Args:
-        package_deps: {type}`struct` the value returned by {obj}`deps`.
-        members: {type}`dict[str, None]` the normalized members of the group.
+        package_deps: {type}`struct` the value returned by {obj}`deps`, which
+            does not have the dependencies on the members.
+        whl_members: {type}`dict[str, None]` the normalized names of the
+            packages that are members or have extras that are members.
 
     Returns:
         {type}`list[str]` the sorted dependencies, e.g. `["foo[bar]"]`.
@@ -386,7 +412,7 @@ def _extras_outside_group(package_deps, members):
     return sorted([
         dep
         for dep in package_deps.deps + package_deps.deps_select.keys()
-        if "[" in dep and dep not in members and dep.partition("[")[0] in members
+        if "[" in dep and dep.partition("[")[0] in whl_members
     ])
 
 def _conditions(settings, package_deps):
