@@ -426,6 +426,9 @@ def find_cycle(graph):
                 next_dep[dep] = 0
                 path.append(dep)
 
+        if path:
+            fail("The cycle search did not finish, the bound of {} steps is too low".format(steps))
+
     return []
 
 def dangling_labels(graph):
@@ -549,9 +552,10 @@ def installed(graph, name, platform):
 
 def expect_no_cycle(env, graph):
     """Expect that there are no cycles and that all of the targets exist."""
+    cycle = find_cycle(graph)
     env.expect.where(
-        cycle = " -> ".join(find_cycle(graph)),
-    ).that_bool(bool(find_cycle(graph))).equals(False)
+        cycle = " -> ".join(cycle),
+    ).that_bool(bool(cycle)).equals(False)
     env.expect.that_collection(dangling_labels(graph)).contains_exactly([])
 
 def expect_cycle(env, graph):
@@ -602,5 +606,27 @@ def expect_installed(env, graph, name):
             target = root,
             platform = platform,
         ).that_collection(closure(graph, root, platform)).contains_exactly(
+            installed(graph, name, platform),
+        )
+
+def expect_contains_installed(env, graph, name):
+    """Expect that the `pkg` target brings at least what an installer would.
+
+    The targets of the packages in a group bring the whole group, which can
+    be more than what is installed, but nothing may be missing.
+
+    Args:
+        env: the test env.
+        graph: the value returned by `build_graph`.
+        name: {type}`str` the package name.
+    """
+    root = label(graph, name)
+    for platform, packages in graph.locked.items():
+        if normalize_name(name) not in packages:
+            continue
+        env.expect.where(
+            target = root,
+            platform = platform,
+        ).that_collection(closure(graph, root, platform)).contains_at_least(
             installed(graph, name, platform),
         )

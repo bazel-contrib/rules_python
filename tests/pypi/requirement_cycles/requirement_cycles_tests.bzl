@@ -13,6 +13,7 @@ load(
     "NO_MATCH",
     "build_graph",
     "expect_closure",
+    "expect_contains_installed",
     "expect_cycle",
     "expect_installed",
     "expect_no_cycle",
@@ -34,6 +35,8 @@ def _test_two_packages(env):
     expect_closure(env, graph, "a", {"*": ["a", "b"]})
     expect_closure(env, graph, "b", {"*": ["a", "b"]})
     expect_closure(env, graph, "a", {"*": ["a", "b"]}, target = "whl")
+    for name in packages:
+        expect_contains_installed(env, graph, name)
 
 _tests.append(_test_two_packages)
 
@@ -50,6 +53,7 @@ def _test_three_packages(env):
     expect_no_cycle(env, graph)
     for name in packages:
         expect_closure(env, graph, name, {"*": ["a", "b", "c"]})
+        expect_contains_installed(env, graph, name)
 
 _tests.append(_test_three_packages)
 
@@ -227,6 +231,16 @@ def _test_member_not_locked_on_a_platform(env):
         "osx": ["a", NO_MATCH],
     })
 
+    # The same is true for the wheels.
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b"],
+        "osx": ["a"],
+    }, target = "whl")
+    expect_closure(env, graph, "b", {
+        "linux": ["a", "b"],
+        "osx": ["a", NO_MATCH],
+    }, target = "whl")
+
 _tests.append(_test_member_not_locked_on_a_platform)
 
 def _test_two_groups(env):
@@ -261,6 +275,8 @@ def _test_group_that_depends_on_a_group(env):
     expect_closure(env, graph, "a", {"*": ["a", "b", "c", "d", "e", "f"]})
     expect_closure(env, graph, "c", {"*": ["b", "c", "d", "e", "f"]})
     expect_closure(env, graph, "e", {"*": ["e", "f"]})
+    for name in packages:
+        expect_contains_installed(env, graph, name)
 
 _tests.append(_test_group_that_depends_on_a_group)
 
