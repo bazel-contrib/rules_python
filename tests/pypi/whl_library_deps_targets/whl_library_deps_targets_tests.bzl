@@ -425,7 +425,9 @@ def _test_requested_extras_in_group_legacy(env):
     )
 
     # The implementation target of the member includes the requested extras
-    # and the package without extras is the group library.
+    # and so does the group library that is built from it. The member can only
+    # be used through the group library, so `[]` is the same as `pkg` and also
+    # includes the requested extras.
     env.expect.that_collection([
         (c["name"], c["actual"], c["visibility"])
         for c in alias_calls

@@ -175,7 +175,9 @@ def whl_library_deps_targets(
 
     # The `pkg` target includes the requested extras, so the package without
     # extras needs a separate target if any are requested. In the legacy mode
-    # the group library is the package without extras if it is a member.
+    # a member is only usable through the group library, which is built from
+    # the implementation targets that include the requested extras, so `[]`
+    # is the same as `pkg` there.
     base_label = extra_label("")
     has_base_target = bool(requires_dist and requested_extras and not (group_label and is_member("")))
 
