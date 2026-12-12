@@ -43,6 +43,7 @@ py_library(
     ],
     pyi_srcs = [":py_typed"],
     visibility = ["//visibility:public"],
+    deps = ["//python/bazel_runfiles"],
 )
 
 # This can be manually tested by running tests/runfiles/runfiles_wheel_integration_test.sh
@@ -60,7 +61,11 @@ py_wheel(
     distribution = "bazel_runfiles",
     homepage = "https://github.com/bazel-contrib/rules_python",
     python_requires = ">=3.7",
-    strip_path_prefixes = ["python"],
+    strip_path_prefixes = [
+        # Most specific first: the first matching prefix is stripped.
+        "python/bazel_runfiles",
+        "python",
+    ],
     twine = None if BZLMOD_ENABLED else "@rules_python_publish_deps_twine//:pkg",
     # this can be replaced by building with --stamp --embed_label=1.2.3
     version = "{BUILD_EMBED_LABEL}",
@@ -68,5 +73,7 @@ py_wheel(
     deps = [
         ":py_typed",
         ":runfiles",
+        "//python/bazel_runfiles",
+        "//python/bazel_runfiles:py_typed",
     ],
 )
