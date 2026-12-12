@@ -5,8 +5,9 @@
 # is a dependency for each python version so that the latest supported version
 # is locked for each of them.
 #
-# Run `bazel run //python/private/coverage:requirements.update` to update the
-# `uv.lock` file.
+# Run `bazel run //python/private/coverage:coverage_wheels.update` to update the
+# `uv.lock` file and the `coverage_wheels.bzl` file, which is generated from it
+# for the WORKSPACE toolchains.
 [project]
 name = "rules_python_coverage"
 version = "0.0.0"

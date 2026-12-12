@@ -2,10 +2,10 @@
 
 With bzlmod the `coverage` package from the `@rules_python_coverage` pip hub,
 which is created from the `uv.lock` file, is added to the dependencies of the
-executables. The WORKSPACE macros cannot read the `uv.lock` file, so it is
-vendored to the `uv_lock.bzl` file by the `vendor_uv_lock` macro and this
-creates a hub repository from it with the same wheel selection as the
-`pip.parse` extension.
+executables. The WORKSPACE macros cannot read the `uv.lock` file, so the
+`coverage` version that it selects for each Python version and its wheels are
+checked in as the `coverage_wheels.bzl` file and this creates a hub repository
+from it.
 
 The WORKSPACE builds do not set the Python version flag by default, so the
 executables cannot select the `coverage` package of the toolchain that is used.
@@ -14,21 +14,19 @@ selects the wheel based on the target platform, and it is used as the
 `py_runtime.coverage_tool` of the toolchains. A `py_library` cannot be used
 there, because it would be a dependency cycle, so the wheels are extracted as
 plain files.
+
+NOTE: This is loaded by `//python:repositories.bzl`, so it cannot load files
+from the repositories that `py_repositories` creates, e.g. `@pypackaging.bzl`.
 """
 
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
-load("@bazel_tools//tools/build_defs/repo:utils.bzl", "maybe")
-load("//python:versions.bzl", "MINOR_MAPPING")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load("//python/private:text_util.bzl", "render")
-load("//python/private:version.bzl", "version")
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")
-load("//python/private/pypi:hash.bzl", "hash")
-load("//python/private/pypi:parse_requirements.bzl", "parse_requirements")
-load("//python/private/pypi:pep508_env.bzl", "env")
-load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")
 load("//python/private/pypi:platform.bzl", "platform")
+load("//python/private/pypi:select_whl.bzl", "select_whl")
 load("//python/private/pypi:whl_repo_name.bzl", "whl_repo_name")
-load(":uv_lock.bzl", "UV_LOCK_JSON")
+load(":coverage_wheels.bzl", "COVERAGE_VERSIONS", "COVERAGE_WHEELS")
 
 _HUB_NAME = "rules_python_coverage"
 
@@ -44,233 +42,184 @@ filegroup(
 )
 """
 
-def _noop(*_args, **_kwargs):
-    return None
-
-# The selection runs in WORKSPACE macros, which have no repository context to
-# create a logger from.
-_LOGGER = struct(
-    trace = _noop,
-    debug = _noop,
-    info = _noop,
-    warn = _noop,
-    fail = lambda message_cb: fail(message_cb()),
-    failed = lambda: False,
-)
-
 def _coverage_hub_repo_impl(rctx):
-    platforms = json.decode(rctx.attr.platforms)
     tools = json.decode(rctx.attr.tools)
 
-    used_platforms = sorted({
-        p: None
-        for by_platform in tools.values()
-        for p in by_platform
-    })
+    used_platforms = {}
+    for by_platform in tools.values():
+        used_platforms.update(by_platform)
 
+    config_settings = [
+        render.call(
+            "selects.config_setting_group",
+            name = repr("is_" + p),
+            match_all = render.list(rctx.attr.platforms[p]),
+        ) + "\n"
+        for p in sorted(used_platforms)
+    ]
     rctx.file("BUILD.bazel", "\n".join([
         """load("@bazel_skylib//lib:selects.bzl", "selects")""",
         "",
         """package(default_visibility = ["//visibility:public"])""",
         "",
-    ] + [
-        render.call(
-            "selects.config_setting_group",
-            name = repr("is_" + p),
-            match_all = render.list(platforms[p]),
-        ) + "\n"
-        for p in used_platforms
-    ]))
+    ] + config_settings))
 
-    rctx.file("coverage/BUILD.bazel", "\n".join([
-        """package(default_visibility = ["//visibility:public"])""",
-        "",
-    ] + [
-        render.alias(
+    aliases = []
+    for python_version, by_platform in sorted(tools.items()):
+        no_match_error = (
+            "There is no coverage wheel for Python {} on the target " +
+            "platform. See the `python/private/coverage/uv.lock` file in " +
+            "rules_python for the supported platforms."
+        ).format(python_version)
+        aliases.append(render.alias(
             name = python_version,
             actual = render.select(
                 {
-                    "//:is_" + p: "@{}_{}//:coverage".format(rctx.attr.name, name)
-                    for p, name in sorted(by_platform.items())
+                    "//:is_" + p: "@{}_{}//:coverage".format(rctx.attr.name, repo)
+                    for p, repo in sorted(by_platform.items())
                 },
-                no_match_error = repr((
-                    "There is no coverage wheel for Python {} on the target " +
-                    "platform. See the `python/private/coverage/uv.lock` " +
-                    "file in rules_python for the supported platforms."
-                ).format(python_version)),
+                no_match_error = repr(no_match_error),
             ),
-        ) + "\n"
-        for python_version, by_platform in sorted(tools.items())
-    ]))
+        ) + "\n")
+    rctx.file("coverage/BUILD.bazel", "\n".join([
+        """package(default_visibility = ["//visibility:public"])""",
+        "",
+    ] + aliases))
 
 coverage_hub_repo = repository_rule(
     implementation = _coverage_hub_repo_impl,
     attrs = {
-        "platforms": attr.string(
+        "platforms": attr.string_list_dict(
             mandatory = True,
-            doc = "JSON encoded dict of platform names to config setting labels.",
+            doc = "The config setting labels to match for each platform name.",
         ),
         "tools": attr.string(
             mandatory = True,
-            doc = "JSON encoded dict of Python versions to platform names to wheel names.",
+            doc = """
+JSON encoded dict of `X.Y` Python versions to platform names to the suffixes of
+the wheel repository names. It is a nested dict, so there is no attribute type
+for it.
+""",
         ),
     },
     doc = "The hub repository for the coverage tool of the WORKSPACE toolchains.",
 )
 
-def _platforms(python_version, platforms):
-    """Return the platforms to select the wheels for.
+def select_wheels(*, versions, wheels, platforms):
+    """Select the `coverage` wheel for each Python version and platform.
 
     Args:
-        python_version: {type}`str` the full Python version.
+        versions: {type}`dict[str, str]` the `coverage` version for each `X.Y`
+            Python version.
+        wheels: {type}`dict[str, list[dict[str, str]]]` the `filename`,
+            `sha256` and `url` of the wheels of each `coverage` version.
         platforms: {type}`dict[str, dict]` the platform definitions, see
             `default_platforms`.
 
     Returns:
-        {type}`dict[str, struct]` the platforms.
+        {type}`struct` with the following fields:
+        * `wheels`: {type}`dict[str, struct]` the selected wheels with the
+          `filename`, `sha256` and `url` fields by the suffix of the
+          repository name.
+        * `tools`: {type}`dict[str, dict[str, str]]` the suffix of the
+          repository name of the wheel for each `X.Y` Python version and
+          platform name.
     """
-    ver = version.parse(python_version, strict = True)
-    ret = {}
-    for name, values in platforms.items():
-        p = platform(**values)
-        env_ = env(
-            env = p.env,
-            os = p.os_name,
-            arch = p.arch_name,
-            python_version = python_version,
-        )
-        if p.marker and not evaluate(p.marker, env = env_):
-            continue
-
-        ret[name] = struct(
-            env = env_,
-            whl_abi_tags = [
-                tag.format(major = ver.release[0], minor = ver.release[1])
-                for tag in p.whl_abi_tags
-            ],
-            whl_platform_tags = p.whl_platform_tags,
-        )
-    return ret
-
-def select_wheels(*, uv_lock, minor_mapping, platforms, package = "coverage"):
-    """Select the wheels of a package with the same selection as `pip.parse`.
-
-    Args:
-        uv_lock: {type}`dict` the decoded `uv.lock` file.
-        minor_mapping: {type}`dict[str, str]` the Python versions to select
-            the wheels for, e.g. `{"3.13": "3.13.1"}`.
-        platforms: {type}`dict[str, dict]` the platform definitions, see
-            `default_platforms`.
-        package: {type}`str` the name of the package to select the wheels for.
-
-    Returns:
-        {type}`struct` with `wheels`, a dict of repository name suffixes to
-        the wheel `filename`, `integrity` and `url`, and `tools`, a dict of
-        `major.minor` versions to platform names to the repository name
-        suffixes.
-    """
-    wheels = {}
+    logger = repo_utils.logger(name = "coverage", verbosity_level = "WARN")
+    selected = {}
     tools = {}
-    for minor_version, full_version in sorted(
-        minor_mapping.items(),
-        key = lambda x: version.parse(x[0]).key(),
-    ):
-        requirements = parse_requirements(
-            # The lock file is already decoded, so there is nothing to read.
-            struct(read = lambda _: ""),
-            platforms = _platforms(full_version, platforms),
-            uv_lock = "uv.lock",
-            toml_decode = lambda _: uv_lock,
-            logger = _LOGGER,
-        )
-        for whl in requirements:
-            if whl.name != package:
+    for python_version, coverage_version in versions.items():
+        major, _, minor = python_version.partition(".")
+        whls = [struct(**whl) for whl in wheels[coverage_version]]
+        for name, values in platforms.items():
+            # NOTE @aignas 2023-01-19: The coverage tool is not supported on
+            # Windows, because the upstream coverage wrapper is written in
+            # shell.
+            if values["os_name"] == "windows":
                 continue
 
-            for src in whl.srcs:
-                if not src.filename.endswith(".whl"):
-                    continue
-
-                name = whl_repo_name(src.filename, src.digest)
-                wheels[name] = {
-                    "filename": src.filename,
-                    "integrity": hash.integrity(src.digest),
-                    "url": src.url,
-                }
-                for p in src.target_platforms:
-                    tools.setdefault(minor_version, {})[p] = name
-
-    return struct(wheels = wheels, tools = tools)
-
-def coverage_repositories(*, name, uv_lock, python_version, minor_mapping = MINOR_MAPPING, platforms = None):
-    """Create the coverage wheel repositories and the hub repository.
-
-    Args:
-        name: {type}`str` the name of the hub repository.
-        uv_lock: {type}`dict` the decoded `uv.lock` file.
-        python_version: {type}`str` the full Python version of the toolchain.
-        minor_mapping: {type}`dict[str, str]` the Python versions to create
-            the coverage tool for.
-        platforms: {type}`dict[str, dict] | None` the platform definitions,
-            defaults to `default_platforms`.
-
-    Returns:
-        {type}`str | None` the label of the coverage tool or `None` if there
-        are no coverage wheels for the Python version.
-    """
-    major_minor = ".".join(python_version.split(".")[:2])
-
-    # This is called for each toolchain platform, so only select the wheels
-    # once.
-    existing = native.existing_rule(name)
-    if existing:
-        tools = json.decode(existing["tools"])
-    else:
-        platforms = platforms or default_platforms()
-        selected = select_wheels(
-            uv_lock = uv_lock,
-            minor_mapping = minor_mapping,
-            platforms = platforms,
-        )
-        tools = selected.tools
-        for repo, whl in selected.wheels.items():
-            maybe(
-                http_archive,
-                name = "{}_{}".format(name, repo),
-                build_file_content = _WHL_BUILD_FILE,
-                integrity = whl["integrity"],
-                patch_args = ["-p1"],
-                patches = [_COVERAGE_PATCH],
-                type = "zip",
-                urls = [whl["url"]],
+            # NOTE: The `marker` of the platform is not evaluated, it only
+            # excludes the platforms that have no toolchains for the Python
+            # version, e.g. the freethreaded ones before 3.13, so the tools
+            # for them are not used.
+            p = platform(**values)
+            whl = select_whl(
+                whls = whls,
+                python_version = python_version,
+                whl_abi_tags = [
+                    tag.format(major = major, minor = minor)
+                    for tag in p.whl_abi_tags
+                ],
+                whl_platform_tags = p.whl_platform_tags,
+                logger = logger,
             )
+            if not whl:
+                continue
 
-        coverage_hub_repo(
-            name = name,
-            platforms = json.encode({
-                p: [str(Label(setting)) for setting in values["config_settings"]]
-                for p, values in platforms.items()
-            }),
-            tools = json.encode(tools),
+            repo = whl_repo_name(whl.filename, whl.sha256)
+            selected[repo] = whl
+            tools.setdefault(python_version, {})[name] = repo
+
+    return struct(
+        # dict[str, struct]: the selected wheels by the repository name suffix
+        wheels = selected,
+        # dict[str, dict[str, str]]: the repository name suffix for each
+        # Python version and platform name
+        tools = tools,
+    )
+
+def _coverage_repositories():
+    """Create the repositories of the selected wheels and the hub repository."""
+    platforms = default_platforms()
+    selected = select_wheels(
+        versions = COVERAGE_VERSIONS,
+        wheels = COVERAGE_WHEELS,
+        platforms = platforms,
+    )
+
+    # The repositories are fetched lazily, so only the wheels that are used
+    # get downloaded.
+    for repo, whl in selected.wheels.items():
+        http_archive(
+            name = "{}_{}".format(_HUB_NAME, repo),
+            build_file_content = _WHL_BUILD_FILE,
+            patch_args = ["-p1"],
+            patches = [_COVERAGE_PATCH],
+            sha256 = whl.sha256,
+            type = "zip",
+            urls = [whl.url],
         )
 
-    if major_minor not in tools:
-        return None
+    config_settings = {}
+    for name, values in platforms.items():
+        config_settings[name] = [
+            str(Label(setting))
+            for setting in values["config_settings"]
+        ]
 
-    return "@{}//coverage:{}".format(name, major_minor)
+    coverage_hub_repo(
+        name = _HUB_NAME,
+        platforms = config_settings,
+        tools = json.encode(selected.tools),
+    )
 
 def coverage_tool(python_version):
-    """Create the coverage repositories and return the coverage tool label.
+    """Return the coverage tool label and create the repositories for it.
 
     Args:
         python_version: {type}`str` the full Python version of the toolchain.
 
     Returns:
         {type}`str | None` the label of the coverage tool or `None` if there
-        are no coverage wheels for the Python version.
+        is no `coverage` version locked for the Python version.
     """
-    return coverage_repositories(
-        name = _HUB_NAME,
-        uv_lock = json.decode(UV_LOCK_JSON),
-        python_version = python_version,
-    )
+    major_minor = ".".join(python_version.split(".")[:2])
+    if major_minor not in COVERAGE_VERSIONS:
+        return None
+
+    # This is called for each Python version that the toolchains are
+    # registered for, so only select the wheels once.
+    if not native.existing_rule(_HUB_NAME):
+        _coverage_repositories()
+
+    return "@{}//coverage:{}".format(_HUB_NAME, major_minor)

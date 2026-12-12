@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
 load("//tests/support:py_reconfig.bzl", "py_reconfig_binary")
@@ -193,3 +194,18 @@ pytest_test(
 )
 
 coverage_workspace_test_suite(name = "coverage_workspace_tests")
+
+# Checks that the `coverage_wheels.bzl` file is up to date with the `uv.lock`
+# file. It does not need the network.
+diff_test(
+    name = "coverage_wheels_test",
+    failure_message = "Run `bazel run //python/private/coverage:coverage_wheels.update`",
+    file1 = "//python/private/coverage:coverage_wheels.bzl",
+    file2 = "//python/private/coverage:coverage_wheels_gen",
+)
+
+pytest_test(
+    name = "gen_coverage_wheels_test",
+    srcs = ["gen_coverage_wheels_test.py"],
+    deps = ["//python/private/coverage:gen_coverage_wheels_lib"],
+)

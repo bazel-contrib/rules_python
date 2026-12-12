@@ -101,10 +101,10 @@ integration test.
    ```
    bazel run //dev:all_requirements.update
    ```
-1. Bump the coverage dependencies and the vendored `uv_lock.bzl` file that
+1. Bump the coverage dependencies and the `coverage_wheels.bzl` file that
    the WORKSPACE toolchains use:
    ```
-   bazel run //python/private/coverage:uv_lock_bzl.update
+   bazel run //python/private/coverage:coverage_wheels.update
    ```
 
 ## Updating tool dependencies
