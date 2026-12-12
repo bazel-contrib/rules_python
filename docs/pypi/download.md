@@ -371,8 +371,10 @@ are compatible and anything that needs the files of the package, i.e. the
 package itself and the binaries and tests that depend on it, fails to build
 with an error that lists the configurations that the package is available
 for. Building only a `py_library` that depends on the package succeeds,
-because it does not need the files of its dependencies. The second case is an
-analysis error regardless of the flag.
+because its default outputs do not include the files of its dependencies,
+unless an output group with them is requested, e.g.
+`--output_groups=compilation_outputs`. The second case is an analysis error
+regardless of the flag.
 
 To see which configurations a package is available for, build the
 `_no_wheel_for_current_config_error` target that is next to the last target
