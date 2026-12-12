@@ -49,6 +49,7 @@ load(
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
+    "whl_extra_label",
 )
 load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
 
@@ -184,17 +185,9 @@ def pkg_aliases(
             native = _native,
             rules = rules,
         )
-        target_names = {}
-    else:
-        # The `pkg` targets are created by `_pkg_targets` below. There are no
-        # whl targets for the extras, so the whl target is in the group if
-        # the package or any of its extras is a member.
-        if group_extras:
-            target_names = {WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_IMPL_LABEL}
-        else:
-            target_names = {WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_PUBLIC_LABEL}
 
-    target_names = target_names | {
+    # The `pkg` and `whl` targets are created by `_extras_targets` below.
+    target_names = {
         DATA_LABEL: DATA_LABEL,
         DIST_INFO_LABEL: DIST_INFO_LABEL,
         EXTRACTED_WHEEL_FILES: EXTRACTED_WHEEL_FILES,
@@ -246,22 +239,6 @@ def pkg_aliases(
         else:
             fail("The `actual` arg must be a dictionary or a string")
 
-        if target_name == WHEEL_FILE_IMPL_LABEL and type(actual) == type({}):
-            # Like the `_pkg` target, the package is not a part of the group
-            # on the platforms that it is not locked for, so that the group
-            # library can be used on all of the platforms.
-            whl_srcs = {
-                v: ["@{}//:{}".format(repo, name)] if repo != _INCOMPATIBLE else []
-                for v, repo in actual.items()
-            }
-            whl_srcs.setdefault(_DEFAULT, [])
-            _native.filegroup(
-                name = target_name,
-                srcs = select(whl_srcs),
-                visibility = ["//_groups:__subpackages__"],
-            )
-            continue
-
         kwargs = {}
         if target_name.startswith("_"):
             kwargs["visibility"] = ["//_groups:__subpackages__"]
@@ -274,7 +251,7 @@ def pkg_aliases(
             **kwargs
         )
 
-    if group_extras:
+    if group_extras and requires_dist:
         group_whl = "//_groups:{}_whl".format(group_name)
         if type(actual) == type({}) and _INCOMPATIBLE in actual.values():
             # Using the wheel directly on a platform that the package is not
@@ -298,17 +275,73 @@ def pkg_aliases(
                 name = PY_LIBRARY_PUBLIC_LABEL,
                 actual = "//_groups:{}_pkg".format(group_name),
             )
-    else:
-        _pkg_targets(
+        return
+
+    # The members that are only in the group on some platforms are selected
+    # with the same settings for the libraries and the wheels.
+    group_markers = group_markers or {}
+    for extra in sorted(group_extras):
+        if group_markers.get(extra):
+            rules.env_marker_setting(
+                name = _member_setting(extra),
+                expression = group_markers[extra],
+                visibility = ["//visibility:private"],
+            )
+
+    # The libraries and the wheels have the same targets for the extras.
+    kinds = [
+        struct(
+            public = PY_LIBRARY_PUBLIC_LABEL,
+            impl = PY_LIBRARY_IMPL_LABEL,
+            extra_label = extra_label,
+            member_label = lambda extra: "_" + extra_label(extra),
+            library = lambda name, deps, visibility: rules.py_library(
+                name = name,
+                deps = deps,
+                visibility = visibility,
+            ),
+            combine = lambda name, deps: rules.py_library(
+                name = name,
+                # Like in the `pkg` targets of the whl repositories, the
+                # sources are the default outputs, so that `$(locations)` and
+                # the rules that use the files of the target work as expected.
+                srcs = [":" + PY_SRCS_LABEL],
+                deps = deps,
+                # The target that the sources come from handles the precompiling.
+                precompile = "disabled",
+            ),
+        ),
+        struct(
+            public = WHEEL_FILE_PUBLIC_LABEL,
+            impl = WHEEL_FILE_IMPL_LABEL,
+            extra_label = whl_extra_label,
+            member_label = lambda extra: WHEEL_FILE_IMPL_LABEL + "_member" + extra_label(extra),
+            library = lambda name, deps, visibility: _native.filegroup(
+                name = name,
+                srcs = deps,
+                visibility = visibility,
+            ),
+            # The wheel of the package is the same file in all of the
+            # targets, so it is the only default output unless the wheels of
+            # a group are added.
+            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps),
+        ),
+    ]
+    for kind in kinds:
+        _extras_targets(
             actual = actual,
             extras_by_setting = extras_by_setting,
             group_name = group_name,
             group_extras = group_extras,
-            group_markers = group_markers or {},
+            group_markers = group_markers,
+            kind = kind,
             native = _native,
-            rules = rules,
             select = select,
         )
+
+def _member_setting(extra):
+    """Return the name of the marker setting of a member of a group."""
+    return "group_member" + ("_" + extra if extra else "")
 
 def _extras_by_setting(aliases, extras):
     """Return the requested extras for each config setting label."""
@@ -329,17 +362,17 @@ def _extras_by_setting(aliases, extras):
 
     return ret
 
-def _pkg_targets(
+def _extras_targets(
         *,
         actual,
         extras_by_setting,
         group_name,
         group_extras,
         group_markers,
+        kind,
         native,
-        rules,
         select):
-    """Create the `pkg`, `[]` and `[<extra>]` targets.
+    """Create the `pkg`, `[]` and `[<extra>]` targets or the ones for the wheels.
 
     The whl repositories have an `[<extra>]` target for every extra that the
     package provides and the hub exposes only the extras requested on each
@@ -349,6 +382,11 @@ def _pkg_targets(
     {obj}`py_library` that depends on the targets of the extras. It does not
     have the `pypi_name` and `pypi_version` tags, because the version depends
     on the platform; the targets in the whl repositories have them.
+
+    The `whl`, `_whl[]` and `_whl[<extra>]` targets are created in the same
+    way from the targets with the wheels in the whl repositories, so the
+    `whl` target has the wheels of the dependencies of the extras requested
+    on each platform.
 
     Args:
         actual: {type}`str | dict[str, str]` the repo name or the config
@@ -363,8 +401,20 @@ def _pkg_targets(
             the group library.
         group_markers: {type}`dict[str, str]` the environment markers of the
             members that are only in the group on some platforms.
+        kind: {type}`struct` the targets to create with the fields:
+            * `public`: {type}`str` the name of the target with the requested
+              extras, i.e. `pkg` or `whl`.
+            * `impl`: {type}`str` the name of the target that the group
+              library uses.
+            * `extra_label`: the function returning the name of the target
+              of an extra.
+            * `member_label`: the function returning the name of the target
+              of an extra that is a member of the group.
+            * `library`: the function creating a target with the given name
+              and visibility that only has the given targets.
+            * `combine`: the function creating a public target with the given
+              name from a list of targets.
         native: the native struct.
-        rules: the rules struct.
         select: the select function.
     """
     single_repo = None
@@ -389,10 +439,10 @@ def _pkg_targets(
         # extras. The `pkg` targets of the whl repositories are not used,
         # because they may include the requested extras.
         requested = extra in extras_by_setting.get(setting, ())
-        return _target(repo, extra_label(extra if requested else ""))
+        return _target(repo, kind.extra_label(extra if requested else ""))
 
     if group_extras:
-        _group_pkg_targets(
+        _group_targets(
             actual = actual,
             all_extras = sorted(all_extras),
             extra_target = _extra_target,
@@ -400,7 +450,7 @@ def _pkg_targets(
             group_name = group_name,
             group_extras = group_extras,
             group_markers = group_markers,
-            rules = rules,
+            kind = kind,
             select = select,
             select_or_default = _select,
         )
@@ -408,7 +458,7 @@ def _pkg_targets(
 
     for extra in [""] + sorted(all_extras):
         native.alias(
-            name = extra_label(extra),
+            name = kind.extra_label(extra),
             actual = _select({
                 setting: _extra_target(setting, repo, extra)
                 for setting, repo in actual.items()
@@ -421,40 +471,31 @@ def _pkg_targets(
     unique = {}
     for setting in actual:
         targets[setting] = sorted([
-            ":" + extra_label(e)
+            ":" + kind.extra_label(e)
             for e in extras_by_setting.get(setting, ()) or [""]
         ])
         unique.update({label: None for label in targets[setting]})
 
     if len(unique) == 1:
-        native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0])
+        native.alias(name = kind.public, actual = unique.keys()[0])
     elif all([len(t) == 1 for t in targets.values()]):
         native.alias(
-            name = PY_LIBRARY_PUBLIC_LABEL,
+            name = kind.public,
             actual = _select({setting: t[0] for setting, t in targets.items()}),
         )
     elif single_repo:
         # The extras are passed to the repo if it is used for all of the
         # platforms, so its `pkg` target already includes all of them.
         native.alias(
-            name = PY_LIBRARY_PUBLIC_LABEL,
-            actual = _target(single_repo, PY_LIBRARY_PUBLIC_LABEL),
+            name = kind.public,
+            actual = _target(single_repo, kind.public),
         )
     else:
         # Some platforms request more than one extra, so we need to combine
         # the targets.
-        rules.py_library(
-            name = PY_LIBRARY_PUBLIC_LABEL,
-            # Like in the `pkg` targets of the whl repositories, the sources
-            # are the default outputs, so that `$(locations)` and the rules
-            # that use the files of the target work as expected.
-            srcs = [":" + PY_SRCS_LABEL],
-            deps = _select(targets),
-            # The target that the sources come from handles the precompiling.
-            precompile = "disabled",
-        )
+        kind.combine(kind.public, _select(targets))
 
-def _group_pkg_targets(
+def _group_targets(
         *,
         actual,
         all_extras,
@@ -463,10 +504,14 @@ def _group_pkg_targets(
         group_name,
         group_extras,
         group_markers,
-        rules,
+        kind,
         select,
         select_or_default):
     """Create the `pkg`, `[]` and `[<extra>]` targets of a package in a group.
+
+    The `whl`, `_whl[]` and `_whl[<extra>]` targets are created in the same
+    way with the wheels, so what is said about the libraries below is the
+    same for the wheels.
 
     The targets of the package in the whl repositories do not depend on any
     package of the group on any platform, so there are no dependency cycles
@@ -493,17 +538,18 @@ def _group_pkg_targets(
         group_extras: {type}`list[str]` the members of the group in this
             package, where an empty string is the package without extras.
         group_markers: {type}`dict[str, str]` the environment markers of the
-            members that are only in the group on some platforms.
-        rules: the rules struct.
+            members that are only in the group on some platforms. The
+            settings for them are created by the caller.
+        kind: {type}`struct` the targets to create, see `_extras_targets`.
         select: the select function.
         select_or_default: the select function that returns the value if
             there is a single repo for all of the platforms.
     """
-    group_label = "//_groups:{}_{}".format(group_name, PY_LIBRARY_PUBLIC_LABEL)
+    group_label = "//_groups:{}_{}".format(group_name, kind.public)
 
     member_deps = []
     for extra in sorted(group_extras):
-        member_label = "_" + extra_label(extra)
+        member_label = kind.member_label(extra)
         targets = {
             setting: [extra_target(setting, repo, extra)]
             for setting, repo in actual.items()
@@ -513,61 +559,41 @@ def _group_pkg_targets(
         # The package is not a part of the group on the platforms that it is
         # not locked for.
         targets.setdefault(_DEFAULT, [])
-        rules.py_library(
-            name = member_label,
-            deps = select_or_default(targets),
-            visibility = ["//visibility:private"],
+        kind.library(
+            member_label,
+            select_or_default(targets),
+            ["//visibility:private"],
         )
 
-        marker = group_markers.get(extra)
-        if marker:
-            setting = "group_member" + ("_" + extra if extra else "")
-            rules.env_marker_setting(
-                name = setting,
-                expression = marker,
-                visibility = ["//visibility:private"],
-            )
+        if group_markers.get(extra):
             member_deps = member_deps + select({
-                ":is_{}_true".format(setting): [":" + member_label],
+                ":is_{}_true".format(_member_setting(extra)): [":" + member_label],
                 _DEFAULT: [],
             })
         else:
             member_deps = member_deps + [":" + member_label]
 
-    rules.py_library(
-        name = PY_LIBRARY_IMPL_LABEL,
-        deps = member_deps,
-        visibility = ["//_groups:__subpackages__"],
-    )
+    kind.library(kind.impl, member_deps, ["//_groups:__subpackages__"])
 
     # The whl repository that has no wheel for the platform is the target
     # with the no match error.
     targets = {}
     for extra in [""] + all_extras:
-        targets[extra_label(extra)] = {
+        targets[kind.extra_label(extra)] = {
             setting: [group_label, extra_target(setting, repo, extra)]
             for setting, repo in actual.items()
         }
 
     # The `pkg` target has the extras that are requested on the platform.
-    targets[PY_LIBRARY_PUBLIC_LABEL] = {}
+    targets[kind.public] = {}
     for setting, repo in actual.items():
-        targets[PY_LIBRARY_PUBLIC_LABEL][setting] = [group_label] + sorted([
+        targets[kind.public][setting] = [group_label] + sorted([
             extra_target(setting, repo, extra)
             for extra in extras_by_setting.get(setting, ()) or [""]
         ])
 
     for name, deps in targets.items():
-        rules.py_library(
-            name = name,
-            # Like in the `pkg` targets of the whl repositories, the sources
-            # are the default outputs, so that `$(locations)` and the rules
-            # that use the files of the target work as expected.
-            srcs = [":" + PY_SRCS_LABEL],
-            deps = select_or_default(deps),
-            # The target that the sources come from handles the precompiling.
-            precompile = "disabled",
-        )
+        kind.combine(name, select_or_default(deps))
 
 def multiplatform_whl_aliases(
         *,

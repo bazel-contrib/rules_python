@@ -39,6 +39,21 @@ def extra_label(extra):
     """
     return "[{}]".format(extra)
 
+def whl_extra_label(extra):
+    """Return the label name for the target with the wheels of an extra.
+
+    The targets are used by the hub repositories to create the `whl` targets
+    and are not meant to be used directly.
+
+    Args:
+        extra: {type}`str` the normalized name of the extra, an empty string
+            means the base package without any extras.
+
+    Returns:
+        The target name, e.g. `_whl[extra]`, or `_whl[]` for the base package.
+    """
+    return WHEEL_FILE_IMPL_LABEL + extra_label(extra)
+
 def _split_member(spec):
     requirement, _, marker = spec.partition(";")
     name, _, extras = requirement.partition("[")
