@@ -142,8 +142,10 @@ file and for all of the extras that the package provides. The dependencies
 between the packages use the `pkg` targets and ignore the extras from the wheel
 `METADATA` like before, so the extras need to be in the lock file.
 
-The `whl` targets, e.g. `@pypi//foo:whl`, do not use the extras and include
-only the wheels of the package and its dependencies without extras.
+With bzlmod the `whl` targets, e.g. `@pypi//foo:whl`, do not use the extras
+and include only the wheels of the package and its dependencies without extras.
+In `WORKSPACE` they include the wheels of the dependencies of the extras
+requested in the lock file like before.
 
 The packages in a dependency group can also have only some of their extras in
 the group, see the [circular dependencies](./circular-dependencies) docs.

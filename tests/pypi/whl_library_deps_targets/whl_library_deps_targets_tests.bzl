@@ -352,11 +352,13 @@ def _test_requested_extras(env):
         ("[grpc]", ["srcs", "@pip_bar//:pkg", "@pip_grpc//:pkg"]),
         ("[nope]", ["srcs", "@pip_bar//:pkg"]),
     ])
+
+    # The `whl` target includes the wheels of the requested extras.
     env.expect.that_collection([
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("whl", ["@pip_bar//:whl"]),
+        ("whl", ["@pip_bar//:whl", "@pip_grpc//:whl"]),
     ])
 
 _tests.append(_test_requested_extras)

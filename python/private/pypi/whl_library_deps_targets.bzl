@@ -55,9 +55,10 @@ def whl_library_deps_targets(
             provides. For each extra the `[<extra>]` target is created
             that includes the package and the dependencies of that extra.
         extras: {type}`list[str]` The list of requested extras. The `pkg`
-            target includes them, which is how the extras are used when there
-            is no hub repository to select them, e.g. when using a vendored
-            `requirements.bzl`. The `[<extra>]` targets are also created for
+            and `whl` targets include them, which is how the extras are used
+            when there is no hub repository to select them, e.g. when using a
+            vendored `requirements.bzl`. The `[<extra>]` targets are also
+            created for
             the requested extras that the package does not provide and they
             are the same as the package without extras, because an unknown
             extra has no dependencies. A warning is printed for them, like
@@ -238,14 +239,16 @@ def whl_library_deps_targets(
 
     if hasattr(native, "filegroup"):
         # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
-        # The transitive dependencies are available via the `data` attribute. The extras
-        # are not used for the whl targets, so only the packages without extras can be
-        # members of the group for the whl targets.
+        # The transitive dependencies are available via the `data` attribute. There are
+        # no whl targets for the extras, so only the packages without extras can be
+        # members of the group for the whl targets and only the requested extras are
+        # included, like in the `pkg` target.
         whl_deps = deps(
             name = self_name,
             requires_dist = requires_dist,
             include = include,
             excludes = members if is_member("") else [],
+            extras = requested_extras,
         )
         native.filegroup(
             name = whl_file_label,
