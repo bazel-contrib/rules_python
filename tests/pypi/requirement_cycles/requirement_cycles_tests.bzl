@@ -340,6 +340,18 @@ def _test_extras(env):
     })
     env.expect.that_collection(graph.warnings).contains_exactly([])
 
+    # The targets of the extras are the package without extras on the
+    # platforms that the extra is not locked for.
+    expect_closure(env, graph, "a", {"linux osx windows": ["a"]}, target = "[]")
+    expect_closure(env, graph, "a", {
+        "linux osx": ["a", "b"],
+        "windows": ["a"],
+    }, target = "[x]")
+    expect_closure(env, graph, "a", {
+        "linux windows": ["a"],
+        "osx": ["a", "c"],
+    }, target = "[y]")
+
 _tests.append(_test_extras)
 
 def _test_extras_that_depend_on_other_extras(env):
@@ -417,6 +429,62 @@ def _test_members_with_extras(env):
         })
 
 _tests.append(_test_members_with_extras)
+
+def _test_member_with_extra_on_one_platform(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a"]),
+        "c": pkg(),
+    }
+    lock = {
+        "linux": {"a": "[x]", "b": "", "c": ""},
+        "osx": {"a": "", "b": "", "c": ""},
+    }
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock))
+
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    expect_no_cycle(env, graph)
+    for name in ["a", "b"]:
+        expect_closure(env, graph, name, {
+            "linux": ["a", "b", "c"],
+            "osx": ["a", "b"],
+        })
+
+    # All of the targets of a member bring the group.
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b", "c"],
+        "osx": ["a", "b"],
+    }, target = "[x]")
+
+    # NOTE: the members of the group have the locked extras.
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b", "c"],
+        "osx": ["a", "b"],
+    }, target = "[]")
+
+_tests.append(_test_member_with_extra_on_one_platform)
+
+def _test_cycle_through_an_extra_on_one_platform(env):
+    packages = {
+        "a": pkg(
+            requires_dist = ["b; sys_platform == 'win32'", "b; extra == 'x'"],
+            provides_extra = ["x"],
+        ),
+        "b": pkg(requires_dist = ["a"]),
+    }
+    lock = {
+        "linux": {"a": "", "b": ""},
+        "osx": {"a": "[x]", "b": ""},
+    }
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock))
+
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "a", {"linux osx": ["a", "b"]})
+
+_tests.append(_test_cycle_through_an_extra_on_one_platform)
 
 def _test_legacy_with_extras(env):
     packages = {

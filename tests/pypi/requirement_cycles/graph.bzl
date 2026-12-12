@@ -199,6 +199,8 @@ def _hub_package(graph, *, name, repos, group_name):
             whl_config_setting(
                 version = PLATFORMS[platform].python_version,
                 target_platforms = [PLATFORMS[platform].config],
+                # The hub selects the targets of the locked extras.
+                extras = graph.locked[platform][name].extras,
             ): repo
             for platform, repo in repos.items()
         },
