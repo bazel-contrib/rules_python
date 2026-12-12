@@ -31,6 +31,18 @@ _PRELUDE = """\
 load("@rules_python//python:py_library.bzl", "py_library")
 """
 
+_MARKERS_PRELUDE = """\
+load("@rules_python//python/private/pypi:env_marker_setting.bzl", "env_marker_setting")
+"""
+
+_SETTING_TEMPLATE = """\
+env_marker_setting(
+    name = "{name}",
+    expression = {expression},
+    visibility = ["//visibility:private"],
+)
+"""
+
 _GROUP_TEMPLATE = """\
 ## Group {name}
 
@@ -68,30 +80,48 @@ def group_library(repo_prefix, group_name, group_members):
     Returns:
         A struct with the `name` of the group, which is the prefix of the
         target names, the `lib_deps` of the `py_library`, the `whl_deps` of
-        the `filegroup` and the `visibility` of both.
+        the `filegroup` and the `visibility` of both. The members that are
+        only in the group on some platforms are in `lib_select` and
+        `whl_select`, which map the names of the env marker settings in
+        `settings` to the labels of the members.
     """
 
     nodes = group_nodes(group_members)
     packages = sorted(nodes)
 
+    name = normalize_name(group_name)
+
+    # The env marker settings of the members that are only in the group on
+    # some platforms and their labels for each setting.
+    settings = {}
+    lib_select = {}
+    whl_select = {}
     if repo_prefix:
         # Without a hub the group library depends on the targets of the
-        # members in the whl repositories. The markers of the members are
-        # not used.
+        # members in the whl repositories.
         lib_dependencies = []
         whl_file_deps = []
         for package in packages:
-            for extra in sorted(nodes[package]):
-                lib_dependencies.append("@%s%s//:%s" % (
+            for extra, marker in sorted(nodes[package].items()):
+                lib = "@%s%s//:%s" % (
                     repo_prefix,
                     package,
                     "_" + extra_label(extra) if extra else PY_LIBRARY_IMPL_LABEL,
-                ))
-                whl_file_deps.append("@%s%s//:%s" % (
+                )
+                whl = "@%s%s//:%s" % (
                     repo_prefix,
                     package,
                     whl_extra_label(extra) if extra else WHEEL_FILE_IMPL_LABEL,
-                ))
+                )
+                if not marker:
+                    lib_dependencies.append(lib)
+                    whl_file_deps.append(whl)
+                    continue
+
+                setting = "{}_{}_member{}".format(name, package, "_" + extra if extra else "")
+                settings[setting] = marker
+                lib_select[setting] = [lib]
+                whl_select[setting] = [whl]
         visibility = [
             "@%s%s//:__pkg__" % (repo_prefix, package)
             for package in packages
@@ -110,22 +140,50 @@ def group_library(repo_prefix, group_name, group_members):
         visibility = ["//:__subpackages__"]
 
     return struct(
-        name = normalize_name(group_name),
+        # str: the prefix of the names of the targets of the group.
+        name = name,
+        # list[str]: the labels of the members of the `py_library`.
         lib_deps = lib_dependencies,
+        # list[str]: the labels of the members of the `filegroup`.
         whl_deps = whl_file_deps,
+        # dict[str, str]: the names of the env marker settings to the
+        # markers of the members.
+        settings = settings,
+        # dict[str, list[str]]: the names of the env marker settings to the
+        # labels of the members of the `py_library`.
+        lib_select = lib_select,
+        # dict[str, list[str]]: the same for the `filegroup`.
+        whl_select = whl_select,
+        # list[str]: the visibility of the targets.
         visibility = visibility,
     )
 
-def _generate_group_libraries(repo_prefix, group_name, group_members):
-    lib = group_library(repo_prefix, group_name, group_members)
-    return _GROUP_TEMPLATE.format(
+def _render_deps(deps, select):
+    """Render the labels and a `select` for each setting of the members."""
+    text = render.indent(render.list(deps)).lstrip()
+    for setting, labels in sorted(select.items()):
+        text += " + " + render.indent(render.select(
+            {
+                ":is_{}_true".format(setting): labels,
+                "//conditions:default": [],
+            },
+            value_repr = render.list,
+        )).lstrip()
+    return text
+
+def _generate_group_libraries(lib):
+    settings = [
+        _SETTING_TEMPLATE.format(name = setting, expression = repr(marker))
+        for setting, marker in sorted(lib.settings.items())
+    ]
+    return "\n".join([_GROUP_TEMPLATE.format(
         name = lib.name,
         whl_public_label = WHEEL_FILE_PUBLIC_LABEL,
-        whl_deps = render.indent(render.list(lib.whl_deps)).lstrip(),
+        whl_deps = _render_deps(lib.whl_deps, lib.whl_select),
         lib_public_label = PY_LIBRARY_PUBLIC_LABEL,
-        lib_deps = render.indent(render.list(lib.lib_deps)).lstrip(),
+        lib_deps = _render_deps(lib.lib_deps, lib.lib_select),
         visibility = render.indent(render.list(lib.visibility)).lstrip(),
-    )
+    )] + settings)
 
 def generate_group_library_build_bazel(
         repo_prefix,
@@ -140,9 +198,14 @@ def generate_group_library_build_bazel(
         A complete BUILD file as a string
     """
 
+    libs = [
+        group_library(repo_prefix, group_name, group_members)
+        for group_name, group_members in groups.items()
+    ]
     content = [_PRELUDE]
-
-    for group_name, group_members in groups.items():
-        content.append(_generate_group_libraries(repo_prefix, group_name, group_members))
+    if [lib for lib in libs if lib.settings]:
+        content[0] += _MARKERS_PRELUDE
+    for lib in libs:
+        content.append(_generate_group_libraries(lib))
 
     return "\n\n".join(content)

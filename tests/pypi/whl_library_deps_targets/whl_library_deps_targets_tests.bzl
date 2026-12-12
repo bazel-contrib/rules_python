@@ -468,6 +468,7 @@ _tests.append(_test_requested_extras_no_deps)
 def _test_requested_extras_in_group_legacy(env):
     alias_calls = []
     py_library_calls = []
+    filegroup_calls = []
 
     whl_library_deps_targets(
         name = "foo-0-py3-none-any.whl",
@@ -481,7 +482,7 @@ def _test_requested_extras_in_group_legacy(env):
         repo = None,
         aliases = {},
         native = struct(
-            filegroup = lambda **kwargs: None,
+            filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
             alias = lambda **kwargs: alias_calls.append(kwargs),
         ),
         rules = struct(
@@ -491,15 +492,14 @@ def _test_requested_extras_in_group_legacy(env):
     )
 
     # The implementation target of the member includes the requested extras
-    # and so does the group library that is built from it. The member can only
-    # be used through the group library, so `[]` is the same as `pkg` and also
-    # includes the requested extras.
+    # and so does the group library that is built from it. The public
+    # targets of the member are the group library and the target of the
+    # member, so `[]` is the same as `pkg` and also includes the requested
+    # extras.
     env.expect.that_collection([
         (c["name"], c["actual"], c["visibility"])
         for c in alias_calls
     ]).contains_exactly([
-        ("pkg", "@pip__config//_groups:group_pkg", ["//visibility:public"]),
-        ("whl", "@pip__config//_groups:group_whl", ["//visibility:public"]),
         ("[]", ":pkg", ["//visibility:public"]),
         ("_whl[]", ":whl", ["//visibility:public"]),
     ])
@@ -507,8 +507,18 @@ def _test_requested_extras_in_group_legacy(env):
         (c["name"], c["deps"], c["visibility"])
         for c in py_library_calls
     ]).contains_exactly([
+        ("pkg", [":_pkg", "@pip__config//_groups:group_pkg"], ["//visibility:public"]),
         ("_pkg", ["srcs", "@pip_baz//:pkg", "@pip_qux//:pkg"], ["@pip__config//_groups:__pkg__"]),
         ("[a]", ["srcs", "@pip_bar//:pkg", "@pip_baz//:pkg", "@pip_qux//:pkg"], ["//visibility:public"]),
+    ])
+
+    # The wheel of the member is the default output of its `whl` target.
+    env.expect.that_collection([
+        (c["name"], c["srcs"])
+        for c in filegroup_calls
+        if c["name"] == "whl"
+    ]).contains_exactly([
+        ("whl", [":_whl", "@pip__config//_groups:group_whl"]),
     ])
 
 _tests.append(_test_requested_extras_in_group_legacy)
@@ -648,15 +658,19 @@ def _test_whl_of_extra_in_group_legacy(env):
         env.expect.where(name = name).that_collection([
             (c["name"], c["data"], c["visibility"])
             for c in filegroup_calls
+            if c["name"] != "whl"
         ]).contains_exactly([
             (whl_name, ["@pip_qux//:whl"] if name == "bar" else ["@pip_baz//:whl"], ["@pip__config//_groups:__pkg__"])
             for whl_name in (["_whl"] if name == "bar" else ["_whl", "_whl[a]", "_whl[]"])
         ])
+
+        # The `whl` target has the wheel of the package and the group.
         env.expect.where(name = name).that_collection([
-            (c["name"], c["actual"])
-            for c in alias_calls
-        ]).contains_at_least([
-            ("whl", "@pip__config//_groups:g_whl"),
+            (c["name"], c["srcs"])
+            for c in filegroup_calls
+            if c["name"] == "whl"
+        ]).contains_exactly([
+            ("whl", [":_whl", "@pip__config//_groups:g_whl"]),
         ])
 
         # Without a hub the dependencies do not have the extras, so the
@@ -792,14 +806,11 @@ def _test_extras_in_group_legacy(env):
     )
 
     # The member targets are implementation targets and the public targets
-    # point to the group library in the config repo.
+    # are them together with the group library in the config repo.
     env.expect.that_collection([
         (c["name"], c["actual"])
         for c in alias_calls
     ]).contains_exactly([
-        ("pkg", "@pip__config//_groups:group_pkg"),
-        ("[a]", "@pip__config//_groups:group_pkg"),
-        ("whl", "@pip__config//_groups:group_whl"),
         ("[]", ":pkg"),
         ("_whl[]", ":whl"),
     ])
@@ -807,14 +818,17 @@ def _test_extras_in_group_legacy(env):
         (c["name"], c["deps"], c["visibility"])
         for c in py_library_calls
     ]).contains_exactly([
+        ("pkg", [":_pkg", "@pip__config//_groups:group_pkg"], ["//visibility:public"]),
+        ("[a]", [":_[a]", "@pip__config//_groups:group_pkg"], ["//visibility:public"]),
         ("_pkg", ["srcs"], ["@pip__config//_groups:__pkg__"]),
         ("_[a]", ["srcs", "@pip_bar//:pkg"], ["@pip__config//_groups:__pkg__"]),
         ("[b]", ["srcs", "@pip_qux//:pkg"], ["//visibility:public"]),
     ])
     env.expect.that_collection([
-        (c["name"], c["data"], c["visibility"])
+        (c["name"], c.get("data"), c["visibility"])
         for c in filegroup_calls
     ]).contains_exactly([
+        ("whl", None, ["//visibility:public"]),
         # The wheels of the package are only used through the group library.
         ("_whl", [], ["@pip__config//_groups:__pkg__"]),
         ("_whl[a]", ["@pip_bar//:whl"], ["@pip__config//_groups:__pkg__"]),

@@ -255,13 +255,16 @@ def whl_library_deps_targets(
         for extra in extras_targets
     ] + ([(base_label, base_whl_label, "", [])] if has_base_target else [])
 
-    aliases = dict(aliases)
+    # In the legacy mode the public targets of the members are the group
+    # library together with the target of the member, because a member with
+    # a marker is not in the group library on all of the platforms.
+    legacy_members = {}
     if group_label:
         for extra in [""] + extras_targets:
             if is_member(extra):
-                aliases[extra_label(extra) if extra else PY_LIBRARY_PUBLIC_LABEL] = group_label.format(PY_LIBRARY_PUBLIC_LABEL)
-        if is_whl_member:
-            aliases[WHEEL_FILE_PUBLIC_LABEL] = group_label.format(WHEEL_FILE_PUBLIC_LABEL)
+                legacy_members[_name(extra, PY_LIBRARY_PUBLIC_LABEL)[1:]] = _name(extra, PY_LIBRARY_PUBLIC_LABEL)
+
+    aliases = dict(aliases)
 
     if not requires_dist:
         # If the package is in a group but has no deps, we still need the labels to point at
@@ -274,6 +277,21 @@ def whl_library_deps_targets(
         native.alias(
             name = alias,
             actual = actual,
+            visibility = visibility,
+        )
+
+    for public, impl in legacy_members.items() if hasattr(rules, "py_library") else []:
+        rules.py_library(
+            name = public,
+            deps = [":" + impl, group_label.format(PY_LIBRARY_PUBLIC_LABEL)],
+            visibility = visibility,
+        )
+    if group_label and is_whl_member and hasattr(native, "filegroup"):
+        # The wheel of the package is the only default output, the group
+        # library only has the wheels of the members as `data`.
+        native.filegroup(
+            name = WHEEL_FILE_PUBLIC_LABEL,
+            srcs = [":" + whl_file_label, group_label.format(WHEEL_FILE_PUBLIC_LABEL)],
             visibility = visibility,
         )
 

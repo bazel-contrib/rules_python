@@ -365,7 +365,8 @@ def _test_legacy(env):
 
     expect_cycle(env, build_graph(packages = packages, legacy = True))
 
-    # The markers of the members are not used.
+    # The member with the marker is only in the group library on Windows,
+    # but its own targets always include it.
     graph = build_graph(packages = packages, groups = {"g": ["a", "b; sys_platform == 'win32'"]}, legacy = True)
     expect_no_cycle(env, graph)
     for target in ["pkg", "whl"]:
@@ -375,6 +376,31 @@ def _test_legacy(env):
         }, target = target)
 
 _tests.append(_test_legacy)
+
+def _test_legacy_member_with_a_marker(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a[x]; sys_platform == 'linux'"]),
+        "c": pkg(),
+    }
+
+    expect_cycle(env, build_graph(packages = packages, legacy = True))
+
+    # The extra is only a member on Linux, like with a hub.
+    graph = build_graph(packages = packages, groups = {
+        "g": ["a", "a[x]; sys_platform == 'linux'", "b"],
+    }, legacy = True)
+    expect_no_cycle(env, graph)
+    for name in ["a", "b"]:
+        for target in ["pkg", "whl"]:
+            expect_closure(env, graph, name, {
+                "linux linux_py311": ["a", "b", "c"],
+                "osx windows": ["a", "b"],
+            }, target = target)
+    for name in packages:
+        expect_contains_installed(env, graph, name)
+
+_tests.append(_test_legacy_member_with_a_marker)
 
 def _test_extras(env):
     packages = {
