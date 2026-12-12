@@ -117,11 +117,11 @@ platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
 
 The dependencies of the packages use the extras written in the wheel
 `METADATA`, so if `foo` depends on `bar[socks]`, then `@pypi//foo` depends on
-`@pypi//bar:[socks]`. If the extra is not in the lock file, then building the
-binaries and tests that depend on `@pypi//foo` fails with a message asking you
-to add `bar[socks]` to the requirements or the lock file. For example, when
-compiling the requirements with `uv pip compile`, pass `--no-strip-extras` to
-keep the extras in the output.
+`@pypi//bar:[socks]`. If the extra is not in the lock file, then `@pypi//foo`
+depends on `@pypi//bar` like before and a warning asking you to add
+`bar[socks]` to the requirements or the lock file is printed when the package
+is loaded. For example, when compiling the requirements with
+`uv pip compile`, pass `--no-strip-extras` to keep the extras in the output.
 
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
@@ -164,7 +164,8 @@ helper were added.
 The dependencies of the packages use the extras from the wheel `METADATA`,
 previously such extras were ignored. With bzlmod the `whl` targets no longer
 include the wheels of the dependencies of the extras. A warning is printed for
-the extras that the package does not provide.
+the extras that the package does not provide and for the extras from the wheel
+`METADATA` that are not in the lock file.
 :::
 
 ## Consuming Wheel Dists Directly
