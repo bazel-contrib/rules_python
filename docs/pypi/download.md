@@ -243,6 +243,9 @@ the `pyproject.toml` selects the optional dependencies of the project. The
 packages that are not part of the hub are ignored, so a single `pyproject.toml`
 can list tools that are missing from the lock file.
 
+A `pip.configure` tag can also set whether the default targets of the packages
+have the extras from the lock file, see {ref}`default-extras`.
+
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
 
