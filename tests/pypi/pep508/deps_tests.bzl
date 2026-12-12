@@ -464,6 +464,60 @@ def test_deps_with_missing_extras_that_are_not_used(env):
 
 _tests.append(test_deps_with_missing_extras_that_are_not_used)
 
+def test_deps_without_extras(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "bar",
+            "baz[a]",
+            "qux; sys_platform == 'linux'",
+            "qux[c]; sys_platform == 'win32'",
+            "member",
+            "other; extra == 'feat'",
+        ],
+        excludes = ["member"],
+        extras = ["feat"],
+        empty_extras = True,
+    )
+
+    # The dependencies that are written without extras are returned with
+    # empty extras, the ones with extras are returned as the packages.
+    env.expect.that_collection(got.deps).contains_exactly(["bar[]", "baz", "other[]"])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "qux": "sys_platform == \"win32\"",
+        "qux[]": "sys_platform == \"linux\"",
+    })
+
+_tests.append(test_deps_without_extras)
+
+def test_deps_with_and_without_extras(env):
+    got = deps(
+        "foo",
+        requires_dist = ["bar", "bar[socks]", "baz[a]", "qux"],
+        excludes = ["baz[a]", "qux"],
+        keep_extras = True,
+        empty_extras = True,
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["bar[]", "bar[socks]"])
+
+_tests.append(test_deps_with_and_without_extras)
+
+def test_deps_with_missing_extras_and_without_extras(env):
+    got = deps(
+        "foo",
+        requires_dist = ["bar[socks]", "baz[gone]", "qux"],
+        keep_extras = True,
+        available_extras = {"bar": ["socks"], "baz": [], "qux": ["other"]},
+        empty_extras = True,
+    )
+
+    # The package without extras is used if none of the extras are available.
+    env.expect.that_collection(got.deps).contains_exactly(["bar[socks]", "baz[]", "qux[]"])
+    env.expect.that_collection(got.missing_extras).contains_exactly(["baz[gone]"])
+
+_tests.append(test_deps_with_missing_extras_and_without_extras)
+
 def deps_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(
         name = name,

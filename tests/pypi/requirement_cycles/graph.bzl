@@ -202,6 +202,7 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
         # a hub that has the targets for them.
         deps_with_extras = not graph.legacy,
         include = graph.versions.keys(),
+        deps_without_extras = graph.deps_without_extras,
         dep_template = dep_template,
         group_name = group_name,
         group_deps = groups.get(group_name, []),
@@ -237,7 +238,7 @@ def _group_libraries(graph, *, package, repo_prefix, groups):
         _add(graph, package, lib.name + "_whl", lib.whl_deps)
 
 # buildifier: disable=unnamed-macro
-def build_graph(*, packages, lock = None, groups = {}, legacy = False):
+def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_without_extras = False):
     """Create the targets of the packages and return their dependencies.
 
     Args:
@@ -254,6 +255,9 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
         legacy: {type}`bool` create the targets like the vendored
             `requirements.bzl` does, where there is no hub repository and a
             whl repository per package.
+        deps_without_extras: {type}`bool` create the targets like the hub of
+            a `uv.lock` file does, where the dependencies that are written
+            without extras use the packages without extras.
 
     Returns:
         A struct with the graph to be used with the functions in this file.
@@ -275,6 +279,7 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
         versions = versions,
         locked = locked,
         legacy = legacy,
+        deps_without_extras = deps_without_extras,
         # The extras of each package that are locked on any platform.
         hub_extras = {name: [] for name in versions},
     )
@@ -503,9 +508,12 @@ def installed(graph, name, platform):
     """Return the packages that an installer installs for the package.
 
     The package is installed with the extras that are locked for it on the
-    platform. The dependencies of a package are the locked packages with
-    their locked extras, the extras in the `Requires-Dist` are not used, so
-    this cannot be used for the packages that depend on extras.
+    platform. The dependencies of a package are the locked packages with the
+    extras that are written in the `Requires-Dist` and are locked. The
+    dependencies that are written without extras, or with the extras that
+    are not locked, are installed with all of their locked extras, like `pip`
+    does it with a requirements file. If the graph is created with
+    `deps_without_extras`, they are installed without extras.
 
     Args:
         graph: the value returned by `build_graph`.
@@ -518,26 +526,49 @@ def installed(graph, name, platform):
     locked = graph.locked[platform]
     env = PLATFORMS[platform].env
     name = normalize_name(name)
-    seen = {name: None}
-    queue = [name]
-    for _ in range(len(locked) + 1):
+
+    # The packages and the extras that they are installed with.
+    seen = {(name, locked[name].extras): None}
+    queue = list(seen)
+    steps = 1
+    for locked_pkg in locked.values():
+        steps += len(locked_pkg.extras) + 2
+    for _ in range(steps):
         next_queue = []
-        for node in queue:
+        for node, extras in queue:
             pkg = graph.versions[node][locked[node].version]
             for line in pkg.requires_dist:
                 req = requirement(line)
-                if req.name_ in seen or req.name_ not in locked:
+                if req.name_ == node or req.name_ not in locked:
                     continue
-                if req.marker and not any([
-                    evaluate(req.marker, env = env | {"extra": extra})
-                    for extra in list(locked[node].extras) or [""]
-                ]):
+                if req.marker and not _any_extra(req.marker, env, extras):
                     continue
-                seen[req.name_] = None
-                next_queue.append(req.name_)
+                for dep in _installed_deps(graph, locked, req):
+                    if dep not in seen:
+                        seen[dep] = None
+                        next_queue.append(dep)
         queue = next_queue
 
-    return sorted(seen)
+    return sorted({node: None for node, _ in seen})
+
+def _installed_deps(graph, locked, req):
+    """Return the package and the extras that a requirement installs."""
+    deps = [
+        (req.name_, (extra,))
+        for extra in req.extras
+        if extra in locked[req.name_].extras
+    ]
+    if deps:
+        return deps
+    if graph.deps_without_extras:
+        return [(req.name_, ())]
+    return [(req.name_, locked[req.name_].extras)]
+
+def _any_extra(marker, env, extras):
+    for extra in extras or [""]:
+        if evaluate(marker, env = env | {"extra": extra}):
+            return True
+    return False
 
 def expect_no_cycle(env, graph):
     """Expect that there are no cycles and that all of the targets exist."""

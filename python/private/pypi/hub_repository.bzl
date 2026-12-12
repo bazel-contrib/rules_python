@@ -57,6 +57,7 @@ def _impl(rctx):
         "config.bzl",
         rctx.attr._config_template,
         substitutions = {
+            "%%DEPS_WITHOUT_EXTRAS%%": repr(rctx.attr.deps_without_extras),
             # The available extras of each package for the spoke repositories
             # to check if the extras of their dependencies are available.
             "%%PACKAGES%%": render.dict(available_extras(whl_map), value_repr = render.list),
@@ -80,6 +81,16 @@ def _impl(rctx):
 
 hub_repository = repository_rule(
     attrs = {
+        "deps_without_extras": attr.bool(
+            default = False,
+            doc = """
+Use the `[]` targets of the packages for the dependencies that are written
+without extras in the wheel `METADATA`, instead of the `pkg` targets that
+include all of the extras requested in the lock file. Set for the hubs created
+from `uv.lock` files, which record the extras that each dependency is requested
+with.
+""",
+        ),
         "extra_hub_aliases": attr.string_list_dict(
             doc = "Extra aliases to make for specific wheels in the hub repo.",
             mandatory = True,
