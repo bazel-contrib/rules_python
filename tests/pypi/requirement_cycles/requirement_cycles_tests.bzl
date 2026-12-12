@@ -657,14 +657,16 @@ def _test_dependencies_without_extras(env):
     expect_closure(env, graph, "app", {"linux": ["app", "big", "lib", "tool", "tool_dep"]})
 
     # With a `uv.lock` file only the dependencies that are written with
-    # extras do, which is what an installer installs.
-    graph = build_graph(packages = packages, lock = lock, deps_without_extras = True)
-    expect_no_cycle(env, graph)
-    expect_closure(env, graph, "app", {"linux": ["app", "lib", "tool", "tool_dep"]})
-    expect_closure(env, graph, "other", {"linux": ["big", "lib", "other"]})
-    expect_closure(env, graph, "lib", {"linux": ["big", "lib"]})
-    for name in packages:
-        expect_installed(env, graph, name)
+    # extras do, which is what an installer installs. The same is true if
+    # the whl repositories depend on each other, e.g. in `WORKSPACE`.
+    for legacy in [False, True]:
+        graph = build_graph(packages = packages, lock = lock, deps_without_extras = True, legacy = legacy)
+        expect_no_cycle(env, graph)
+        expect_closure(env, graph, "app", {"linux": ["app", "lib", "tool", "tool_dep"]})
+        expect_closure(env, graph, "other", {"linux": ["big", "lib", "other"]})
+        expect_closure(env, graph, "lib", {"linux": ["big", "lib"]})
+        for name in packages:
+            expect_installed(env, graph, name)
 
 _tests.append(_test_dependencies_without_extras)
 
