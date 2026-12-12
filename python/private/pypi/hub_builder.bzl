@@ -114,6 +114,7 @@ def _build(self):
         extra_aliases = {},
         exposed_packages = [],
         whl_libraries = {},
+        target_platforms = {},
     )
     if self._logger.failed():
         return ret
@@ -122,6 +123,15 @@ def _build(self):
     for key, settings in self._whl_map.items():
         for setting, repo in settings.items():
             whl_map.setdefault(key, {}).setdefault(repo, []).append(setting)
+
+    # The keys of `_platforms()` are in the `{abi}_{platform}` format and the
+    # config settings of the hub use the `X.Y` Python version.
+    target_platforms = {}
+    for python_version, platforms in self._platforms.items():
+        target_platforms.setdefault(_major_minor_version(python_version), {}).update({
+            key.partition("_")[2]: None
+            for key in platforms
+        })
 
     return struct(
         # The config settings for matching repo spokes.
@@ -143,6 +153,12 @@ def _build(self):
         # Mapping of whl_library repo names and their kwargs.
         # dict[str repo_name, dict[str, object] kwargs]
         whl_libraries = self._whl_libraries,
+        # The platforms that the hub is configured for by the Python version.
+        # dict[str python_version, list[str]]
+        target_platforms = {
+            python_version: sorted(platforms)
+            for python_version, platforms in target_platforms.items()
+        },
     )
 
 def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version = None):

@@ -1,0 +1,3 @@
+load(":unavailable_package_tests.bzl", "unavailable_package_test_suite")
+
+unavailable_package_test_suite(name = "unavailable_package_tests")

@@ -99,6 +99,7 @@ def install_deps(**whl_library_kwargs):
             wheel_name = wheel_name,
             default_version = "{default_version}",
             minor_mapping = {minor_mapping},
+            python_versions = {python_versions},
             version_map = _version_map[wheel_name],
         )
 """.format(
@@ -110,6 +111,7 @@ def install_deps(**whl_library_kwargs):
         rules_python = rules_python,
         default_version = rctx.attr.default_version,
         minor_mapping = render.indent(render.dict(rctx.attr.minor_mapping)).lstrip(),
+        python_versions = repr(sorted(rctx.attr.pip_parses)),
     )
     rctx.file("requirements.bzl", requirements_bzl)
     rctx.file("BUILD.bazel", "exports_files(['requirements.bzl'])")
