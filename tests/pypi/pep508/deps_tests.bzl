@@ -14,7 +14,7 @@
 """Tests for construction of Python version matching config settings."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:pep508_deps.bzl", "parse_requires_dist", _deps = "deps")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_deps.bzl", "deps_cache", "parse_requires_dist", _deps = "deps")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -502,6 +502,35 @@ def test_deps_with_and_without_extras(env):
     env.expect.that_collection(got.deps).contains_exactly(["bar[]", "bar[socks]"])
 
 _tests.append(test_deps_with_and_without_extras)
+def _test_deps_cache(env):
+    requires_dist = [
+        "Bar; extra == 'a'",
+        "baz; extra == 'b'",
+        "qux; python_version < '3.10'",
+        "foo[b]; extra == 'a'",
+        "other",
+    ]
+    reqs = parse_requires_dist(requires_dist)
+    include = ["bar", "Baz", "foo", "qux"]
+    cache = deps_cache(include)
+
+    # The calls for the targets of a package share the cache and the results
+    # are the same as without it.
+    for extras in [[], ["a"], ["b"]]:
+        got = _deps("foo", reqs = reqs, extras = extras, cache = cache)
+        want = deps("foo", requires_dist = requires_dist, extras = extras, include = include)
+        env.expect.that_collection(got.deps).contains_exactly(want.deps)
+        env.expect.that_dict(got.deps_select).contains_exactly(want.deps_select)
+
+    # Each of the 3 different markers is evaluated once for each of the
+    # extras, i.e. 9 times instead of 15 times without the cache.
+    want = []
+    for marker in ["extra == 'a'", "extra == 'b'", "python_version < '3.10'"]:
+        want.extend([(marker, extra) for extra in ["", "a", "b"]])
+    env.expect.that_collection(cache.markers.keys()).contains_exactly(want)
+    env.expect.that_collection(cache.include.keys()).contains_exactly(["bar", "baz", "foo", "qux"])
+
+_tests.append(_test_deps_cache)
 
 def test_deps_with_missing_extras_and_without_extras(env):
     got = deps(

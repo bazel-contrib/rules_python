@@ -15,7 +15,7 @@ load(
     "extra_label",
     "whl_extra_label",
 )
-load(":pep508_deps.bzl", "deps", "parse_requires_dist")
+load(":pep508_deps.bzl", "deps", "deps_cache", "parse_requires_dist")
 
 def _warn(msg):
     # buildifier: disable=print
@@ -298,6 +298,10 @@ def whl_library_deps_targets(
         )
 
     reqs = parse_requires_dist(requires_dist)
+
+    # The targets of the extras use the same requirements, so the markers are
+    # evaluated and the included packages are normalized once.
+    cache = deps_cache(include)
     select_fn = rules.select if hasattr(rules, "select") else select
 
     def _whl_label(dep):
@@ -312,7 +316,7 @@ def whl_library_deps_targets(
         package_deps = deps(
             name = self_name,
             reqs = reqs,
-            include = include,
+            cache = cache,
             excludes = _excludes(extra),
             extras = want_extras,
             keep_extras = deps_with_extras,
