@@ -57,11 +57,35 @@ which can help you create a `py_binary` target for a particular console script e
 
 [whl_ep]: https://packaging.python.org/specifications/entry-points/
 
+{#extras}
 ## 'Extras' dependencies
 
-Any "extras" specified in the requirements lock file will be automatically added
-as transitive dependencies of the package. In the example above, you'd just put
-`requirement("useful_dep")` or `@pypi//useful_dep`.
+Any "extras" specified in the requirements lock file or the `uv.lock` file will
+be automatically added as transitive dependencies of the package. In the
+example above, you'd just put `requirement("useful_dep")` or
+`@pypi//useful_dep`.
+
+If the lock file requests an extra that the package does not provide, e.g.
+`foo[nope]`, a warning is printed when the package is loaded, e.g.
+`WARNING: foo 1.0 does not provide the extra 'nope'`, which is how `pip`
+handles the unknown extras. The extras that a package provides are the
+`Provides-Extra` fields of the wheel `METADATA` and the extras that are used in
+the markers of its requirements, e.g. `extra == "socks"`, because the old
+metadata versions do not have the `Provides-Extra` fields.
+
+When the `requirements.bzl` file is vendored, there is no hub repo and the
+labels returned by the `requirement` helper point to the repositories of the
+wheels. Their `pkg` targets include the extras from the lock file and they
+have the `[]` target and the `[extra]` targets for the extras used in the lock
+file and for all of the extras that the package provides.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+The `[]` and `[extra]` targets were added.
+:::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+A warning is printed for the extras that the package does not provide.
+:::
 
 ## Consuming Wheel Dists Directly
 

@@ -20,20 +20,58 @@ load(":labels.bzl", "group_member")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement")
 
+def parse_requires_dist(requires_dist):
+    """Parse the `Requires-Dist` lines once, so that they can be reused.
+
+    Args:
+        requires_dist: {type}`list[str]` the list of RequiresDist lines from the
+            METADATA file.
+
+    Returns:
+        {type}`list[struct]` the parsed and sorted requirements to pass as
+        `reqs` to {obj}`deps`.
+    """
+    return sorted(
+        [requirement(r) for r in requires_dist],
+        key = lambda x: "{}:{}:{}".format(x.name, sorted(x.extras), x.marker),
+    )
+
+def deps_cache(include = []):
+    """Create the cache for the {obj}`deps` calls for the targets of a package.
+
+    A package with many extras has a target for each of them, so the same
+    markers would be evaluated for each target.
+
+    Args:
+        include: {type}`list[str]` the packages to include, see {obj}`deps`.
+
+    Returns:
+        {type}`struct` the cache to pass as `cache` to {obj}`deps`.
+    """
+    return struct(
+        # The normalized names of the packages to include.
+        # {type}`dict[str, None]`
+        include = {normalize_name(n): None for n in include},
+        # The results of the markers keyed by the marker and the extra.
+        # {type}`dict[tuple[str, str], bool | str]`
+        markers = {},
+    )
+
 def deps(
         name,
         *,
-        requires_dist,
+        reqs,
         extras = [],
         excludes = [],
         include = [],
-        keep_extras = False):
-    """Parse the RequiresDist from wheel METADATA
+        keep_extras = False,
+        cache = None):
+    """Get the dependencies from the RequiresDist of the wheel METADATA
 
     Args:
         name: {type}`str` the name of the wheel.
-        requires_dist: {type}`list[str]` the list of RequiresDist lines from the
-            METADATA file.
+        reqs: {type}`list[struct]` the `Requires-Dist` lines of the METADATA
+            file parsed by {obj}`parse_requires_dist`.
         excludes: {type}`list[str]` what dependencies should we exclude, e.g.
             `foo` or `foo[bar]`, in the same format as the returned values.
         include: {type}`list[str]` what packages should we exclude. If it is not
@@ -41,6 +79,9 @@ def deps(
         extras: {type}`list[str]` the requested extras to generate targets for.
         keep_extras: {type}`bool` keep the extras of the dependencies, if
             `True`, the dependencies with extras are returned as `foo[bar]`.
+        cache: {type}`struct | None` the result of {obj}`deps_cache` to reuse
+            across the calls with the same `reqs`. Its `include` is used
+            instead of the `include` arg.
 
     Returns:
         A struct with attributes:
@@ -53,21 +94,19 @@ def deps(
         with extras and `keep_extras` is set. A dependency with multiple
         extras, e.g. `foo[bar,baz]`, is returned as `foo[bar]` and `foo[baz]`.
     """
-    if not requires_dist:
+    if not reqs:
         return struct(
             deps = [],
             deps_select = {},
         )
 
-    reqs = sorted(
-        [requirement(r) for r in requires_dist],
-        key = lambda x: "{}:{}:".format(x.name, sorted(x.extras), x.marker),
-    )
     deps = {}
     deps_select = {}
     name = normalize_name(name)
-    want_extras = _resolve_extras(name, reqs, extras)
-    include = [normalize_name(n) for n in include]
+    if cache == None:
+        cache = deps_cache(include)
+    want_extras = _resolve_extras(name, reqs, extras, cache.markers)
+    include = cache.include
     excludes = {group_member(x): None for x in excludes}
 
     reqs_by_dep = {}
@@ -89,13 +128,14 @@ def deps(
             if dep not in excludes:
                 reqs_by_dep.setdefault(dep, []).append(req)
 
-    for dep, reqs in reqs_by_dep.items():
+    for dep, dep_reqs in reqs_by_dep.items():
         _add_reqs(
             deps,
             deps_select,
             dep,
-            reqs,
+            dep_reqs,
             extras = want_extras,
+            results = cache.markers,
         )
 
     return struct(
@@ -114,7 +154,7 @@ def _add(deps, deps_select, dep, markers = None):
     else:
         deps_select[dep] = "({})".format(") or (".join(sorted(markers)))
 
-def _resolve_extras(self_name, reqs, extras):
+def _resolve_extras(self_name, reqs, extras, results):
     """Resolve extras which are due to depending on self[some_other_extra].
 
     Some packages may have cyclic dependencies resulting from extras being used, one example is
@@ -159,7 +199,7 @@ def _resolve_extras(self_name, reqs, extras):
         # handles packages with up to 10000 recursive extras
         new_extras = {}
         for req in self_reqs:
-            if _evaluate_any(req, extras):
+            if _evaluate_any(req, extras, results):
                 new_extras.update({x: None for x in req.extras})
             else:
                 continue
@@ -180,17 +220,27 @@ def _resolve_extras(self_name, reqs, extras):
     # Poor mans set
     return sorted(extras)
 
-def _evaluate_any(req, extras):
+def _evaluate(results, marker, extra):
+    """Evaluate the marker for the extra, reusing the results.
+
+    Only the `extra` is known here, so the rest of the marker (e.g.
+    `python_version >= "3.10"`) is left unevaluated.
+    """
+    key = (marker, extra)
+    if key not in results:
+        results[key] = evaluate(marker, env = {"extra": extra}, strict = False)
+    return results[key]
+
+def _evaluate_any(req, extras, results):
     for extra in extras:
-        # Only the `extra` is known here, so the rest of the marker (e.g.
-        # `python_version >= "3.10"`) is left unevaluated. The extras are not
-        # resolved per platform, so such a requirement counts as needed.
-        if evaluate(req.marker, env = {"extra": extra}, strict = False) != False:
+        # The extras are not resolved per platform, so a requirement with a
+        # marker that is not fully evaluated counts as needed.
+        if _evaluate(results, req.marker, extra) != False:
             return True
 
     return False
 
-def _add_reqs(deps, deps_select, dep, reqs, *, extras):
+def _add_reqs(deps, deps_select, dep, reqs, *, extras, results):
     for req in reqs:
         if not req.marker:
             _add(deps, deps_select, dep)
@@ -200,7 +250,7 @@ def _add_reqs(deps, deps_select, dep, reqs, *, extras):
     found_unconditional = False
     for req in reqs:
         for x in extras:
-            m = evaluate(req.marker, env = {"extra": x}, strict = False)
+            m = _evaluate(results, req.marker, x)
             if m == False:
                 continue
             elif m == True:

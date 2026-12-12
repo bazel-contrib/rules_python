@@ -114,6 +114,7 @@ whl_library_targets(
         "data_exclude_all",
     ],
     dep_template = "@pypi//{name}:{target}",
+    extras = ["extra"],
     group_deps = [
         "foo",
         "fox",
@@ -162,6 +163,7 @@ whl_package_metadata(
         group_name = "qux",
         purl = {"distribution": "foo", "file_name": "foo.whl", "version": "0"},
         group_deps = ["foo", "fox", "qux"],
+        extras = ["extra"],
     )
     env.expect.that_str(actual.replace("@@", "@")).equals(want)
 
@@ -267,6 +269,24 @@ whl_library_deps_targets(
     env.expect.that_str(actual.replace("@@", "@")).equals(want)
 
 _tests.append(_test_deps_targets)
+
+def _test_deps_targets_extras(env):
+    for provides_extra, want in {
+        None: "provides_extra = None",
+        (): "provides_extra = []",
+        ("a",): "provides_extra = [\"a\"]",
+    }.items():
+        actual = generate_whl_library_build_bazel(
+            metadata_version = "0",
+            metadata_name = "foo",
+            name = "foo.whl",
+            repo = "@some_repo",
+            config_load = "",
+            provides_extra = None if provides_extra == None else list(provides_extra),
+        )
+        env.expect.that_str(actual).contains(want)
+
+_tests.append(_test_deps_targets_extras)
 
 def generate_whl_library_build_bazel_test_suite(name):
     """Create the test suite.
