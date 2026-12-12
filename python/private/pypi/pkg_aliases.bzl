@@ -40,12 +40,14 @@ load(
     "DATA_LABEL",
     "DIST_INFO_LABEL",
     "EXTRACTED_WHEEL_FILES",
+    "PY_LIBRARY_IMPL_LABEL",
     "PY_LIBRARY_PUBLIC_LABEL",
     "PY_SRCS_LABEL",
     "WHEEL_FILE",
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
+    "whl_extra_label",
 )
 load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
 
@@ -158,15 +160,9 @@ def pkg_aliases(
             native = _native,
             rules = rules,
         )
-        target_names = {}
-    else:
-        # The `pkg` targets are created by `_pkg_targets` below.
-        if group_name:
-            target_names = {WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_IMPL_LABEL}
-        else:
-            target_names = {WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_PUBLIC_LABEL}
 
-    target_names = target_names | {
+    # The `pkg` and `whl` targets are created by `_extras_targets` below.
+    target_names = {
         DATA_LABEL: DATA_LABEL,
         DIST_INFO_LABEL: DIST_INFO_LABEL,
         EXTRACTED_WHEEL_FILES: EXTRACTED_WHEEL_FILES,
@@ -230,25 +226,52 @@ def pkg_aliases(
             **kwargs
         )
 
-    if group_name:
-        _native.alias(
-            name = WHEEL_FILE_PUBLIC_LABEL,
-            actual = "//_groups:{}_whl".format(group_name),
-        )
-
     if requires_dist:
         if group_name:
+            _native.alias(
+                name = WHEEL_FILE_PUBLIC_LABEL,
+                actual = "//_groups:{}_whl".format(group_name),
+            )
             _native.alias(
                 name = PY_LIBRARY_PUBLIC_LABEL,
                 actual = "//_groups:{}_pkg".format(group_name),
             )
-    else:
-        _pkg_targets(
+        return
+
+    # The libraries and the wheels have the same targets for the extras.
+    kinds = [
+        struct(
+            public = PY_LIBRARY_PUBLIC_LABEL,
+            impl = PY_LIBRARY_IMPL_LABEL,
+            extra_label = extra_label,
+            combine = lambda name, deps: rules.py_library(
+                name = name,
+                # Like in the `pkg` targets of the whl repositories, the
+                # sources are the default outputs, so that `$(locations)` and
+                # the rules that use the files of the target work as expected.
+                srcs = [":" + PY_SRCS_LABEL],
+                deps = deps,
+                # The target that the sources come from handles the precompiling.
+                precompile = "disabled",
+            ),
+        ),
+        struct(
+            public = WHEEL_FILE_PUBLIC_LABEL,
+            impl = WHEEL_FILE_IMPL_LABEL,
+            extra_label = whl_extra_label,
+            # The wheel of the package is the same file in all of the
+            # targets, so it is the only default output unless the wheels of
+            # a group are added.
+            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps),
+        ),
+    ]
+    for kind in kinds:
+        _extras_targets(
             actual = actual,
             extras_by_setting = extras_by_setting,
             group_name = group_name,
+            kind = kind,
             native = _native,
-            rules = rules,
             select = select,
         )
 
@@ -271,8 +294,8 @@ def _extras_by_setting(aliases, extras):
 
     return ret
 
-def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select):
-    """Create the `pkg`, `[]` and `[<extra>]` targets.
+def _extras_targets(*, actual, extras_by_setting, group_name, kind, native, select):
+    """Create the `pkg`, `[]` and `[<extra>]` targets or the ones for the wheels.
 
     The whl repositories have an `[<extra>]` target for every extra that the
     package provides and the hub exposes only the extras requested on each
@@ -282,6 +305,11 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
     {obj}`py_library` that depends on the targets of the extras. It does not
     have the `pypi_name` and `pypi_version` tags, because the version depends
     on the platform; the targets in the whl repositories have them.
+
+    The `whl`, `_whl[]` and `_whl[<extra>]` targets are created in the same
+    way from the targets with the wheels in the whl repositories, so the
+    `whl` target has the wheels of the dependencies of the extras requested
+    on each platform.
 
     Args:
         actual: {type}`str | dict[str, str]` the repo name or the config
@@ -293,8 +321,16 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
             of the targets of a member in the whl repositories depend on the
             other members, so all of the targets here include the group
             library.
+        kind: {type}`struct` the targets to create with the fields:
+            * `public`: {type}`str` the name of the target with the requested
+              extras, i.e. `pkg` or `whl`.
+            * `impl`: {type}`str` the name of the target that the group
+              library uses.
+            * `extra_label`: the function returning the name of the target
+              of an extra.
+            * `combine`: the function creating a target with the given name
+              from a list of targets.
         native: the native struct.
-        rules: the rules struct.
         select: the select function.
     """
     single_repo = None
@@ -308,10 +344,10 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
     def _target(repo, name):
         return repo if repo == _INCOMPATIBLE else "@{}//:{}".format(repo, name)
 
-    group_label = "//_groups:{}_{}".format(group_name, PY_LIBRARY_PUBLIC_LABEL)
+    group_label = "//_groups:{}_{}".format(group_name, kind.public)
 
     def _hub_label(extra):
-        return group_label if group_name and not extra else ":" + extra_label(extra)
+        return group_label if group_name and not extra else ":" + kind.extra_label(extra)
 
     all_extras = {}
     for extras in extras_by_setting.values():
@@ -323,17 +359,14 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
             # The extra is not a member of the group, so it is added to the
             # group library. The platforms that do not request the extra
             # only get the group library, which is the same as `[]`.
-            rules.py_library(
-                name = extra_label(extra),
-                srcs = [":" + PY_SRCS_LABEL],
-                deps = _select({
+            kind.combine(
+                kind.extra_label(extra),
+                _select({
                     setting: [group_label] + ([
-                        _target(repo, extra_label(extra)),
+                        _target(repo, kind.extra_label(extra)),
                     ] if extra in extras_by_setting.get(setting, ()) else [])
                     for setting, repo in actual.items()
                 }),
-                # The target that the sources come from handles the precompiling.
-                precompile = "disabled",
             )
             continue
 
@@ -343,24 +376,24 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
         impl = _select({
             setting: _target(
                 repo,
-                extra_label(extra if extra in extras_by_setting.get(setting, ()) else ""),
+                kind.extra_label(extra if extra in extras_by_setting.get(setting, ()) else ""),
             )
             for setting, repo in actual.items()
         })
 
         if not group_name:
-            native.alias(name = extra_label(extra), actual = impl)
+            native.alias(name = kind.extra_label(extra), actual = impl)
             continue
 
         # The group library uses the implementation targets of the members,
         # which is the package without extras, because the extras are
         # selected by the hub and are not members of the group.
         native.alias(
-            name = "_" + PY_LIBRARY_PUBLIC_LABEL,
+            name = kind.impl,
             actual = impl,
             visibility = ["//_groups:__subpackages__"],
         )
-        native.alias(name = extra_label(extra), actual = group_label)
+        native.alias(name = kind.extra_label(extra), actual = group_label)
 
     # The `[]` and `[<extra>]` targets have the no match error, so we do not
     # need to handle the incompatible platforms here.
@@ -374,10 +407,10 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
         unique.update({label: None for label in targets[setting]})
 
     if len(unique) == 1:
-        native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0])
+        native.alias(name = kind.public, actual = unique.keys()[0])
     elif all([len(t) == 1 for t in targets.values()]):
         native.alias(
-            name = PY_LIBRARY_PUBLIC_LABEL,
+            name = kind.public,
             actual = _select({setting: t[0] for setting, t in targets.items()}),
         )
     elif single_repo and not group_name:
@@ -387,22 +420,13 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
         # does not depend on the other members, so the targets of the
         # extras are used, which include the group library.
         native.alias(
-            name = PY_LIBRARY_PUBLIC_LABEL,
-            actual = _target(single_repo, PY_LIBRARY_PUBLIC_LABEL),
+            name = kind.public,
+            actual = _target(single_repo, kind.public),
         )
     else:
         # Some platforms request more than one extra, so we need to combine
         # the targets.
-        rules.py_library(
-            name = PY_LIBRARY_PUBLIC_LABEL,
-            # Like in the `pkg` targets of the whl repositories, the sources
-            # are the default outputs, so that `$(locations)` and the rules
-            # that use the files of the target work as expected.
-            srcs = [":" + PY_SRCS_LABEL],
-            deps = _select(targets),
-            # The target that the sources come from handles the precompiling.
-            precompile = "disabled",
-        )
+        kind.combine(kind.public, _select(targets))
 
 def multiplatform_whl_aliases(
         *,
