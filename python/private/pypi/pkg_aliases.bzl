@@ -34,6 +34,7 @@ setting maps to and their precedence, refer to documentation on that page.
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:common_labels.bzl", "labels")
+load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:text_util.bzl", "render")
 load(":env_marker_setting.bzl", "env_marker_setting")
 load(
@@ -129,13 +130,18 @@ def pkg_aliases(
     """
     if not group_name:
         group_extras = []
-    elif group_extras == None:
-        group_extras = [""]
+    else:
+        # The group libraries are named with the normalized group name.
+        group_name = normalize_name(group_name)
+        if group_extras == None:
+            group_extras = [""]
 
     _native = kwargs.pop("native", native)
     rules = kwargs.pop("rules", struct(
         env_marker_setting = env_marker_setting,
         py_library = py_library,
+        # buildifier: disable=print
+        warn = print,
         whl_library_deps_targets = whl_library_deps_targets,
     ))
     select = kwargs.pop("select", selects.with_or)
@@ -323,7 +329,16 @@ def _extras_by_setting(aliases, extras):
 
     return ret
 
-def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_markers, native, rules, select):
+def _pkg_targets(
+        *,
+        actual,
+        extras_by_setting,
+        group_name,
+        group_extras,
+        group_markers,
+        native,
+        rules,
+        select):
     """Create the `pkg`, `[]` and `[<extra>]` targets.
 
     The whl repositories have an `[<extra>]` target for every extra that the

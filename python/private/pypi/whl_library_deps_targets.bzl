@@ -196,15 +196,20 @@ def whl_library_deps_targets(
     # hub, so the warning below may be for a version that the extra is not
     # requested for.
     self_hub_extras = (hub_extras or {}).get(self_name, [])
+
+    # The group library depends on the targets of the extras that are members
+    # of the group, so they are needed even if nothing else requests them.
+    member_extras = [e for e in nodes.get(self_name, {}) if e]
+    wanted_extras = requested_extras + list(self_hub_extras) + member_extras
     unknown_extras = sorted({
         normalize_name(e): None
-        for e in requested_extras + list(self_hub_extras)
+        for e in wanted_extras
         if normalize_name(e) not in provided_extras
     })
     extras_targets = sorted(provided_extras.keys() + unknown_extras)
     used_extras = {
         normalize_name(e): None
-        for e in requested_extras + list(self_hub_extras)
+        for e in wanted_extras
     }
 
     # The name and the version of the package for the warnings.
