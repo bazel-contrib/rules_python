@@ -24,7 +24,7 @@ load("//python/private:pyproject_utils.bzl", "read_pyproject", "version_from_req
 load("//python/private:repo_utils.bzl", "repo_utils")
 load(":default_platforms.bzl", "default_platforms")
 load(":hub_builder.bzl", "hub_builder")
-load(":hub_exposure.bzl", "hub_exposure")
+load(":hub_exposure.bzl", "hub_default_extras", "hub_exposure")
 load(":hub_repository.bzl", "hub_repository", "whl_config_settings_to_json")
 load(":labels.bzl", "extra_label")
 load(":parse_whl_name.bzl", "parse_whl_name")
@@ -423,6 +423,9 @@ You cannot use both the additive_build_content and additive_build_content_file a
         config = config,
         declared_deps = declared_deps,
         default_hub = config.default_hub or renamed_default_hub,
+        # dict[str, str]: the hubs to the `pip.configure.default_extras` that
+        # is set for them.
+        hub_default_extras = hub_default_extras(module_ctx, hubs = hubs),
         exposed_packages = exposed_packages,
         extra_aliases = extra_aliases,
         facts = simpleapi_cache.get_facts(),
@@ -604,6 +607,7 @@ def _pip_impl(module_ctx):
             platform_config_settings = mods.platform_config_settings.get(hub_name, {}),
             groups = mods.hub_group_map.get(hub_name),
             deps_without_extras = mods.hub_deps_without_extras.get(hub_name, False),
+            pkg_without_extras = mods.hub_default_extras.get(hub_name) == "none",
             # The hubs configured with `pip.configure` hide the other packages.
             hide_unexposed_packages = hub_name in mods.configured_hubs,
             public_packages = mods.configured_hubs.get(hub_name, []),
@@ -1184,6 +1188,28 @@ execution-phase error when built.
 
 _configure_tag = tag_class(
     attrs = {
+        "default_extras": attr.string(
+            default = "",
+            values = ["", "locked", "none"],
+            doc = """
+The extras that the default target of a package has, i.e. `@pypi//foo`,
+`@pypi//foo:pkg` and `@pypi//foo:whl`:
+
+* `"locked"`: all of the extras that the lock file requests for the package on
+  the target platform. This is the default.
+* `"none"`: no extras, the same as `@pypi//foo:[]`. Depend on the
+  `@pypi//foo:[extra]` targets to use the extras.
+
+If multiple tags set it for a hub, the last one is used. The default may change
+to `"none"` in `rules_python` 3.0, so set it if your build depends on either
+behavior.
+
+See {ref}`default-extras` for an example.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+""",
+        ),
         "dependency_groups": attr.string_list(
             default = [],
             doc = """
@@ -1235,7 +1261,7 @@ root module. It is only needed when {attr}`dependency_groups` is set.
         ),
     },
     doc = """
-Configure the packages exposed by a hub.
+Configure the packages exposed by a hub and the extras that they have.
 
 The packages are selected from a `pyproject.toml` file using the
 `[project] dependencies`, `[project.optional-dependencies]` and PEP 735

@@ -3,6 +3,7 @@
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load(
     "//python/private/pypi:hub_exposure.bzl",
+    "hub_default_extras",
     "hub_exposure",
 )  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:mocks.bzl", "mocks")
@@ -27,10 +28,12 @@ def _hub(*, module_name = "root", pyproject = None):
 
 def _configure(
         hub_name = "hub",
+        default_extras = "",
         dependency_groups = [],
         pyproject_toml = None):
     return mocks.tag(
         hub_name = hub_name,
+        default_extras = default_extras,
         dependency_groups = dependency_groups,
         pyproject_toml = pyproject_toml,
     )
@@ -244,6 +247,60 @@ def _test_configure_errors(env):
     ])
 
 _tests.append(_test_configure_errors)
+
+def _default_extras(*modules, hubs = None):
+    return hub_default_extras(
+        mocks.mctx(modules = list(modules)),
+        hubs = hubs or {"hub": _hub()},
+    )
+
+def _test_default_extras(env):
+    env.expect.that_dict(_default_extras(_module())).contains_exactly({})
+
+    # The tags that do not set it are ignored and the last one wins.
+    got = _default_extras(_module(configure = [
+        _configure(default_extras = "none"),
+        _configure(default_extras = "locked"),
+        _configure(dependency_groups = ["dev"]),
+        _configure(hub_name = "unknown", default_extras = "none"),
+    ]))
+    env.expect.that_dict(got).contains_exactly({"hub": "locked"})
+
+_tests.append(_test_default_extras)
+
+def _test_default_extras_module_precedence(env):
+    hubs = {"hub": _hub(module_name = "dep")}
+    owner = _module(
+        name = "dep",
+        is_root = False,
+        configure = [_configure(default_extras = "none")],
+    )
+
+    # The owner of the hub can configure it.
+    got = _default_extras(_module(), owner, hubs = hubs)
+    env.expect.that_dict(got).contains_exactly({"hub": "none"})
+
+    # The root module wins over the owner.
+    got = _default_extras(
+        _module(configure = [_configure(default_extras = "locked")]),
+        owner,
+        hubs = hubs,
+    )
+    env.expect.that_dict(got).contains_exactly({"hub": "locked"})
+
+    # Other modules are ignored.
+    got = _default_extras(
+        _module(),
+        _module(
+            name = "other",
+            is_root = False,
+            configure = [_configure(default_extras = "none")],
+        ),
+        hubs = hubs,
+    )
+    env.expect.that_dict(got).contains_exactly({})
+
+_tests.append(_test_default_extras_module_precedence)
 
 def hub_exposure_test_suite(name):
     """Create the test suite.

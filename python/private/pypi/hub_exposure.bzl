@@ -1,4 +1,4 @@
-"""Compute the packages exposed by the hubs configured with `pip.configure`."""
+"""Compute the configuration of the hubs configured with `pip.configure`."""
 
 load("//python/private:pyproject_utils.bzl", "read_pyproject")
 load(":dependency_groups.bzl", "select_dependency_groups")
@@ -95,3 +95,35 @@ def hub_exposure(module_ctx, *, hubs, default_pyproject = None, _fail = fail):
         for hub, packages in configured.items()
         if hub not in exposes_all
     }
+
+def hub_default_extras(module_ctx, *, hubs):
+    """Return the `default_extras` of the hubs configured with `pip.configure`.
+
+    Args:
+        module_ctx: {type}`module_ctx` the module context.
+        hubs: {type}`dict[str, struct]` the hubs by name, see
+            {obj}`hub_exposure`, which also reports the tags of unknown hubs.
+
+    Returns:
+        {type}`dict[str, str]` the hubs mapped to the value that is set for
+        them. The hubs that it is not set for are not included.
+    """
+    result = {}
+
+    # The root module is last, so that it wins over the owner of the hub.
+    modules = [mod for mod in module_ctx.modules if not mod.is_root]
+    modules.extend([mod for mod in module_ctx.modules if mod.is_root])
+    for mod in modules:
+        # The tags are applied in order like a builder: the last tag of a
+        # module that sets the value is used.
+        for tag in mod.tags.configure:
+            hub = tag.hub_name
+            if not tag.default_extras or hub not in hubs:
+                continue
+            if not mod.is_root and mod.name != hubs[hub].module_name:
+                # Only the root module and the module that created the hub
+                # can configure it.
+                continue
+            result[hub] = tag.default_extras
+
+    return result
