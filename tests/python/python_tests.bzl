@@ -897,6 +897,31 @@ def _test_fail_two_overrides(env):
 
 _tests.append(_test_fail_two_overrides)
 
+def _test_minor_mapping_errors(env):
+    for minor_mapping, want_error in [
+        ({"3.13.1": "3.13.1"}, "Expected the key to be of `X.Y` format but got `3.13.1`"),
+        ({"foo": "3.13.1"}, "Expected the key to be of `X.Y` format but got `foo`"),
+        ({"3.13": "foo"}, "Expected the value to be a valid PEP 440 version but got `foo`"),
+    ]:
+        errors = []
+        parse_modules(
+            module_ctx = python_ext.mctx(
+                python_ext.module(
+                    name = "my_module",
+                    is_root = True,
+                    override = [
+                        python_ext.override(minor_mapping = minor_mapping),
+                    ],
+                    toolchain = [python_ext.toolchain(python_version = "3.13")],
+                ),
+            ),
+            _fail = errors.append,
+            logger = repo_utils.logger(verbosity_level = 0, name = "python"),
+        )
+        env.expect.where(minor_mapping = minor_mapping).that_collection(errors).contains_exactly([want_error])
+
+_tests.append(_test_minor_mapping_errors)
+
 def _test_single_version_override_errors(env):
     for test in [
         struct(
