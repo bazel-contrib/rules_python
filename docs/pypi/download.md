@@ -442,8 +442,12 @@ To customize the values used, you need to do two things:
 
 The keys and values should be compatible with the [PyPA dependency specifiers
 specification](https://packaging.python.org/en/latest/specifications/dependency-specifiers/).
-This is not strictly enforced, however, so you can return a subset of keys or
-additional keys, which become available during dependency evaluation.
+You can return a subset of the keys. The markers can only use the variables
+from the specification, so additional keys are not used.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The markers that use variables outside of the specification are now errors.
+:::
 
 [metadata]: https://packaging.python.org/en/latest/specifications/core-metadata/
 
