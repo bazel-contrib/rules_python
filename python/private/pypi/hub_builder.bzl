@@ -322,6 +322,18 @@ def _diff_dict(first, second):
     else:
         return None
 
+def _describe_whl_library(args):
+    """Describe a `whl_library` for an error message.
+
+    Args:
+        args: {type}`dict[str, object]` the `whl_library` kwargs.
+
+    Returns:
+        {type}`str` the file name if it is known, otherwise the requirement
+        without the hashes.
+    """
+    return args.get("filename") or args["requirement"].partition(" --hash")[0].strip()
+
 def _add_whl_library(self, *, python_version, whl, repo):
     """Add a whl_library and kwargs to call it with for the hub.
 
@@ -363,15 +375,21 @@ def _add_whl_library(self, *, python_version, whl, repo):
 
     mapping = self._whl_map.setdefault(whl.name, {})
     if repo.config_setting in mapping and mapping[repo.config_setting] != repo_name:
-        fail(
-            "attempting to override an existing repo '{}' for config setting '{}' with a new repo '{}'".format(
-                mapping[repo.config_setting],
-                repo.config_setting,
-                repo_name,
-            ),
-        )
-    else:
-        mapping[repo.config_setting] = repo_name
+        existing = self._whl_libraries[mapping[repo.config_setting]]
+        self._logger.fail(lambda: (
+            "The lock file has more than one entry of '{name}' for Python {version} on the same platforms ({platforms}): " +
+            "'{first}' and '{second}'. This happens e.g. with the uv `[tool.uv] conflicts` setting, which is not " +
+            "supported in one hub; use a separate lock file (project) and hub for each of the conflicting groups."
+        ).format(
+            name = whl.name,
+            version = python_version,
+            platforms = ", ".join(repo.config_setting.target_platforms or ["all"]),
+            first = _describe_whl_library(existing),
+            second = _describe_whl_library(repo.args),
+        ))
+        return
+
+    mapping[repo.config_setting] = repo_name
 
 ### end of setters, below we have various functions to implement the public methods
 
