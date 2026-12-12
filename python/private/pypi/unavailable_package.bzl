@@ -31,17 +31,17 @@ def _unavailable_package_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".error")
     ctx.actions.run_shell(
         outputs = [out],
-        # Pass the message through the environment to avoid quoting it.
-        command = 'printf "ERROR: %s\\n" "$UNAVAILABLE_PACKAGE_ERROR" >&2; exit 1',
-        env = {
-            "UNAVAILABLE_PACKAGE_ERROR": _MESSAGE.format(
+        # Pass the message as an argument to avoid quoting it.
+        command = 'printf "ERROR: %s\\n" "$1" >&2; exit 1',
+        arguments = [
+            _MESSAGE.format(
                 package = ctx.attr.package,
                 config_settings = "\n    ".join(ctx.attr.config_settings),
                 platform = ctx.fragments.platform.platform,
                 python_version = ctx.attr._python_version[config_common.FeatureFlagInfo].value or "default",
                 flag = ctx.attr._unavailable_package_mode.label,
             ),
-        },
+        ],
         mnemonic = "PyUnavailablePackage",
         progress_message = "No wheel of %s for the current configuration" % ctx.attr.package,
     )

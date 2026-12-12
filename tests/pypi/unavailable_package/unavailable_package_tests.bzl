@@ -2,6 +2,7 @@
 
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
+load("@rules_testing//lib:truth.bzl", "matching")
 load("//python:py_info.bzl", "PyInfo")
 load("//python/private/pypi:unavailable_package.bzl", "unavailable_package")  # buildifier: disable=bzl-visibility
 
@@ -41,16 +42,13 @@ def _test_fail_at_execution_impl(env, target):
         "{package}/{name}.error",
     ])
     action = env.expect.that_target(target).action_named("PyUnavailablePackage")
-    action.env().get(
-        "UNAVAILABLE_PACKAGE_ERROR",
-        factory = lambda value, *, meta: env.expect.that_str(value),
-    ).contains("""\
+    action.argv().contains_predicate(matching.contains("""\
 The hub is configured for the current configuration, but the distribution
 "foo" has no wheel for it. This distribution supports the following
 Python configuration settings:
     //_config:is_cp311_linux_x86_64
     //_config:is_cp312
-""")
+"""))
 
 def unavailable_package_test_suite(name):
     test_suite(name = name, tests = _tests)
