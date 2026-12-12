@@ -31,6 +31,7 @@ def whl_library_targets(
         include = [],
         group_deps = [],
         group_name = None,
+        group_visibility = [],
         dep_template = None,
         data_exclude = [],
         enable_implicit_namespace_pkgs = False,
@@ -59,6 +60,8 @@ def whl_library_targets(
         entry_points: {type}`list[dict]` A list of parsed entry point definitions.
         include: {type}`list[str]` The list of packages to include.
         group_name: {type}`str | None` name of the dependency group (if any).
+        group_visibility: {type}`list[str]` the extra visibility of the
+            targets of a group member.
         dep_template: {type}`str | None` The dep_template to use.
         data_exclude: {type}`list[str]` The globs for data attribute exclusion.
         enable_implicit_namespace_pkgs: {type}`boolean` generate __init__.py files for namespace pkgs.
@@ -97,6 +100,7 @@ def whl_library_targets(
             dep_template = dep_template,  # only needed if requires_dist or group_name is present
             group_deps = group_deps,  # only needed if group_name is present
             group_name = group_name,  # must specify group_deps together
+            group_visibility = group_visibility,
             extras = extras,  # only needed if requires_dist is present
             include = include,  # only needed if requires_dist is present
             repo = None,  # set aliases in the same repo

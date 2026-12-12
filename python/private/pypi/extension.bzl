@@ -31,9 +31,13 @@ load(":pep508_env.bzl", "env")
 load(":pip_repository_attrs.bzl", "ATTRS")
 load(":platform.bzl", _plat = "platform")
 load(":pypi_cache.bzl", "pypi_cache")
+load(":shared_whl_srcs.bzl", "shared_hub_repos", "shared_whl_srcs")
 load(":simpleapi_download.bzl", "simpleapi_download")
 load(":unified_hub_repo.bzl", "unified_hub_repo")
+load(":whl_deps_repo.bzl", "whl_deps_repo")
 load(":whl_library.bzl", "whl_library")
+
+_SHARE_WHL_REPOS_ENVVAR = "RULES_PYTHON_PYPI_SHARE_WHL_REPOS"
 
 def _whl_mods_impl(whl_mods_dict):
     """Implementation of the pip.whl_mods tag class.
@@ -371,6 +375,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
     exposed_packages = {}
     extra_aliases = {}
     whl_libraries = {}
+    hub_uv_locks = {}
     hubs = {}
     for hub in pip_hub_map.values():
         out = hub.build()
@@ -385,6 +390,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
         extra_aliases[hub.name] = out.extra_aliases
         hub_group_map[hub.name] = out.group_map
         hub_whl_map[hub.name] = out.whl_map
+        hub_uv_locks[hub.name] = out.uv_locks
         hubs[hub.name] = struct(
             # str: module that created the hub.
             module_name = hub.module_name,
@@ -414,6 +420,17 @@ You cannot use both the additive_build_content and additive_build_content_file a
             if name in selected
         ]
 
+    share_whl_repos = module_ctx.getenv(_SHARE_WHL_REPOS_ENVVAR, "1") != "0"
+    if share_whl_repos:
+        hub_repos = shared_hub_repos(
+            whl_libraries,
+            hub_whl_map = hub_whl_map,
+            hub_group_map = hub_group_map,
+            hub_uv_locks = hub_uv_locks,
+        )
+        whl_libraries = hub_repos.whl_libraries
+        hub_whl_map = hub_repos.hub_whl_map
+
     return struct(
         # dict[str, list[str]]: configured hubs and exposed packages.
         configured_hubs = configured_hubs,
@@ -425,6 +442,9 @@ You cannot use both the additive_build_content and additive_build_content_file a
         facts = simpleapi_cache.get_facts(),
         hub_group_map = hub_group_map,
         hub_whl_map = hub_whl_map,
+        # bool: whether the extracted wheels and the repositories of the
+        # equivalent hubs are shared.
+        share_whl_repos = share_whl_repos,
         unified_hub_requirements_bzl = config.unified_hub_requirements_bzl,
         whl_libraries = whl_libraries,
         whl_mods = whl_mods,
@@ -561,7 +581,20 @@ def _pip_impl(module_ctx):
     # Build all of the wheel modifications if the tag class is called.
     _whl_mods_impl(mods.whl_mods)
 
-    for name, args in mods.whl_libraries.items():
+    whl_libraries = mods.whl_libraries
+    if mods.share_whl_repos:
+        repos = shared_whl_srcs(
+            whl_libraries,
+            hub_whl_map = mods.hub_whl_map,
+            extra_aliases = mods.extra_aliases,
+        )
+        for name, args in repos.srcs.items():
+            whl_library(name = name, **args)
+        for name, args in repos.deps.items():
+            whl_deps_repo(name = name, **args)
+        whl_libraries = repos.whl_libraries
+
+    for name, args in whl_libraries.items():
         whl_library(name = name, **args)
 
     for hub_name, whl_map in mods.hub_whl_map.items():
@@ -1232,7 +1265,7 @@ See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
 )
 
 pypi = module_extension(
-    environ = ["RULES_PYTHON_PYPI_HUB_RESERVED"],
+    environ = ["RULES_PYTHON_PYPI_HUB_RESERVED", _SHARE_WHL_REPOS_ENVVAR],
     doc = """\
 This extension is used to make dependencies from pip available.
 
@@ -1253,6 +1286,8 @@ explicitly named "pypi") to route dependencies dynamically. See
 Environment Variables:
 - `RULES_PYTHON_PYPI_HUB_RESERVED`: Enable fallback renaming for reserved hub name collisions.
   See the {envvar}`RULES_PYTHON_PYPI_HUB_RESERVED` documentation for details.
+- `RULES_PYTHON_PYPI_SHARE_WHL_REPOS`: Set to `0` to extract the wheels for each hub and Python
+  version. See the {envvar}`RULES_PYTHON_PYPI_SHARE_WHL_REPOS` documentation for details.
 
 pip.configure:
 This tag class configures the packages exposed by a hub using the dependency

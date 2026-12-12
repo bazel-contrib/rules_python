@@ -441,6 +441,32 @@ allows the user to configure the behaviour by using the following publicly
 available flags:
 * {obj}`--@rules_python//python/config_settings:py_linux_libc` for selecting the Linux libc variant.
 
+(shared-extracted-wheels)=
+#### Sharing the extracted wheels
+
+A wheel that is downloaded with the Bazel downloader is extracted once into a
+repository named `whl_<name>_<version>_<tags>`, no matter how many Python
+versions and hubs use it. The repositories that are named after the hub and
+the Python version only have the targets that wire the dependencies of the
+wheel together, so the files of the wheel are in the runfiles under the
+`whl_<name>_<version>_<tags>` directory.
+
+The following is good to know:
+* The wheels that are modified with patches or annotations, or that have
+  {attr}`pip.parse.extra_hub_aliases`, are extracted for each hub and Python
+  version as before.
+* If the hubs download the same wheel with different settings (e.g. `netrc`,
+  `auth_patterns` or `envsubst`), the settings of the hub that is defined first
+  are used.
+* The hubs that are created from the same {attr}`pip.parse.uv_lock` files and
+  that are identical otherwise also share the repositories that wire the
+  dependencies together.
+* Set the {envvar}`RULES_PYTHON_PYPI_SHARE_WHL_REPOS` environment variable to
+  `0` to get the repositories that are not shared.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+
 [bazel_downloader]: https://bazel.build/rules/lib/builtins/repository_ctx#download
 [pep600]: https://peps.python.org/pep-0600/
 [pep656]: https://peps.python.org/pep-0656/

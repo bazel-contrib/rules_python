@@ -161,6 +161,7 @@ def _parse_modules(env, **kwargs):
             exposed_packages = subjects.dict,
             hub_group_map = subjects.dict,
             hub_whl_map = subjects.dict,
+            share_whl_repos = subjects.bool,
             unified_hub_requirements_bzl = subjects.bool,
             whl_libraries = subjects.dict,
             whl_mods = subjects.dict,
@@ -226,6 +227,40 @@ def _test_simple(env):
     pypi.whl_mods().contains_exactly({})
 
 _tests.append(_test_simple)
+
+def _test_share_whl_repos_opt_out(env):
+    for environ, want in [
+        ({}, True),
+        ({"RULES_PYTHON_PYPI_SHARE_WHL_REPOS": "1"}, True),
+        ({"RULES_PYTHON_PYPI_SHARE_WHL_REPOS": "0"}, False),
+    ]:
+        pypi = _parse_modules(
+            env,
+            module_ctx = _pypi_mock_mctx(
+                _mod(
+                    name = "rules_python",
+                    parse = [
+                        _parse(
+                            hub_name = "pypi",
+                            python_version = "3.15",
+                            simpleapi_skip = ["simple"],
+                            requirements_lock = "requirements.txt",
+                        ),
+                    ],
+                ),
+                os_name = "linux",
+                arch_name = "x86_64",
+                environ = environ,
+            ),
+            available_interpreters = {
+                "python_3_15_host": "unit_test_interpreter_target",
+            },
+            minor_mapping = {"3.15": "3.15.19"},
+        )
+
+        pypi.share_whl_repos().equals(want)
+
+_tests.append(_test_share_whl_repos_opt_out)
 
 def _test_pip_parse_pyproject_toml(env):
     # pip.parse() reads the version from pyproject.toml's requires-python when
@@ -783,7 +818,10 @@ def _test_default_index_setting(env):
                 ),
             ],
             environ = {"RULES_PYTHON_PIP_INDEX_URL": "https://pypi.internal.org/simple"},
-            want_index_url = "https://pypi.internal.org/simple",
+            # The unresolved template is passed on, because the resolved value
+            # may contain credentials.
+            want_index_url = "${RULES_PYTHON_PIP_INDEX_URL}",
+            want_envsubst = ["RULES_PYTHON_PIP_INDEX_URL"],
         ),
         struct(
             modules = [
@@ -806,8 +844,10 @@ def _test_default_index_setting(env):
             ],
             environ = {"RULES_PYTHON_PIP_INDEX_URL": "https://pypi.internal.org/simple"},
             # We want the file to have lower precedence than our default if the
-            # `my_module` is setting the default.
-            want_index_url = "https://pypi.internal.org/simple",
+            # `my_module` is setting the default. The unresolved template is
+            # passed on, because the resolved value may contain credentials.
+            want_index_url = "${RULES_PYTHON_PIP_INDEX_URL}",
+            want_envsubst = ["RULES_PYTHON_PIP_INDEX_URL"],
         ),
     ]:
         pypi = _parse_modules(
@@ -837,16 +877,21 @@ simple==0.0.1 \
             simpleapi_download = mock_simpleapi_download,
         )
 
+        want_whl_library = {
+            "config_load": "@pypi_a//:config.bzl",
+            "dep_template": "@pypi_a//{name}:{target}",
+            "filename": "simple-0.0.1-py3-none-any.whl",
+            "index_url": test.want_index_url,
+            "integrity": "sha256-3q2+7w==",
+            "requirement": "simple==0.0.1",
+            "urls": ["file://simple-0.0.1-py3-none-any.whl"],
+        }
+        if getattr(test, "want_envsubst", []):
+            # The env vars of `pip.default` are needed to resolve the index
+            # URL template in the repository rules.
+            want_whl_library["envsubst"] = test.want_envsubst
         pypi.whl_libraries().contains_exactly({
-            "pypi_a_315_simple_py3_none_any_deadbeef": {
-                "config_load": "@pypi_a//:config.bzl",
-                "dep_template": "@pypi_a//{name}:{target}",
-                "filename": "simple-0.0.1-py3-none-any.whl",
-                "index_url": test.want_index_url,
-                "integrity": "sha256-3q2+7w==",
-                "requirement": "simple==0.0.1",
-                "urls": ["file://simple-0.0.1-py3-none-any.whl"],
-            },
+            "pypi_a_315_simple_py3_none_any_deadbeef": want_whl_library,
         })
 
 _tests.append(_test_default_index_setting)
