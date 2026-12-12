@@ -168,7 +168,10 @@ def _resolve_extras(self_name, reqs, extras):
 
 def _evaluate_any(req, extras):
     for extra in extras:
-        if evaluate(req.marker, env = {"extra": extra}):
+        # Only the `extra` is known here, so the rest of the marker (e.g.
+        # `python_version >= "3.10"`) is left unevaluated. The extras are not
+        # resolved per platform, so such a requirement counts as needed.
+        if evaluate(req.marker, env = {"extra": extra}, strict = False) != False:
             return True
 
     return False
