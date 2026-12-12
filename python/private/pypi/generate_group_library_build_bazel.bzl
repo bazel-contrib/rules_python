@@ -111,14 +111,16 @@ def group_library(repo_prefix, group_name, group_members):
                 whl = "@%s%s//:%s" % (
                     repo_prefix,
                     package,
-                    whl_extra_label(extra) if extra else WHEEL_FILE_IMPL_LABEL,
+                    "_" + whl_extra_label(extra) if extra else WHEEL_FILE_IMPL_LABEL,
                 )
                 if not marker:
                     lib_dependencies.append(lib)
                     whl_file_deps.append(whl)
                     continue
 
-                setting = "{}_{}_member{}".format(name, package, "_" + extra if extra else "")
+                # The normalized names never have two underscores in a row,
+                # so the names of the settings are unique.
+                setting = "{}__{}".format(name, package) + ("__" + extra if extra else "")
                 settings[setting] = marker
                 lib_select[setting] = [lib]
                 whl_select[setting] = [whl]

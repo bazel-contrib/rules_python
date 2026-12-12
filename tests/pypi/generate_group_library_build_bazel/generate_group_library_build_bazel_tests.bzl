@@ -15,7 +15,7 @@
 ""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:generate_group_library_build_bazel.bzl", "generate_group_library_build_bazel")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:generate_group_library_build_bazel.bzl", "generate_group_library_build_bazel", "group_library")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -147,7 +147,7 @@ filegroup(
     srcs = [],
     data = ["@pip_bar//:_whl"] + select(
         {
-            ":is_g_foo_member_a_true": ["@pip_foo//:_whl[a]"],
+            ":is_g__foo__a_true": ["@pip_foo//:__whl[a]"],
             "//conditions:default": [],
         },
     ),
@@ -162,7 +162,7 @@ py_library(
     srcs = [],
     deps = ["@pip_bar//:_pkg"] + select(
         {
-            ":is_g_foo_member_a_true": ["@pip_foo//:_[a]"],
+            ":is_g__foo__a_true": ["@pip_foo//:_[a]"],
             "//conditions:default": [],
         },
     ),
@@ -173,7 +173,7 @@ py_library(
 )
 
 env_marker_setting(
-    name = "g_foo_member_a",
+    name = "g__foo__a",
     expression = "sys_platform == 'linux'",
     visibility = ["//visibility:private"],
 )
@@ -181,6 +181,26 @@ env_marker_setting(
     env.expect.that_str(actual).equals(want)
 
 _tests.append(_test_with_extras_legacy)
+
+def _test_marker_setting_names_are_unique(env):
+    lib = group_library(
+        "pip_",
+        "g",
+        # The names of the settings could be the same if they were joined
+        # with single underscores.
+        ["foo[x-member]; sys_platform == 'linux'", "foo-member-x; sys_platform == 'win32'"],
+    )
+
+    env.expect.that_dict(lib.settings).contains_exactly({
+        "g__foo__x_member": "sys_platform == 'linux'",
+        "g__foo_member_x": "sys_platform == 'win32'",
+    })
+    env.expect.that_dict(lib.lib_select).contains_exactly({
+        "g__foo__x_member": ["@pip_foo//:_[x_member]"],
+        "g__foo_member_x": ["@pip_foo_member_x//:_pkg"],
+    })
+
+_tests.append(_test_marker_setting_names_are_unique)
 
 def generate_group_library_build_bazel_test_suite(name):
     """Create the test suite.

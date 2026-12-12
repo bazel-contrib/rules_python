@@ -358,7 +358,7 @@ _tests.append(_test_whl_targets)
 
 def _test_legacy(env):
     packages = {
-        "a": pkg(requires_dist = ["b", "c; sys_platform == 'linux'"]),
+        "a": pkg(requires_dist = ["b; sys_platform == 'win32'", "c; sys_platform == 'linux'"]),
         "b": pkg(requires_dist = ["a"]),
         "c": pkg(),
     }
@@ -366,10 +366,15 @@ def _test_legacy(env):
     expect_cycle(env, build_graph(packages = packages, legacy = True))
 
     # The member with the marker is only in the group library on Windows,
-    # but its own targets always include it.
+    # where `a` depends on it, but its own targets always include it.
     graph = build_graph(packages = packages, groups = {"g": ["a", "b; sys_platform == 'win32'"]}, legacy = True)
     expect_no_cycle(env, graph)
     for target in ["pkg", "whl"]:
+        expect_closure(env, graph, "a", {
+            "linux": ["a", "c"],
+            "osx": ["a"],
+            "windows": ["a", "b"],
+        }, target = target)
         expect_closure(env, graph, "b", {
             "linux": ["a", "b", "c"],
             "osx": ["a", "b"],
@@ -401,6 +406,25 @@ def _test_legacy_member_with_a_marker(env):
         expect_contains_installed(env, graph, name)
 
 _tests.append(_test_legacy_member_with_a_marker)
+
+def _test_legacy_dependency_on_an_extra_member(env):
+    packages = {
+        "a": pkg(requires_dist = ["b[y]; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a[x]; extra == 'y'"], provides_extra = ["y"]),
+        "user": pkg(requires_dist = ["a[x]"]),
+    }
+    lock = {"linux": {"a": "[x]", "b": "[y]", "user": ""}}
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock, legacy = True))
+
+    # The package that depends on an extra that is a member gets the whole
+    # group, also through the targets with the wheels.
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a[x]", "b[y]"]}, legacy = True)
+    expect_no_cycle(env, graph)
+    for target in ["pkg", "whl"]:
+        expect_closure(env, graph, "user", {"linux": ["a", "b", "user"]}, target = target)
+
+_tests.append(_test_legacy_dependency_on_an_extra_member)
 
 def _test_extras(env):
     packages = {
