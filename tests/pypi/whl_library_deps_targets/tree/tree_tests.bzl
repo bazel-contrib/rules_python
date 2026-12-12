@@ -6,6 +6,7 @@ because the names of the targets that {obj}`whl_library_deps_targets` creates
 are fixed.
 """
 
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
@@ -169,6 +170,94 @@ def _test_hub_pkg_with_many_extras_impl(env, targets):
     ).contains_at_least(targets.dep_whl[DefaultInfo].files.to_list())
 
 _tests.append(_test_hub_pkg_with_many_extras)
+
+def _test_hub_whl_of_a_group_member(name):
+    _targets()
+
+    # The group library has the wheels of the other members as `data`, like
+    # the one of `generate_group_library_build_bazel`.
+    write_file(
+        name = name + "_member_wheel",
+        out = name + "_member.whl",
+        content = [],
+        tags = ["manual"],
+    )
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_group_whl",
+        data = [name + "_member_wheel"],
+    )
+
+    def _local(label):
+        # The labels of the hub point to the targets of the whl repository
+        # and the group library, which are in this package with other names.
+        if label.startswith("@repo//:"):
+            return ":" + label.removeprefix("@repo//:")
+        if label == "//_groups:g_whl":
+            return ":" + name + "_group_whl"
+        return ":" + name + "_" + label.removeprefix(":")
+
+    def _filegroup(*, name, srcs = [], data = [], **_):
+        rt_util.helper_target(
+            native.filegroup,
+            name = test_name + "_" + name,
+            srcs = [_local(label) for label in srcs],
+            data = [_local(label) for label in data],
+        )
+
+    test_name = name
+    pkg_aliases(
+        name = "foo",
+        actual = {
+            whl_config_setting(
+                version = "3.12",
+                target_platforms = ["cp312_linux_x86_64"],
+                extras = ("a", "b"),
+            ): "repo",
+        },
+        group_name = "g",
+        group_extras = [""],
+        native = struct(
+            alias = lambda **_: None,
+            filegroup = _filegroup,
+        ),
+        rules = struct(
+            py_library = lambda **_: None,
+            env_marker_setting = lambda **_: None,
+        ),
+        # Use the platform of the package; the other calls are for the
+        # aliases that are not created here.
+        select = lambda values, **_: values.get("//_config:is_cp312_linux_x86_64", []),
+    )
+    analysis_test(
+        name = name,
+        impl = _test_hub_whl_of_a_group_member_impl,
+        targets = {
+            "dep_whl": ":dep_bar_whl",
+            "member_whl": name + "_member_wheel",
+            "whl": name + "_whl",
+            "whl_file": ":whl_file",
+        },
+    )
+
+def _test_hub_whl_of_a_group_member_impl(env, targets):
+    # The wheel of the package is the default output, so `$(location)` works.
+    whl_files = targets.whl_file[DefaultInfo].files.to_list()
+    env.expect.that_collection(
+        targets.whl[DefaultInfo].files.to_list(),
+    ).contains_exactly(whl_files)
+
+    # The wheels of the dependencies and of the other members of the group are
+    # in the runfiles, also of the targets that use the wheel as `data`,
+    # without `--incompatible_filegroup_runfiles_for_data`.
+    want = targets.dep_whl[DefaultInfo].files.to_list() + targets.member_whl[DefaultInfo].files.to_list()
+    for runfiles in [
+        targets.whl[DefaultInfo].default_runfiles,
+        targets.whl[DefaultInfo].data_runfiles,
+    ]:
+        env.expect.that_collection(runfiles.files.to_list()).contains_at_least(want)
+
+_tests.append(_test_hub_whl_of_a_group_member)
 
 def tree_test_suite(name):
     test_suite(

@@ -153,8 +153,9 @@ group.
 
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
-an unknown extra does not have any dependencies. A warning is printed when the
-package is loaded, e.g. `WARNING: foo 1.0 does not provide the extra 'nope'`,
+an unknown extra does not have any dependencies. A warning that names the hub,
+or the repository of the wheel if there is no hub, is printed when the package
+is loaded, e.g. `WARNING: @pypi: foo 1.0 does not provide the extra 'nope'`,
 which is how `pip` handles the unknown extras. With bzlmod the warning is
 printed for all of the versions of the package in the hub that do not provide
 the extra, because the extras are not passed to the repositories of the
