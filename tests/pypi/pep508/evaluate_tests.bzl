@@ -390,6 +390,17 @@ def _evaluate_set_values(env):
         _check_evaluate(env, input, want, marker_env)
         _check_evaluate(env, input, want, marker_env, strict = False)
 
+    # An empty list is a value, so the expression is evaluated.
+    marker_env = {"dependency_groups": [], "extras": []}
+    for input, want in {
+        "'dev' in dependency_groups": False,
+        "'dev' not in dependency_groups": True,
+        "'foo' in extras": False,
+        "'foo' not in extras": True,
+    }.items():  # buildifier: @unsorted-dict-items
+        _check_evaluate(env, input, want, marker_env)
+        _check_evaluate(env, input, want, marker_env, strict = False)
+
 _tests.append(_evaluate_set_values)
 
 def _evaluate_partial_set_values(env):
@@ -400,6 +411,9 @@ def _evaluate_partial_set_values(env):
         "'foo' not in extras",
     ]:
         _check_evaluate(env, input, input.replace("'", '"'), {}, strict = False)
+
+    # The name is normalized in the remaining expression.
+    _check_evaluate(env, "'Foo_Bar' in extras", '"foo-bar" in extras', {}, strict = False)
 
     # The other values are still evaluated.
     for input, want in {
