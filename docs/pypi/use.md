@@ -68,7 +68,8 @@ example above, you'd just put `requirement("useful_dep")` or
 If you need only some of the extras, the hub repo also has a target for the
 package without any extras and a target for each extra used in the lock file,
 in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
-has the same targets. For example, if the lock file has
+has the same targets with bzlmod and only the `[]` target in `WORKSPACE`. The
+hubs of `multi_pip_parse` do not have them. For example, if the lock file has
 `google-api-core[async_rest,grpc]`, then the hub has:
 
 ```
@@ -106,6 +107,11 @@ If the lock file requests two or more extras for a package on a platform, then
 `@pypi//foo` is a `py_library` that depends on the targets of the extras
 instead of an alias. It does not have the `pypi_name` and `pypi_version` tags,
 only the targets in the whl repositories have them.
+
+All of the targets of a package that is in an
+{attr}`pip.parse.experimental_requirement_cycles` group include the whole
+group. The members of the group are the packages with the extras from the lock
+file, so the `[]` target of a member includes them as well.
 
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
