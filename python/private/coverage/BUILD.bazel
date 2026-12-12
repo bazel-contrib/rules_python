@@ -8,6 +8,11 @@ load(":gen_coverage_wheels.bzl", "gen_coverage_wheels")
 
 package(default_visibility = ["//:__subpackages__"])
 
+_MAIN_MODULE = "python.private.coverage.gen_coverage_wheels"
+
+# The `gen_coverage_wheels.py` tool needs `tomllib`, i.e. Python 3.11 or newer.
+_PYTHON_VERSION = "3.14"
+
 exports_files([
     "coverage_wheels.bzl",
     "uv.lock",
@@ -55,8 +60,8 @@ py_library(
 
 py_binary(
     name = "gen_coverage_wheels_bin",
-    srcs = ["gen_coverage_wheels.py"],
-    main = "gen_coverage_wheels.py",
+    main_module = _MAIN_MODULE,
+    python_version = _PYTHON_VERSION,
     deps = [":gen_coverage_wheels_lib"],
 )
 
@@ -74,7 +79,6 @@ gen_coverage_wheels(
 # the `uv.lock` file and then the `coverage_wheels.bzl` file.
 py_binary(
     name = "coverage_wheels.update",
-    srcs = ["gen_coverage_wheels.py"],
     args = [
         "--lock=python/private/coverage/uv.lock",
         "--out=python/private/coverage/coverage_wheels.bzl",
@@ -82,7 +86,8 @@ py_binary(
         "--lock_runner=$(rlocationpath :requirements.update)",
     ],
     data = [":requirements.update"],
-    main = "gen_coverage_wheels.py",
+    main_module = _MAIN_MODULE,
+    python_version = _PYTHON_VERSION,
     tags = ["manual"],
     deps = [":gen_coverage_wheels_lib"],
 )

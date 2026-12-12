@@ -208,6 +208,8 @@ diff_test(
 pytest_test(
     name = "gen_coverage_wheels_test",
     srcs = ["gen_coverage_wheels_test.py"],
+    # The tool needs `tomllib`, i.e. Python 3.11 or newer.
+    python_version = "3.14",
     deps = ["//python/private/coverage:gen_coverage_wheels_lib"],
 )
 
