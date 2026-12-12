@@ -344,7 +344,7 @@ def _test_configure_venv_with_pypi_hub(env):
             where = env.expect.where(hub_name = hub_name, pypi_module = pypi_module)
             where.that_str(got).equals(None)
             where.that_collection(failures).contains_exactly([
-                "pip.configure() venv 'dev' of module 'root' needs the unified `@pypi` hub, which is not created, because module '{}' has a hub named 'pypi'. Rename the hub, or set RULES_PYTHON_PYPI_HUB_RESERVED=1 to rename it automatically, e.g. if the hub belongs to another module".format(pypi_module),
+                "pip.configure() venv 'dev' of module 'root' needs the unified `@pypi` hub, which is not created, because module '{}' has a hub named 'pypi'. Rename the hub. If it belongs to another module, RULES_PYTHON_PYPI_HUB_RESERVED=1 renames it automatically, unless that module also uses pip.configure() for it".format(pypi_module),
             ])
 
     # The hub named `pypi` can still be configured itself.
@@ -374,7 +374,9 @@ def _test_configure_venv_of_non_root_with_pypi_hub(env):
             _configure(hub_name = "pypi", dependency_groups = ["dev"]),
         ]),
         _module(name = "dep", is_root = False, configure = [
-            _configure(hub_name = "dep_hub", venv = "dep_dev", dependency_groups = ["dev"]),
+            # The ignored venv does not change the hub, e.g. its
+            # `pyproject_toml` is not used by the tags that follow.
+            _configure(hub_name = "dep_hub", venv = "dep_dev", dependency_groups = ["dev"], pyproject_toml = "other.toml"),
             # The hub of the module is still configured.
             _configure(hub_name = "dep_hub", dependency_groups = ["default"]),
         ]),
@@ -386,13 +388,26 @@ def _test_configure_venv_of_non_root_with_pypi_hub(env):
         "pypi": ["other_pkg"],
     })
 
-    # The other errors of the venv are still reported.
+    # The venv cannot be used, so its other errors do not fail the build of
+    # the root module either, e.g. a venv that is named like a hub of the root
+    # module.
+    _, failures = _exposure(
+        _module(),
+        _module(name = "dep", is_root = False, configure = [
+            _configure(hub_name = "dep_hub", venv = "auto", dependency_groups = ["dev"]),
+            _configure(hub_name = "dep_hub", venv = "tools", dependency_groups = ["dev"]),
+        ]),
+        hubs = hubs | {"tools": _hub()},
+    )
+    env.expect.that_collection(failures).contains_exactly([])
+
+    # The errors are reported if the unified hub is there.
     _, failures = _exposure(
         _module(),
         _module(name = "dep", is_root = False, configure = [
             _configure(hub_name = "dep_hub", venv = "auto", dependency_groups = ["dev"]),
         ]),
-        hubs = hubs,
+        hubs = {"dep_hub": hubs["dep_hub"]},
     )
     env.expect.that_collection(failures).contains_exactly([
         "pip.configure() venv name 'auto' is reserved",

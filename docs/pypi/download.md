@@ -329,9 +329,9 @@ the hub. A venv is not a hub, so it can't be used as
 
 The venvs can't be used when a hub is named `pypi`, because such a hub replaces
 the unified hub. The venvs of the root module fail the build in that case and
-the venvs of the other modules are ignored with a warning. Rename the hub, or
-set {envvar}`RULES_PYTHON_PYPI_HUB_RESERVED` to rename it automatically, e.g.
-when the hub belongs to another module.
+the venvs of the other modules are ignored with a warning. Rename the hub. If
+it belongs to another module, {envvar}`RULES_PYTHON_PYPI_HUB_RESERVED` renames
+it automatically, unless that module also uses `pip.configure` for it.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::

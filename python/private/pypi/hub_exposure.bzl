@@ -6,9 +6,9 @@ load(":dependency_groups.bzl", "select_dependency_groups")
 _VENV_NEEDS_UNIFIED_HUB = (
     "pip.configure() venv '{venv}' of module '{module}' needs the unified " +
     "`@pypi` hub, which is not created, because module '{pypi_module}' has " +
-    "a hub named 'pypi'. Rename the hub, or set " +
-    "RULES_PYTHON_PYPI_HUB_RESERVED=1 to rename it automatically, e.g. if " +
-    "the hub belongs to another module"
+    "a hub named 'pypi'. Rename the hub. If it belongs to another module, " +
+    "RULES_PYTHON_PYPI_HUB_RESERVED=1 renames it automatically, unless " +
+    "that module also uses pip.configure() for it"
 )
 
 def hub_exposure(module_ctx, *, hubs, default_pyproject = None, _fail = fail):
@@ -76,14 +76,6 @@ def hub_exposure(module_ctx, *, hubs, default_pyproject = None, _fail = fail):
                 continue
             if venv == hub and not mod.is_root and hub in root_configured:
                 continue
-            if venv != hub:
-                err = _venv_error(venv, hub, hubs = hubs, configured = configured, testonly = tag.testonly)
-                if err:
-                    _fail(err)
-                    return None
-
-            if tag.pyproject_toml:
-                last_pyproject[hub] = tag.pyproject_toml
             if venv != hub and "pypi" in hubs:
                 # A hub named `pypi` takes the place of the unified hub, so
                 # there is nothing to select the venv with.
@@ -98,9 +90,18 @@ def hub_exposure(module_ctx, *, hubs, default_pyproject = None, _fail = fail):
 
                 # Only the root module can rename the hub or set the
                 # environment variable, so the venvs of the other modules
-                # can't fail the build.
+                # can't fail the build. The tag is ignored before anything
+                # of it is used, so that it does not change the hub either.
                 print("WARNING: ignoring the venv: " + msg)  # buildifier: disable=print
                 continue
+            if venv != hub:
+                err = _venv_error(venv, hub, hubs = hubs, configured = configured, testonly = tag.testonly)
+                if err:
+                    _fail(err)
+                    return None
+
+            if tag.pyproject_toml:
+                last_pyproject[hub] = tag.pyproject_toml
             if not tag.dependency_groups:
                 # The tag does not select any packages.
                 if tag.testonly:

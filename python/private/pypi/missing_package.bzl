@@ -22,10 +22,13 @@ def _missing_package_error_impl(ctx):
     # Register an action that fails when Bazel attempts to stage/build this file
     ctx.actions.run_shell(
         outputs = [out],
-        command = "echo 'ERROR: PyPI package \"{pkg}\" is not available{hub_clause}.' >&2 && exit 1".format(
+        # The message is passed as an argument, so that it does not need any
+        # quoting.
+        command = "printf '%s\\n' \"$1\" >&2; exit 1",
+        arguments = ['ERROR: PyPI package "{pkg}" is not available{hub_clause}.'.format(
             pkg = ctx.attr.package_name,
             hub_clause = hub_clause,
-        ),
+        )],
     )
 
     maybe_builtin = [BuiltinPyInfo(transitive_sources = depset([out]))] if BuiltinPyInfo != None else []
