@@ -83,6 +83,7 @@ def pkg_aliases(
         name,
         actual,
         group_name = None,
+        group_extras = None,
         extra_aliases = None,
         requires_dist = [],
         extras = [],
@@ -100,6 +101,10 @@ def pkg_aliases(
             the aliases to point to mapping to repositories. The keys are passed
             to bazel skylib's `selects.with_or`, so they can be tuples as well.
         group_name: {type}`str` The group name that the pkg belongs to.
+        group_extras: {type}`list[str] | None` The members of the group in
+            this package, where an empty string is the package without extras
+            and the other values are the extras, e.g. `["", "bar"]`. Defaults
+            to the package without extras if `group_name` is set.
         group_deps: {type}`list[str]` The packages that are in the given group. Comes
             as an arg through the hub repository.
         extra_aliases: {type}`list[str]` The extra aliases to be created.
@@ -112,6 +117,11 @@ def pkg_aliases(
             Comes from `//:config.bzl#packages`
         **kwargs: extra kwargs to pass to {bzl:obj}`get_config_settings`.
     """
+    if not group_name:
+        group_extras = []
+    elif group_extras == None:
+        group_extras = [""]
+
     _native = kwargs.pop("native", native)
     rules = kwargs.pop("rules", struct(
         py_library = py_library,
@@ -143,9 +153,11 @@ def pkg_aliases(
         )
         target_names = {}
     else:
-        # The `pkg` targets are created by `_pkg_targets` below.
+        # The `pkg` targets are created by `_pkg_targets` below. There are no
+        # whl targets for the extras, so the whl target is in the group if
+        # the package or any of its extras is a member.
         target_names = {
-            WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_IMPL_LABEL if group_name else WHEEL_FILE_PUBLIC_LABEL,
+            WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_IMPL_LABEL if group_extras else WHEEL_FILE_PUBLIC_LABEL,
         }
 
     target_names = target_names | {
@@ -213,7 +225,7 @@ def pkg_aliases(
             **kwargs
         )
 
-    if group_name:
+    if group_extras:
         _native.alias(
             name = WHEEL_FILE_PUBLIC_LABEL,
             actual = "//_groups:{}_whl".format(group_name),
@@ -230,8 +242,7 @@ def pkg_aliases(
             actual = actual,
             extras_by_setting = extras_by_setting,
             group_name = group_name,
-            # The package without extras is the member of the group.
-            group_extras = [""] if group_name else [],
+            group_extras = group_extras,
             native = _native,
             rules = rules,
             select = select,

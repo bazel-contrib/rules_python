@@ -22,6 +22,7 @@ load(
     ":generate_group_library_build_bazel.bzl",
     "generate_group_library_build_bazel",
 )  # buildifier: disable=bzl-visibility
+load(":labels.bzl", "group_member", "group_name_by_package")
 
 NO_MATCH_ERROR_MESSAGE_TEMPLATE = """\
 No matching wheel for current configuration's Python version.
@@ -126,17 +127,21 @@ def render_pkg_aliases(
         fail("The aliases need to be provided as a dict, got: {}".format(type(aliases)))
 
     whl_group_mapping = {}
+    group_extras = {}
     if requirement_cycles:
         requirement_cycles = {
-            name: [normalize_name(whl_name) for whl_name in whls]
+            name: [group_member(whl_name) for whl_name in whls]
             for name, whls in requirement_cycles.items()
         }
 
-        whl_group_mapping = {
-            whl_name: group_name
-            for group_name, group_whls in requirement_cycles.items()
-            for whl_name in group_whls
-        }
+        whl_group_mapping = group_name_by_package(requirement_cycles)
+        for members in requirement_cycles.values():
+            for member in members:
+                whl_name, _, extra = member.partition("[")
+                group_extras.setdefault(whl_name, []).append(extra.rstrip("]"))
+
+        # The package without extras is the default member.
+        group_extras = {k: v for k, v in group_extras.items() if v != [""]}
 
     public = ["//visibility:public"]
     if exposed_packages != None:
@@ -161,6 +166,7 @@ def render_pkg_aliases(
             extra_aliases = extra_hub_aliases.get(name, []),
             extras = extras.get(name, []),
             group_name = whl_group_mapping.get(name),
+            group_extras = group_extras.get(name),
             visibility = visibility,
             **kwargs
         ).strip()

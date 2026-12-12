@@ -679,6 +679,37 @@ def _test_extras_aliases_union_single_repo(env):
 
 _tests.append(_test_extras_aliases_union_single_repo)
 
+def _test_extras_aliases_union_single_repo_group(env):
+    got = {}
+    py_library_calls = []
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        extras = ["b", "a"],
+        group_name = "group",
+        # Only the `a` extra is the member of the group.
+        group_extras = ["a"],
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+        ),
+    )
+
+    # The `pkg` target of the repo cannot be used, because the member has to
+    # be used through the group library.
+    # buildifier: disable=unsorted-dict-items
+    env.expect.that_collection(py_library_calls).contains_exactly([{
+        "name": "pkg",
+        "srcs": [":srcs"],
+        "deps": ["//_groups:group_pkg", ":[b]"],
+        "precompile": "disabled",
+    }])
+    env.expect.that_collection(got.keys()).not_contains("pkg")
+
+_tests.append(_test_extras_aliases_union_single_repo_group)
+
 def _test_extras_aliases_group(env):
     got = {}
     got_visibility = {}
@@ -725,6 +756,38 @@ def _test_extras_aliases_group(env):
     })
 
 _tests.append(_test_extras_aliases_group)
+
+def _test_extras_aliases_group_with_extras(env):
+    got = {}
+
+    # This is how `WORKSPACE` uses a single repo for each package.
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        extras = ["bar"],
+        group_name = "group",
+        # Only the `bar` extra is the member of the group.
+        group_extras = ["bar"],
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+        ),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    # buildifier: disable=unsorted-dict-items
+    env.expect.that_dict(got).contains_at_least({
+        "pkg": "//_groups:group_pkg",
+        "[]": "@repo//:[]",
+        "[bar]": "//_groups:group_pkg",
+        "_[bar]": "@repo//:[bar]",
+        # There are no whl targets for the extras, so the whl of the package
+        # is in the group.
+        "whl": "//_groups:group_whl",
+        "_whl": "@repo//:whl",
+    })
+    env.expect.that_collection(got.keys()).not_contains("_pkg")
+
+_tests.append(_test_extras_aliases_group_with_extras)
 
 def pkg_aliases_test_suite(name):
     """Create the test suite.

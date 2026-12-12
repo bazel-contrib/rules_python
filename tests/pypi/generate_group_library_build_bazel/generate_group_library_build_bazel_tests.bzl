@@ -95,6 +95,72 @@ py_library(
 
 _tests.append(_test_in_hub)
 
+def _test_in_hub_with_extras(env):
+    actual = generate_group_library_build_bazel(
+        repo_prefix = "",
+        groups = {"vbap": ["Pcodedmp", "oletools[Full]"]},
+    )
+
+    # There are no whl targets for the extras, so the whl of the package is
+    # in the group.
+    env.expect.that_str(actual).contains("""\
+filegroup(
+    name = "vbap_whl",
+    srcs = [],
+    data = [
+        "//oletools:_whl",
+        "//pcodedmp:_whl",
+    ],
+    visibility = ["//:__subpackages__"],
+)""")
+    env.expect.that_str(actual).contains("""\
+py_library(
+    name = "vbap_pkg",
+    srcs = [],
+    deps = [
+        "//oletools:_[full]",
+        "//pcodedmp:_pkg",
+    ],
+    visibility = ["//:__subpackages__"],
+)""")
+
+_tests.append(_test_in_hub_with_extras)
+
+def _test_with_extras_legacy(env):
+    actual = generate_group_library_build_bazel(
+        repo_prefix = "pip_",
+        groups = {"g": ["foo[a]", "bar"]},
+    )
+
+    env.expect.that_str(actual).contains("""\
+filegroup(
+    name = "g_whl",
+    srcs = [],
+    data = [
+        "@pip_bar//:_whl",
+        "@pip_foo//:_whl",
+    ],
+    visibility = [
+        "@pip_bar//:__pkg__",
+        "@pip_foo//:__pkg__",
+    ],
+)""")
+    env.expect.that_str(actual).contains("""\
+py_library(
+    name = "g_pkg",
+    srcs = [],
+    deps = [
+        "@pip_bar//:_pkg",
+        "@pip_foo//:_[a]",
+    ],
+    visibility = [
+        "@pip_bar//:__pkg__",
+        "@pip_foo//:__pkg__",
+    ],
+)""")
+
+_tests.append(_test_with_extras_legacy)
+
 def generate_group_library_build_bazel_test_suite(name):
     """Create the test suite.
 

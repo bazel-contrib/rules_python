@@ -390,6 +390,7 @@ bzl_library(
     srcs = ["render_pkg_aliases.bzl"],
     deps = [
         ":generate_group_library_build_bazel",
+        ":labels",
         "//python/private:normalize_name",
         "//python/private:text_util",
     ],
