@@ -49,11 +49,9 @@ def _get_platform_tag(sys_platform, platform_machine, libc):
         The platform tag, e.g. "x86_64-linux-gnu", "darwin", or "win_amd64"
     """
     if sys_platform == "win32":
-        # `platform.machine()` is `AMD64` and `ARM64` on Windows.
-        machine = platform_machine.lower()
-        if machine in ("x86_64", "amd64"):
+        if platform_machine in ("x86_64", "amd64"):
             return "win_amd64"
-        if machine in ("aarch64", "arm64"):
+        if platform_machine in ("aarch64", "arm64"):
             return "win_arm64"
         return "win32"
     if sys_platform == "darwin":
