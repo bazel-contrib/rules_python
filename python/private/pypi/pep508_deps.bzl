@@ -146,7 +146,7 @@ def deps(
         if req.name_ in excludes:
             # The packages are excluded with all of their extras. Only the
             # requirements that are used with the given extras are reported.
-            if not req.marker or _evaluate_any(req, want_extras):
+            if not req.marker or _evaluate_any(req, want_extras, cache.markers):
                 for e in req.extras if keep_extras else []:
                     excluded_extras["{}[{}]".format(req.name_, e)] = None
             continue
