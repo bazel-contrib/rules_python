@@ -358,6 +358,11 @@ pip_archive_attrs = {
         "quiet",
         "timeout",
     ]
+} | {
+    "requirement": attr.string(
+        mandatory = True,
+        doc = "Python requirement string describing the package to download or build with `pip`.",
+    ),
 }
 
 pip_archive = repository_rule(
