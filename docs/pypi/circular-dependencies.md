@@ -121,10 +121,15 @@ that are requested for the platform, so `@pypi//baz` is not affected by its
 own marker. A marker that is too narrow results in missing dependencies,
 because the dependencies between the packages of the group are not used.
 
+Only the listed members are in the group. A member with an extra does not add
+the package without extras, e.g. with only `foo[bar]; sys_platform == 'linux'`
+in the group, `foo` is not a part of the library of the group on the other
+platforms. List `foo` as well if the other members depend on it there.
+
 There are no `whl` targets for the extras, and `@pypi//foo:whl` includes the
-wheels of all of the packages of the group, the extras and the markers of the
-members are not used. The markers are only supported with bzlmod, they are
-ignored in `WORKSPACE`.
+wheels of all of the packages of the group that are locked for the platform,
+the extras and the markers of the members are not used. The markers are only
+supported with bzlmod, they are ignored in `WORKSPACE`.
 
 Because the packages of a group do not depend on each other on any platform,
 `bazel query`, which follows all of the branches of the `select` expressions,
