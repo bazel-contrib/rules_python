@@ -554,12 +554,15 @@ def _test_deps_with_extras(env):
             "bar[socks]",
             "baz[a,b]; sys_platform == 'linux'",
             "baz; sys_platform == 'darwin'",
+            # The name is the same as the old name of the second setting of `baz`.
+            "baz-2; sys_platform == 'win32'",
             "qux[missing]",
         ],
         # The values are the extras that are available in the hub
         include = {
             "bar": ["socks"],
             "baz": ["a", "b"],
+            "baz_2": [],
             "qux": [],
         },
         repo = None,
@@ -582,13 +585,16 @@ def _test_deps_with_extras(env):
         for c in py_library_calls
     ]).contains_exactly([
         ("pkg", ["srcs", "@pypi//bar:[socks]", ":_missing_qux[missing]"] + select({
-            ":is_include_baz_2_true": ["@pypi//baz:pkg"],
+            ":is_include_baz.2_true": ["@pypi//baz:pkg"],
             "//conditions:default": [],
         }) + select({
             ":is_include_baz[a]_true": ["@pypi//baz:[a]"],
             "//conditions:default": [],
         }) + select({
             ":is_include_baz[b]_true": ["@pypi//baz:[b]"],
+            "//conditions:default": [],
+        }) + select({
+            ":is_include_baz_2_true": ["@pypi//baz_2:pkg"],
             "//conditions:default": [],
         })),
     ])
@@ -610,6 +616,9 @@ def _test_deps_with_extras(env):
         ("whl", ["@pypi//bar:whl", "@pypi//qux:whl"] + select({
             ":is_include_baz_true": ["@pypi//baz:whl"],
             "//conditions:default": [],
+        }) + select({
+            ":is_include_baz_2_true": ["@pypi//baz_2:whl"],
+            "//conditions:default": [],
         })),
     ])
     env.expect.that_collection([
@@ -617,7 +626,8 @@ def _test_deps_with_extras(env):
         for c in env_marker_setting_calls
     ]).contains_exactly([
         ("include_baz", "(sys_platform == \"darwin\") or (sys_platform == \"linux\")"),
-        ("include_baz_2", "sys_platform == \"darwin\""),
+        ("include_baz.2", "sys_platform == \"darwin\""),
+        ("include_baz_2", "sys_platform == \"win32\""),
         ("include_baz[a]", "sys_platform == \"linux\""),
         ("include_baz[b]", "sys_platform == \"linux\""),
     ])

@@ -325,12 +325,14 @@ def _setting_name(settings, dep, expression):
     """Return a unique name for the setting evaluating the expression for the dep.
 
     The first expression for a dep is named `include_<dep>` and any different
-    expressions for the same dep get a numeric suffix.
+    expressions for the same dep get a numeric suffix. The suffix is separated
+    with a `.`, which cannot be in a normalized name, so that the names do not
+    clash with the ones of other deps, e.g. `baz_2`.
     """
     key = (dep, expression)
     if key not in settings:
         n = len([d for d, _ in settings if d == dep])
-        settings[key] = "include_{}".format(dep) + ("_{}".format(n + 1) if n else "")
+        settings[key] = "include_{}".format(dep) + (".{}".format(n + 1) if n else "")
 
     return settings[key]
 
