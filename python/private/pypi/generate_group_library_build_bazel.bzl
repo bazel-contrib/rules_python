@@ -46,21 +46,26 @@ py_library(
 )
 """
 
-def _generate_group_libraries(repo_prefix, group_name, group_members):
-    """Generate the component libraries implementing a group.
+def group_library(repo_prefix, group_name, group_members):
+    """Return the component libraries implementing a group.
 
     A group consists of two underlying composite libraries, one `filegroup`
     which wraps all the whls of the members and one `py_library` which wraps the
     pkgs of the members.
 
-    Implementation detail of `generate_group_library_build_bazel` which uses
-    this to construct a BUILD.bazel.
+    Used by `generate_group_library_build_bazel` to construct a BUILD.bazel
+    and by the tests to inspect the dependencies of the libraries.
 
     Args:
         repo_prefix: str; the pip_parse repo prefix.
         group_name: str; the name which the user provided for the dep group.
         group_members: list[str]; the names of the _packages_ (not repositories)
           which make up the group.
+
+    Returns:
+        A struct with the `name` of the group, which is the prefix of the
+        target names, the `lib_deps` of the `py_library`, the `whl_deps` of
+        the `filegroup` and the `visibility` of both.
     """
 
     group_members = sorted(group_members)
@@ -89,13 +94,22 @@ def _generate_group_libraries(repo_prefix, group_name, group_members):
         ]
         visibility = ["//:__subpackages__"]
 
-    return _GROUP_TEMPLATE.format(
+    return struct(
         name = normalize_name(group_name),
+        lib_deps = lib_dependencies,
+        whl_deps = whl_file_deps,
+        visibility = visibility,
+    )
+
+def _generate_group_libraries(repo_prefix, group_name, group_members):
+    lib = group_library(repo_prefix, group_name, group_members)
+    return _GROUP_TEMPLATE.format(
+        name = lib.name,
         whl_public_label = WHEEL_FILE_PUBLIC_LABEL,
-        whl_deps = render.indent(render.list(whl_file_deps)).lstrip(),
+        whl_deps = render.indent(render.list(lib.whl_deps)).lstrip(),
         lib_public_label = PY_LIBRARY_PUBLIC_LABEL,
-        lib_deps = render.indent(render.list(lib_dependencies)).lstrip(),
-        visibility = render.indent(render.list(visibility)).lstrip(),
+        lib_deps = render.indent(render.list(lib.lib_deps)).lstrip(),
+        visibility = render.indent(render.list(lib.visibility)).lstrip(),
     )
 
 def generate_group_library_build_bazel(
