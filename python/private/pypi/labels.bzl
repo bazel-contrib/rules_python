@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Constants used by parts of pip_repository for naming libraries and wheels."""
+"""Constants and helpers used by parts of pip_repository for naming libraries and wheels."""
 
 load("//python/private:normalize_name.bzl", "normalize_name")
 
@@ -35,7 +35,7 @@ def extra_label(extra):
             means the base package without any extras.
 
     Returns:
-        The target name, e.g. `[extra]`.
+        The target name, e.g. `[extra]`, or `[]` for the base package.
     """
     return "[{}]".format(extra)
 
@@ -85,6 +85,8 @@ def group_member(spec):
         The normalized member, e.g. `foo` or `foo[bar]`.
     """
     name, _, extra = spec.partition("[")
+    if "," in extra:
+        fail("Expected at most one extra, list each of them separately: {}".format(spec))
     name = normalize_name(name.strip())
     extra = normalize_name(extra.partition("]")[0].strip()) if extra else ""
     return "{}[{}]".format(name, extra) if extra else name
