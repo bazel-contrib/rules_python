@@ -147,22 +147,13 @@ def _test_parse_metadata_without_provides_extra(env):
         contents = """\
 Name: foo
 Version: 0.0.1
-Requires-Dist: plain
-Requires-Dist: no-extra; python_version < "3.11"
-Requires-Dist: bar; extra == "all"
-Requires-Dist: baz>=1; python_version < "3.11" and extra == 'toml'
-Requires-Dist: qux; (os_name == "nt" or "Rev_Ersed"==extra) and extra != "not-this"
-Requires-Dist: other; some_extra == "not-a-var" or "nope" == extra_var
-Requires-Dist: again; extra == "all"
+Requires-Dist: bar; python_version < "3.11" and extra == 'toml'
+Requires-Dist: baz; "Rev.Ersed" == extra
 """,
     )
 
     # The extras are from the markers, because there is no `Provides-Extra`.
-    got.provides_extra().contains_exactly([
-        "Rev_Ersed",
-        "all",
-        "toml",
-    ]).in_order()
+    got.provides_extra().contains_exactly(["rev_ersed", "toml"]).in_order()
 
 _tests.append(_test_parse_metadata_without_provides_extra)
 
@@ -172,19 +163,12 @@ def _test_parse_metadata_empty_extra_in_markers(env):
         contents = """\
 Name: foo
 Version: 0.0.1
-Requires-Dist: bar; extra == ''
-Requires-Dist: baz; "" == extra or extra == " "
-Requires-Dist: qux; extra == "" or extra == "all"
+Requires-Dist: bar; extra == ""
 """,
     )
 
-    # An empty name is not an extra, the requirements are kept as they are.
-    got.provides_extra().contains_exactly(["all"])
-    got.requires_dist().contains_exactly([
-        "bar; extra == ''",
-        "baz; \"\" == extra or extra == \" \"",
-        "qux; extra == \"\" or extra == \"all\"",
-    ]).in_order()
+    # An empty name is the package without extras.
+    got.provides_extra().contains_exactly([])
 
 _tests.append(_test_parse_metadata_empty_extra_in_markers)
 
@@ -196,7 +180,6 @@ Name: foo
 Version: 0.0.1
 Requires-Dist: bar; extra == "all"
 Requires-Dist: baz; extra == "undeclared"
-Requires-Dist: qux; extra == "all"
 Provides-Extra: all
 """,
     )

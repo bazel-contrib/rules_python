@@ -1,5 +1,8 @@
 """A simple function to find the METADATA file and parse it"""
 
+load("@pypackaging.bzl", "pypackaging")
+load("//python/private:normalize_name.bzl", "normalize_name")
+
 _NAME = "Name: "
 _PROVIDES_EXTRA = "Provides-Extra: "
 _REQUIRES_DIST = "Requires-Dist: "
@@ -75,6 +78,7 @@ def parse_whl_metadata(contents):
             _, _, value = line.partition(_PROVIDES_EXTRA)
             parsed["provides_extra"].append(value.strip())
 
+    declared = {normalize_name(e): None for e in parsed["provides_extra"]}
     return struct(
         name = parsed["name"],
         # The old metadata versions do not have `Provides-Extra`, so also use
@@ -82,45 +86,45 @@ def parse_whl_metadata(contents):
         provides_extra = parsed["provides_extra"] + [
             extra
             for extra in _extras_in_markers(parsed["requires_dist"])
-            if extra not in parsed["provides_extra"]
+            if extra not in declared
         ],
         requires_dist = parsed["requires_dist"],
         version = parsed["version"],
     )
 
 def _extras_in_markers(requires_dist):
-    """Return the extras that are used as `extra == "<name>"` in the markers."""
+    """Return the normalized extras that the markers compare `extra` to."""
     extras = {}
     for line in requires_dist:
-        _, _, marker = line.partition(";")
-        if "extra" not in marker:
+        if "extra" not in line:
             continue
 
-        # The odd items are the string literals of the marker.
-        parts = marker.replace("'", "\"").split("\"")
-        for i in range(1, len(parts) - 1, 2):
-            if not parts[i].strip():
-                # `extra == ""` is the package without extras.
-                continue
+        marker = pypackaging.requirements.parse(line).marker
+        nodes = [marker] if marker else []
 
-            before = parts[i - 1].rstrip()
-            after = parts[i + 1].lstrip()
-            if before.endswith("==") and _is_var(before.removesuffix("==").rstrip(), suffix = True):
-                extras[parts[i]] = None
-            elif after.startswith("==") and _is_var(after.removeprefix("==").lstrip(), suffix = False):
-                extras[parts[i]] = None
+        # Walk the nested groups without recursion.
+        for _ in range(len(line)):
+            if not nodes:
+                break
+            node = nodes.pop()
+            if type(node) == "list":
+                nodes.extend(node)
+            elif type(node) == "tuple":
+                lhs, op, rhs = node
+                if op != "==":
+                    continue
+                if lhs.type == "variable" and lhs.value == "extra" and rhs.type == "string":
+                    name = rhs.value
+                elif rhs.type == "variable" and rhs.value == "extra" and lhs.type == "string":
+                    name = lhs.value
+                else:
+                    continue
+
+                # `extra == ""` is the package without extras.
+                if name:
+                    extras[normalize_name(name)] = None
 
     return sorted(extras)
-
-def _is_var(text, *, suffix):
-    """Tell if the text ends or starts with the `extra` marker variable."""
-    if suffix:
-        rest = text.removesuffix("extra")
-        boundary = rest[-1:]
-    else:
-        rest = text.removeprefix("extra")
-        boundary = rest[:1]
-    return rest != text and not (boundary.isalnum() or boundary == "_")
 
 def find_whl_metadata(*, install_dir, logger):
     """Find the whl METADATA file in the install_dir.
