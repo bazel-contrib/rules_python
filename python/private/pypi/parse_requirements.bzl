@@ -323,13 +323,6 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
             # the `path` for an sdist from a local index.
             has_local_files = True
 
-        if has_local_files:
-            logger.warn(lambda: (
-                "uv.lock: the local files of '{}' are not supported, e.g. " +
-                "of a `path` source. They are ignored and the package may " +
-                "not be available in the hub."
-            ).format(name))
-
         git_struct = None
         if pkg.get("source", {}).get("git"):
             # A git source is not a downloadable artifact. Leave `url` and
@@ -343,6 +336,15 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
                 kind = "git",
                 requirement = _uv_lock_git_requirement(pkg["source"]["git"]),
             )
+
+        if has_local_files and not git_struct:
+            # NOTE: the files of a git source are not used, it is built from
+            # the requirement.
+            logger.warn(lambda: (
+                "uv.lock: the files of '{}' that have no URL are not " +
+                "supported, e.g. of a `path` source. They are ignored and " +
+                "the package may not be available in the hub."
+            ).format(name))
 
         plat_to_src = {}
         for p in pkg_platforms:

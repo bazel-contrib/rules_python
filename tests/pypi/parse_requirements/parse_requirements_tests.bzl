@@ -1349,7 +1349,7 @@ def _test_uv_lock_path_source(env):
         printer = lambda _, message: logs.append(message),
     )
     env.expect.that_collection(logs).contains_exactly([
-        "uv.lock: the local files of '{}' are not supported, e.g. of a `path` source. They are ignored and the package may not be available in the hub.".format(name)
+        "uv.lock: the files of '{}' that have no URL are not supported, e.g. of a `path` source. They are ignored and the package may not be available in the hub.".format(name)
         for name in ["bar", "foo"]
     ])
     env.expect.that_collection(got).contains_exactly([
@@ -1370,6 +1370,41 @@ def _test_uv_lock_path_source(env):
     ])
 
 _tests.append(_test_uv_lock_path_source)
+
+def _test_uv_lock_git_source_with_local_wheel(env):
+    """Test that the files of a git source without a URL are not warned about."""
+    logs = []
+    got = parse_requirements(
+        ctx = mocks.mctx(
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv.lock": json.encode({
+                    "package": [
+                        {
+                            "name": "foo",
+                            "source": {"git": "https://github.com/org/foo?rev=deadbeef#deadbeef"},
+                            "version": "0.1.0",
+                            "wheels": [{"filename": "foo-0.1.0-py3-none-any.whl"}],
+                        },
+                    ],
+                }),
+            },
+        ),
+        uv_lock = "uv.lock",
+        printer = lambda *args: logs.append(args),
+    )
+    env.expect.that_collection(logs).contains_exactly([])
+
+    # It is built from the requirement.
+    requirement_lines = []
+    for pkg in got:
+        requirement_lines.extend([src.requirement_line for src in pkg.srcs])
+    env.expect.that_collection(requirement_lines).contains_exactly([
+        "foo @ git+https://github.com/org/foo@deadbeef",
+    ])
+
+_tests.append(_test_uv_lock_git_source_with_local_wheel)
 
 def _test_uv_lock_non_sha256_hash(env):
     """Test that non-sha256 uv.lock hashes are propagated to the sources."""
