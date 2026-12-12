@@ -9,7 +9,7 @@ load("//python/private:text_util.bzl", "render")
 load("//python/private:version_label.bzl", "version_label")
 load(":attrs.bzl", "use_isolated")
 load(":hash.bzl", "hash")
-load(":labels.bzl", "group_members", "group_name_by_package")
+load(":labels.bzl", "group_member_error", "group_members", "group_name_by_package")
 load(":parse_requirements.bzl", "parse_requirements")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
@@ -290,6 +290,11 @@ def _add_group_map(self, group_map):
     # group on some platforms. The groups of all of the `pip.parse` calls are
     # merged and applied in `_build`.
     for name, whls in group_map.items():
+        for spec in whls:
+            error = group_member_error(spec)
+            if error:
+                self._logger.fail(lambda error = error: "{} (the hub '{}')".format(error, self.name))
+                return
         members = group_members(whls)
         existing = self._group_map.get(name)
         if existing != None and sorted(existing) != sorted(members):

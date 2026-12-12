@@ -14,6 +14,7 @@
 
 """Constants and helpers used by parts of pip_repository for naming libraries and wheels."""
 
+load("@pypackaging.bzl", "pypackaging")
 load("//python/private:normalize_name.bzl", "normalize_name")
 
 EXTRACTED_WHEEL_FILES = "extracted_whl_files"
@@ -90,38 +91,45 @@ def requirement_label(tmpl, requirement, *, fail = fail):
         fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
 
     return tmpl.format(name, extra_label(extras[0] if extras else ""))
+def _parse_member(spec):
+    # The requirement parser fails on the members that are not valid
+    # requirements, e.g. because of an invalid marker.
+    req = pypackaging.requirements.parse(spec)
+    if req.url != None or req.specifier.specs:
+        return None, (
+            "The members of 'experimental_requirement_cycles' are the package " +
+            "names with optional extras and an environment marker, without a " +
+            "version or a URL: {}"
+        ).format(spec)
+    return req, None
+
+def group_member_error(spec):
+    """Check a member of a dependency group.
+
+    Args:
+        spec: {type}`str` the member, see {obj}`group_members`. A member that
+            is not a valid requirement, e.g. because of an invalid marker,
+            fails.
+
+    Returns:
+        {type}`str | None` the error message if the member has a version
+        specifier or a URL, which the members cannot have.
+    """
+    return _parse_member(spec)[1]
 
 def _split_member(spec):
-    requirement, _, marker = spec.partition(";")
-    name, _, extras = requirement.partition("[")
-    extras = [
-        normalize_name(extra.strip())
-        for extra in extras.partition("]")[0].split(",")
-        if extra.strip()
-    ]
-    return normalize_name(name.strip()), extras, marker.strip()
+    req, error = _parse_member(spec)
+    if error:
+        fail(error)
+    return (
+        normalize_name(req.name),
+        [normalize_name(e) for e in req.extras],
+        req.marker_str or "",
+    )
 
 def _format_member(name, extra, marker):
     member = "{}[{}]".format(name, extra) if extra else name
     return "{}; {}".format(member, marker) if marker else member
-
-def group_member(spec):
-    """Normalize a member of a dependency group.
-
-    Args:
-        spec: {type}`str` the package name, e.g. `Foo`, the package name
-            with a single extra, e.g. `Foo[Bar]`, and optionally the
-            environment marker of the platforms that it is a member on, e.g.
-            `Foo[Bar]; sys_platform == "linux"`.
-
-    Returns:
-        The normalized member, e.g. `foo`, `foo[bar]` or
-        `foo[bar]; sys_platform == "linux"`.
-    """
-    name, extras, marker = _split_member(spec)
-    if len(extras) > 1:
-        fail("Expected at most one extra, list each of them separately: {}".format(spec))
-    return _format_member(name, extras[0] if extras else "", marker)
 
 def group_members(specs, *, keep_markers = True):
     """Normalize the members of a dependency group.

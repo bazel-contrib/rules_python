@@ -68,9 +68,9 @@ example above, you'd just put `requirement("useful_dep")` or
 If you need only some of the extras, the hub repo also has a target for the
 package without any extras and a target for each extra used in the lock file,
 in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
-has the same targets with bzlmod and only the `[]` target in `WORKSPACE`. The
-hubs of `multi_pip_parse` do not have them. For example, if the lock file has
-`google-api-core[async_rest,grpc]`, then the hub has:
+has the same targets. The hubs of `multi_pip_parse` do not have them. For
+example, if the lock file has `google-api-core[async_rest,grpc]`, then the hub
+has:
 
 ```
 @pypi//google_api_core               # The package with the requested extras
@@ -126,12 +126,16 @@ The dependencies of the packages use the extras written in the wheel
 `@pypi//bar:[socks]`. If the extra is not in the lock file, then `@pypi//foo`
 depends on `@pypi//bar` like before and a warning asking you to add
 `bar[socks]` to the requirements or the lock file is printed when the package
-is loaded. There is one warning for each wheel, which names the hub and lists
-all of the extras that are missing, e.g.
+is loaded. There is one warning for each wheel, which names the hub, or the
+repository of the wheel if there is no hub, and lists all of the extras that
+are missing, e.g.
 `WARNING: @pypi: foo 1.0 requires bar[socks], but these extras are not in the
 lock file; add them to the requirements or the lock file`. For example, when
 compiling the requirements with `uv pip compile`, pass `--no-strip-extras` to
-keep the extras in the output.
+keep the extras in the output. The wheel repositories do not know the
+platforms of the hub, so only the `extra` in the markers of the requirement is
+evaluated: `bar[win]; sys_platform == "win32"` results in a warning even if the
+hub has no Windows platforms.
 
 With a `uv.lock` file a package has all of the extras that are recorded for
 it in the lock file, so `@pypi//foo` may have more extras than any one of the
@@ -168,11 +172,10 @@ When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
 wheels. Their `pkg` targets include the extras from the lock file and they
 have the `[]` target and the `[extra]` targets for the extras used in the lock
-file and for all of the extras that the package provides. The dependencies
-between the packages use the `pkg` targets and ignore the extras from the wheel
-`METADATA` like before, so the extras need to be in the lock file. The same
-applies to `pip_parse` in `WORKSPACE`, unless `use_hub_alias_dependencies` is
-set, because the repositories of the wheels depend on each other directly.
+file and for all of the extras that the package provides. The repositories of
+the wheels depend on each other directly, like with `pip_parse` in `WORKSPACE`
+without `use_hub_alias_dependencies`, and they use the extras from the wheel
+`METADATA` that are in the lock file in the same way as with a hub.
 
 The `whl` targets, e.g. `@pypi//foo:whl`, include the wheels of the
 dependencies of the extras requested in the lock file, like the `pkg` targets

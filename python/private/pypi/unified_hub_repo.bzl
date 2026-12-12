@@ -2,6 +2,7 @@
 
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:text_util.bzl", "render")
+load(":labels.bzl", "extra_label")
 
 _ROOT_BUILD_TMPL = """\
 load("@rules_python//python/private/pypi:unified_hub_setup.bzl", "define_venv_flag_config_settings")
@@ -85,7 +86,16 @@ def _unified_hub_repo_impl(rctx):
         if ":" not in qual_alias:
             fail("extra_aliases keys must be in 'pkg:alias' format.")
         pkg, alias = qual_alias.split(":", 1)
-        extra_aliases_by_pkg.setdefault(pkg, {})[alias] = alias_hubs
+        extra_aliases_by_pkg.setdefault(pkg, {})[alias] = list(alias_hubs)
+
+    # The `[<extra>]` targets of the hubs that are created in `WORKSPACE`,
+    # which only exist in the hubs that request the extras.
+    for extras_file, hub in rctx.attr.hub_extras.items():
+        for pkg, extras in json.decode(rctx.read(extras_file)).items():
+            for extra in extras:
+                alias_hubs = extra_aliases_by_pkg.setdefault(normalize_name(pkg), {}).setdefault(extra_label(extra), [])
+                if hub not in alias_hubs:
+                    alias_hubs.append(hub)
 
     # 3. Generate package subpackages
     for pkg_name, pkg_hubs in rctx.attr.packages.items():
@@ -126,6 +136,12 @@ unified_hub_repo = repository_rule(
         ),
         "extra_aliases": attr.string_list_dict(
             doc = "Dictionary mapping 'package:alias' to a list of hubs that support it.",
+        ),
+        "hub_extras": attr.label_keyed_string_dict(
+            doc = """\
+The `extras.json` files of the hubs that are created in `WORKSPACE` mapped to
+the names of the hubs. The files map the package names to their extras.
+""",
         ),
         "hubs": attr.string_list(
             mandatory = True,
@@ -170,6 +186,10 @@ def unified_workspace_hub_repo(name, hubs, default_hub = None, extra_aliases = {
         name = name,
         default_hub = default_hub,
         extra_aliases = extra_aliases,
+        hub_extras = {
+            "@{}//:extras.json".format(hub_name): hub_name
+            for hub_name in hubs
+        },
         hubs = sorted(hubs.keys()),
         packages = packages,
         requirements_bzl = requirements_bzl,

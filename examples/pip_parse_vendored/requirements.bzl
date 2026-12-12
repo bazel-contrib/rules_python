@@ -116,9 +116,10 @@ def install_deps(**whl_library_kwargs):
     # Set up the requirement groups
     all_requirement_groups = {}
 
-    # A member may be an extra of a package, e.g. `foo[bar]`.
+    # A member may be an extra of a package and have a marker, e.g.
+    # `foo[bar]; sys_platform == "linux"`.
     requirement_group_mapping = {
-        requirement.partition("[")[0]: group_name
+        requirement.partition(";")[0].partition("[")[0].strip(): group_name
         for group_name, group_requirements in all_requirement_groups.items()
         for requirement in group_requirements
     }
@@ -128,6 +129,8 @@ def install_deps(**whl_library_kwargs):
         name = "my_project_pip_deps_vendored__config",
         repo_prefix = "my_project_pip_deps_vendored_",
         groups = all_requirement_groups,
+        deps_without_extras = True,
+        extras = {},
         whl_map = {
             p: ""
             for p in all_whl_requirements_by_package
