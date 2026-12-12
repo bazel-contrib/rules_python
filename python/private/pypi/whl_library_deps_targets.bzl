@@ -180,12 +180,6 @@ def whl_library_deps_targets(
     def _excludes(extra):
         return dep_members if is_hub_member or is_member(extra) else []
 
-    def _is_in_group_library(extra):
-        # In the hub the implementation target of a member with an extra is
-        # the package without extras on the platforms that do not request the
-        # extra, so the package is always a part of the group library.
-        return is_member(extra) or (is_hub_member and not extra)
-
     def _name(extra, public):
         # In the legacy mode the targets of the members are implementation
         # targets and the public targets are aliases to the group.
@@ -340,7 +334,7 @@ def whl_library_deps_targets(
         # there is nothing to warn about.
         if not extra or extra in used_extras:
             missing_extras.update({dep: None for dep in package_deps.missing_extras})
-        if _is_in_group_library(extra):
+        if is_member(extra):
             outside = _extras_outside_group(package_deps, whl_members)
             if outside:
                 rules.fail((

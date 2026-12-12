@@ -328,7 +328,9 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, native,
     group_label = "//_groups:{}_{}".format(group_name, PY_LIBRARY_PUBLIC_LABEL)
 
     def _hub_label(extra):
-        return group_label if extra in group_extras else ":" + extra_label(extra)
+        # The package without extras is always a part of the group library.
+        is_group = extra in group_extras or (group_extras and not extra)
+        return group_label if is_group else ":" + extra_label(extra)
 
     all_extras = {}
     for extras in list(extras_by_setting.values()) + [group_extras]:
