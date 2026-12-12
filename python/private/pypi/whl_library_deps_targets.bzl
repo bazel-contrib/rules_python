@@ -435,12 +435,13 @@ def whl_library_deps_targets(
 
     for dep in sorted(unlisted_extras):
         rules.warn((
-            "WARNING: {} requires {dep}, but only the members of the group " +
+            "WARNING: {hub}: {} requires {dep}, but only the members of the group " +
             "'{group}' of 'experimental_requirement_cycles' are used for the " +
             "packages of the group, so the dependencies of the extra " +
             "'{extra}' would be missing; add '{dep}' to the group"
         ).format(
             self_desc,
+            hub = dep_template.format(name = self_name, target = "").partition("//")[0],
             dep = dep,
             group = group_name,
             extra = dep.partition("[")[2].rstrip("]"),
