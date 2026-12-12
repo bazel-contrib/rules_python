@@ -322,17 +322,22 @@ def _diff_dict(first, second):
     else:
         return None
 
-def _describe_whl_library(args):
+def _describe_whl_library(args, repo_name):
     """Describe a `whl_library` for an error message.
 
     Args:
         args: {type}`dict[str, object]` the `whl_library` kwargs.
+        repo_name: {type}`str` the name of the repository.
 
     Returns:
         {type}`str` the file name if it is known, otherwise the requirement
-        without the hashes.
+        without the hashes, otherwise the name of the repository.
     """
-    return args.get("filename") or args["requirement"].partition(" --hash")[0].strip()
+    return (
+        args.get("filename") or
+        (args.get("requirement") or "").partition(" --hash")[0].strip() or
+        repo_name
+    )
 
 def _add_whl_library(self, *, python_version, whl, repo):
     """Add a whl_library and kwargs to call it with for the hub.
@@ -375,17 +380,19 @@ def _add_whl_library(self, *, python_version, whl, repo):
 
     mapping = self._whl_map.setdefault(whl.name, {})
     if repo.config_setting in mapping and mapping[repo.config_setting] != repo_name:
-        existing = self._whl_libraries[mapping[repo.config_setting]]
+        existing = mapping[repo.config_setting]
         self._logger.fail(lambda: (
             "The lock file has more than one entry of '{name}' for Python {version} on the same platforms ({platforms}): " +
-            "'{first}' and '{second}'. This happens e.g. with the uv `[tool.uv] conflicts` setting, which is not " +
-            "supported in one hub; use a separate lock file (project) and hub for each of the conflicting groups."
+            "'{first}' and '{second}'.\n" +
+            "This usually happens with the uv `[tool.uv] conflicts` setting, which is not supported yet " +
+            "(see https://github.com/bazel-contrib/rules_python/issues/4644); until then use a separate lock file " +
+            "(project) and hub for each of the conflicting groups."
         ).format(
             name = whl.name,
             version = python_version,
             platforms = ", ".join(repo.config_setting.target_platforms or ["all"]),
-            first = _describe_whl_library(existing),
-            second = _describe_whl_library(repo.args),
+            first = _describe_whl_library(self._whl_libraries[existing], existing),
+            second = _describe_whl_library(repo.args, repo_name),
         ))
         return
 

@@ -181,7 +181,7 @@ def _test_uv_lock_only(env):
 
 _tests.append(_test_uv_lock_only)
 
-def _test_uv_lock_conflicting_versions(env):
+def _conflicting_uv_lock_failures(env, uv_lock):
     logs = {}
     builder = hub_builder(
         env,
@@ -191,9 +191,7 @@ def _test_uv_lock_conflicting_versions(env):
         _mock_mctx(
             os_name = "osx",
             arch_name = "aarch64",
-            mock_files = {
-                "uv.lock": """{"package":[{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]},{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.2","wheels":[{"hash":"sha256:deadb11f","url":"https://files.pythonhosted.org/packages/foo-0.0.2-py3-none-any.whl"}]}]}""",
-            },
+            mock_files = {"uv.lock": uv_lock},
         ),
         _parse(
             hub_name = "pypi",
@@ -203,20 +201,44 @@ def _test_uv_lock_conflicting_versions(env):
         ),
     )
 
-    failures = logs.get("rules_python:unit-test FAIL:", [])
-    env.expect.that_collection(failures).contains_exactly([
-        "The lock file has more than one entry of 'foo' for Python 3.15 on the same platforms (cp315_osx_aarch64): " +
-        "'foo-0.0.1-py3-none-any.whl' and 'foo-0.0.2-py3-none-any.whl'. This happens e.g. with the uv `[tool.uv] conflicts` setting, which is not " +
-        "supported in one hub; use a separate lock file (project) and hub for each of the conflicting groups.",
-    ])
-
     # A hub that failed does not create any repositories.
     pypi = builder.build()
     pypi.exposed_packages().contains_exactly([])
     pypi.whl_map().contains_exactly({})
     pypi.whl_libraries().contains_exactly({})
 
+    return logs.get("rules_python:unit-test FAIL:", [])
+
+_CONFLICT_CAUSE = (
+    "This usually happens with the uv `[tool.uv] conflicts` setting, which is not supported yet " +
+    "(see https://github.com/bazel-contrib/rules_python/issues/4644); until then use a separate lock file " +
+    "(project) and hub for each of the conflicting groups."
+)
+
+def _test_uv_lock_conflicting_versions(env):
+    failures = _conflicting_uv_lock_failures(
+        env,
+        """{"package":[{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]},{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.2","wheels":[{"hash":"sha256:deadb11f","url":"https://files.pythonhosted.org/packages/foo-0.0.2-py3-none-any.whl"}]}]}""",
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'foo' for Python 3.15 on the same platforms (cp315_osx_aarch64): " +
+        "'foo-0.0.1-py3-none-any.whl' and 'foo-0.0.2-py3-none-any.whl'.\n" + _CONFLICT_CAUSE,
+    ])
+
 _tests.append(_test_uv_lock_conflicting_versions)
+
+def _test_uv_lock_conflicting_sources(env):
+    # The same version from two indexes, e.g. a CPU-only build of a package.
+    failures = _conflicting_uv_lock_failures(
+        env,
+        """{"package":[{"name":"torch","source":{"registry":"https://pypi.org/simple"},"version":"2.10.0","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl"}]},{"name":"torch","source":{"registry":"https://download.pytorch.org/whl/cpu"},"version":"2.10.0","wheels":[{"hash":"sha256:deadb11f","url":"https://download.pytorch.org/whl/cpu/torch-2.10.0-py3-none-any.whl"}]}]}""",
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 on the same platforms (cp315_osx_aarch64): " +
+        "'torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl' and 'torch-2.10.0-py3-none-any.whl'.\n" + _CONFLICT_CAUSE,
+    ])
+
+_tests.append(_test_uv_lock_conflicting_sources)
 
 def _test_target_platforms_all(env):
     builder = hub_builder(env)
