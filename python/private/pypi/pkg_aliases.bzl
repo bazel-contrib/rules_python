@@ -51,8 +51,9 @@ load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
 _NO_MATCH_ERROR_TEMPLATE = """\
 No matching wheel for current configuration's Python version and platform.
 
-The targets of this distribution are incompatible with the current
-configuration (see `target_compatible_with`) and this target explains why.
+If the hub is configured for the current Python version and platform, then
+the targets of this distribution are incompatible with it (see
+`target_compatible_with`) and this target explains why.
 
 The current build configuration's Python version doesn't match any of the Python
 wheels available for this distribution. This distribution supports the following Python
@@ -77,9 +78,9 @@ However, the command above will hide the `bazel config <config id>` message.
 _LABEL_NONE = labels.NONE
 _LABEL_CURRENT_CONFIG = Label("//python/config_settings:current_config")
 _LABEL_CURRENT_CONFIG_NO_MATCH = Label("//python/config_settings:is_not_matching_current_config")
-_LABEL_INCOMPATIBLE = Label("@platforms//:incompatible")
-_INCOMPATIBLE = "_no_matching_repository"
-_INCOMPATIBLE_ERROR = "_no_matching_repository_error"
+_LABEL_WHEEL_AVAILABLE = Label("//python/private/pypi:wheel_available_for_current_config")
+_INCOMPATIBLE = "_no_wheel_for_current_config"
+_NO_MATCH_ERROR = "_no_wheel_for_current_config_error"
 
 def pkg_aliases(
         *,
@@ -91,18 +92,26 @@ def pkg_aliases(
         extras = [],
         include = [],
         group_deps = [],
+        target_platforms = None,
         **kwargs):
     """Create aliases for an actual package.
 
     Exposed only to be used from the hub repositories created by `rules_python`.
 
-    If `actual` has no repo for the current configuration, e.g. the package
-    has no wheel for the target platform, then all of the targets of the
-    package are incompatible (see `target_compatible_with`), so the targets
-    that depend on them are skipped by `bazel build //...` and fail only if
-    they are requested explicitly. Building the
-    `_no_matching_repository_error` target of the package fails with an error
-    that lists the supported configurations.
+    If `actual` has no repo for the current configuration, then there are two
+    cases:
+    * The hub is configured for the current Python version and platform (see
+      `target_platforms`), but the package has no wheel for it. Then all of
+      the targets of the package are incompatible (see
+      `target_compatible_with`), so the targets that depend on them are
+      skipped by `bazel build //...` and fail only if they are requested
+      explicitly.
+    * The hub is not configured for the current Python version or platform.
+      Then the analysis of the targets fails with an error that lists the
+      supported configurations.
+
+    Building the `_no_wheel_for_current_config_error` target of the package
+    fails with that error in both of the cases.
 
     Args:
         name: {type}`str` The name of the package.
@@ -120,6 +129,10 @@ def pkg_aliases(
             dependencies when parsing the requires_dist. Comes from METADATA or a lock file.
         include: {type}`list[str]` The subset of packages to include.
             Comes from `//:config.bzl#packages`
+        target_platforms: {type}`dict[str, list[str]] | None` The platforms
+            that the hub is configured for by the Python version in the
+            `X.Y` format. If not set, then the hub is treated as not
+            configured for any configuration that has no repo in `actual`.
         **kwargs: extra kwargs to pass to {bzl:obj}`get_config_settings`.
     """
     _native = kwargs.pop("native", native)
@@ -178,21 +191,11 @@ def pkg_aliases(
 
     actual = multiplatform_whl_aliases(aliases = actual, **kwargs)
     if type(actual) == type({}) and "//conditions:default" not in actual:
-        # The package is not available for the current configuration, so the
-        # targets are incompatible and the targets that depend on them are
-        # skipped, unless they are requested explicitly.
-        _native.filegroup(
-            name = _INCOMPATIBLE,
-            target_compatible_with = [_LABEL_INCOMPATIBLE],
-            visibility = ["//visibility:private"],
-            tags = ["manual"],
-        )
-
-        # Bazel only prints the label of the incompatible target, so this
-        # target can be built to see the supported config settings and the
-        # values of the flags in the current configuration.
+        # Building this target prints the values of the flags in the current
+        # configuration and fails with the list of the supported config
+        # settings.
         _native.alias(
-            name = _INCOMPATIBLE_ERROR,
+            name = _NO_MATCH_ERROR,
             actual = select(
                 {_LABEL_CURRENT_CONFIG_NO_MATCH: _LABEL_NONE},
                 no_match_error = _NO_MATCH_ERROR_TEMPLATE.format(
@@ -209,7 +212,23 @@ def pkg_aliases(
             visibility = ["//visibility:private"],
             tags = ["manual"],
         )
-        actual["//conditions:default"] = _INCOMPATIBLE
+
+        unavailable = _unavailable_config_settings(actual, target_platforms or {})
+        if unavailable:
+            # The hub is configured for these config settings, but the package
+            # is not available for them, so the targets are incompatible and
+            # the targets that depend on them are skipped, unless they are
+            # requested explicitly. No platform has the constraint value.
+            _native.filegroup(
+                name = _INCOMPATIBLE,
+                target_compatible_with = [_LABEL_WHEEL_AVAILABLE],
+                visibility = ["//visibility:private"],
+                tags = ["manual"],
+            )
+            actual = actual | {setting: _INCOMPATIBLE for setting in unavailable}
+
+        # The hub is not configured for anything else, which is an error.
+        actual["//conditions:default"] = _NO_MATCH_ERROR
 
     for name, target_name in target_names.items():
         if type(actual) == type(""):
@@ -223,7 +242,7 @@ def pkg_aliases(
                     v: "@{repo}//:{target_name}".format(
                         repo = repo,
                         target_name = name,
-                    ) if repo != _INCOMPATIBLE else repo
+                    ) if repo not in (_INCOMPATIBLE, _NO_MATCH_ERROR) else repo
                     for v, repo in actual.items()
                 },
             )
@@ -251,6 +270,43 @@ def pkg_aliases(
             name = WHEEL_FILE_PUBLIC_LABEL,
             actual = "//_groups:{}_whl".format(group_name),
         )
+
+def _unavailable_config_settings(actual, target_platforms):
+    """Get the config settings of the hub that the package has no repo for.
+
+    Args:
+        actual: {type}`dict[str | tuple[str], str]` The config settings and
+            the repos of the package.
+        target_platforms: {type}`dict[str, list[str]]` The platforms that the
+            hub is configured for by the Python version.
+
+    Returns:
+        {type}`list[str]` The config settings in a deterministic order.
+    """
+    available = {
+        str(setting): None
+        for key in actual
+        for setting in (key if type(key) == "tuple" else [key])
+    }
+
+    unavailable = []
+    for python_version, platforms in target_platforms.items():
+        if "//_config" + get_config_settings(
+            target_platforms = [],
+            python_version = python_version,
+        )[0] in available:
+            # The repo is used for all of the platforms of the Python version.
+            continue
+
+        for setting in get_config_settings(
+            target_platforms = platforms,
+            python_version = python_version,
+        ):
+            setting = "//_config" + setting
+            if setting not in available:
+                unavailable.append(setting)
+
+    return unavailable
 
 def multiplatform_whl_aliases(
         *,

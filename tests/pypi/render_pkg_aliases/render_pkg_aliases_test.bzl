@@ -186,6 +186,62 @@ config_settings(
 
 _tests.append(_test_bzlmod_aliases)
 
+def _test_bzlmod_aliases_target_platforms(env):
+    actual = render_multiplatform_pkg_aliases(
+        aliases = {
+            "bar": {
+                whl_config_setting(
+                    version = "3.2",
+                    target_platforms = [
+                        "cp32_linux_x86_64",
+                    ],
+                ): "pypi_32_bar_linux_x86_64",
+            },
+        },
+        platform_config_settings = {},
+        target_platforms = {
+            "3.2": ["windows_x86_64", "linux_x86_64"],
+            "3.3": ["linux_x86_64"],
+        },
+    )
+
+    # The platforms are defined once for all of the packages of the hub.
+    env.expect.that_dict(actual).keys().contains_exactly([
+        "_config/BUILD.bazel",
+        "_config/target_platforms.bzl",
+        "bar/BUILD.bazel",
+    ])
+    env.expect.that_str(actual["_config/target_platforms.bzl"]).equals("""\
+\"\"\"The platforms that the hub is configured for by the Python version.\"\"\"
+
+TARGET_PLATFORMS = {
+    "3.2": [
+        "linux_x86_64",
+        "windows_x86_64",
+    ],
+    "3.3": ["linux_x86_64"],
+}
+""")
+    env.expect.that_str(actual["bar/BUILD.bazel"]).equals("""\
+load("@rules_python//python/private/pypi:pkg_aliases.bzl", "pkg_aliases")
+load("@rules_python//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")
+load("//_config:target_platforms.bzl", "TARGET_PLATFORMS")
+
+package(default_visibility = ["//visibility:public"])
+
+pkg_aliases(
+    name = "bar",
+    actual = {
+        whl_config_setting(
+            target_platforms = ("cp32_linux_x86_64",),
+            version = "3.2",
+        ): "pypi_32_bar_linux_x86_64",
+    },
+    target_platforms = TARGET_PLATFORMS,
+)""")
+
+_tests.append(_test_bzlmod_aliases_target_platforms)
+
 def _test_aliases_are_created_for_all_wheels(env):
     actual = render_pkg_aliases(
         aliases = {

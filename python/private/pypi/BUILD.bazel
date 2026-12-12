@@ -26,6 +26,21 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# No platform has this constraint value. The hub repositories use it in
+# `target_compatible_with` of the targets of the packages that have no wheel
+# for the current configuration, so that Bazel names it as the reason why a
+# target is incompatible.
+constraint_setting(
+    name = "wheel_availability",
+    visibility = ["//visibility:private"],
+)
+
+constraint_value(
+    name = "wheel_available_for_current_config",
+    constraint_setting = ":wheel_availability",
+    visibility = ["//visibility:public"],
+)
+
 py_library(
     name = "rewriters_lib",
     srcs = [

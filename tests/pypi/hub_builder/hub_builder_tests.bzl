@@ -113,6 +113,7 @@ def hub_builder(
                 whl_map = subjects.dict,
                 whl_libraries = subjects.dict,
                 extra_aliases = subjects.dict,
+                target_platforms = subjects.dict,
             ),
         ),
         pip_parse = builder.pip_parse,
@@ -154,6 +155,11 @@ def _test_simple(env):
         },
     })
     pypi.extra_aliases().contains_exactly({})
+
+    # The hub is only configured for the host platform by default.
+    pypi.target_platforms().contains_exactly({
+        "3.15": ["osx_aarch64"],
+    })
 
 _tests.append(_test_simple)
 

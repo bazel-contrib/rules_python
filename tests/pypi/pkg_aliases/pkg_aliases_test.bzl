@@ -83,27 +83,22 @@ def _test_config_setting_aliases(env):
     want = {
         "pkg": {
             "//:my_config_setting": "@bar_baz_repo//:pkg",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
         # Building this prints the current config values and fails with an
         # error that explains why the package is incompatible.
-        "_no_matching_repository_error": {Label("//python/config_settings:is_not_matching_current_config"): labels.NONE},
+        "_no_wheel_for_current_config_error": {Label("//python/config_settings:is_not_matching_current_config"): labels.NONE},
     }
     env.expect.that_dict(got).contains_at_least(want)
 
-    # All of the targets of the package are incompatible if there is no
-    # match, so that the targets depending on them are skipped.
+    # The hub is not configured for anything else, so all of the targets fail
+    # the analysis if there is no match and nothing is incompatible.
     for name in ["pkg", "whl", "data", "dist_info", "extracted_whl_files", "srcs", "whl_file", "my_special"]:
-        env.expect.that_dict(got[name]).contains_at_least({
-            "//conditions:default": "_no_matching_repository",
+        env.expect.that_dict(got[name]).contains_exactly({
+            "//:my_config_setting": "@bar_baz_repo//:" + name,
+            "//conditions:default": "_no_wheel_for_current_config_error",
         })
-    env.expect.that_dict(filegroups).contains_exactly({
-        "_no_matching_repository": {
-            "tags": ["manual"],
-            "target_compatible_with": [Label("@platforms//:incompatible")],
-            "visibility": ["//visibility:private"],
-        },
-    })
+    env.expect.that_dict(filegroups).contains_exactly({})
     env.expect.that_collection(actual_no_match_error).has_size(1)
     env.expect.that_str(actual_no_match_error[0]).contains("""\
 configuration settings:
@@ -115,6 +110,94 @@ configuration settings:
     )
 
 _tests.append(_test_config_setting_aliases)
+
+def _test_unavailable_platforms(env):
+    got = {}
+    filegroups = {}
+    actual_no_match_error = []
+
+    def mock_select(value, no_match_error = None):
+        if no_match_error and no_match_error not in actual_no_match_error:
+            actual_no_match_error.append(no_match_error)
+        return value
+
+    pkg_aliases(
+        name = "bar_baz",
+        actual = {
+            whl_config_setting(
+                version = "3.11",
+                target_platforms = ("cp311_linux_x86_64",),
+            ): "repo_311",
+            # This is used for all of the platforms of the Python version.
+            whl_config_setting(version = "3.12"): "repo_312",
+        },
+        extra_aliases = ["my_special"],
+        target_platforms = {
+            "3.11": ["linux_x86_64", "windows_x86_64"],
+            "3.12": ["linux_x86_64", "windows_x86_64"],
+            "3.13": ["linux_x86_64_freethreaded"],
+        },
+        native = struct(
+            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            filegroup = lambda *, name, **kwargs: filegroups.update({name: kwargs}),
+        ),
+        select = mock_select,
+    )
+
+    # The hub is configured for the platforms that the package has no wheel
+    # for, so all of the targets are incompatible with them and the targets
+    # depending on them are skipped. Anything else is an error.
+    for name in ["pkg", "whl", "data", "dist_info", "extracted_whl_files", "srcs", "whl_file", "my_special"]:
+        env.expect.that_dict(got[name]).contains_exactly({
+            "//_config:is_cp311_linux_x86_64": "@repo_311//:" + name,
+            "//_config:is_cp311_windows_x86_64": "_no_wheel_for_current_config",
+            "//_config:is_cp312": "@repo_312//:" + name,
+            "//_config:is_cp313_linux_x86_64_freethreaded": "_no_wheel_for_current_config",
+            "//conditions:default": "_no_wheel_for_current_config_error",
+        })
+    env.expect.that_dict(filegroups).contains_exactly({
+        "_no_wheel_for_current_config": {
+            "tags": ["manual"],
+            "target_compatible_with": [Label("//python/private/pypi:wheel_available_for_current_config")],
+            "visibility": ["//visibility:private"],
+        },
+    })
+
+    # The error only lists the config settings with a wheel.
+    env.expect.that_collection(actual_no_match_error).has_size(1)
+    env.expect.that_str(actual_no_match_error[0]).contains("""\
+configuration settings:
+    //_config:is_cp311_linux_x86_64
+    //_config:is_cp312
+
+""")
+
+_tests.append(_test_unavailable_platforms)
+
+def _test_available_on_all_platforms(env):
+    filegroups = {}
+
+    pkg_aliases(
+        name = "bar_baz",
+        actual = {
+            whl_config_setting(
+                version = "3.11",
+                target_platforms = ("cp311_linux_x86_64", "cp311_windows_x86_64"),
+            ): "repo_311",
+        },
+        target_platforms = {
+            "3.11": ["linux_x86_64", "windows_x86_64"],
+        },
+        native = struct(
+            alias = lambda **_: None,
+            filegroup = lambda *, name, **kwargs: filegroups.update({name: kwargs}),
+        ),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    env.expect.that_dict(filegroups).contains_exactly({})
+
+_tests.append(_test_available_on_all_platforms)
 
 def _test_config_setting_aliases_many(env):
     # Use this function as it is used in pip_repository
@@ -152,7 +235,7 @@ def _test_config_setting_aliases_many(env):
                 "//:another_config_setting",
             ): "@bar_baz_repo//:my_special",
             "//:third_config_setting": "@foo_repo//:my_special",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
     }
     env.expect.that_dict(got).contains_at_least(want)
@@ -202,7 +285,7 @@ def _test_multiplatform_whl_aliases(env):
             "//:my_config_setting": "@bzlmod_repo//:pkg",
             "//_config:is_cp39": "@version_repo//:pkg",
             "//_config:is_cp39_linux_x86_64": "@version_platform_repo//:pkg",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
     }
     env.expect.that_dict(got).contains_at_least(want)
@@ -287,9 +370,12 @@ def _test_group_aliases_no_match(env):
     pkg_aliases(
         name = "foo",
         actual = {
-            "//:my_config_setting": "repo",
+            "//_config:is_cp311_linux_x86_64": "repo",
         },
         group_name = "my_group",
+        target_platforms = {
+            "3.11": ["linux_x86_64", "windows_x86_64"],
+        },
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
             filegroup = lambda **_: None,
@@ -299,17 +385,19 @@ def _test_group_aliases_no_match(env):
 
     # The group library depends on the implementation targets of all of the
     # members, so the whole group is incompatible if one of the members has
-    # no match.
+    # no wheel for a platform of the hub.
     env.expect.that_dict(got).contains_at_least({
         "pkg": "//_groups:my_group_pkg",
         "whl": "//_groups:my_group_whl",
         "_pkg": {
-            "//:my_config_setting": "@repo//:pkg",
-            "//conditions:default": "_no_matching_repository",
+            "//_config:is_cp311_linux_x86_64": "@repo//:pkg",
+            "//_config:is_cp311_windows_x86_64": "_no_wheel_for_current_config",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
         "_whl": {
-            "//:my_config_setting": "@repo//:whl",
-            "//conditions:default": "_no_matching_repository",
+            "//_config:is_cp311_linux_x86_64": "@repo//:whl",
+            "//_config:is_cp311_windows_x86_64": "_no_wheel_for_current_config",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
     })
 
