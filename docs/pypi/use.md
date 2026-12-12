@@ -66,9 +66,10 @@ example above, you'd just put `requirement("useful_dep")` or
 `@pypi//useful_dep`.
 
 If you need only some of the extras, the hub repo also has a target for the
-package without any extras and a target for each extra used in the lock file.
-For example, if the lock file has `google-api-core[async_rest,grpc]`, then the
-hub has:
+package without any extras and a target for each extra used in the lock file,
+in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
+has the same targets. For example, if the lock file has
+`google-api-core[async_rest,grpc]`, then the hub has:
 
 ```
 @pypi//google_api_core               # The package with the requested extras
@@ -132,7 +133,9 @@ that are used in the markers of its requirements, e.g. `extra == "socks"`,
 because the old metadata versions do not have the `Provides-Extra` fields.
 
 In bzlmod the extras are not passed to the repositories of the wheels, so
-changing the extras in the lock file does not refetch them.
+changing the extras in the lock file does not refetch them and a wheel that
+is requested with different extras on different platforms uses a single
+repository.
 
 When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
@@ -148,11 +151,20 @@ In `WORKSPACE` they include the wheels of the dependencies of the extras
 requested in the lock file like before.
 
 The packages in a dependency group can also have only some of their extras in
-the group, see the [circular dependencies](./circular-dependencies) docs.
+the group, see the [circular dependencies](./circular-dependencies) docs. A
+member without extras, e.g. `foo`, is only the package without extras, so a
+cycle that goes through `foo[bar]` needs `foo[bar]` as a member.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets, the support for extras in the `requirement`
 helper and the `requirements` helper were added.
+:::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The dependencies of the packages use the extras from the wheel `METADATA`,
+previously such extras were ignored. With bzlmod the `whl` targets no longer
+include the wheels of the dependencies of the extras. A warning is printed for
+the extras that the package does not provide.
 :::
 
 ## Consuming Wheel Dists Directly
