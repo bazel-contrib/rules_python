@@ -91,6 +91,7 @@ def requirement_label(tmpl, requirement, *, fail = fail):
         fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
 
     return tmpl.format(name, extra_label(extras[0] if extras else ""))
+
 def _parse_member(spec):
     # The requirement parser fails on the members that are not valid
     # requirements, e.g. because of an invalid marker.
