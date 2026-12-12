@@ -57,13 +57,20 @@ def whl_library_deps_targets(
             provides. For each extra the `[<extra>]` target is created
             that includes the package and the dependencies of that extra.
         extras: {type}`list[str]` The list of requested extras. The `pkg`
-            and `whl` targets include them. The `[<extra>]` targets are also
+            and `whl` targets include them, which is how the extras are used
+            when there is no hub repository to select them, e.g. when using a
+            vendored `requirements.bzl`. The `[<extra>]` targets are also
             created for
             the requested extras that the package does not provide and they
             are the same as the package without extras, because an unknown
             extra has no dependencies. A warning is printed for them, like
             `pip` does.
-        include: {type}`list[str]` The list of packages to include.
+        include: {type}`list[str] | dict[str, list[str] | None]` The list
+            of packages to include. If it is a dict, then the values are the
+            extras of each package that are requested in the hub. The
+            `[<extra>]` targets are also created for the extras of this
+            package that are requested in the hub, see `extras` for the ones
+            that the package does not provide.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         tags: {type}`list[str]` The tags set on the targets.
@@ -135,13 +142,19 @@ def whl_library_deps_targets(
         return visibility if group_label and not is_member(extra) else impl_vis
 
     # Create targets for every extra that the package provides, so that the hub
-    # can select only the extras that are requested on each platform. The
-    # extras that are requested by the `extras` arg but are not provided by
-    # the package also get targets. They do not add any dependencies and only
+    # can select only the extras that are requested on each platform without
+    # passing the extras to this repository. The extras that are requested,
+    # either in the hub or by the `extras` arg, but are not provided by the
+    # package also get targets. They do not add any dependencies and only
     # result in a warning, which is how `pip` treats unknown extras.
     requested_extras = sorted({normalize_name(e): None for e in extras})
     provided_extras = {normalize_name(e): None for e in provides_extra}
-    unknown_extras = [e for e in requested_extras if e not in provided_extras]
+    hub_extras = (include.get(self_name) if type(include) == type({}) else None) or []
+    unknown_extras = sorted({
+        normalize_name(e): None
+        for e in requested_extras + list(hub_extras)
+        if normalize_name(e) not in provided_extras
+    })
     extras_targets = sorted(provided_extras.keys() + unknown_extras)
 
     # The name and the version of the package for the warnings.

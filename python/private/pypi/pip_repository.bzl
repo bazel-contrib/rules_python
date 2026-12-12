@@ -285,10 +285,12 @@ def _pip_repository_impl(rctx):
             "config.bzl",
             rctx.attr._config_template,
             substitutions = {
+                # The extras of each package that are requested in the hub
+                # for the spoke repositories to create the targets for them.
                 "%%PACKAGES%%": render.dict({
-                    pkg: None
+                    pkg: sorted(selected_extras.get(pkg, []))
                     for pkg in bzl_packages
-                }, value_repr = lambda x: "None"),
+                }, value_repr = render.list),
             },
         )
         config_repo_template = repr(rctx.attr.name)
