@@ -1,8 +1,6 @@
 load("//python:py_library.bzl", "py_library")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 
-# Bazel users depend on //python/runfiles and import `python.runfiles`, which
-# can't clash; this package exists for the `bazel-runfiles` wheel.
 package(default_visibility = ["//:__subpackages__"])
 
 distribution_filegroup(
@@ -12,20 +10,23 @@ distribution_filegroup(
 filegroup(
     name = "py_typed",
     # See PEP 561: py.typed is a special file that indicates the code supports type checking
-    srcs = ["py.typed"],
+    srcs = ["bazel_runfiles/py.typed"],
 )
 
+# The runfiles library under the same import name as the `bazel-runfiles` wheel:
+# `from bazel_runfiles import Runfiles`.
 py_library(
     name = "bazel_runfiles",
     srcs = [
-        "__init__.py",
-        "runfiles.py",
+        "bazel_runfiles/__init__.py",
+        "bazel_runfiles/runfiles.py",
     ],
     data = [":py_typed"],
     imports = [
-        # Add the repo root so `import python.bazel_runfiles` works. This makes it agnostic
-        # to the --experimental_python_import_all_repositories setting.
-        "../..",
+        # This directory holds only the `bazel_runfiles` package, so adding it
+        # makes `import bazel_runfiles` work without exposing other packages.
+        ".",
     ],
     pyi_srcs = [":py_typed"],
+    visibility = ["//visibility:public"],
 )

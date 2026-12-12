@@ -32,14 +32,14 @@ def _wheel_plain() -> None:
 
 
 def _rules_python_prefix() -> None:
-    from rules_python.python import bazel_runfiles
+    from rules_python.python.bazel_runfiles import bazel_runfiles
     from rules_python.python.runfiles import Runfiles
     from rules_python.python.runfiles.runfiles import (  # noqa: F401
         _RepositoryMapping,
     )
 
     assert Runfiles is bazel_runfiles.Runfiles
-    expected = "rules_python.python.bazel_runfiles.runfiles"
+    expected = "rules_python.python.bazel_runfiles.bazel_runfiles.runfiles"
     assert Runfiles.__module__ == expected, Runfiles.__module__
 
 

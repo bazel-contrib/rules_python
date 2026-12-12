@@ -95,6 +95,7 @@ sphinx_docs(
     tags = ["docs"],
     target_compatible_with = _TARGET_COMPATIBLE_WITH,
     deps = [
+        ":bazel_runfiles_api_srcs",
         ":bzl_api_docs",
         ":py_api_srcs",
         ":py_runtime_pair",
@@ -184,11 +185,14 @@ sphinx_stardoc(
 
 sphinx_docs_library(
     name = "py_api_srcs",
-    srcs = [
-        "//python/bazel_runfiles",
-        "//python/runfiles",
-    ],
+    srcs = ["//python/runfiles"],
     strip_prefix = "python/",
+)
+
+sphinx_docs_library(
+    name = "bazel_runfiles_api_srcs",
+    srcs = ["//python/bazel_runfiles"],
+    strip_prefix = "python/bazel_runfiles/",
 )
 
 readthedocs_install(

@@ -10,17 +10,32 @@ import tempfile
 import unittest
 import zipfile
 
-from python import bazel_runfiles, runfiles
-from python.bazel_runfiles import runfiles as bazel_runfiles_impl
+import bazel_runfiles
+
+from python import runfiles
+from python.bazel_runfiles import bazel_runfiles as sibling_bazel_runfiles
+from python.bazel_runfiles.bazel_runfiles import runfiles as bazel_runfiles_impl
 from python.runfiles import runfiles as runfiles_alias
 
 
 class BazelTargetTest(unittest.TestCase):
+    def test_bazel_runfiles_target_imports_like_the_wheel(self) -> None:
+        # `@rules_python//python/bazel_runfiles` gives the same import name
+        # as the `bazel-runfiles` wheel.
+        self.assertEqual(bazel_runfiles.Runfiles.__module__, "bazel_runfiles.runfiles")
+        self.assertEqual(
+            pathlib.Path(bazel_runfiles.__file__).resolve(),
+            pathlib.Path(sibling_bazel_runfiles.__file__).resolve(),
+        )
+        for name in ("Runfiles", "Path", "Create", "CreateOrRaise"):
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(bazel_runfiles, name))
+
     def test_runfiles_aliases_bazel_runfiles(self) -> None:
-        self.assertIs(runfiles.Runfiles, bazel_runfiles.Runfiles)
-        self.assertIs(runfiles.Path, bazel_runfiles.Path)
-        self.assertIs(runfiles.Create, bazel_runfiles.Create)
-        self.assertIs(runfiles.CreateOrRaise, bazel_runfiles.CreateOrRaise)
+        self.assertIs(runfiles.Runfiles, sibling_bazel_runfiles.Runfiles)
+        self.assertIs(runfiles.Path, sibling_bazel_runfiles.Path)
+        self.assertIs(runfiles.Create, sibling_bazel_runfiles.Create)
+        self.assertIs(runfiles.CreateOrRaise, sibling_bazel_runfiles.CreateOrRaise)
 
     def test_legacy_private_names_still_import(self) -> None:
         for name in (
@@ -56,7 +71,8 @@ class SourceLayoutTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = pathlib.Path(tmp.name)
-        self.src = pathlib.Path(bazel_runfiles.__file__).resolve().parents[1]
+        # The `python` directory: `runfiles/` and `bazel_runfiles/bazel_runfiles/`.
+        self.src = pathlib.Path(runfiles.__file__).resolve().parents[1]
 
     def _copy(self, package: str, dest: pathlib.Path) -> None:
         shutil.copytree(
@@ -68,7 +84,7 @@ class SourceLayoutTest(unittest.TestCase):
     def test_legacy_rules_python_prefix_still_imports(self) -> None:
         python_dir = self.tmp / "rules_python" / "python"
         self._copy("runfiles", python_dir)
-        self._copy("bazel_runfiles", python_dir)
+        self._copy("bazel_runfiles/bazel_runfiles", python_dir)
         result = _run_check("rules_python_prefix", self.tmp)
         self.assertEqual(result.returncode, 0, result.stderr)
 
