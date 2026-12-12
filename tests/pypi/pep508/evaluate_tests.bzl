@@ -15,7 +15,7 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:pep508_evaluate.bzl", "evaluate", "tokenize")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -25,47 +25,14 @@ def _check_evaluate(env, expr, expected, values, strict = True):
         values = values,
     ).that_bool(evaluate(expr, env = values, strict = strict)).equals(expected)
 
-def _tokenize_tests(env):
-    for input, want in {
-        "": [],
-        "'osx' == os_name": ['"osx"', "==", "os_name"],
-        "'x' not in os_name": ['"x"', "not in", "os_name"],
-        "()": ["(", ")"],
-        "(os_name == 'osx' and not os_name == 'posix') or os_name == \"win\"": [
-            "(",
-            "os_name",
-            "==",
-            '"osx"',
-            "and",
-            "not",
-            "os_name",
-            "==",
-            '"posix"',
-            ")",
-            "or",
-            "os_name",
-            "==",
-            '"win"',
-        ],
-        "os_name\t==\t'osx'": ["os_name", "==", '"osx"'],
-        "os_name == 'osx'": ["os_name", "==", '"osx"'],
-        "python_version <= \"1.0\"": ["python_version", "<=", '"1.0"'],
-        "python_version>='1.0.0'": ["python_version", ">=", '"1.0.0"'],
-        "python_version~='1.0.0'": ["python_version", "~=", '"1.0.0"'],
-    }.items():
-        got = tokenize(input)
-        env.expect.that_collection(got).contains_exactly(want).in_order()
-
-_tests.append(_tokenize_tests)
-
 def _evaluate_non_version_env_tests(env):
     for var_name in [
         "implementation_name",
         "os_name",
         "platform_machine",
         "platform_python_implementation",
-        "platform_release",
         "platform_system",
+        "platform_version",
         "sys_platform",
         "extra",
     ]:
@@ -100,7 +67,7 @@ def _evaluate_version_env_tests(env):
     for var_name in [
         "python_version",
         "implementation_version",
-        "platform_version",
+        "platform_release",
         "python_full_version",
     ]:
         # Given
@@ -124,7 +91,7 @@ def _evaluate_version_env_tests(env):
             "{} ~= '3.8.0'".format(var_name): False,
             "{} === '3.7.9+rc2'".format(var_name): False,
             "{} === '3.7.9'".format(var_name): True,
-            "{} == '3.7.9+rc2'".format(var_name): True,
+            "{} == '3.7.9+rc2'".format(var_name): False,
         }.items():  # buildifier: @unsorted-dict-items
             _check_evaluate(env, input, want, marker_env)
 
@@ -152,31 +119,42 @@ def _evaluate_platform_version_is_special(env):
 
 _tests.append(_evaluate_platform_version_is_special)
 
+def _evaluate_whitespace_tests(env):
+    for input, want in {
+        # The tabs separate the tokens as well
+        "os_name\t==\t'osx'": True,
+        "os_name\t==\t'win'\tor\tos_name\tin\t'osx,win'": True,
+        # The operators do not need the whitespace
+        "os_name=='osx'": True,
+        "python_version>='3.7'": True,
+        "python_version>='3.8'": False,
+        "python_version~='3.7.0'": True,
+        "python_version~='3.8.0'": False,
+        "'3.7'<=python_version": True,
+    }.items():  # buildifier: @unsorted-dict-items
+        _check_evaluate(env, input, want, {
+            "os_name": "osx",
+            "python_version": "3.7.9",
+        })
+
+_tests.append(_evaluate_whitespace_tests)
+
 def _logical_expression_tests(env):
     for input, want in {
         # Basic
         "": True,
-        "(())": True,
-        "()": True,
 
         # expr
         "os_name == 'fo'": False,
         "(os_name == 'fo')": False,
         "((os_name == 'fo'))": False,
         "((os_name == 'foo'))": True,
-        "not (os_name == 'fo')": True,
 
         # and
         "os_name == 'fo' and os_name == 'foo'": False,
 
-        # and not
-        "os_name == 'fo' and not os_name == 'foo'": False,
-
         # or
         "os_name == 'oo' or os_name == 'foo'": True,
-
-        # or not
-        "os_name == 'foo' or not os_name == 'foo'": True,
 
         # multiple or
         "os_name == 'oo' or os_name == 'fo' or os_name == 'foo'": True,
@@ -185,30 +163,25 @@ def _logical_expression_tests(env):
         # multiple and
         "os_name == 'foo' and os_name == 'foo' and os_name == 'fo'": False,
 
-        # x or not y and z != (x or not y), but is instead evaluated as x or (not y and z)
-        "os_name == 'foo' or not os_name == 'fo' and os_name == 'fo'": True,
-
         # x or y and z != (x or y) and z, but is instead evaluated as x or (y and z)
         "os_name == 'foo' or os_name == 'fo' and os_name == 'fo'": True,
-        "not (os_name == 'foo' or os_name == 'fo' and os_name == 'fo')": False,
+        "(os_name == 'foo' or os_name == 'fo') and os_name == 'fo'": False,
 
         # x or y and z and w != (x or y and z) and w, but is instead evaluated as x or (y and z and w)
         "os_name == 'foo' or os_name == 'fo' and os_name == 'fo' and os_name == 'fo'": True,
-
-        # not not True
-        "not not os_name == 'foo'": True,
-        "not not not os_name == 'foo'": False,
     }.items():  # buildifier: @unsorted-dict-items
         _check_evaluate(env, input, want, {"os_name": "foo"})
 
-        if not input.strip("()"):
-            # These cases will just return True, because they will be evaluated
-            # and the brackets will be processed.
+        if not input:
             continue
 
         # Check that the non-strict eval gives us back the input when no env
         # is supplied.
-        _check_evaluate(env, input, input.replace("'", '"'), {}, strict = False)
+        want = input.replace("'", '"')
+        if " and " not in want and " or " not in want:
+            # The redundant parentheses are dropped
+            want = want.strip("()")
+        _check_evaluate(env, input, want, {}, strict = False)
 
 _tests.append(_logical_expression_tests)
 
@@ -223,11 +196,11 @@ def _evaluate_partial_only_extra(env):
         "platform_system == 'aarch64' and os_name == 'osx' and extra == 'foo'": "platform_system == \"aarch64\" and os_name == \"osx\"",
         "platform_system == 'aarch64' and extra == 'foo' and os_name == 'osx'": "platform_system == \"aarch64\" and os_name == \"osx\"",
         "os_name == 'osx' or extra == 'bar'": "os_name == \"osx\"",
-        "os_name == 'osx' or extra == 'foo'": "",
+        "os_name == 'osx' or extra == 'foo'": True,
         "extra == 'bar' or os_name == 'osx'": "os_name == \"osx\"",
-        "extra == 'foo' or os_name == 'osx'": "",
+        "extra == 'foo' or os_name == 'osx'": True,
         "os_name == 'win' or extra == 'bar' or os_name == 'osx'": "os_name == \"win\" or os_name == \"osx\"",
-        "os_name == 'win' or extra == 'foo' or os_name == 'osx'": "",
+        "os_name == 'win' or extra == 'foo' or os_name == 'osx'": True,
     }.items():  # buildifier: @unsorted-dict-items
         got = evaluate(
             input,
@@ -240,6 +213,20 @@ def _evaluate_partial_only_extra(env):
         _check_evaluate(env, input, want, {"extra": extra}, strict = False)
 
 _tests.append(_evaluate_partial_only_extra)
+
+def _evaluate_partial_can_be_evaluated_again(env):
+    # The remaining expression is evaluated in the analysis phase, so the
+    # escape sequences in it have to survive.
+    for input, want in {
+        "extra == 'foo' and '\\\\' not in os_name": "\"\\\\\" not in os_name",
+        "extra == 'foo' and '\\d' not in os_name": "\"\\\\d\" not in os_name",
+        "extra == 'foo' and '\\n' not in os_name": "\"\\n\" not in os_name",
+    }.items():
+        got = evaluate(input, env = {"extra": "foo"}, strict = False)
+        env.expect.that_str(got).equals(want)
+        _check_evaluate(env, got, True, {"os_name": "posix"})
+
+_tests.append(_evaluate_partial_can_be_evaluated_again)
 
 def _evaluate_with_aliases(env):
     # When
@@ -277,6 +264,52 @@ def _evaluate_with_aliases(env):
 
 _tests.append(_evaluate_with_aliases)
 
+def _evaluate_with_aliases_in_env(env):
+    # The `platform_machine` of the env may be an alias as well, e.g. when it
+    # comes from the host platform.
+    for machine, tests in {
+        "aarch64": {
+            # The other spelling of the variable
+            "platform.machine != 'arm64'": False,
+            "platform.machine == 'arm64'": True,
+        },
+        "amd64": {
+            "platform_machine != 'amd64'": False,
+            "platform_machine == 'amd64'": True,
+            "platform_machine == 'arm64'": False,
+            "platform_machine == 'x86_64'": True,
+        },
+        "arm64": {
+            "'arm64' == platform_machine": True,
+            "platform_machine != 'arm64'": False,
+            "platform_machine == 'aarch64'": True,
+            "platform_machine == 'arm64'": True,
+            "platform_machine == 'x86_64'": False,
+        },
+        "i386": {
+            # Only a literal that is an alias as a whole is replaced
+            "'i386' in platform_machine": True,
+            "platform_machine == 'i686'": True,
+            "platform_machine in 'i386,i686'": True,
+            "platform_machine in 'i686'": True,
+            "platform_machine in 'x86_32'": True,
+            "platform_machine not in 'i386,i686'": False,
+        },
+    }.items():
+        for input, want in tests.items():
+            _check_evaluate(env, input, want, {"platform_machine": machine})
+
+            # The partial evaluation gives the same result.
+            _check_evaluate(
+                env,
+                input,
+                want,
+                {"platform_machine": machine},
+                strict = False,
+            )
+
+_tests.append(_evaluate_with_aliases_in_env)
+
 def _expr_case(expr, want, env):
     return struct(expr = expr.strip(), want = want, env = env)
 
@@ -294,8 +327,13 @@ _MISC_EXPRESSIONS = [
     _expr_case('python_version > "1.7.post2"', True, {"python_version": "1.7.1"}),
     _expr_case('python_version > "1.7.post2"', True, {"python_version": "1.7.post3"}),
     _expr_case('python_version > "1.7.post2"', False, {"python_version": "1.7.0"}),
+    # The local versions cannot be used with the ordered comparisons
     _expr_case('python_version > "1.7.1+local"', False, {"python_version": "1.7.1"}),
-    _expr_case('python_version > "1.7.1+local"', True, {"python_version": "1.7.2"}),
+    _expr_case(
+        'python_version > "1.7.1+local"',
+        False,
+        {"python_version": "1.7.2"},
+    ),
     # Extra cases for the '<' operator
     _expr_case('python_version < "1.7.1"', False, {"python_version": "1.7.2"}),
     _expr_case('python_version < "1.7.3"', True, {"python_version": "1.7.2"}),
