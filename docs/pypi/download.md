@@ -364,6 +364,14 @@ skipped targets instead of an error. Check the `SKIPPED` targets in the
 output of `bazel test //...` when adding a platform.
 :::
 
+If you want the analysis of such targets to succeed, e.g. to run `bazel
+cquery` or an aspect over them, set the {flag}`--unavailable_package_mode`
+flag to `fail_at_execution`. Then the targets
+are compatible and anything that needs the package fails to build with an
+error that lists the configurations that the package is available for.
+`bazel build //...` fails for the targets that depend on the package in this
+mode. The second case is an analysis error regardless of the flag.
+
 To see which configurations a package is available for, build the
 `_no_wheel_for_current_config_error` target that is next to the last target
 of the dependency chain for the same configuration. It prints the values of
@@ -377,6 +385,14 @@ bazel build @my_hub//numpy:_no_wheel_for_current_config_error --platforms=//:my_
 Use the name of the hub from the dependency chain here, because the
 {ref}`unified @pypi hub <unified-pypi-hub>` has no such target.
 
+The same applies to the `multi_pip_parse` hubs in `WORKSPACE`: the targets
+of a package that is not in the requirements of one of the Python versions of
+the hub are incompatible with that Python version. If the package is in the
+requirements of the default Python version, then that is still used for the
+Python versions without the package, as before. The `pip_parse` hubs in
+`WORKSPACE` have a single set of requirements, so all of their packages are
+always available.
+
 Depending on a package that is not in the hub at all, e.g. because of a typo,
 is still an error, and so is using a package that is missing from the hub
 that the unified `@pypi` hub selects. The packages of a
@@ -389,7 +405,8 @@ to depend on it only on the platforms where it is available.
 :::{versionchanged} VERSION_NEXT_FEATURE
 The targets of a package that has no wheel for a platform that the hub is
 configured for are incompatible, previously the analysis of the targets that
-depend on such a package failed.
+depend on such a package failed. Added the
+{flag}`--unavailable_package_mode` flag.
 :::
 
 ### Using `download_only` attribute
