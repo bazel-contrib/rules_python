@@ -381,6 +381,7 @@ def _evaluate_set_values(env):
         "'foo' not in extras": True,
     }.items():  # buildifier: @unsorted-dict-items
         _check_evaluate(env, input, want, marker_env)
+        _check_evaluate(env, input, want, marker_env, strict = False)
 
 _tests.append(_evaluate_set_values)
 
