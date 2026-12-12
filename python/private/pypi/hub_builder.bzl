@@ -15,6 +15,7 @@ load(":pep508_evaluate.bzl", "evaluate")
 load(":python_tag.bzl", "python_tag")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
 load(":whl_config_setting.bzl", "whl_config_setting")
+load(":whl_overrides.bzl", "encode_whl_patches")
 load(":whl_repo_name.bzl", "pypi_repo_name", "whl_repo_name")
 
 def _major_minor_version(version_str):
@@ -671,10 +672,7 @@ def _whl_library_args(self, *, whl, whl_modifications):
         annotation = whl_modifications.get(whl.name),
         group_deps = group_deps,
         group_name = group_name,
-        whl_patches = {
-            p: json.encode(args)
-            for p, args in self._whl_overrides.get(whl.name, {}).items()
-        },
+        whl_patches = encode_whl_patches(self._whl_overrides.get(whl.name, {})),
     )
 
     whl_library_args.update({k: v for k, v in maybe_args.items() if v})

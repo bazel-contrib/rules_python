@@ -128,6 +128,15 @@ def _dep(*, name, extra_targets = []):
         extra_targets = extra_targets,
     )
 
+def _override(*, file = "", package = "", hub_name = "", patches = [], patch_strip = 0):
+    return struct(
+        file = file,
+        hub_name = hub_name,
+        package = package,
+        patch_strip = patch_strip,
+        patches = patches,
+    )
+
 def _mod(
         *,
         name,
@@ -226,6 +235,73 @@ def _test_simple(env):
     pypi.whl_mods().contains_exactly({})
 
 _tests.append(_test_simple)
+
+def _override_package_modules(*, package):
+    return _pypi_mock_mctx(
+        _mod(
+            name = "rules_python",
+            parse = [
+                _parse(
+                    hub_name = "pypi",
+                    python_version = "3.15",
+                    simpleapi_skip = ["simple"],
+                    requirements_lock = "requirements.txt",
+                ),
+            ],
+            override = [
+                _override(
+                    package = package,
+                    hub_name = "pypi",
+                    patches = ["//:simple.patch"],
+                    patch_strip = 1,
+                ),
+            ],
+        ),
+        os_name = "linux",
+        arch_name = "x86_64",
+    )
+
+def _test_override_package(env):
+    pypi = _parse_modules(
+        env,
+        module_ctx = _override_package_modules(package = "simple"),
+        available_interpreters = {
+            "python_3_15_host": "unit_test_interpreter_target",
+        },
+        minor_mapping = {"3.15": "3.15.19"},
+    )
+
+    pypi.whl_libraries().contains_exactly({
+        "pypi_315_simple": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef --hash=sha256:deadbaaf",
+            "whl_patches": {
+                "//:simple.patch": "{\"patch_strip\":1,\"versions\":[\"*\"]}",
+            },
+        },
+    })
+
+_tests.append(_test_override_package)
+
+def _test_override_package_unmatched(env):
+    failures = []
+    got = parse_modules(
+        module_ctx = _override_package_modules(package = "other"),
+        available_interpreters = {
+            "python_3_15_host": "unit_test_interpreter_target",
+        },
+        minor_mapping = {"3.15": "3.15.19"},
+        _fail = failures.append,
+    )
+
+    env.expect.that_bool(got == None).equals(True)
+    env.expect.that_collection(failures).contains_exactly([
+        "pip.override(package = 'other') does not match any package in hub 'pypi'",
+    ])
+
+_tests.append(_test_override_package_unmatched)
 
 def _test_pip_parse_pyproject_toml(env):
     # pip.parse() reads the version from pyproject.toml's requires-python when

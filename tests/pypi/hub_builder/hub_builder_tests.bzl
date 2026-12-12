@@ -1325,7 +1325,11 @@ def _test_simple_get_index(env):
         simpleapi_download_fn = mocksimpleapi_download,
         whl_overrides = {
             "direct_without_sha": {
-                "my_patch": 1,
+                "my_patch": struct(
+                    patch_strip = 1,
+                    versions = [],
+                    whls = ["direct_without_sha-0.0.1-py3-none-any.whl"],
+                ),
             },
         },
     )
@@ -1491,7 +1495,9 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
             "integrity": "",
             "requirement": "direct_without_sha==0.0.1",
             "urls": ["example-direct.org/direct_without_sha-0.0.1-py3-none-any.whl"],
-            "whl_patches": {"my_patch": "1"},
+            "whl_patches": {
+                "my_patch": "{\"patch_strip\":1,\"whls\":[\"direct_without_sha-0.0.1-py3-none-any.whl\"]}",
+            },
         },
         "pypi_315_git_dep": {
             "config_load": "@pypi//:config.bzl",
