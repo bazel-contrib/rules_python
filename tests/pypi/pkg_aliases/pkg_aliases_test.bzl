@@ -121,6 +121,18 @@ def _test_testonly_aliases(env):
         "_testonly_whl": ["@repo//:__pkg__"],
     })
 
+    # The `pkg` has the same default outputs as the target that it wraps.
+    env.expect.that_dict(mocks.attrs["pkg"]).contains_exactly({
+        "deps": [":_testonly_pkg"],
+        "precompile": "disabled",
+        "srcs": [":_testonly_pkg"],
+        "testonly": True,
+    })
+    env.expect.that_dict(mocks.attrs["whl"]).contains_exactly({
+        "srcs": [":_testonly_whl"],
+        "testonly": True,
+    })
+
 _tests.append(_test_testonly_aliases)
 
 def _test_testonly_aliases_are_private_by_default(env):

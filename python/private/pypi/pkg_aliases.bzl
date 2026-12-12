@@ -292,7 +292,13 @@ def _alias(_native, rules, *, name, actual, testonly, testonly_visibility, **kwa
     if name == PY_LIBRARY_PUBLIC_LABEL:
         rules.py_library(
             name = name,
+            # Include as srcs, so that `$(locations :pkg)` expands to the same
+            # files as for the `pkg` target of the whl repository.
+            srcs = [":" + impl],
+            # Include as deps, so that `PyInfo` gets propagated.
             deps = [":" + impl],
+            # The wrapped target handles the precompilation.
+            precompile = "disabled",
             testonly = True,
             **kwargs
         )
