@@ -227,6 +227,7 @@ bzl_library(
     srcs = ["pip.bzl"],
     deps = [
         "//python/private:normalize_name",
+        "//python/private/pypi:labels",
         "//python/private/pypi:multi_pip_parse",
         "//python/private/pypi:package_annotation",
         "//python/private/pypi:pip_compile",

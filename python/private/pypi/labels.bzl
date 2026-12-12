@@ -39,6 +39,48 @@ def extra_label(extra):
     """
     return "[{}]".format(extra)
 
+def _labels(tmpl, requirement):
+    name, bracket, extras = requirement.partition("[")
+    name = normalize_name(name.strip())
+    if not bracket:
+        return [tmpl.format(name, PY_LIBRARY_PUBLIC_LABEL)]
+
+    extras, _, _ = extras.partition("]")
+    extras = sorted([
+        normalize_name(extra.strip())
+        for extra in extras.split(",")
+        if extra.strip()
+    ])
+    return [tmpl.format(name, extra_label(extra)) for extra in extras or [""]]
+
+def requirement_label(tmpl, requirement, *, fail = fail):
+    """Return the label for a requirement in a hub repository.
+
+    This is public API as `pip_utils.requirement_label` in
+    `@rules_python//python:pip.bzl`, because the generated `requirements.bzl`
+    files, which may be vendored, use it.
+
+    :::{versionadded} VERSION_NEXT_FEATURE
+    :::
+
+    Args:
+        tmpl: {type}`str` the label template with two `{}` placeholders for
+            the package name and the target name.
+        requirement: {type}`str` the name of the package with at most one
+            extra, e.g. `foo`, `foo[]` or `foo[bar]`.
+        fail: the function to call on errors, used in tests.
+
+    Returns:
+        {type}`str` the label of the `pkg` target if no extras are given, the
+        label of the `[]` target if empty extras are given, or the label of
+        the `[extra]` target if one extra is given.
+    """
+    labels = _labels(tmpl, requirement)
+    if len(labels) > 1:
+        fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
+
+    return labels[0]
+
 def group_member(spec):
     """Normalize a member of a dependency group.
 
