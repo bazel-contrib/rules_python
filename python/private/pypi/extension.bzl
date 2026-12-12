@@ -26,7 +26,6 @@ load(":default_platforms.bzl", "default_platforms")
 load(":hub_builder.bzl", "hub_builder")
 load(":hub_exposure.bzl", "hub_exposure")
 load(":hub_repository.bzl", "hub_repository", "whl_config_settings_to_json")
-load(":parse_whl_name.bzl", "parse_whl_name")
 load(":pep508_env.bzl", "env")
 load(":pip_repository_attrs.bzl", "ATTRS")
 load(":platform.bzl", _plat = "platform")
@@ -34,6 +33,7 @@ load(":pypi_cache.bzl", "pypi_cache")
 load(":simpleapi_download.bzl", "simpleapi_download")
 load(":unified_hub_repo.bzl", "unified_hub_repo")
 load(":whl_library.bzl", "whl_library")
+load(":whl_overrides.bzl", "parse_whl_overrides", "unmatched_whl_overrides", "whl_overrides_for_hub")
 
 def _whl_mods_impl(whl_mods_dict):
     """Implementation of the pip.whl_mods tag class.
@@ -231,36 +231,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
     if config == None:
         return None
 
-    # TODO @aignas 2025-06-03: Merge override API with the builder?
-    _overriden_whl_set = {}
-    whl_overrides = {}
-    for module in module_ctx.modules:
-        for attr in module.tags.override:
-            if not module.is_root:
-                # Overrides are only supported in root modules. Silently
-                # ignore the override:
-                continue
-
-            if not attr.file.endswith(".whl"):
-                fail("Only whl overrides are supported at this time")
-
-            whl_name = normalize_name(parse_whl_name(attr.file).distribution)
-
-            if attr.file in _overriden_whl_set:
-                fail("Duplicate module overrides for '{}'".format(attr.file))
-            _overriden_whl_set[attr.file] = None
-
-            for patch in attr.patches:
-                if whl_name not in whl_overrides:
-                    whl_overrides[whl_name] = {}
-
-                if patch not in whl_overrides[whl_name]:
-                    whl_overrides[whl_name][patch] = struct(
-                        patch_strip = attr.patch_strip,
-                        whls = [],
-                    )
-
-                whl_overrides[whl_name][patch].whls.append(attr.file)
+    whl_overrides = parse_whl_overrides(module_ctx.modules, _fail = _fail)
 
     # Used to track all the different pip hubs and the spoke pip Python
     # versions.
@@ -272,6 +243,10 @@ You cannot use both the additive_build_content and additive_build_content_file a
 
     is_pypi_hub_reserved = module_ctx.getenv("RULES_PYTHON_PYPI_HUB_RESERVED", "0") == "1"
     renamed_default_hub = None
+
+    # The hub names as declared by the users, before the reserved `pypi` hub is
+    # renamed.
+    declared_hub_names = {}
 
     for mod in module_ctx.modules:
         for pip_attr in mod.tags.parse:
@@ -313,12 +288,18 @@ You cannot use both the additive_build_content and additive_build_content_file a
                         ),
                     )  # buildifier: disable=print
 
+            declared_hub_names[hub_name] = pip_attr.hub_name
             if hub_name not in pip_hub_map:
                 builder = hub_builder(
                     name = hub_name,
                     module_name = mod.name,
                     config = config,
-                    whl_overrides = whl_overrides,
+                    whl_overrides = whl_overrides_for_hub(
+                        whl_overrides,
+                        # A renamed hub can be referred to by both names.
+                        [hub_name, pip_attr.hub_name],
+                        _fail = _fail,
+                    ),
                     simpleapi_download_fn = simpleapi_download,
                     simpleapi_cache = simpleapi_cache,
                     # TODO @aignas 2025-09-06: do not use kwargs
@@ -372,6 +353,9 @@ You cannot use both the additive_build_content and additive_build_content_file a
     extra_aliases = {}
     whl_libraries = {}
     hubs = {}
+
+    # dict[str hub, struct]: see `unmatched_whl_overrides` for the fields.
+    hub_overrides_info = {}
     for hub in pip_hub_map.values():
         out = hub.build()
 
@@ -393,6 +377,16 @@ You cannot use both the additive_build_content and additive_build_content_file a
             # list[str]: normalized names of all packages in the hub.
             packages = out.whl_map.keys(),
         )
+        hub_overrides_info[hub.name] = struct(
+            declared_name = declared_hub_names[hub.name],
+            packages = out.whl_versions,
+            is_partial = out.is_partial,
+        )
+
+    errors = unmatched_whl_overrides(whl_overrides, hub_overrides_info)
+    if errors:
+        _fail("\n".join(errors))
+        return None
 
     configured_hubs = hub_exposure(
         module_ctx,
@@ -1108,8 +1102,47 @@ _override_tag = tag_class(
             doc = """\
 The Python distribution file name which needs to be patched. This will be
 applied to all repositories that setup this distribution via the pip.parse tag
-class.""",
-            mandatory = True,
+class.
+
+Exactly one of `file` or {attr}`pip.override.package` needs to be set.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+It is no longer mandatory, use {attr}`pip.override.package` to patch all of the
+wheels of a package.
+:::""",
+        ),
+        "hub_name": attr.string(
+            doc = """\
+The hub that the {attr}`pip.override.package` override applies to. If empty,
+it applies to all of the hubs. It is the {attr}`pip.parse.hub_name`; a hub that
+is renamed, e.g. the reserved `pypi` hub, can be referred to by both names.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::""",
+        ),
+        "package": attr.string(
+            doc = """\
+The package which needs to be patched, e.g. `foo`, or a specific version of it,
+e.g. `foo@1.2.3`. The version is compared with the version in the wheel file
+name using the PEP 440 `==` semantics, so `foo@1.2` matches `foo-1.2.0+cpu`.
+Wildcards (`foo@1.2.*`) and version specifiers are not supported. The patches
+apply to all of the wheels of the package, including the wheels that are built
+from an sdist, so that a single override works on all of the platforms.
+
+It is an error if the package, or the version of it, is not in any of the hubs
+that the override applies to, e.g. after a version bump or if the package is
+filtered out by {attr}`pip.parse.target_platforms`. The Python versions and
+platforms of a hub are checked together. The check is skipped if a part of a hub
+is not evaluated, e.g. if there is no host interpreter for a Python version.
+
+The patches of a wheel are applied in this order: the {attr}`pip.override.file`
+overrides, the `package` overrides for all hubs and then the `package` overrides
+with {attr}`pip.override.hub_name`.
+
+Exactly one of {attr}`pip.override.file` or `package` needs to be set.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::""",
         ),
         "patch_strip": attr.int(
             default = 0,
