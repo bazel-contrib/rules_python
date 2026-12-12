@@ -26,7 +26,7 @@ def whl_library_targets(
         whl_file = None,
         metadata_name = "",
         requires_dist = [],
-        provides_extra = [],
+        provides_extra = None,
         extras = [],
         entry_points = {},
         include = [],
@@ -57,7 +57,9 @@ def whl_library_targets(
             group rules which wrap this library and its fellows together.
         requires_dist: {type}`list[str]` The list of `Requires-Dist` values from
             the whl `METADATA`.
-        provides_extra: {type}`list[str]` The list of extras that the package provides.
+        provides_extra: {type}`list[str] | None` The list of extras that the
+            package provides, `None` if they are not known, see
+            {obj}`whl_library_deps_targets`.
         extras: {type}`list[str]` The list of requested extras, see
             {obj}`whl_library_deps_targets`.
         entry_points: {type}`list[dict]` A list of parsed entry point definitions.

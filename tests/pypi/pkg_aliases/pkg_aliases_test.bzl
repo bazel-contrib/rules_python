@@ -697,17 +697,28 @@ def _test_extras_aliases_union_single_repo_group(env):
         ),
     )
 
-    # The `pkg` target of the repo does not depend on the other members of
-    # the group, so the targets of the extras are used, which do.
+    # The targets of the repo do not depend on the other members of the
+    # group, so the group library is added to the targets of the extras.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_dict(got).contains_at_least({
         "_pkg": "@repo//:[]",
         "[]": "//_groups:group_pkg",
-        "[a]": "@repo//:[a]",
-        "[b]": "@repo//:[b]",
     })
     env.expect.that_dict(got).keys().not_contains("pkg")
+    env.expect.that_dict(got).keys().not_contains("[a]")
     env.expect.that_collection(py_library_calls).contains_exactly([
+        {
+            "name": "[a]",
+            "srcs": [":srcs"],
+            "deps": ["//_groups:group_pkg", "@repo//:[a]"],
+            "precompile": "disabled",
+        },
+        {
+            "name": "[b]",
+            "srcs": [":srcs"],
+            "deps": ["//_groups:group_pkg", "@repo//:[b]"],
+            "precompile": "disabled",
+        },
         {
             "name": "pkg",
             "srcs": [":srcs"],
@@ -751,6 +762,7 @@ _tests.append(_test_extras_with_deps)
 def _test_extras_aliases_group(env):
     got = {}
     got_visibility = {}
+    py_library_calls = []
 
     def _alias(*, name, actual, visibility = None, **_):
         got[name] = actual
@@ -765,11 +777,18 @@ def _test_extras_aliases_group(env):
         }),
         group_name = "group",
         native = struct(alias = _alias),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+        ),
         select = lambda value, no_match_error = None: value,
     )
 
     # The package without extras is the member of the group by default, the
-    # `[bar]` extra is not a member of the group.
+    # `[bar]` extra is not a member of the group. The `[bar]` target adds the
+    # extra to the group library and it is only the group library on the
+    # platforms that do not request the extra, like `[]`. The targets of the
+    # repos are not used directly, because they do not depend on the other
+    # members.
     # buildifier: disable=unsorted-dict-items
     env.expect.that_dict(got).contains_at_least({
         "pkg": {
@@ -783,12 +802,20 @@ def _test_extras_aliases_group(env):
             _OSX: "@repo//:[]",
             "//conditions:default": "_no_matching_repository",
         },
-        "[bar]": {
-            _LINUX: "@repo//:[bar]",
-            _OSX: "@repo//:[]",
-            "//conditions:default": "_no_matching_repository",
-        },
     })
+    env.expect.that_dict(got).keys().not_contains("[bar]")
+    env.expect.that_collection(py_library_calls).contains_exactly([
+        {
+            "name": "[bar]",
+            "srcs": [":srcs"],
+            "deps": {
+                _LINUX: ["//_groups:group_pkg", "@repo//:[bar]"],
+                _OSX: ["//_groups:group_pkg"],
+                "//conditions:default": ["//_groups:group_pkg"],
+            },
+            "precompile": "disabled",
+        },
+    ])  # buildifier: @unsorted-dict-items
     env.expect.that_dict(got_visibility).contains_at_least({
         "_pkg": ["//_groups:__subpackages__"],
     })
