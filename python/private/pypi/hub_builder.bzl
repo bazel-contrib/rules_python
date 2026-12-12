@@ -259,8 +259,6 @@ def _add_group_map(self, group_map):
     # cycles for different abis/oses? For now we will need the users to
     # assume the same groups across all versions/platforms until we start
     # using an alternative cycle resolution strategy.
-    # The members are the packages, e.g. `foo`, or the extras of the packages,
-    # e.g. `foo[bar]`.
     group_map = {
         name: [group_member(whl_name) for whl_name in whls]
         for name, whls in group_map.items()

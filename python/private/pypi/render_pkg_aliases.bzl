@@ -129,8 +129,6 @@ def render_pkg_aliases(
     whl_group_mapping = {}
     group_extras = {}
     if requirement_cycles:
-        # The members are the packages, e.g. `foo`, or the extras of the
-        # packages, e.g. `foo[bar]`.
         requirement_cycles = {
             name: [group_member(whl_name) for whl_name in whls]
             for name, whls in requirement_cycles.items()
