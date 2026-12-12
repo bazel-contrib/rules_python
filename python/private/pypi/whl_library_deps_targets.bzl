@@ -32,6 +32,7 @@ def whl_library_deps_targets(
         extras = [],
         include = [],
         hub_extras = None,
+        deps_with_extras = False,
         deps_without_extras = False,
         group_deps = [],
         group_name = None,
@@ -85,18 +86,28 @@ def whl_library_deps_targets(
             because an unknown extra has no dependencies. A warning is
             printed for them, like `pip` does.
         include: {type}`list[str]` The list of packages to include.
-        hub_extras: {type}`dict[str, list[str]] | None` The extras of
-            each package that are requested in the hub, which is the
-            `packages` value of the hub `config.bzl`. The `[<extra>]` targets
-            are created for the extras of this package, because the hub has
-            aliases to them.
+        hub_extras: {type}`dict[str, list[str] | None] | None` The extras of
+            each package that are available in the hub, which is the
+            `packages` value of the hub `config.bzl`. A dependency on an
+            extra that is not available uses the package without that extra
+            and a warning is printed. The `[<extra>]` targets are created for
+            the extras of this package, because the hub has aliases to them.
+            A `None` value means that no extras are available.
+        deps_with_extras: {type}`bool` Use the extras written in
+            `requires_dist` for the dependencies, e.g. `bar[socks]` is a
+            dependency on the `[socks]` target of `bar`. This needs
+            `dep_template` to point to a hub repository, which has the
+            `[<extra>]` targets for all of the extras in `hub_extras`. Without
+            it the `pkg` targets of the dependencies are used, which include
+            the extras from their requirement lines.
         deps_without_extras: {type}`bool` Use the `[]` targets for the
             dependencies that are written without extras in `requires_dist`,
             e.g. `Requires-Dist: bar` is a dependency on the `[]` target of
-            `bar`. This needs `dep_template` to point to a hub repository,
-            which is where the value comes from. Without it the `pkg`
-            targets of the dependencies are used, which include all of the
-            extras from their requirement lines.
+            `bar`, and for the dependencies on the extras that are not
+            available. This needs `dep_template` to point to a hub
+            repository, which is where the value comes from. Without it the
+            `pkg` targets of the dependencies are used, which include all of
+            the extras from their requirement lines.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         tags: {type}`list[str]` The tags set on the targets.
@@ -190,13 +201,19 @@ def whl_library_deps_targets(
     # NOTE: the hub extras are requested for any version of the package in the
     # hub, so the warning below may be for a version that the extra is not
     # requested for.
-    self_hub_extras = (hub_extras or {}).get(self_name, [])
+    # A `None` value is the format of the `packages` in the hub `config.bzl`
+    # before the extras were recorded.
+    self_hub_extras = (hub_extras or {}).get(self_name) or []
     unknown_extras = sorted({
         normalize_name(e): None
         for e in requested_extras + list(self_hub_extras)
         if normalize_name(e) not in provided_extras
     })
     extras_targets = sorted(provided_extras.keys() + unknown_extras)
+    used_extras = {
+        normalize_name(e): None
+        for e in requested_extras + list(self_hub_extras)
+    }
 
     # The name and the version of the package for the warnings.
     self_desc = " ".join([metadata_name] + [
@@ -267,6 +284,19 @@ def whl_library_deps_targets(
     # dep and the expression.
     settings = {}
 
+    # The dependencies on the extras that are not available in the hub, they
+    # are the same for all of the targets, so they are collected to warn once.
+    missing_extras = {}
+
+    def _pkg_label(dep):
+        # The dependencies on the packages without extras are returned as
+        # `foo[]`, if they need to use the `[]` target.
+        dep_name, _, extra = dep.partition("[")
+        return dep_template.format(
+            name = dep_name,
+            target = extra_label(extra.rstrip("]")) if extra else PY_LIBRARY_PUBLIC_LABEL,
+        )
+
     reqs = parse_requires_dist(requires_dist)
 
     # The targets of the extras use the same requirements, so the markers are
@@ -274,21 +304,12 @@ def whl_library_deps_targets(
     cache = deps_cache(include)
     select_fn = rules.select if hasattr(rules, "select") else select
 
-    def _pkg_label(dep):
-        # The dependencies without extras are returned as `foo[]`, if they
-        # need to use the package without extras.
-        dep_name, bracket, _ = dep.partition("[")
-        return dep_template.format(
-            name = dep_name,
-            target = extra_label("") if bracket else PY_LIBRARY_PUBLIC_LABEL,
-        )
-
     def _whl_label(dep):
         # The wheels of the same package as `_pkg_label` uses.
-        dep_name, bracket, _ = dep.partition("[")
+        dep_name, _, extra = dep.partition("[")
         return dep_template.format(
             name = dep_name,
-            target = whl_extra_label("") if bracket else WHEEL_FILE_PUBLIC_LABEL,
+            target = whl_extra_label(extra.rstrip("]")) if extra else WHEEL_FILE_PUBLIC_LABEL,
         )
 
     for name, whl_name, extra, want_extras in pkg_targets:
@@ -298,8 +319,15 @@ def whl_library_deps_targets(
             cache = cache,
             excludes = _excludes(extra),
             extras = want_extras,
+            keep_extras = deps_with_extras,
+            available_extras = hub_extras,
             empty_extras = deps_without_extras,
         )
+
+        # The targets of the extras that are not requested are not used, so
+        # there is nothing to warn about.
+        if not extra or extra in used_extras:
+            missing_extras.update({dep: None for dep in package_deps.missing_extras})
         conditions = _conditions(settings, package_deps)
 
         # Each library has a target with its wheel and the wheels of its
@@ -350,6 +378,22 @@ def whl_library_deps_targets(
             expression = expression,
             visibility = ["//visibility:private"],
         )
+
+    if missing_extras:
+        # A single line for all of the targets and the platforms of this
+        # repository. The dependencies are only known here, where the
+        # `METADATA` of the wheel is read, so the warnings of the whl
+        # repositories of a hub cannot be combined.
+        rules.warn((
+            "WARNING: {hub}: {} requires {deps}, but these extras are not in " +
+            "the lock file; add them to the requirements or the lock file"
+        ).format(
+            self_desc,
+            # The hub or, if the whl repositories depend on each other, the
+            # whl repository of this package.
+            hub = dep_template.format(name = self_name, target = "").partition("//")[0],
+            deps = ", ".join(sorted(missing_extras)),
+        ))
 
 def _conditions(settings, package_deps):
     return {

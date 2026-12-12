@@ -393,15 +393,76 @@ def test_deps_with_extras_excludes_and_includes(env):
     got = deps(
         "foo",
         requires_dist = ["bar", "bar[socks]", "baz[a]", "baz[b]", "qux[b]"],
-        # The excludes are dependencies and the includes are packages
+        # The excludes are dependencies and the includes are packages. A
+        # package is excluded together with its extras, e.g. a fellow member
+        # of a dependency group.
         excludes = ["Bar", "baz[A]"],
         include = ["bar", "baz"],
         keep_extras = True,
     )
 
-    env.expect.that_collection(got.deps).contains_exactly(["bar[socks]", "baz[b]"])
+    env.expect.that_collection(got.deps).contains_exactly(["baz[b]"])
 
 _tests.append(test_deps_with_extras_excludes_and_includes)
+
+def test_deps_with_missing_extras(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "bar[socks]",
+            "baz[a,gone]; sys_platform == 'linux'",
+            "qux",
+            "qux[gone]; sys_platform == 'linux'",
+            "quux[gone]",
+            "unknown[any]",
+        ],
+        keep_extras = True,
+        available_extras = {"bar": ["socks"], "baz": ["a"], "quux": [], "qux": []},
+    )
+
+    # The extras that are not available are dropped and the package itself is
+    # used if there are no other extras.
+    env.expect.that_collection(got.deps).contains_exactly(["bar[socks]", "quux", "qux", "unknown[any]"])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "baz[a]": "sys_platform == \"linux\"",
+    })
+    env.expect.that_collection(got.missing_extras).contains_exactly(["baz[gone]", "quux[gone]", "qux[gone]"])
+
+_tests.append(test_deps_with_missing_extras)
+
+def test_deps_with_missing_extras_of_excluded(env):
+    got = deps(
+        "foo",
+        requires_dist = ["bar[gone]", "baz[gone]"],
+        excludes = ["bar"],
+        keep_extras = True,
+        available_extras = {"bar": [], "baz": []},
+    )
+
+    # The dependency on the excluded package is dropped, so there is nothing
+    # to add to the lock file for it.
+    env.expect.that_collection(got.deps).contains_exactly(["baz"])
+    env.expect.that_collection(got.missing_extras).contains_exactly(["baz[gone]"])
+
+_tests.append(test_deps_with_missing_extras_of_excluded)
+
+def test_deps_with_missing_extras_that_are_not_used(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "bar[gone]; extra == 'x'",
+            "baz[gone]; extra == 'y'",
+        ],
+        extras = ["x"],
+        keep_extras = True,
+        available_extras = {"bar": [], "baz": []},
+    )
+
+    # Only the requirements of the requested extras are missing something.
+    env.expect.that_collection(got.deps).contains_exactly(["bar"])
+    env.expect.that_collection(got.missing_extras).contains_exactly(["bar[gone]"])
+
+_tests.append(test_deps_with_missing_extras_that_are_not_used)
 
 def test_deps_without_extras(env):
     got = deps(
@@ -471,6 +532,37 @@ def _test_deps_cache(env):
     env.expect.that_collection(cache.include.keys()).contains_exactly(["bar", "baz", "foo", "qux"])
 
 _tests.append(_test_deps_cache)
+
+def test_deps_with_missing_extras_and_without_extras(env):
+    got = deps(
+        "foo",
+        requires_dist = ["bar[socks]", "baz[gone]", "qux"],
+        keep_extras = True,
+        available_extras = {"bar": ["socks"], "baz": [], "qux": ["other"]},
+        empty_extras = True,
+    )
+
+    # The package without extras is used if none of the extras are available.
+    env.expect.that_collection(got.deps).contains_exactly(["bar[socks]", "baz[]", "qux[]"])
+    env.expect.that_collection(got.missing_extras).contains_exactly(["baz[gone]"])
+
+_tests.append(test_deps_with_missing_extras_and_without_extras)
+
+def test_deps_with_extras_of_packages_without_known_extras(env):
+    got = deps(
+        "foo",
+        requires_dist = ["bar[socks]", "baz"],
+        keep_extras = True,
+        # The `packages` of a hub `config.bzl` in the format from before the
+        # extras were recorded.
+        available_extras = {"bar": None, "baz": None},
+    )
+
+    # No extras are available, so there are no dependencies on them.
+    env.expect.that_collection(got.deps).contains_exactly(["bar", "baz"])
+    env.expect.that_collection(got.missing_extras).contains_exactly(["bar[socks]"])
+
+_tests.append(test_deps_with_extras_of_packages_without_known_extras)
 
 def deps_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(

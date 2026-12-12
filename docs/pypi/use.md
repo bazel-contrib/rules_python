@@ -108,16 +108,31 @@ If the lock file requests two or more extras for a package on a platform, then
 instead of an alias. It does not have the `pypi_name` and `pypi_version` tags,
 only the targets in the whl repositories have them.
 
+The dependencies of the packages use the extras written in the wheel
+`METADATA`, so if `foo` depends on `bar[socks]`, then `@pypi//foo` depends on
+`@pypi//bar:[socks]`. If the extra is not in the lock file, then `@pypi//foo`
+depends on `@pypi//bar` like before and a warning asking you to add
+`bar[socks]` to the requirements or the lock file is printed when the package
+is loaded. There is one warning for each wheel, which names the hub, or the
+repository of the wheel if there is no hub, and lists all of the extras that
+are missing, e.g.
+`WARNING: @pypi: foo 1.0 requires bar[socks], but these extras are not in the
+lock file; add them to the requirements or the lock file`. For example, when
+compiling the requirements with `uv pip compile`, pass `--no-strip-extras` to
+keep the extras in the output. The wheel repositories do not know the
+platforms of the hub, so only the `extra` in the markers of the requirement is
+evaluated: `bar[win]; sys_platform == "win32"` results in a warning even if the
+hub has no Windows platforms.
+
 With a `uv.lock` file a package has all of the extras that are recorded for
 it in the lock file, so `@pypi//foo` may have more extras than any one of the
-packages that depend on it requests. The dependencies between the packages
-then use the `[]` targets if the wheel `METADATA` requests the dependency
-without extras, e.g. `Requires-Dist: foo`, and the targets with all of the
-extras if it requests any, e.g. `Requires-Dist: foo[bar]`. With a requirements
-file the dependencies always use the targets with all of the extras, because
-`pip` installs the extras of a requirement for everything that depends on it.
-A hub that uses both kinds of lock files is like a hub with only requirements
-files.
+packages that depend on it requests. The dependencies that the wheel
+`METADATA` requests without extras, e.g. `Requires-Dist: bar`, then use the
+`[]` targets, and so do the dependencies on the extras that are not in the
+lock file. With a requirements file such dependencies use the targets with
+all of the extras, e.g. `@pypi//bar`, because `pip` installs the extras of a
+requirement for everything that depends on it. A hub that uses both kinds of
+lock files is like a hub with only requirements files.
 
 All of the targets of a package that is in an
 {attr}`pip.parse.experimental_requirement_cycles` group include the whole
@@ -144,7 +159,10 @@ When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
 wheels. Their `pkg` targets include the extras from the lock file and they
 have the `[]` target and the `[extra]` targets for the extras used in the lock
-file and for all of the extras that the package provides.
+file and for all of the extras that the package provides. The repositories of
+the wheels depend on each other directly, like with `pip_parse` in `WORKSPACE`
+without `use_hub_alias_dependencies`, and they use the extras from the wheel
+`METADATA` that are in the lock file in the same way as with a hub.
 
 The `whl` targets, e.g. `@pypi//foo:whl`, include the wheels of the
 dependencies of the extras requested in the lock file, like the `pkg` targets
@@ -161,7 +179,10 @@ The `[]` and `[extra]` targets were added.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-A warning is printed for the extras that the package does not provide.
+The dependencies of the packages use the extras from the wheel `METADATA`,
+previously such extras were ignored. A warning is printed for the extras that
+the package does not provide and for the extras from the wheel `METADATA` that
+are not in the lock file.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE

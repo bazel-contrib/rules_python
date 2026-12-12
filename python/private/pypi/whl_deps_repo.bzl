@@ -11,15 +11,18 @@ whl_deps_attrs = {
 The label of a `.bzl` file with the configuration of the hub repository, e.g.
 `@pypi//:config.bzl`. It is loaded by the `BUILD.bazel` file of the wheel
 repository and must define:
-* `packages`: {type}`dict[str, None]` the normalized names of the packages in
-  the hub as keys. The dependencies on the packages that are not in it are
-  dropped.
+* `packages`: {type}`dict[str, list[str]]` the normalized names of the
+  packages in the hub mapped to the extras that the lock file has for them.
+  The dependencies on the packages that are not in it are dropped and the
+  dependencies on the extras that are not in it use the package without
+  them. A `None` value means that no extras are available.
 * `deps_without_extras`: {type}`bool` whether the dependencies that are
   written without extras in the wheel `METADATA` use the `[]` targets of the
   packages instead of the `pkg` targets.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-The file must define `deps_without_extras`.
+The file must define `deps_without_extras` and the values of `packages` are
+the extras of the packages.
 :::
 """,
     ),

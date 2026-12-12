@@ -34,3 +34,15 @@ py_test(
         "@whl_library_extras_direct_dep//:[nope]",
     ],
 )
+
+py_test(
+    name = "whl_library_transitive_extras_test",
+    srcs = ["whl_library_transitive_extras_test.py"],
+    target_compatible_with = SUPPORTS_BZLMOD,
+    deps = [
+        # The METADATA of the consumer requires `pkg[optional]`. There is no
+        # hub, so the `pkg` target of the dependency is used, which includes
+        # the extras of its requirement and not the ones from the METADATA.
+        "@whl_library_extras_consumer//:pkg",
+    ],
+)

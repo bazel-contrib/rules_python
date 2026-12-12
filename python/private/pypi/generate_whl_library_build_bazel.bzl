@@ -108,6 +108,16 @@ def generate_whl_library_build_bazel(
     if requires_dist:
         kwargs["requires_dist"] = requires_dist
 
+        # The hub repositories have the targets for the extras of the
+        # packages. Without the hub, e.g. `pip_parse` in `WORKSPACE`, the whl
+        # repositories depend on each other and have the targets for the
+        # extras that they provide or that are requested, so the config of
+        # the dependencies is needed to know which ones are locked. Without
+        # either the `pkg` targets of the dependencies, which include the
+        # extras from their requirement lines, are used like before.
+        if config_load or "//:" not in (kwargs.get("dep_template") or "//:"):
+            kwargs["deps_with_extras"] = True
+
     loads.extend([
         """load("@rules_python//python/private/pypi:{}.bzl", "{}")""".format(fn, fn),
     ])

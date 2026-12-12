@@ -65,6 +65,7 @@ def deps(
         excludes = [],
         include = [],
         keep_extras = False,
+        available_extras = None,
         empty_extras = False,
         cache = None):
     """Get the dependencies from the RequiresDist of the wheel METADATA
@@ -80,10 +81,17 @@ def deps(
         extras: {type}`list[str]` the requested extras to generate targets for.
         keep_extras: {type}`bool` keep the extras of the dependencies, if
             `True`, the dependencies with extras are returned as `foo[bar]`.
-        empty_extras: {type}`bool` return the dependencies that are written
+        available_extras: {type}`dict[str, list[str]] | None` the extras that
+            are available for each package. A dependency on an extra that is
+            not available is returned as a dependency on the package without
+            that extra. All of the extras are available if it is `None`. Only
+            used if `keep_extras` is set.
+        empty_extras: {type}`bool` return the dependencies on the packages
             without extras as `foo[]`, so that the package without extras
             can be used for them instead of the package with all of the
-            requested extras.
+            requested extras. These are the dependencies that are written
+            without extras and, if `keep_extras` is set, the ones that have
+            no available extras.
         cache: {type}`struct | None` the result of {obj}`deps_cache` to reuse
             across the calls with the same `reqs`. Its `include` is used
             instead of the `include` arg.
@@ -93,18 +101,21 @@ def deps(
         * deps: {type}`list[str]` dependencies to include unconditionally.
         * deps_select: {type}`dict[str, list[str]]` dependencies to include on particular
               subset of target platforms.
+        * missing_extras: {type}`list[str]` dependencies on the extras that are
+              not available, e.g. `foo[bar]`.
 
         The dependencies are normalized names, e.g. `foo`, or normalized names
         with a single extra, e.g. `foo[bar]`, if the dependency is requested
         with extras and `keep_extras` is set. A dependency with multiple
         extras, e.g. `foo[bar,baz]`, is returned as `foo[bar]` and `foo[baz]`.
-        A dependency without extras is returned as `foo[]` if `empty_extras`
-        is set.
+        A dependency on the package without extras is returned as `foo[]` if
+        `empty_extras` is set.
     """
     if not reqs:
         return struct(
             deps = [],
             deps_select = {},
+            missing_extras = [],
         )
 
     deps = {}
@@ -117,6 +128,7 @@ def deps(
     excludes = {group_member(x): None for x in excludes}
 
     reqs_by_dep = {}
+    missing_extras = {}
 
     for req in reqs:
         # drop self edges
@@ -126,17 +138,40 @@ def deps(
         if include and req.name_ not in include:
             continue
 
-        if keep_extras and req.extras:
-            dep_names = ["{}[{}]".format(req.name_, e) for e in req.extras]
+        # The excluded packages are excluded with all of their extras,
+        # because the extras depend on the package itself.
+        if req.name_ in excludes:
+            continue
+
+        dep_names = []
+        available = None
+        if available_extras != None and req.name_ in available_extras:
+            # A `None` value is the format of the `packages` in the hub
+            # `config.bzl` before the extras were recorded, so the extras of
+            # the package are not known and none are available.
+            available = available_extras[req.name_] or []
+        for e in req.extras if keep_extras else []:
+            dep = "{}[{}]".format(req.name_, e)
+            if available == None or e in available:
+                dep_names.append(dep)
+            elif not req.marker or _evaluate_any(req, want_extras, cache.markers):
+                # Only the requirements that are used with the given extras
+                # are missing something.
+                missing_extras[dep] = None
+
+        # Without any extras that can be used, depend on the package itself.
+        # If the extras of the requirement are not used at all, then it is
+        # the package with all of the requested extras.
+        if dep_names:
+            pass
+        elif empty_extras and (keep_extras or not req.extras):
+            dep_names = [req.name_ + "[]"]
         else:
             dep_names = [req.name_]
 
         for dep in dep_names:
-            if dep in excludes:
-                continue
-            if empty_extras and not req.extras:
-                dep = dep + "[]"
-            reqs_by_dep.setdefault(dep, []).append(req)
+            if dep not in excludes:
+                reqs_by_dep.setdefault(dep, []).append(req)
 
     for dep, dep_reqs in reqs_by_dep.items():
         _add_reqs(
@@ -154,6 +189,7 @@ def deps(
             d: markers
             for d, markers in sorted(deps_select.items())
         },
+        missing_extras = sorted(missing_extras),
     )
 
 def _add(deps, deps_select, dep, markers = None):

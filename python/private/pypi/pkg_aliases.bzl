@@ -156,6 +156,9 @@ def pkg_aliases(
             group_deps = group_deps,
             group_name = group_name,
             dep_template = "//{name}:{target}",  # this is const in this setting
+            # NOTE: the extras that are available in the hub are not passed,
+            # so all of the extras of the dependencies are expected to be.
+            deps_with_extras = True,
             visibility = ["//visibility:public"],
             native = _native,
             rules = rules,
