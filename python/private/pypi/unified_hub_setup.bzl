@@ -76,6 +76,7 @@ def define_pypi_package_targets(name, pkg_hubs, extra_aliases, hubs, default_hub
                     missing_errors[err_target] = {
                         "hub_name": hub,
                         "package_name": pkg_name if alias_name in _STANDARD_ALIASES else (pkg_name + ":" + alias_name),
+                        "venv_hub": venvs.get(hub, ""),
                     }
                 select_map["//:_is_venv_" + hub] = ":{}".format(err_target)
 

@@ -6,7 +6,13 @@ load("//python/private:reexports.bzl", "BuiltinPyInfo")
 def _missing_package_error_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".error")
 
-    if ctx.attr.hub_name:
+    if ctx.attr.hub_name and ctx.attr.venv_hub:
+        # The package may be in the hub, so the usual fix is to select it.
+        hub_clause = ' when building under the venv "{venv}" of PyPI hub "{hub}". Try adding it to the dependency_groups of this venv in pip.configure, or to the requirements of the hub if it is not there (e.g. requirements_lock or requirements_by_platform in pip.parse)'.format(
+            venv = ctx.attr.hub_name,
+            hub = ctx.attr.venv_hub,
+        )
+    elif ctx.attr.hub_name:
         hub_clause = ' when building under PyPI hub "{hub}". Try adding it to the requirements of this hub (e.g. requirements_lock or requirements_by_platform in pip.parse)'.format(
             hub = ctx.attr.hub_name,
         )
@@ -39,5 +45,8 @@ missing_package_error = rule(
     attrs = {
         "hub_name": attr.string(mandatory = True),
         "package_name": attr.string(mandatory = True),
+        "venv_hub": attr.string(
+            doc = "The hub that provides the packages, if `hub_name` is a venv created with `pip.configure`.",
+        ),
     },
 )
