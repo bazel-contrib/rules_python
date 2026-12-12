@@ -115,7 +115,9 @@ def _test_hub_pkg_with_many_extras(name):
                 **(kwargs | {"name": name + "_" + kwargs["name"]})
             ),
         ),
-        select = lambda values, **_: values["//_config:is_cp312_linux_x86_64"],
+        # Use the platform with many extras; the other calls are for the
+        # aliases that are not created here.
+        select = lambda values, **_: values.get("//_config:is_cp312_linux_x86_64"),
     )
     analysis_test(
         name = name,
