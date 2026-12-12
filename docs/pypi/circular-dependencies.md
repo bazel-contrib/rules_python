@@ -84,8 +84,9 @@ only the extra needs to be a member of the group:
 
 Only the targets of the members, `@pypi//foo:[bar]` and `@pypi//baz`, are
 then part of the group and the other targets of `foo`, e.g. `@pypi//foo:[]`,
-can be used without the group. The `whl` targets do not use the extras, so
-only the packages without extras are part of the group for the `whl` targets.
+can be used without the group. There are no `whl` targets for the extras, so
+`@pypi//foo:whl` is a part of the group if `foo` or any of its extras is a
+member.
 
 The extras have to be listed explicitly. If `foo` and `baz` are the members
 and `baz` depends on `foo[bar]`, the build fails with an error asking you to

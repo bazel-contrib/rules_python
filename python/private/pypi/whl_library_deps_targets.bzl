@@ -107,6 +107,11 @@ def whl_library_deps_targets(
         "{}[{}]".format(self_name, extra) if extra else self_name
     ) in members
 
+    # There are no whl targets for the extras, so for the whl targets the
+    # package is a member if the package or any of its extras is a member.
+    whl_members = {m.partition("[")[0]: None for m in members}
+    is_whl_member = self_name in whl_members
+
     # If this library is a member of a group, its public label aliases need to
     # point to the group implementation rule not the implementation rules. We
     # also need to mark the implementation rules as visible to the group
@@ -171,7 +176,7 @@ def whl_library_deps_targets(
     ])
     for extra in unknown_extras:
         rules.warn("WARNING: {} does not provide the extra '{}'".format(self_desc, extra))
-    whl_file_label = _name("", WHEEL_FILE_PUBLIC_LABEL)
+    whl_file_label = ("_" if group_label and is_whl_member else "") + WHEEL_FILE_PUBLIC_LABEL
 
     # The `pkg` target includes the requested extras, so the package without
     # extras needs a separate target if any are requested. In the legacy mode
@@ -193,7 +198,7 @@ def whl_library_deps_targets(
         for extra in [""] + extras_targets:
             if is_member(extra):
                 aliases[extra_label(extra) if extra else PY_LIBRARY_PUBLIC_LABEL] = group_label.format(PY_LIBRARY_PUBLIC_LABEL)
-        if is_member(""):
+        if is_whl_member:
             aliases[WHEEL_FILE_PUBLIC_LABEL] = group_label.format(WHEEL_FILE_PUBLIC_LABEL)
 
     if not requires_dist:
@@ -241,15 +246,14 @@ def whl_library_deps_targets(
 
     if hasattr(native, "filegroup"):
         # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
-        # The transitive dependencies are available via the `data` attribute. There are
-        # no whl targets for the extras, so only the packages without extras can be
-        # members of the group for the whl targets and only the requested extras are
-        # included, like in the `pkg` target.
+        # The transitive dependencies are available via the `data` attribute. Only the
+        # requested extras are included, like in the `pkg` target, and the members of
+        # the group are compared by the package name, see `whl_members` above.
         whl_deps = deps(
             name = self_name,
             requires_dist = requires_dist,
             include = include,
-            excludes = members if is_member("") else [],
+            excludes = whl_members if is_whl_member else [],
             extras = requested_extras,
         )
         native.filegroup(
@@ -261,7 +265,7 @@ def whl_library_deps_targets(
                 conditions = _conditions(settings, whl_deps),
                 label = whl_label,
             ),
-            visibility = _visibility(""),
+            visibility = visibility if group_label and not is_whl_member else impl_vis,
         )
 
     for name, extra, want_extras in pkg_targets if hasattr(rules, "py_library") else []:

@@ -65,11 +65,11 @@ def _generate_group_libraries(repo_prefix, group_name, group_members):
           which make up the group, optionally with a single extra, e.g. `foo[bar]`.
     """
 
-    # The whl targets do not use the extras, so only the packages without
-    # extras are members for the whl targets.
+    # There are no whl targets for the extras, so the package of each member
+    # is a member for the whl targets.
     group_members = sorted([group_member(d) for d in group_members])
-    whl_members = [d for d in group_members if "[" not in d]
     packages = sorted({_package(d): None for d in group_members})
+    whl_members = packages
 
     if repo_prefix:
         lib_dependencies = [

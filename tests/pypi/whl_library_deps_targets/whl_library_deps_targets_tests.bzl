@@ -489,6 +489,59 @@ def _test_extras_in_group(env):
 
 _tests.append(_test_extras_in_group)
 
+def _test_whl_of_extra_in_group_legacy(env):
+    # The `a` extra of `foo` is in a cycle with `bar`. There are no whl targets
+    # for the extras, so the whl targets of both packages are in the group
+    # and do not depend on each other.
+    for name, kwargs in {
+        "bar": dict(requires_dist = ["foo[a]", "qux"]),
+        "foo": dict(
+            requires_dist = ["bar; extra == 'a'", "baz"],
+            provides_extra = ["a"],
+            extras = ["a"],
+        ),
+    }.items():
+        alias_calls = []
+        filegroup_calls = []
+
+        whl_library_deps_targets(
+            name = name + "-1-py3-none-any.whl",
+            metadata_name = name,
+            dep_template = "@pip_{name}//:{target}",
+            group_name = "g",
+            group_deps = ["foo[a]", "bar"],
+            repo = None,
+            aliases = {},
+            native = struct(
+                filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
+                alias = lambda **kwargs: alias_calls.append(kwargs),
+            ),
+            rules = struct(
+                py_library = lambda **kwargs: None,
+                env_marker_setting = lambda **kwargs: None,
+            ),
+            **kwargs
+        )
+
+        env.expect.where(name = name).that_collection([
+            (c["name"], c["data"], c["visibility"])
+            for c in filegroup_calls
+        ]).contains_exactly([
+            (
+                "_whl",
+                ["@pip_qux//:whl"] if name == "bar" else ["@pip_baz//:whl"],
+                ["@pip__config//_groups:__pkg__"],
+            ),
+        ])
+        env.expect.where(name = name).that_collection([
+            (c["name"], c["actual"])
+            for c in alias_calls
+        ]).contains_at_least([
+            ("whl", "@pip__config//_groups:g_whl"),
+        ])
+
+_tests.append(_test_whl_of_extra_in_group_legacy)
+
 def _test_extras_of_members_outside_group(env):
     for group_deps, want in {
         # The extras that are members or that are not in the hub and the

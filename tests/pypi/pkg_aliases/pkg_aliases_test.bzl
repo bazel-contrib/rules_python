@@ -780,10 +780,12 @@ def _test_extras_aliases_group_with_extras(env):
         "[]": "@repo//:[]",
         "[bar]": "//_groups:group_pkg",
         "_[bar]": "@repo//:[bar]",
-        "whl": "@repo//:whl",
+        # There are no whl targets for the extras, so the whl of the package
+        # is in the group.
+        "whl": "//_groups:group_whl",
+        "_whl": "@repo//:whl",
     })
     env.expect.that_collection(got.keys()).not_contains("_pkg")
-    env.expect.that_collection(got.keys()).not_contains("_whl")
 
 _tests.append(_test_extras_aliases_group_with_extras)
 

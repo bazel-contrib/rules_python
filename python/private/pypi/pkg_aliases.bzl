@@ -153,11 +153,11 @@ def pkg_aliases(
         )
         target_names = {}
     else:
-        # The `pkg` targets are created by `_pkg_targets` below. The whl
-        # targets do not use the extras, so only the package without extras
-        # can be a member of the group.
+        # The `pkg` targets are created by `_pkg_targets` below. There are no
+        # whl targets for the extras, so the whl target is in the group if
+        # the package or any of its extras is a member.
         target_names = {
-            WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_IMPL_LABEL if "" in group_extras else WHEEL_FILE_PUBLIC_LABEL,
+            WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_IMPL_LABEL if group_extras else WHEEL_FILE_PUBLIC_LABEL,
         }
 
     target_names = target_names | {
@@ -225,7 +225,7 @@ def pkg_aliases(
             **kwargs
         )
 
-    if "" in group_extras:
+    if group_extras:
         _native.alias(
             name = WHEEL_FILE_PUBLIC_LABEL,
             actual = "//_groups:{}_whl".format(group_name),
