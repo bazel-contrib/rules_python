@@ -137,6 +137,13 @@ and include only the wheels of the package and its dependencies without extras.
 In `WORKSPACE` they include the wheels of the dependencies of the extras
 requested in the lock file like before.
 
+The packages in a dependency group can also have only some of their extras in
+the group, see the [circular dependencies](./circular-dependencies) docs. A
+member without extras, e.g. `foo`, is only the package without extras, so a
+cycle that goes through `foo[bar]` needs `foo[bar]` as a member. If a member
+of the group depends on `foo[bar]` and only `foo` is a member, the build fails
+with an error asking you to add `foo[bar]` to the group.
+
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets were added.
 :::
