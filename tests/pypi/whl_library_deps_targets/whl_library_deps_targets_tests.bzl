@@ -282,7 +282,7 @@ def _test_unknown_extras_in_hub(env):
         ("[nope]", ["srcs", "@pypi//bar:pkg"]),
     ])
     env.expect.that_collection(warnings).contains_exactly([
-        "WARNING: Foo 1.0 does not provide the extra 'nope'",
+        "WARNING: @pypi: Foo 1.0 does not provide the extra 'nope'",
     ])
 
 _tests.append(_test_unknown_extras_in_hub)
@@ -323,7 +323,7 @@ def _test_unknown_extras_in_hub_no_deps(env):
         ("_whl[]", ":whl"),
     ])
     env.expect.that_collection(warnings).contains_exactly([
-        "WARNING: foo does not provide the extra 'nope'",
+        "WARNING: @pypi: foo does not provide the extra 'nope'",
     ])
 
 _tests.append(_test_unknown_extras_in_hub_no_deps)
@@ -389,7 +389,7 @@ def _test_requested_extras(env):
         ),
     )
     env.expect.that_collection(warnings).contains_exactly([
-        "WARNING: Foo does not provide the extra 'nope'",
+        "WARNING: @pip_foo: Foo does not provide the extra 'nope'",
     ])
 
     # The `pkg` target includes the requested extras, which is needed if there

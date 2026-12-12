@@ -18,6 +18,7 @@ load(
     "expect_installed",
     "expect_no_cycle",
     "pkg",
+    "pkg_versions",
 )
 
 _tests = []
@@ -323,10 +324,10 @@ _tests.append(_test_group_with_unrelated_packages)
 
 def _test_versions_for_each_python(env):
     packages = {
-        "a": {
+        "a": pkg_versions({
             "1.0": pkg(requires_dist = ["b"]),
             "2.0": pkg(),
-        },
+        }),
         "b": pkg(requires_dist = ["a"]),
     }
     lock = {
@@ -499,7 +500,7 @@ def _test_extras_that_are_not_provided(env):
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"linux": ["a", "b"]})
     env.expect.that_collection(graph.warnings).contains_exactly([
-        "WARNING: a does not provide the extra 'ghost'",
+        "WARNING: @pypi: a does not provide the extra 'ghost'",
     ])
 
 _tests.append(_test_extras_that_are_not_provided)
