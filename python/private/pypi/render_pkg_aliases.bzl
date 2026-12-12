@@ -22,7 +22,7 @@ load(
     ":generate_group_library_build_bazel.bzl",
     "generate_group_library_build_bazel",
 )  # buildifier: disable=bzl-visibility
-load(":labels.bzl", "group_member")
+load(":labels.bzl", "group_member", "group_name_by_package")
 
 NO_MATCH_ERROR_MESSAGE_TEMPLATE = """\
 No matching wheel for current configuration's Python version.
@@ -134,10 +134,10 @@ def render_pkg_aliases(
             for name, whls in requirement_cycles.items()
         }
 
-        for group_name, members in requirement_cycles.items():
+        whl_group_mapping = group_name_by_package(requirement_cycles)
+        for members in requirement_cycles.values():
             for member in members:
                 whl_name, _, extra = member.partition("[")
-                whl_group_mapping[whl_name] = group_name
                 group_extras.setdefault(whl_name, []).append(extra.rstrip("]"))
 
         # The package without extras is the default member.

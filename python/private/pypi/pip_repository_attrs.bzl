@@ -81,6 +81,8 @@ only the target of that extra, e.g. `@pypi//foo:[bar]`, is part of the cycle.
 The extras have to be listed explicitly: if `foo` is in the cycle and another
 requirement of the cycle depends on `foo[bar]`, then `foo[bar]` must also be
 listed, otherwise loading the package fails with an error asking to add it.
+A package and all of its extras can only be in a single cycle, so `foo[a]` and
+`foo[b]` cannot be listed in two separate cycles.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
 The requirements can be the extras of the packages, e.g. `foo[bar]`.

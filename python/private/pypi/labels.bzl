@@ -97,3 +97,31 @@ def group_member(spec):
     name = normalize_name(name.strip())
     extra = normalize_name(extra.partition("]")[0].strip()) if extra else ""
     return "{}[{}]".format(name, extra) if extra else name
+
+def group_name_by_package(groups, *, fail = fail):
+    """Return the group that each package is a member of.
+
+    A package and its extras can only be members of a single group, because
+    the targets of a package use the same group.
+
+    Args:
+        groups: {type}`dict[str, list[str]]` the group names and their
+            members, e.g. `foo` or `foo[bar]`.
+        fail: the function to call on errors, used in tests.
+
+    Returns:
+        {type}`dict[str, str]` the normalized package names and the names of
+        their groups.
+    """
+    result = {}
+    for group_name, members in groups.items():
+        for member in members:
+            package = group_member(member).partition("[")[0]
+            other = result.setdefault(package, group_name)
+            if other != group_name:
+                fail((
+                    "The package '{}' cannot be in the groups '{}' and '{}' " +
+                    "of 'experimental_requirement_cycles'; merge the groups."
+                ).format(package, other, group_name))
+
+    return result
