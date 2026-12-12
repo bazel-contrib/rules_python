@@ -60,6 +60,9 @@ def requirement_label(tmpl, requirement, *, fail = fail):
     `@rules_python//python:pip.bzl`, because the generated `requirements.bzl`
     files, which may be vendored, use it.
 
+    :::{versionadded} VERSION_NEXT_FEATURE
+    :::
+
     Args:
         tmpl: {type}`str` the label template with two `{}` placeholders for
             the package name and the target name.
@@ -71,9 +74,6 @@ def requirement_label(tmpl, requirement, *, fail = fail):
         {type}`str` the label of the `pkg` target if no extras are given, the
         label of the `[]` target if empty extras are given, or the label of
         the `[extra]` target if one extra is given.
-
-    :::{versionadded} VERSION_NEXT_FEATURE
-    :::
     """
     labels = _labels(tmpl, requirement)
     if len(labels) > 1:
