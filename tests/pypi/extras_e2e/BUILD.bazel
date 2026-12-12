@@ -1,0 +1,34 @@
+load("//python:py_test.bzl", "py_test")
+load("//python/uv:lock.bzl", "lock")
+
+lock(
+    name = "requirements",
+    srcs = ["pyproject.toml"],
+    out = "uv.lock",
+    visibility = ["//:__subpackages__"],
+)
+
+py_test(
+    name = "with_extra_test",
+    srcs = ["extras_test.py"],
+    env = {"WANT_SOCKS": "1"},
+    main = "extras_test.py",
+    deps = ["@pypi_extras_e2e//requests:[socks]"],
+)
+
+py_test(
+    name = "locked_extras_test",
+    srcs = ["extras_test.py"],
+    env = {"WANT_SOCKS": "1"},
+    main = "extras_test.py",
+    # The package has the extras from the lock file.
+    deps = ["@pypi_extras_e2e//requests"],
+)
+
+py_test(
+    name = "without_extras_test",
+    srcs = ["extras_test.py"],
+    env = {"WANT_SOCKS": "0"},
+    main = "extras_test.py",
+    deps = ["@pypi_extras_e2e//requests:[]"],
+)
