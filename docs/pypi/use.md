@@ -81,9 +81,22 @@ has the same targets. For example, if the lock file has
 Extra names are normalized in the same way as the package names, so
 `async-rest` becomes `async_rest`.
 
+The `requirement` helper supports the same syntax:
+
+```starlark
+load("@pypi//:requirements.bzl", "requirement")
+
+py_library(
+    name = "my_lib",
+    deps = [
+        requirement("google-api-core[grpc]"),
+    ],
+)
+```
+
 There are no targets for combinations of extras, because each `[extra]` target
-already includes the package. To request more than one extra, depend on the
-target of each extra:
+already includes the package. The `requirement` helper accepts at most one
+extra. To request more than one extra, depend on the target of each extra:
 
 ```starlark
 py_library(
@@ -145,7 +158,8 @@ of the group depends on `foo[bar]` and only `foo` is a member, the build fails
 with an error asking you to add `foo[bar]` to the group.
 
 :::{versionadded} VERSION_NEXT_FEATURE
-The `[]` and `[extra]` targets were added.
+The `[]` and `[extra]` targets and the support for extras in the `requirement`
+helper were added.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
