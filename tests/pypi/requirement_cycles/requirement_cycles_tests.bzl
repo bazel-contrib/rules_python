@@ -790,6 +790,12 @@ def _test_member_that_depends_on_an_extra_that_is_not_locked(env):
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"*": ["a", "b"]})
 
+    # The extra is not locked, so it is missing like outside of a group.
+    env.expect.that_collection(graph.warnings).contains_exactly([
+        "WARNING: @pypi: a requires b[nope], but these extras are not in the " +
+        "lock file; add them to the requirements or the lock file",
+    ])
+
 _tests.append(_test_member_that_depends_on_an_extra_that_is_not_locked)
 
 def _test_legacy_with_extras(env):
