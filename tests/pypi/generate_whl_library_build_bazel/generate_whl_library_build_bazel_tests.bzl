@@ -309,6 +309,43 @@ whl_library_deps_targets(
 
 _tests.append(_test_deps_targets)
 
+def _test_deps_targets_extras(env):
+    for provides_extra, want in {
+        None: "provides_extra = None",
+        (): "provides_extra = []",
+        ("a",): "provides_extra = [\"a\"]",
+    }.items():
+        actual = generate_whl_library_build_bazel(
+            metadata_version = "0",
+            metadata_name = "foo",
+            name = "foo.whl",
+            repo = "@some_repo",
+            config_load = "",
+            provides_extra = None if provides_extra == None else list(provides_extra),
+        )
+        env.expect.that_str(actual).contains(want)
+
+_tests.append(_test_deps_targets_extras)
+
+def _test_deps_with_extras_needs_a_hub(env):
+    for dep_template, want in {
+        # Without a hub the whl repositories depend on each other.
+        "@pip_{name}//:{target}": False,
+        "@pypi//{name}:{target}": True,
+    }.items():
+        actual = generate_whl_library_build_bazel(
+            metadata_version = "0",
+            metadata_name = "foo",
+            name = "foo.whl",
+            repo = "@some_repo",
+            config_load = "",
+            dep_template = dep_template,
+            requires_dist = ["bar[socks]"],
+        )
+        env.expect.that_bool("deps_with_extras = True" in actual).equals(want)
+
+_tests.append(_test_deps_with_extras_needs_a_hub)
+
 def generate_whl_library_build_bazel_test_suite(name):
     """Create the test suite.
 

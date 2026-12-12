@@ -1,3 +1,2 @@
-(pypi) The members of `experimental_requirement_cycles` no longer include
-their extras; the build fails with an error asking to add the extras that the
-other members depend on.
+(pypi) A member of `experimental_requirement_cycles` that depends on an extra
+of another member now fails with an error asking to add the extra.
