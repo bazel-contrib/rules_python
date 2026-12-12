@@ -97,8 +97,8 @@ def _graph(packages, groups = {}):
         deps = []
         for member in members:
             # The members are packages, e.g. `foo`, or extras, e.g. `foo[a]`.
-            pkg_name, _, extra = member.partition("[")
-            extra = extra.rstrip("]")
+            pkg_name = member.partition("[")[0]
+            extra = member.partition("[")[2].rstrip("]")
             group_names[pkg_name] = group
             group_extras.setdefault(pkg_name, []).append(extra)
             deps.append("@pypi//{}:_{}".format(pkg_name, extra_label(extra) if extra else "pkg"))
