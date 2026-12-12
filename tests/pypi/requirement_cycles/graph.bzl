@@ -578,6 +578,7 @@ def installed(graph, name, platform):
         next_queue = []
         for node, extras in queue:
             pkg = graph.versions[node][locked[node].version]
+
             # The package may request its own extras, which the targets
             # resolve, e.g. `a[x]; extra != "never"`.
             extras = _self_extras(pkg, node, env, list(extras))
@@ -607,6 +608,7 @@ def _installed_deps(graph, locked, req):
     if graph.deps_without_extras or graph.pkg_without_extras:
         return [(req.name_, ())]
     return [(req.name_, locked[req.name_].extras)]
+
 def _self_extras(pkg, name, env, extras):
     """Return the extras together with the extras that they request from the package."""
     extras = {e: None for e in extras}
