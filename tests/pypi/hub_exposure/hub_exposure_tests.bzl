@@ -327,22 +327,25 @@ _tests.append(_test_configure_venv_errors)
 
 def _test_configure_venv_with_pypi_hub(env):
     # A hub named `pypi` replaces the unified hub, which the venvs need. It
-    # does not matter which hub the venv is for.
-    hubs = {
-        "hub": _hub(pyproject = "pyproject.toml"),
-        "pypi": _hub(pyproject = "pyproject.toml"),
-    }
-    for hub_name in ["hub", "pypi"]:
-        got, failures = _exposure(
-            _module(configure = [
-                _configure(hub_name = hub_name, venv = "dev", dependency_groups = ["dev"]),
-            ]),
-            hubs = hubs,
-        )
-        env.expect.where(hub_name = hub_name).that_str(got).equals(None)
-        env.expect.where(hub_name = hub_name).that_collection(failures).contains_exactly([
-            "pip.configure() venv 'dev' needs the unified `@pypi` hub, which is not created when a hub is named 'pypi'. Rename the hub or set RULES_PYTHON_PYPI_HUB_RESERVED=1 to rename it automatically",
-        ])
+    # does not matter which hub the venv is for or which module has the hub
+    # named `pypi`, because the root module can always rename it.
+    for pypi_module in ["root", "dep"]:
+        hubs = {
+            "hub": _hub(pyproject = "pyproject.toml"),
+            "pypi": _hub(module_name = pypi_module, pyproject = "pyproject.toml"),
+        }
+        for hub_name in ["hub", "pypi"]:
+            got, failures = _exposure(
+                _module(configure = [
+                    _configure(hub_name = hub_name, venv = "dev", dependency_groups = ["dev"]),
+                ]),
+                hubs = hubs,
+            )
+            where = env.expect.where(hub_name = hub_name, pypi_module = pypi_module)
+            where.that_str(got).equals(None)
+            where.that_collection(failures).contains_exactly([
+                "pip.configure() venv 'dev' of module 'root' needs the unified `@pypi` hub, which is not created, because module '{}' has a hub named 'pypi'. Rename the hub, or set RULES_PYTHON_PYPI_HUB_RESERVED=1 to rename it automatically, e.g. if the hub belongs to another module".format(pypi_module),
+            ])
 
     # The hub named `pypi` can still be configured itself.
     got, failures = _exposure(
@@ -355,6 +358,44 @@ def _test_configure_venv_with_pypi_hub(env):
     env.expect.that_dict(_packages(got)).contains_exactly({"pypi": ["other_pkg"]})
 
 _tests.append(_test_configure_venv_with_pypi_hub)
+
+def _test_configure_venv_of_non_root_with_pypi_hub(env):
+    # The other modules can't rename the hub named `pypi`, so their venvs are
+    # ignored instead of failing the build of the root module.
+    hubs = {
+        "dep_hub": _hub(module_name = "dep", pyproject = "pyproject.toml"),
+        "pypi": _hub(pyproject = "pyproject.toml"),
+    }
+    got, failures = _exposure(
+        _module(configure = [
+            _configure(hub_name = "pypi", dependency_groups = ["dev"]),
+        ]),
+        _module(name = "dep", is_root = False, configure = [
+            _configure(hub_name = "dep_hub", venv = "dep_dev", dependency_groups = ["dev"]),
+            # The hub of the module is still configured.
+            _configure(hub_name = "dep_hub", dependency_groups = ["default"]),
+        ]),
+        hubs = hubs,
+    )
+    env.expect.that_collection(failures).contains_exactly([])
+    env.expect.that_dict(_packages(got)).contains_exactly({
+        "dep_hub": ["simple"],
+        "pypi": ["other_pkg"],
+    })
+
+    # The other errors of the venv are still reported.
+    _, failures = _exposure(
+        _module(),
+        _module(name = "dep", is_root = False, configure = [
+            _configure(hub_name = "dep_hub", venv = "auto", dependency_groups = ["dev"]),
+        ]),
+        hubs = hubs,
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "pip.configure() venv name 'auto' is reserved",
+    ])
+
+_tests.append(_test_configure_venv_of_non_root_with_pypi_hub)
 
 def hub_exposure_test_suite(name):
     """Create the test suite.

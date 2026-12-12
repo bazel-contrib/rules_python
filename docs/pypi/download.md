@@ -324,8 +324,13 @@ does not create a new repository and does not change the hub.
 
 A venv name must not collide with a hub and a venv can't be used with two
 different hubs. The packages of a venv are testonly if they are testonly in
-the hub. The venvs can't be used when a hub is named `pypi`, because such a hub
-replaces the unified hub.
+the hub.
+
+The venvs can't be used when a hub is named `pypi`, because such a hub replaces
+the unified hub. The venvs of the root module fail the build in that case and
+the venvs of the other modules are ignored with a warning. Rename the hub, or
+set {envvar}`RULES_PYTHON_PYPI_HUB_RESERVED` to rename it automatically, e.g.
+when the hub belongs to another module.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::

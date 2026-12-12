@@ -3,6 +3,14 @@
 load("//python/private:pyproject_utils.bzl", "read_pyproject")
 load(":dependency_groups.bzl", "select_dependency_groups")
 
+_VENV_NEEDS_UNIFIED_HUB = (
+    "pip.configure() venv '{venv}' of module '{module}' needs the unified " +
+    "`@pypi` hub, which is not created, because module '{pypi_module}' has " +
+    "a hub named 'pypi'. Rename the hub, or set " +
+    "RULES_PYTHON_PYPI_HUB_RESERVED=1 to rename it automatically, e.g. if " +
+    "the hub belongs to another module"
+)
+
 def hub_exposure(module_ctx, *, hubs, default_pyproject = None, _fail = fail):
     """Compute the packages exposed by the hubs configured with `pip.configure`.
 
@@ -76,6 +84,23 @@ def hub_exposure(module_ctx, *, hubs, default_pyproject = None, _fail = fail):
 
             if tag.pyproject_toml:
                 last_pyproject[hub] = tag.pyproject_toml
+            if venv != hub and "pypi" in hubs:
+                # A hub named `pypi` takes the place of the unified hub, so
+                # there is nothing to select the venv with.
+                msg = _VENV_NEEDS_UNIFIED_HUB.format(
+                    venv = venv,
+                    module = mod.name,
+                    pypi_module = hubs["pypi"].module_name,
+                )
+                if mod.is_root:
+                    _fail(msg)
+                    return None
+
+                # Only the root module can rename the hub or set the
+                # environment variable, so the venvs of the other modules
+                # can't fail the build.
+                print("WARNING: ignoring the venv: " + msg)  # buildifier: disable=print
+                continue
             if not tag.dependency_groups:
                 # The tag does not select any packages.
                 if tag.testonly:
@@ -139,10 +164,6 @@ def _venv_error(venv, hub, *, hubs, configured, testonly):
     if venv in ("pypi", "auto"):
         return "pip.configure() venv name '{}' is reserved".format(venv)
 
-    # A hub named `pypi` takes the place of the unified hub, so there would be
-    # nothing to select the venv with.
-    if "pypi" in hubs:
-        return "pip.configure() venv '{}' needs the unified `@pypi` hub, which is not created when a hub is named 'pypi'. Rename the hub or set RULES_PYTHON_PYPI_HUB_RESERVED=1 to rename it automatically".format(venv)
     if venv in configured and configured[venv].hub != hub:
         return "pip.configure() venv '{}' is used with both hub '{}' and hub '{}'".format(
             venv,

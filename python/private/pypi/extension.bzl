@@ -1288,8 +1288,12 @@ hub.
 The name must not collide with a hub and a venv can't be used with two
 different hubs. Multiple tags with the same `venv` are combined and each of
 them needs the {attr}`dependency_groups` of its packages. `testonly` is not
-supported for venvs. The venvs can't be used when a hub is named `pypi`,
-because such a hub replaces the unified hub.
+supported for venvs.
+
+The venvs can't be used when a hub is named `pypi`, because such a hub replaces
+the unified hub: the venvs of the root module fail the build and the venvs of
+the other modules are ignored with a warning. Rename the hub or see
+{envvar}`RULES_PYTHON_PYPI_HUB_RESERVED`.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
