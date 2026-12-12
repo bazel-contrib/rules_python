@@ -29,7 +29,7 @@ def _test_env_freebsd(env):
         "implementation_name": "cpython",
         "implementation_version": "3.1.1",
         "os_name": "posix",
-        "platform_machine": "aarch64",
+        "platform_machine": "arm64",
         "platform_python_implementation": "CPython",
         "platform_release": "",
         "platform_system": "FreeBSD",
@@ -61,59 +61,47 @@ _tests.append(_test_env_macos)
 
 def _test_env_platform_machine(env):
     """Test that the value is what Python reports for the OS and the CPU."""
-    got = {
-        (os, arch): pep508_env(os = os, arch = arch)["platform_machine"]
-        for os, arch in [
-            # buildifier: keep sorted
-            ("android", "aarch64"),
-            ("android", "x86_64"),
-            ("freebsd", "x86_64"),
-            ("ios", "aarch64"),
-            ("ios", "x86_64"),
-            ("linux", "aarch64"),
-            ("linux", "arm64"),
-            ("linux", "armv7"),
-            ("linux", "ppc64le"),
-            ("linux", "riscv64"),
-            ("linux", "s390x"),
-            ("linux", "x86_32"),
-            ("linux", "x86_64"),
-            ("macos", "arm64"),
-            ("osx", "aarch64"),
-            ("osx", "x86_64"),
-            ("windows", "aarch64"),
-            ("windows", "arm64"),
-            ("windows", "x86_32"),
-            ("windows", "x86_64"),
-            ("", "aarch64"),
-            ("", "x86_32"),
-        ]
-    }
-    env.expect.that_dict(got).contains_exactly({
+    want = {
         # buildifier: keep sorted
         ("android", "aarch64"): "aarch64",
         ("android", "x86_64"): "x86_64",
-        ("freebsd", "x86_64"): "x86_64",
+        ("freebsd", "aarch64"): "arm64",
+        ("freebsd", "x86_32"): "i386",
+        ("freebsd", "x86_64"): "amd64",
         ("ios", "aarch64"): "arm64",
         ("ios", "x86_64"): "x86_64",
         ("linux", "aarch64"): "aarch64",
+        ("linux", "arm"): "armv7l",
         ("linux", "arm64"): "aarch64",
         ("linux", "armv7"): "armv7l",
+        ("linux", "i386"): "i686",
         ("linux", "ppc64le"): "ppc64le",
         ("linux", "riscv64"): "riscv64",
         ("linux", "s390x"): "s390x",
         ("linux", "x86_32"): "i686",
         ("linux", "x86_64"): "x86_64",
         ("macos", "arm64"): "arm64",
+        ("netbsd", "x86_64"): "x86_64",
+        ("openbsd", "aarch64"): "arm64",
+        ("openbsd", "x86_64"): "amd64",
         ("osx", "aarch64"): "arm64",
+        ("osx", "arm64e"): "arm64",
         ("osx", "x86_64"): "x86_64",
+        ("tvos", "aarch64"): "arm64",
+        ("visionos", "aarch64"): "arm64",
+        ("watchos", "aarch64"): "arm64",
         ("windows", "aarch64"): "ARM64",
         ("windows", "arm64"): "ARM64",
         ("windows", "x86_32"): "x86",
         ("windows", "x86_64"): "AMD64",
+        # No OS, the name of the CPU is used.
         ("", "aarch64"): "aarch64",
         ("", "x86_32"): "x86_32",
-    })
+    }
+    env.expect.that_dict({
+        (os, arch): pep508_env(os = os, arch = arch)["platform_machine"]
+        for os, arch in want
+    }).contains_exactly(want)
 
 _tests.append(_test_env_platform_machine)
 
@@ -132,28 +120,43 @@ def _test_platform_machine_conditions(env):
     """Test when the `platform_machine` config settings match."""
     env.expect.that_dict({
         value: platform_machine_conditions[value]
-        for value in ["AMD64", "ARM64", "aarch64", "arm64", "i686", "x86", "x86_32", "x86_64", "s390x"]
+        for value in ["AMD64", "aarch64", "amd64", "arm64", "i386", "i686", "s390x", "x86_64"]
     }).contains_exactly({
-        "AMD64": {"windows": "x86_64"},
-        "ARM64": {"windows": "aarch64"},
+        "AMD64": {"windows": ["x86_64"]},
         "aarch64": {
-            "ios": None,
-            "osx": None,
-            "windows": None,
-            "//conditions:default": "aarch64",
+            "freebsd": [],
+            "ios": [],
+            "openbsd": [],
+            "osx": [],
+            "tvos": [],
+            "visionos": [],
+            "watchos": [],
+            "windows": [],
+            "//conditions:default": ["aarch64"],
         },
-        "arm64": {"ios": "aarch64", "osx": "aarch64"},
-        "i686": {"linux": "x86_32"},
-        "s390x": {"//conditions:default": "s390x"},
-        "x86": {"windows": "x86_32"},
-        "x86_32": {
-            "linux": None,
-            "windows": None,
-            "//conditions:default": "x86_32",
+        "amd64": {"freebsd": ["x86_64"], "openbsd": ["x86_64"]},
+        "arm64": {
+            "freebsd": ["aarch64"],
+            "ios": ["aarch64", "arm64e"],
+            "openbsd": ["aarch64"],
+            "osx": ["aarch64", "arm64e"],
+            "tvos": ["aarch64", "arm64e"],
+            "visionos": ["aarch64", "arm64e"],
+            "watchos": ["aarch64", "arm64e"],
         },
+        "i386": {
+            "freebsd": ["i386", "x86_32"],
+            "linux": [],
+            "openbsd": ["i386", "x86_32"],
+            "//conditions:default": ["i386"],
+        },
+        "i686": {"linux": ["i386", "x86_32"]},
+        "s390x": {"//conditions:default": ["s390x"]},
         "x86_64": {
-            "windows": None,
-            "//conditions:default": "x86_64",
+            "freebsd": [],
+            "openbsd": [],
+            "windows": [],
+            "//conditions:default": ["x86_64"],
         },
     })
 

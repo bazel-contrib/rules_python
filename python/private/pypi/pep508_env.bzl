@@ -79,25 +79,45 @@ platform_machine_cpu_select_map = {
 
 # `platform.machine()` does not return the same value for the same hardware
 # on all of the OSes and the markers of the packages rely on the difference,
-# e.g. `platform_machine == 'aarch64'` is false on macOS. The values are the
-# same as what `uv` uses for its `--python-platform` targets:
-# https://github.com/astral-sh/uv/blob/02f0d85f2358964a18114c08cb2260cc06684c43/crates/uv-configuration/src/target_triple.rs#L1304
+# e.g. `platform_machine == 'aarch64'` is false on macOS.
 #
 # The keys are the `@platforms//os` names and the `@platforms//cpu` names.
+
+# Apple silicon is `arm64`, the same as `uv` has for macOS and iOS.
+_APPLE_PLATFORM_MACHINE = {
+    "aarch64": "arm64",
+    "arm64e": "arm64",
+}
+
+# The BSDs name the machines differently, `platform.machine()` is
+# `uname -m`, see https://www.freebsd.org/platforms/ and
+# https://www.openbsd.org/plat.html
+_BSD_PLATFORM_MACHINE = {
+    "aarch64": "arm64",
+    "x86_32": "i386",
+    "x86_64": "amd64",
+}
+
 _platform_machine_os_values = {
-    "ios": {
-        "aarch64": "arm64",
-    },
+    "freebsd": _BSD_PLATFORM_MACHINE,
+    "ios": _APPLE_PLATFORM_MACHINE,
+    # The values for 64-bit Linux, macOS, iOS and Windows are the same as
+    # what `uv` uses for its `--python-platform` targets:
+    # https://github.com/astral-sh/uv/blob/02f0d85f2358964a18114c08cb2260cc06684c43/crates/uv-configuration/src/target_triple.rs#L1304
     "linux": {
         # `uv` has no 32-bit Linux targets, these are the values of `uname -m`
         # that are used in the platform tags of the wheels, see
         # https://peps.python.org/pep-0599/#the-manylinux2014-policy
+        "aarch32": "armv7l",
         "armv7": "armv7l",
+        "i386": "i686",
         "x86_32": "i686",
     },
-    "osx": {
-        "aarch64": "arm64",
-    },
+    "openbsd": _BSD_PLATFORM_MACHINE,
+    "osx": _APPLE_PLATFORM_MACHINE,
+    "tvos": _APPLE_PLATFORM_MACHINE,
+    "visionos": _APPLE_PLATFORM_MACHINE,
+    "watchos": _APPLE_PLATFORM_MACHINE,
     "windows": {
         "aarch64": "ARM64",
         "x86_32": "x86",
@@ -123,27 +143,28 @@ def _platform_machine_conditions():
     """Return when the `platform_machine` has each of the values.
 
     Returns:
-        {type}`dict[str, dict[str, str | None]]` the `@platforms//cpu` name
+        {type}`dict[str, dict[str, list[str]]]` the `@platforms//cpu` names
         that the value is used for by the `@platforms//os` name, where the
-        `//conditions:default` key is for the rest of the OSes. The CPU is
-        `None` if the OS does not use the value.
+        `//conditions:default` key is for the OSes that are not in the dict.
+        The list is empty if the OS does not use the value.
     """
     conditions = {}
     for cpu, value in _platform_machine_values.items():
-        conditions.setdefault(value, {})[_DEFAULT] = cpu
+        conditions.setdefault(value, {}).setdefault(_DEFAULT, []).append(cpu)
 
-    for os, values in _platform_machine_os_values.items():
-        for cpu, value in values.items():
-            conditions.setdefault(value, {})[os] = cpu
+    for os in _platform_machine_os_values:
+        cpus_by_value = {}
+        for cpu in _platform_machine_values:
+            cpus_by_value.setdefault(_platform_machine(os, cpu), []).append(cpu)
 
-            # The OS does not use the default value of the CPU.
-            default_value = conditions[_platform_machine_values[cpu]]
-            if os in default_value:
-                fail("BUG: '{}' is used for 2 CPUs on '{}'".format(
-                    _platform_machine_values[cpu],
-                    os,
-                ))
-            default_value[os] = None
+        for value, cpus in cpus_by_value.items():
+            if cpus != conditions.setdefault(value, {}).get(_DEFAULT, []):
+                conditions[value][os] = cpus
+
+        for value, os_cpus in conditions.items():
+            if value not in cpus_by_value and os_cpus.get(_DEFAULT):
+                # The OS does not use the value.
+                os_cpus[os] = []
 
     return conditions
 
@@ -151,8 +172,7 @@ def _platform_machine_conditions():
 # `//python/config_settings/platform_machine:<value>` targets.
 platform_machine_conditions = _platform_machine_conditions()
 
-# The labels are absolute, because the map is also used outside this repo,
-# e.g. for the toolchains of the local runtimes.
+# The labels are absolute, because the map is also used outside this repo.
 platform_machine_select_map = {
     str(Label("//python/config_settings/platform_machine:" + value)): value
     for value in platform_machine_conditions
@@ -181,8 +201,8 @@ platform_system_values = {
 }
 
 platform_system_select_map = {
-    "@platforms//os:{}".format(bazel_os): py_system
-    for bazel_os, py_system in platform_system_values.items()
+    str(Label("//python/config_settings/platform_system:" + py_system)): py_system
+    for py_system in platform_system_values.values()
 } | {
     # The value is empty string if it cannot be determined:
     # https://docs.python.org/3/library/platform.html#platform.machine
@@ -236,8 +256,8 @@ sys_platform_values = {
 
 sys_platform_select_map = {
     # These values are decided by the sys.platform docs.
-    "@platforms//os:{}".format(bazel_os): py_platform
-    for bazel_os, py_platform in sys_platform_values.items()
+    str(Label("//python/config_settings/sys_platform:" + py_platform)): py_platform
+    for py_platform in sys_platform_values.values()
 } | {
     # For lack of a better option, use empty string. No standard doc/spec
     # about sys_platform value.
@@ -253,11 +273,6 @@ os_name_select_map = {
     "@platforms//os:windows": "nt",
     _DEFAULT: "posix",
 }
-
-def _set_default(env, env_key, m, key):
-    """Set the default value in the env if it is not already set."""
-    default = m.get(key, m[_DEFAULT])
-    env.setdefault(env_key, default)
 
 def env(*, env = None, os, arch, python_version = "", extra = None):
     """Return an env target platform
@@ -298,10 +313,12 @@ def env(*, env = None, os, arch, python_version = "", extra = None):
         )
 
     if os:
-        os = "@platforms//os:{}".format(os)
-        _set_default(env, "os_name", os_name_select_map, os)
-        _set_default(env, "platform_system", platform_system_select_map, os)
-        _set_default(env, "sys_platform", sys_platform_select_map, os)
+        env.setdefault("os_name", os_name_select_map.get(
+            "@platforms//os:" + os,
+            os_name_select_map[_DEFAULT],
+        ))
+        env.setdefault("platform_system", platform_system_values.get(os, ""))
+        env.setdefault("sys_platform", sys_platform_values.get(os, ""))
 
     set_missing_env_defaults(env)
 

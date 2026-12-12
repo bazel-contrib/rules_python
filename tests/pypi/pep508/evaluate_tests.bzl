@@ -314,15 +314,24 @@ def _evaluate_platform_machine(env):
             "platform_machine == 'i686'": False,
             "platform_machine == 'x86'": True,
         },
-        # The name of the CPU is used on the OSes that have no known values.
         ("freebsd", "x86_64"): {
-            "platform_machine == 'amd64'": False,
-            "platform_machine == 'x86_64'": True,
+            _GREENLET: True,
+            "platform_machine == 'amd64'": True,
+            "platform_machine == 'x86_64'": False,
             "platform_system == 'FreeBSD' and os_name == 'posix'": True,
         },
         ("freebsd", "aarch64"): {
-            "platform_machine == 'aarch64'": True,
-            "platform_machine == 'arm64'": False,
+            "platform_machine == 'aarch64'": False,
+            "platform_machine == 'arm64'": True,
+        },
+        ("openbsd", "x86_32"): {
+            "platform_machine == 'i386'": True,
+            "platform_machine == 'i686'": False,
+        },
+        # The name of the CPU is used on the OSes that have no known values.
+        ("netbsd", "x86_64"): {
+            "platform_machine == 'amd64'": False,
+            "platform_machine == 'x86_64'": True,
         },
     }.items():  # buildifier: @unsorted-dict-items
         values = pep508_env(

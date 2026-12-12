@@ -10,6 +10,9 @@ load(
 _DEFAULT = "//conditions:default"
 _PUBLIC = ["//visibility:public"]
 
+# No platform has this constraint value, so it never matches.
+_NEVER = "@platforms//:incompatible"
+
 def platform_machine_config_settings(name):
     """Define a target for each value of the `platform_machine` marker.
 
@@ -21,37 +24,37 @@ def platform_machine_config_settings(name):
         name: {type}`str` not used.
     """
     _ = name  # @unused
-
-    # No platform has this constraint value, so this never matches.
-    native.config_setting(
-        name = "_is_never",
-        constraint_values = ["@platforms//:incompatible"],
-    )
-
-    cpus = {}
     for value, conditions in platform_machine_conditions.items():
         actual = {
-            _DEFAULT: ":_is_never",
+            _DEFAULT: _NEVER,
         }
-        for os, cpu in conditions.items():
-            if os != _DEFAULT:
-                os = "@platforms//os:" + os
-            if cpu:
-                cpus[cpu] = None
-                actual[os] = ":_is_cpu_" + cpu
+        for os, cpus in conditions.items():
+            if os == _DEFAULT:
+                key = _DEFAULT
             else:
-                actual[os] = ":_is_never"
+                key = "@platforms//os:" + os
+
+            if not cpus:
+                actual[key] = _NEVER
+            elif len(cpus) == 1:
+                actual[key] = "@platforms//cpu:" + cpus[0]
+            else:
+                # Any of the CPUs.
+                actual[key] = ":_{}_{}".format(value, os)
+                native.alias(
+                    name = "_{}_{}".format(value, os),
+                    actual = select({
+                        "@platforms//cpu:" + cpu: "@platforms//cpu:" + cpu
+                        for cpu in cpus
+                    } | {
+                        _DEFAULT: _NEVER,
+                    }),
+                )
 
         native.alias(
             name = value,
             actual = select(actual),
             visibility = _PUBLIC,
-        )
-
-    for cpu in cpus:
-        native.config_setting(
-            name = "_is_cpu_" + cpu,
-            constraint_values = ["@platforms//cpu:" + cpu],
         )
 
 def platform_system_config_settings(name):
