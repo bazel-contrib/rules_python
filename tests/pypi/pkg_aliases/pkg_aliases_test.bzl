@@ -267,7 +267,10 @@ def _group_targets(**kwargs):
         if visibility:
             visibilities[name] = visibility
 
-    def _filegroup(*, name, srcs, visibility = None):
+    def _filegroup(*, name, srcs, data, visibility = None):
+        # The targets are also `data` to forward their runfiles.
+        if data != srcs:
+            fail("Expected the srcs as the data, got: {}".format(data))
         wheels[name] = srcs
         if visibility:
             visibilities[name] = visibility
@@ -877,7 +880,7 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
     # request the extra and a member with a marker is only used where the
     # marker matches.
     env.expect.that_dict(got.settings).contains_exactly({
-        "group_member_bar": "sys_platform == 'linux'",
+        "_group_member_bar": "sys_platform == 'linux'",
     })
     group = "//_groups:group_pkg"
     want = {
@@ -913,7 +916,7 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
         }],
         "_pkg": [
             {
-                ":is_group_member_bar_true": [":_[bar]"],
+                ":is__group_member_bar_true": [":_[bar]"],
                 "//conditions:default": [],
             },
             ":_[other]",

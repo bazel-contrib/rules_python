@@ -723,22 +723,32 @@ def _test_whl_of_extra_in_group_legacy(env):
             **kwargs
         )
 
+        impls = ["_whl"] if name == "bar" else ["__whl[a]"]
         env.expect.where(name = name).that_collection([
             (c["name"], c["data"], c["visibility"])
             for c in filegroup_calls
-            if c["name"] != "whl"
+            if c["name"] in impls
         ]).contains_exactly([
             (whl_name, ["@pip_qux//:whl"] if name == "bar" else ["@pip_baz//:whl"], ["@pip__config//_groups:__pkg__"])
-            for whl_name in (["_whl"] if name == "bar" else ["_whl", "_whl[a]", "_whl[]"])
+            for whl_name in impls
         ])
 
-        # The `whl` target has the wheel of the package and the group.
+        # The public targets of the members have the wheel of the package
+        # and the group, the targets that are not members are like the
+        # libraries, so that the other repositories can use them.
+        group = "@pip__config//_groups:g_whl"
+        public = {"whl": [":_whl", group]} if name == "bar" else {
+            "whl": ["whl_file"],
+            "_whl[]": ["whl_file"],
+            "_whl[a]": [":__whl[a]", group],
+        }
         env.expect.where(name = name).that_collection([
-            (c["name"], c["srcs"])
+            (c["name"], c["srcs"], c["visibility"])
             for c in filegroup_calls
-            if c["name"] == "whl"
+            if c["name"] not in impls
         ]).contains_exactly([
-            ("whl", [":_whl", "@pip__config//_groups:g_whl"]),
+            (public_name, srcs, ["//visibility:public"])
+            for public_name, srcs in public.items()
         ])
 
         # Without a hub the dependencies do not have the extras, so the
@@ -769,6 +779,8 @@ def _test_extras_of_members_outside_group(env):
         # The extras that are members and the extras of the packages that
         # are not members are fine.
         ("foo", "baz", "foo[bar]", "foo[win]"): [missing],
+        # The listed extra that is not locked is missing as well.
+        ("foo", "baz", "foo[bar]", "foo[win]", "foo[gone]"): [missing],
         ("foo", "baz"): [_UNLISTED.format("foo[bar]", "bar", "foo[bar]"), _UNLISTED.format("foo[win]", "win", "foo[win]"), missing],
         ("foo", "baz", "foo[bar]"): [_UNLISTED.format("foo[win]", "win", "foo[win]"), missing],
         # The members can have markers.
@@ -901,11 +913,14 @@ def _test_extras_in_group_legacy(env):
         (c["name"], c.get("data"), c["visibility"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("whl", None, ["//visibility:public"]),
-        # The wheels of the package are only used through the group library.
+        # The public targets have the wheels of the group as well.
+        ("whl", [":_whl", "@pip__config//_groups:group_whl"], ["//visibility:public"]),
+        ("_whl[a]", [":__whl[a]", "@pip__config//_groups:group_whl"], ["//visibility:public"]),
+        # The implementation targets are only used through the group library.
         ("_whl", [], ["@pip__config//_groups:__pkg__"]),
-        ("_whl[a]", ["@pip_bar//:whl"], ["@pip__config//_groups:__pkg__"]),
-        ("_whl[b]", [], ["@pip__config//_groups:__pkg__"]),
+        ("__whl[a]", ["@pip_bar//:whl"], ["@pip__config//_groups:__pkg__"]),
+        # The extra that is not a member is like its library.
+        ("_whl[b]", ["@pip_qux//:whl"], ["//visibility:public"]),
     ])
 
 _tests.append(_test_extras_in_group_legacy)

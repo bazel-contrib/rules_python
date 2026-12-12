@@ -626,10 +626,9 @@ def expect_no_cycle(env, graph):
 def _whl_targets(graph, name):
     """Return the names of the libraries and of the targets with their wheels."""
     targets = {"pkg": "whl"}
-    if graph.legacy:
-        return targets
 
-    # The hub has the targets for the locked extras.
+    # The hub and the whl repositories without a hub have the targets for
+    # the locked extras.
     for extra in [""] + graph.hub_extras[name]:
         targets[extra_label(extra)] = whl_extra_label(extra)
     return targets
