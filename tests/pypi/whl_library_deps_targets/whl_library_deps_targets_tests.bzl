@@ -940,6 +940,58 @@ def _test_deps_with_extras(env):
 
 _tests.append(_test_deps_with_extras)
 
+def _test_deps_with_extras_of_packages_without_known_extras(env):
+    alias_calls = []
+    py_library_calls = []
+    warnings = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        requires_dist = ["bar[socks]"],
+        provides_extra = [],
+        tags = ["pypi_name=foo", "pypi_version=1.0"],
+        include = ["bar", "foo"],
+        # The `packages` of a hub `config.bzl` in the format from before the
+        # extras were recorded.
+        hub_extras = {"bar": None, "foo": None},
+        deps_with_extras = True,
+        deps_without_extras = True,
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: None,
+            alias = lambda **kwargs: alias_calls.append(kwargs),
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: None,
+            warn = warnings.append,
+        ),
+    )
+
+    # No extras are available, so the dependency uses the package without
+    # extras and there are no targets for the extras.
+    env.expect.that_collection([
+        (c["name"], c["deps"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("pkg", ["srcs", "@pypi//bar:[]"]),
+    ])
+    env.expect.that_collection([
+        (c["name"], c["actual"])
+        for c in alias_calls
+    ]).contains_exactly([
+        ("[]", ":pkg"),
+        ("_whl[]", ":whl"),
+    ])
+    env.expect.that_collection(warnings).contains_exactly([
+        "WARNING: @pypi: foo 1.0 requires bar[socks], but these extras are not in the lock file; add them to the requirements or the lock file",
+    ])
+
+_tests.append(_test_deps_with_extras_of_packages_without_known_extras)
+
 def _test_setting_names_are_unique_across_extras(env):
     py_library_calls = []
     env_marker_setting_calls = []
