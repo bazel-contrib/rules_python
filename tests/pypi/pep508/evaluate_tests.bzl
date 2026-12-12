@@ -254,7 +254,7 @@ def _evaluate_with_aliases(env):
             "platform_system == 'FreeBSD' and platform_machine == 'x86_64'": False,
             "platform_system == 'FreeBSD' and os_name == 'posix'": True,
         },
-        # `platform.machine()` is upper case on Windows.
+        # `platform.machine()` is `AMD64`, `ARM64` or `x86` on Windows.
         ("windows", "x86_64"): {
             "sys_platform == 'win32' and platform_machine == 'AMD64'": True,
             "sys_platform == 'win32' and platform_machine == 'ARM64'": False,
@@ -262,6 +262,10 @@ def _evaluate_with_aliases(env):
         },
         ("windows", "aarch64"): {
             "sys_platform == 'win32' and platform_machine == 'ARM64'": True,
+            "sys_platform == 'win32' and platform_machine == 'AMD64'": False,
+        },
+        ("windows", "x86_32"): {
+            "sys_platform == 'win32' and platform_machine == 'x86'": True,
             "sys_platform == 'win32' and platform_machine == 'AMD64'": False,
         },
     }.items():  # buildifier: @unsorted-dict-items
