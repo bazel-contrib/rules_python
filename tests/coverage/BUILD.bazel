@@ -3,6 +3,7 @@ load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
 load("//tests/support:py_reconfig.bzl", "py_reconfig_binary")
 load("//tests/support:support.bzl", "NOT_WINDOWS", "SUPPORTS_BZLMOD")
+load(":coverage_tests.bzl", "coverage_test_suite")
 load(":coverage_workspace_tests.bzl", "coverage_workspace_test_suite")
 
 _PYPI_PYTHON_VERSION = "3.14"
@@ -208,4 +209,8 @@ pytest_test(
     name = "gen_coverage_wheels_test",
     srcs = ["gen_coverage_wheels_test.py"],
     deps = ["//python/private/coverage:gen_coverage_wheels_lib"],
+)
+
+coverage_test_suite(
+    name = "coverage_tests",
 )

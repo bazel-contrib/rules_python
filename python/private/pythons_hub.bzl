@@ -72,29 +72,32 @@ filegroup(name = "_has_coverage")
 {toolchains}
 """
 
-def _coverage_select(rctx, actual):
+def coverage_select(*, coverage_python_versions, minor_mapping, actual, rules_python):
     """Render a select that is `actual` if the Python version has `coverage`.
 
     The `rules_python_coverage` hub only has an entry per `X.Y` version, so
     all of the `X.Y.Z` versions are matched if any of them is configured.
 
     Args:
-        rctx: {type}`repository_ctx` the repository ctx.
+        coverage_python_versions: {type}`list[str]` the full Python versions
+            that use the `coverage` package from the hub.
+        minor_mapping: {type}`dict[str, str]` the `X.Y` versions that have a
+            config setting that matches all of the `X.Y.Z` versions.
         actual: {type}`str` the label to use for the configured versions.
+        rules_python: {type}`str` the canonical name of the `rules_python`
+            repository.
 
     Returns:
         {type}`str` the rendered label or `select`.
     """
-    sentinel = "@@{}//python/private:sentinel".format(
-        rctx.attr._rules_python_workspace.repo_name,
-    )
+    sentinel = "@@{}//python/private:sentinel".format(rules_python)
     conditions = {}
-    for python_version in rctx.attr.coverage_python_versions:
+    for python_version in coverage_python_versions:
         major_minor, _, _ = python_version.rpartition(".")
-        if major_minor in rctx.attr.minor_mapping:
+        if major_minor in minor_mapping:
             python_version = major_minor
         conditions["@@{}//python/config_settings:is_python_{}".format(
-            rctx.attr._rules_python_workspace.repo_name,
+            rules_python,
             python_version,
         )] = actual
     if not conditions:
@@ -102,6 +105,14 @@ def _coverage_select(rctx, actual):
 
     return render.select(
         dict(sorted(conditions.items())) | {"//conditions:default": sentinel},
+    )
+
+def _coverage_select(rctx, actual):
+    return coverage_select(
+        coverage_python_versions = rctx.attr.coverage_python_versions,
+        minor_mapping = rctx.attr.minor_mapping,
+        actual = actual,
+        rules_python = rctx.attr._rules_python_workspace.repo_name,
     )
 
 def _hub_build_file_content(rctx):
