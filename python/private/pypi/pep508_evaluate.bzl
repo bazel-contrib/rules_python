@@ -28,7 +28,9 @@ load("@bazel_skylib//lib:types.bzl", "types")
 load("@pypackaging.bzl", "pypackaging")
 
 # These pairs mean the same hardware, but different values may be used on
-# different host platforms, e.g. `AMD64`, `ARM64` and `x86` on Windows.
+# different host platforms, e.g. `AMD64`, `ARM64` and `x86` on Windows. The
+# aliases do not depend on the OS, so `AMD64` also matches `x86_64` on Linux,
+# the same as `arm64` matches `aarch64` there.
 _PLATFORM_MACHINE_ALIASES = {
     # keep-sorted start
     "AMD64": "x86_64",

@@ -268,6 +268,16 @@ def _evaluate_with_aliases(env):
             "sys_platform == 'win32' and platform_machine == 'x86'": True,
             "sys_platform == 'win32' and platform_machine == 'AMD64'": False,
         },
+        # The aliases do not depend on the OS, the same as `arm64` on Linux.
+        ("linux", "x86_64"): {
+            "platform_machine == 'AMD64'": True,
+            "platform_machine == 'AMD64' and sys_platform == 'win32'": False,
+            "platform_machine == 'ARM64'": False,
+        },
+        ("linux", "aarch64"): {
+            "platform_machine == 'ARM64'": True,
+            "platform_machine == 'arm64'": True,
+        },
     }.items():  # buildifier: @unsorted-dict-items
         for input, want in tests.items():
             _check_evaluate(env, input, want, pep508_env(
@@ -282,6 +292,20 @@ def _evaluate_with_aliases_in_env(env):
     # The `platform_machine` of the env may be an alias as well, e.g. when it
     # comes from the host platform.
     for machine, tests in {
+        # The values of `platform.machine()` on Windows.
+        "AMD64": {
+            "platform_machine != 'AMD64'": False,
+            "platform_machine == 'AMD64'": True,
+            "platform_machine == 'ARM64'": False,
+            "platform_machine == 'amd64'": True,
+            "platform_machine == 'x86_64'": True,
+        },
+        "ARM64": {
+            "platform_machine == 'AMD64'": False,
+            "platform_machine == 'ARM64'": True,
+            "platform_machine == 'aarch64'": True,
+            "platform_machine == 'arm64'": True,
+        },
         "aarch64": {
             # The other spelling of the variable
             "platform.machine != 'arm64'": False,
@@ -308,6 +332,12 @@ def _evaluate_with_aliases_in_env(env):
             "platform_machine in 'i686'": True,
             "platform_machine in 'x86_32'": True,
             "platform_machine not in 'i386,i686'": False,
+        },
+        "x86": {
+            "platform_machine == 'AMD64'": False,
+            "platform_machine == 'i686'": True,
+            "platform_machine == 'x86'": True,
+            "platform_machine == 'x86_32'": True,
         },
     }.items():
         for input, want in tests.items():
