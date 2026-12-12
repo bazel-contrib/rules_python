@@ -303,7 +303,7 @@ gazelle_python_manifest(
 )
 ```
 
-#### Venvs
+### Venvs
 
 Set {attr}`pip.configure.venv` to create a venv, a named selection of the
 packages of a hub, instead of changing the hub:
@@ -324,7 +324,8 @@ does not create a new repository and does not change the hub.
 
 A venv name must not collide with a hub and a venv can't be used with two
 different hubs. The packages of a venv are testonly if they are testonly in
-the hub.
+the hub. A venv is not a hub, so it can't be used as
+{attr}`pip.default.default_hub`.
 
 The venvs can't be used when a hub is named `pypi`, because such a hub replaces
 the unified hub. The venvs of the root module fail the build in that case and
