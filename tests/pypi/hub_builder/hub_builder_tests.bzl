@@ -864,8 +864,12 @@ def _test_torch_experimental_index_url(env):
                     # for intel Macs
                     ("osx", "x86_64"): ["macosx_*_x86_64"],
                     ("osx", "aarch64"): ["macosx_*_arm64"],
+                    # The Windows platforms should be ignored: the
+                    # `platform_machine` is `AMD64` or `ARM64` there, so the
+                    # requirement is `torch==2.4.1`, the same as with `pip` on
+                    # Windows, and it has no wheels for Windows.
                     ("windows", "x86_64"): ["win_amd64"],
-                    ("windows", "aarch64"): ["win_arm64"],  # this should be ignored
+                    ("windows", "aarch64"): ["win_arm64"],
                 }.items()
             },
         ),
@@ -945,12 +949,6 @@ torch==2.4.1+cpu ; platform_machine == 'x86_64' \
                     version = "3.12",
                 ),
             ],
-            "pypi_312_torch_cp312_cp312_win_amd64_3a570e5c_windows_x86_64": [
-                whl_config_setting(
-                    target_platforms = ["cp312_windows_x86_64"],
-                    version = "3.12",
-                ),
-            ],
             "pypi_312_torch_cp312_none_macosx_11_0_arm64_72b484d5_osx_aarch64": [
                 whl_config_setting(
                     target_platforms = ["cp312_osx_aarch64"],
@@ -977,15 +975,6 @@ torch==2.4.1+cpu ; platform_machine == 'x86_64' \
             "integrity": "sha256-NhCUMrEL1xY8mzDOiW88LMobhrl2X5VqFZTw/0MJHio=",
             "requirement": "torch==2.4.1",
             "urls": ["/whl/cpu/torch-2.4.1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"],
-        },
-        "pypi_312_torch_cp312_cp312_win_amd64_3a570e5c_windows_x86_64": {
-            "config_load": "@pypi//:config.bzl",
-            "dep_template": "@pypi//{name}:{target}",
-            "filename": "torch-2.4.1+cpu-cp312-cp312-win_amd64.whl",
-            "index_url": "https://torch.index/torch/",
-            "integrity": "sha256-OlcOXFU0Fc293+Z5IHMns6OAayHGreoU+6d2hNFhnpc=",
-            "requirement": "torch==2.4.1+cpu",
-            "urls": ["/whl/cpu/torch-2.4.1%2Bcpu-cp312-cp312-win_amd64.whl"],
         },
         "pypi_312_torch_cp312_none_macosx_11_0_arm64_72b484d5_osx_aarch64": {
             "config_load": "@pypi//:config.bzl",

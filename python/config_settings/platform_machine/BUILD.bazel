@@ -1,0 +1,14 @@
+load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
+load("//python/private/pypi:env_marker_config_settings.bzl", "platform_machine_config_settings")
+
+package(default_visibility = ["//:__subpackages__"])
+
+distribution_filegroup(
+    name = "distribution",
+)
+
+# The targets are named after the values of the `platform_machine` environment
+# marker and match the platforms that have the value.
+platform_machine_config_settings(
+    name = "platform_machine",
+)
