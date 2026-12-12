@@ -24,6 +24,7 @@ load(":default_platforms.bzl", "default_platforms")
 load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "host_platform", "parse_requirements", "select_requirement")
 load(":pep508_env.bzl", "env")
+load(":pep508_requirement.bzl", parse_requirement = "requirement")
 load(":pip_repository_attrs.bzl", "ATTRS")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
 load(":render_pkg_aliases.bzl", "render_pkg_aliases")
@@ -155,6 +156,7 @@ def _pip_repository_impl(rctx):
         logger = logger,
     )
     selected_requirements = {}
+    selected_extras = {}
     selected_srcs = {}
     options = None
     repository_platform = host_platform(rctx)
@@ -166,7 +168,12 @@ def _pip_repository_impl(rctx):
         if not requirement:
             continue
         options = options or requirement.extra_pip_args
+
+        # The extras are kept in the requirement, so that the `pkg` targets of
+        # the whl repositories include them when `requirements.bzl` is vendored
+        # and there is no hub to select the extras.
         selected_requirements[whl.name] = requirement.requirement_line
+        selected_extras[whl.name] = parse_requirement(requirement.requirement_line).extras
 
         if not requirement.url:
             continue
@@ -266,6 +273,7 @@ def _pip_repository_impl(rctx):
             for pkg in bzl_packages
         },
         extra_hub_aliases = rctx.attr.extra_hub_aliases,
+        extras = selected_extras,
         requirement_cycles = requirement_cycles,
     )
     for path, contents in aliases.items():
