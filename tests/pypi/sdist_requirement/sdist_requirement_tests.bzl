@@ -31,6 +31,13 @@ def _test_direct_reference(env):
             "C:\\output base\\external\\foo\\foo-0.0.1.tar.gz",
             "foo @ file:///C:/output%20base/external/foo/foo-0.0.1.tar.gz --hash=sha256:deadbeef",
         ),
+        # The characters of the path that have a meaning in a URL do not end
+        # the path and are not mixed with the fragment.
+        (
+            "foo @ https://example.org/foo.tar.gz#subdirectory=python/foo --hash=sha256:deadbeef",
+            "/tmp/a#b/c?d/e%20f/g;h/foo-0.0.1.tar.gz",
+            "foo @ file:///tmp/a%23b/c%3Fd/e%2520f/g%3Bh/foo-0.0.1.tar.gz#subdirectory=python/foo --hash=sha256:deadbeef",
+        ),
     ]:
         env.expect.where(requirement = requirement).that_str(
             local_sdist_requirement(requirement, path),

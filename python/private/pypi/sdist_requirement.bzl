@@ -3,6 +3,17 @@
 # The characters of a `name[extra1,extra2]` requirement head.
 _NAME_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-[], "
 
+# The characters of a path that have a meaning in a URL or in a requirement
+# line. The `%` has to be the first one, so that the `%` of the other escapes
+# is not escaped again.
+_PATH_ESCAPES = [
+    ("%", "%25"),
+    (" ", "%20"),
+    ("#", "%23"),
+    ("?", "%3F"),
+    (";", "%3B"),
+]
+
 def local_sdist_requirement(requirement, path):
     """Point a direct reference requirement to the downloaded sdist.
 
@@ -34,7 +45,9 @@ def local_sdist_requirement(requirement, path):
     url, _, options = rest.strip().partition(" ")
     _, has_fragment, fragment = url.partition("#")
 
-    path = path.replace("\\", "/").replace(" ", "%20")
+    path = path.replace("\\", "/")
+    for char, escape in _PATH_ESCAPES:
+        path = path.replace(char, escape)
     if not path.startswith("/"):
         # e.g. `C:/foo` on Windows
         path = "/" + path
