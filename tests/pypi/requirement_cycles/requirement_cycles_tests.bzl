@@ -376,7 +376,7 @@ def _test_extras_that_are_not_provided(env):
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"linux": ["a", "b"]})
     env.expect.that_collection(graph.warnings).contains_exactly([
-        "WARNING: a does not provide the extra 'ghost'",
+        "WARNING: @pypi: a does not provide the extra 'ghost'",
     ])
 
 _tests.append(_test_extras_that_are_not_provided)
@@ -417,6 +417,9 @@ def _test_members_with_extras(env):
     expect_no_cycle(env, graph)
 
     # The members have the extras that are locked for the platform.
+    # NOTE: once the hub selects the extras (#4628), the members of the group
+    # are the packages without extras and each package only brings its own
+    # locked extras, so these closures change there.
     for name in ["a", "b"]:
         expect_closure(env, graph, name, {
             "linux": ["a", "b", "c", "d"],

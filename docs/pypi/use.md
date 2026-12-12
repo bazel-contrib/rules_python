@@ -66,9 +66,10 @@ example above, you'd just put `requirement("useful_dep")` or
 `@pypi//useful_dep`.
 
 If the lock file requests an extra that the package does not provide, e.g.
-`foo[nope]`, a warning is printed when the package is loaded, e.g.
-`WARNING: foo 1.0 does not provide the extra 'nope'`, which is how `pip`
-handles the unknown extras. The extras that a package provides are the
+`foo[nope]`, a warning that names the hub, or the repository of the wheel if
+there is no hub, is printed when the package is loaded, e.g.
+`WARNING: @pypi: foo 1.0 does not provide the extra 'nope'`, which is how
+`pip` handles the unknown extras. The extras that a package provides are the
 `Provides-Extra` fields of the wheel `METADATA` and the extras that are used in
 the markers of its requirements, e.g. `extra == "socks"`, because the old
 metadata versions do not have the `Provides-Extra` fields.

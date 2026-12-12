@@ -240,7 +240,7 @@ def _test_requested_extras(env):
         ),
     )
     env.expect.that_collection(warnings).contains_exactly([
-        "WARNING: Foo does not provide the extra 'nope'",
+        "WARNING: @pip_foo: Foo does not provide the extra 'nope'",
     ])
 
     # The `pkg` target includes the requested extras, which is needed if there
