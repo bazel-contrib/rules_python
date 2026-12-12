@@ -167,6 +167,7 @@ def _mocks(graph, package):
     rules = struct(
         py_library = lambda *, name, srcs = [], deps = [], **_: _add(graph, package, name, srcs + deps),
         env_marker_setting = _env_marker_setting,
+        warn = graph.warnings.append,
         select = _select,
     )
     return native, rules
@@ -177,6 +178,7 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
         name = "{}-{}-py3-none-any.whl".format(name, version),
         metadata_name = name,
         requires_dist = pkg.requires_dist,
+        provides_extra = pkg.provides_extra,
         # The extras are passed to the whl repositories.
         extras = list(extras),
         include = graph.versions.keys(),
@@ -246,6 +248,8 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
         settings = {},
         # The whl repositories to the package names.
         repos = {},
+        # The warnings that are printed when the targets are created.
+        warnings = [],
         versions = versions,
         locked = locked,
         legacy = legacy,
