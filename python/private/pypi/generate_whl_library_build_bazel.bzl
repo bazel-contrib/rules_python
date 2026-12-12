@@ -21,6 +21,7 @@ _RENDER = {
     "copy_files": render.dict,
     "data": render.list,
     "data_exclude": render.list,
+    "deps_without_extras": str,
     "entry_points": render.dict_dict,
     "extras": render.list,
     "group_deps": render.list,
@@ -97,7 +98,11 @@ def generate_whl_library_build_bazel(
         # no deps, we can leave the extra loads out
         pass
     elif config_load:
-        loads.append("""load("{}", "{}")""".format(config_load, "packages"))
+        # The hub decides if the dependencies that are written without
+        # extras use the package without extras, so that it is not a part of
+        # this repository and the same wheel can be used by different hubs.
+        loads.append("""load("{}", "deps_without_extras", "packages")""".format(config_load))
+        kwargs["deps_without_extras"] = "deps_without_extras"
         kwargs["include"] = "packages"
         kwargs["requires_dist"] = requires_dist
     else:

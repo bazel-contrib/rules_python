@@ -46,10 +46,11 @@ def _repr_dict(*, value_repr = repr, **kwargs):
     return {k: value_repr(v) for k, v in kwargs.items() if v}
 
 def _repr_config_setting(alias):
-    if alias.target_platforms:
+    if alias.target_platforms or alias.extras:
         return render.call(
             "whl_config_setting",
             **_repr_dict(
+                extras = alias.extras,
                 target_platforms = alias.target_platforms,
                 version = alias.version,
             )
@@ -93,6 +94,7 @@ def render_pkg_aliases(
         aliases,
         requirement_cycles = None,
         extra_hub_aliases = {},
+        extras = {},
         exposed_packages = None,
         **kwargs):
     """Create alias declarations for each PyPI package.
@@ -107,6 +109,8 @@ def render_pkg_aliases(
         requirement_cycles: any package groups to also add.
         extra_hub_aliases: The list of extra aliases for each whl to be added
           in addition to the default ones.
+        extras: {type}`dict[str, list[str]]` The requested extras for each
+          whl when the aliases are repo names.
         exposed_packages: The packages that should be public. When set, the
             aliases of the other packages are only visible to the wheel
             repositories.
@@ -155,6 +159,7 @@ def render_pkg_aliases(
             name = name,
             aliases = pkg_aliases,
             extra_aliases = extra_hub_aliases.get(name, []),
+            extras = extras.get(name, []),
             group_name = whl_group_mapping.get(name),
             visibility = visibility,
             **kwargs

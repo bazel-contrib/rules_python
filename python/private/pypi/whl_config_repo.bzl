@@ -14,12 +14,16 @@ def _whl_config_repo_impl(rctx):
         "config.bzl",
         rctx.attr._config_template,
         substitutions = {
+            "%%DEPS_WITHOUT_EXTRAS%%": repr(rctx.attr.deps_without_extras),
             "%%PACKAGES%%": render.dict(rctx.attr.whl_map or {}, value_repr = lambda x: "None"),
         },
     )
 
 whl_config_repo = repository_rule(
     attrs = {
+        "deps_without_extras": attr.bool(
+            doc = "The `deps_without_extras` value of the `config.bzl` file.",
+        ),
         "groups": attr.string_list_dict(
             doc = "A mapping of group names to requirements within that group.",
         ),

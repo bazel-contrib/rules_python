@@ -65,6 +65,7 @@ def deps(
         excludes = [],
         include = [],
         keep_extras = False,
+        empty_extras = False,
         cache = None):
     """Get the dependencies from the RequiresDist of the wheel METADATA
 
@@ -79,6 +80,10 @@ def deps(
         extras: {type}`list[str]` the requested extras to generate targets for.
         keep_extras: {type}`bool` keep the extras of the dependencies, if
             `True`, the dependencies with extras are returned as `foo[bar]`.
+        empty_extras: {type}`bool` return the dependencies that are written
+            without extras as `foo[]`, so that the package without extras
+            can be used for them instead of the package with all of the
+            requested extras.
         cache: {type}`struct | None` the result of {obj}`deps_cache` to reuse
             across the calls with the same `reqs`. Its `include` is used
             instead of the `include` arg.
@@ -93,6 +98,8 @@ def deps(
         with a single extra, e.g. `foo[bar]`, if the dependency is requested
         with extras and `keep_extras` is set. A dependency with multiple
         extras, e.g. `foo[bar,baz]`, is returned as `foo[bar]` and `foo[baz]`.
+        A dependency without extras is returned as `foo[]` if `empty_extras`
+        is set.
     """
     if not reqs:
         return struct(
@@ -125,8 +132,11 @@ def deps(
             dep_names = [req.name_]
 
         for dep in dep_names:
-            if dep not in excludes:
-                reqs_by_dep.setdefault(dep, []).append(req)
+            if dep in excludes:
+                continue
+            if empty_extras and not req.extras:
+                dep = dep + "[]"
+            reqs_by_dep.setdefault(dep, []).append(req)
 
     for dep, dep_reqs in reqs_by_dep.items():
         _add_reqs(

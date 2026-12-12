@@ -12,6 +12,7 @@ load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "parse_requirements")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
+load(":pep508_requirement.bzl", "requirement")
 load(":python_tag.bzl", "python_tag")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
 load(":whl_config_setting.bzl", "whl_config_setting")
@@ -76,6 +77,10 @@ def hub_builder(
         # setting originated from.
         # dict[str whl_name, dict[str config_setting, str repo_name]]
         _whl_map = {},  # modified by _add_whl_library
+        # The kinds of the lock files used by the `pip.parse` calls, either
+        # `uv_lock` or `requirements`. Dict acting as set.
+        # dict[str kind, None]
+        _lock_kinds = {},  # modified by _pip_parse
 
         # Internal
 
@@ -110,6 +115,7 @@ def hub_builder(
 def _build(self):
     ret = struct(
         whl_map = {},
+        deps_without_extras = False,
         group_map = {},
         extra_aliases = {},
         exposed_packages = [],
@@ -127,6 +133,13 @@ def _build(self):
         # The config settings for matching repo spokes.
         # dict[str repo_name, dict[str repo_name, list[str]]]
         whl_map = whl_map,
+        # Whether the dependencies that are written without extras use the
+        # packages without extras. A `uv.lock` file records the extras that
+        # each dependency is requested with. A requirements file only has the
+        # extras of each package, which `pip` installs for all of the
+        # dependents, so the dependencies need all of them.
+        # bool
+        deps_without_extras = self._lock_kinds.keys() == ["uv_lock"],
         # Maps a wheel to a list of groups
         # dict[str group_name, list[str]]
         group_map = self._group_map,
@@ -209,6 +222,7 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         config = self._config,
         target_platforms = pip_attr.target_platforms or ["{os}_{arch}"],
     )
+    self._lock_kinds["uv_lock" if pip_attr.uv_lock else "requirements"] = None
     _add_group_map(self, pip_attr.experimental_requirement_cycles)
     _add_extra_aliases(self, pip_attr.extra_hub_aliases)
     _create_whl_repos(
@@ -727,6 +741,7 @@ def _whl_repo(
                 config_setting = whl_config_setting(
                     version = python_version,
                     target_platforms = target_platforms or None,
+                    extras = requirement(src.requirement_line).extras,
                 ),
             )
 
@@ -760,6 +775,7 @@ def _whl_repo(
         config_setting = whl_config_setting(
             version = python_version,
             target_platforms = src.target_platforms,
+            extras = requirement(src.requirement_line).extras,
         ),
     )
 

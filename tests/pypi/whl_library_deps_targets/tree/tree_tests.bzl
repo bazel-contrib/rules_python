@@ -11,6 +11,8 @@ load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
 load("//python:py_info.bzl", "PyInfo")
 load("//python:py_library.bzl", "py_library")
+load("//python/private/pypi:pkg_aliases.bzl", "pkg_aliases")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_library_deps_targets.bzl", "whl_library_deps_targets")  # buildifier: disable=bzl-visibility
 load("//tests/venv_site_packages_libs/app_files_building:app_files_building_tests.bzl", "tree_venv_lib")
 
@@ -84,6 +86,59 @@ def _test_venv_symlinks_are_preserved_impl(env, targets):
         ])
 
 _tests.append(_test_venv_symlinks_are_preserved)
+
+def _test_hub_pkg_with_many_extras(name):
+    _targets()
+
+    # Create the `pkg` target of the hub repository for a platform that
+    # requests more than one extra. The hub has aliases to the targets of the
+    # whl repository with the same names, so the labels of the target work in
+    # this package. Only the target itself is created, with a different name.
+    pkg_aliases(
+        name = "foo",
+        actual = {
+            whl_config_setting(
+                version = "3.12",
+                target_platforms = ["cp312_linux_x86_64"],
+                extras = ("a", "b"),
+            ): "repo",
+            whl_config_setting(
+                version = "3.12",
+                target_platforms = ["cp312_osx_aarch64"],
+                extras = ("a",),
+            ): "repo",
+        },
+        native = struct(alias = lambda **_: None),
+        rules = struct(
+            py_library = lambda **kwargs: rt_util.helper_target(
+                py_library,
+                **(kwargs | {"name": name + "_" + kwargs["name"]})
+            ),
+        ),
+        # Use the platform with many extras; the other calls are for the
+        # aliases that are not created here.
+        select = lambda values, **_: values.get("//_config:is_cp312_linux_x86_64"),
+    )
+    analysis_test(
+        name = name,
+        impl = _test_hub_pkg_with_many_extras_impl,
+        targets = {
+            "pkg": name + "_pkg",
+            "srcs": ":srcs",
+        },
+    )
+
+def _test_hub_pkg_with_many_extras_impl(env, targets):
+    want = targets.srcs[PyInfo].venv_symlinks.to_list()
+    env.expect.that_collection(want).has_size(1)
+
+    # The directory is linked once even though it is reachable through the
+    # target of each extra.
+    info = targets.pkg[PyInfo]
+    env.expect.that_collection(info.venv_symlinks.to_list()).contains_exactly(want)
+    env.expect.that_collection(info.imports.to_list()).contains_exactly([])
+
+_tests.append(_test_hub_pkg_with_many_extras)
 
 def tree_test_suite(name):
     test_suite(

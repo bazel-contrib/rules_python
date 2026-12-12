@@ -346,6 +346,18 @@ def _test_extras(env):
     })
     env.expect.that_collection(graph.warnings).contains_exactly([])
 
+    # The targets of the extras are the package without extras on the
+    # platforms that the extra is not locked for.
+    expect_closure(env, graph, "a", {"linux osx windows": ["a"]}, target = "[]")
+    expect_closure(env, graph, "a", {
+        "linux osx": ["a", "b"],
+        "windows": ["a"],
+    }, target = "[x]")
+    expect_closure(env, graph, "a", {
+        "linux windows": ["a"],
+        "osx": ["a", "c"],
+    }, target = "[y]")
+
 _tests.append(_test_extras)
 
 def _test_extras_that_depend_on_other_extras(env):
@@ -424,6 +436,62 @@ def _test_members_with_extras(env):
 
 _tests.append(_test_members_with_extras)
 
+def _test_member_with_extra_on_one_platform(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a"]),
+        "c": pkg(),
+    }
+    lock = {
+        "linux": {"a": "[x]", "b": "", "c": ""},
+        "osx": {"a": "", "b": "", "c": ""},
+    }
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock))
+
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    expect_no_cycle(env, graph)
+    for name in ["a", "b"]:
+        expect_closure(env, graph, name, {
+            "linux": ["a", "b", "c"],
+            "osx": ["a", "b"],
+        })
+
+    # All of the targets of a member bring the group.
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b", "c"],
+        "osx": ["a", "b"],
+    }, target = "[x]")
+
+    # NOTE: the members of the group have the locked extras.
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b", "c"],
+        "osx": ["a", "b"],
+    }, target = "[]")
+
+_tests.append(_test_member_with_extra_on_one_platform)
+
+def _test_cycle_through_an_extra_on_one_platform(env):
+    packages = {
+        "a": pkg(
+            requires_dist = ["b; sys_platform == 'win32'", "b; extra == 'x'"],
+            provides_extra = ["x"],
+        ),
+        "b": pkg(requires_dist = ["a"]),
+    }
+    lock = {
+        "linux": {"a": "", "b": ""},
+        "osx": {"a": "[x]", "b": ""},
+    }
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock))
+
+    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "a", {"linux osx": ["a", "b"]})
+
+_tests.append(_test_cycle_through_an_extra_on_one_platform)
+
 def _test_legacy_with_extras(env):
     packages = {
         "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x", "z"]),
@@ -445,6 +513,96 @@ def _test_legacy_with_extras(env):
     expect_closure(env, graph, "a", {"linux": ["a", "b", "c", "d"]}, target = "[z]")
 
 _tests.append(_test_legacy_with_extras)
+
+def _test_dependencies_without_extras(env):
+    packages = {
+        "app": pkg(requires_dist = ["lib", "tool[x]"]),
+        "big": pkg(),
+        "lib": pkg(requires_dist = ["big; extra == 'all'"], provides_extra = ["all"]),
+        "other": pkg(requires_dist = ["lib[all]"]),
+        "tool": pkg(requires_dist = ["tool_dep; extra == 'x'"], provides_extra = ["x"]),
+        "tool_dep": pkg(),
+    }
+    lock = {"linux": {
+        "app": "",
+        "big": "",
+        "lib": "[all]",
+        "other": "",
+        "tool": "[x]",
+        "tool_dep": "",
+    }}
+
+    # The dependencies use the packages with all of their locked extras.
+    graph = build_graph(packages = packages, lock = lock)
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "app", {"linux": ["app", "big", "lib", "tool", "tool_dep"]})
+
+    # With a `uv.lock` file only the dependencies that are written with
+    # extras do, which is what an installer installs. The same is true if
+    # the whl repositories depend on each other, e.g. in `WORKSPACE`.
+    for legacy in [False, True]:
+        graph = build_graph(packages = packages, lock = lock, deps_without_extras = True, legacy = legacy)
+        expect_no_cycle(env, graph)
+        expect_closure(env, graph, "app", {"linux": ["app", "lib", "tool", "tool_dep"]})
+        expect_closure(env, graph, "other", {"linux": ["big", "lib", "other"]})
+        expect_closure(env, graph, "lib", {"linux": ["big", "lib"]})
+        for name in packages:
+            expect_installed(env, graph, name)
+
+_tests.append(_test_dependencies_without_extras)
+
+def _test_dependencies_without_extras_and_a_cycle_through_an_extra(env):
+    packages = {
+        "a": pkg(requires_dist = ["b; extra == 'test'"], provides_extra = ["test"]),
+        "b": pkg(requires_dist = ["a"]),
+        "user": pkg(requires_dist = ["a"]),
+    }
+    lock = {"linux": {"a": "[test]", "b": "", "user": ""}}
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock))
+
+    # `b` depends on `a` without the extra that depends on `b`.
+    #
+    # NOTE: the `whl` targets still use the wheels with all of the locked
+    # extras for all of the dependencies, so there is a cycle between them
+    # until the whl repositories have the wheels of the package without
+    # extras.
+    graph = build_graph(packages = packages, lock = lock, deps_without_extras = True)
+    expect_cycle(env, graph)
+    expect_closure(env, graph, "a", {"linux": ["a", "b"]})
+    expect_closure(env, graph, "b", {"linux": ["a", "b"]})
+    expect_closure(env, graph, "user", {"linux": ["a", "user"]})
+    for name in packages:
+        expect_installed(env, graph, name)
+
+_tests.append(_test_dependencies_without_extras_and_a_cycle_through_an_extra)
+
+def _test_dependencies_without_extras_in_a_group(env):
+    packages = {
+        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x"]),
+        "b": pkg(requires_dist = ["a"]),
+        "c": pkg(),
+        "user": pkg(requires_dist = ["a"]),
+    }
+    lock = {"linux": {"a": "[x]", "b": "", "c": "", "user": ""}}
+
+    expect_cycle(env, build_graph(packages = packages, lock = lock, deps_without_extras = True))
+
+    graph = build_graph(
+        packages = packages,
+        lock = lock,
+        groups = {"g": ["a", "b"]},
+        deps_without_extras = True,
+    )
+    expect_no_cycle(env, graph)
+
+    # The group library has the members with their locked extras, so the
+    # package without extras of a member brings more than is installed.
+    expect_closure(env, graph, "user", {"linux": ["a", "b", "c", "user"]})
+    for name in packages:
+        expect_contains_installed(env, graph, name)
+
+_tests.append(_test_dependencies_without_extras_in_a_group)
 
 def requirement_cycles_test_suite(name):
     """Create the test suite.

@@ -24,6 +24,7 @@ load(":default_platforms.bzl", "default_platforms")
 load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "host_platform", "parse_requirements", "select_requirement")
 load(":pep508_env.bzl", "env")
+load(":pep508_requirement.bzl", parse_requirement = "requirement")
 load(":pip_repository_attrs.bzl", "ATTRS")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
 load(":render_pkg_aliases.bzl", "render_pkg_aliases")
@@ -49,6 +50,7 @@ _CONFIG_REPO_TEMPLATE = """"{name}__config"
         name = "{name}__config",
         repo_prefix = "{name}_",
         groups = all_requirement_groups,
+        deps_without_extras = {deps_without_extras},
         whl_map = {{
             p: ""
             for p in all_whl_requirements_by_package
@@ -155,6 +157,7 @@ def _pip_repository_impl(rctx):
         logger = logger,
     )
     selected_requirements = {}
+    selected_extras = {}
     selected_srcs = {}
     options = None
     repository_platform = host_platform(rctx)
@@ -166,7 +169,12 @@ def _pip_repository_impl(rctx):
         if not requirement:
             continue
         options = options or requirement.extra_pip_args
+
+        # The extras are kept in the requirement, so that the `pkg` targets of
+        # the whl repositories include them when `requirements.bzl` is vendored
+        # and there is no hub to select the extras.
         selected_requirements[whl.name] = requirement.requirement_line
+        selected_extras[whl.name] = parse_requirement(requirement.requirement_line).extras
 
         if not requirement.url:
             continue
@@ -266,17 +274,29 @@ def _pip_repository_impl(rctx):
             for pkg in bzl_packages
         },
         extra_hub_aliases = rctx.attr.extra_hub_aliases,
+        extras = selected_extras,
         requirement_cycles = requirement_cycles,
     )
     for path, contents in aliases.items():
         rctx.file(path, contents)
 
     rctx.file("BUILD.bazel", _BUILD_FILE_CONTENTS)
+
+    # The extras of the packages, so that the unified hub can have the
+    # `[<extra>]` targets of the packages of this hub.
+    rctx.file("extras.json", json.encode_indent({
+        pkg: sorted(selected_extras.get(pkg, []))
+        for pkg in bzl_packages
+    }))
     if rctx.attr.use_hub_alias_dependencies:
         rctx.template(
             "config.bzl",
             rctx.attr._config_template,
             substitutions = {
+                # The `uv.lock` file records the extras that each dependency
+                # is requested with, so only the dependencies with extras
+                # need the `pkg` targets, which include all of them.
+                "%%DEPS_WITHOUT_EXTRAS%%": repr(bool(rctx.attr.uv_lock)),
                 "%%PACKAGES%%": render.dict({
                     pkg: None
                     for pkg in bzl_packages
@@ -285,7 +305,11 @@ def _pip_repository_impl(rctx):
         )
         config_repo_template = repr(rctx.attr.name)
     else:
-        config_repo_template = _CONFIG_REPO_TEMPLATE.format(name = rctx.attr.name)
+        config_repo_template = _CONFIG_REPO_TEMPLATE.format(
+            name = rctx.attr.name,
+            # The same as in the `config.bzl` of the hub above.
+            deps_without_extras = repr(bool(rctx.attr.uv_lock)),
+        )
 
     rctx.template("requirements.bzl", rctx.attr._template, substitutions = {
         "%%ALL_DATA_REQUIREMENTS%%": render.list([

@@ -65,13 +65,73 @@ be automatically added as transitive dependencies of the package. In the
 example above, you'd just put `requirement("useful_dep")` or
 `@pypi//useful_dep`.
 
+If you need only some of the extras, the hub repo also has a target for the
+package without any extras and a target for each extra used in the lock file,
+in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
+has the same targets. The hubs of `multi_pip_parse` do not have them. For
+example, if the lock file has `google-api-core[async_rest,grpc]`, then the hub
+has:
+
+```
+@pypi//google_api_core               # The package with the requested extras
+@pypi//google_api_core:[]            # The package without any extras
+@pypi//google_api_core:[async_rest]  # The package with the async_rest extra
+@pypi//google_api_core:[grpc]        # The package with the grpc extra
+```
+
+Extra names are normalized in the same way as the package names, so
+`async-rest` becomes `async_rest`.
+
+There are no targets for combinations of extras, because each `[extra]` target
+already includes the package. To request more than one extra, depend on the
+target of each extra:
+
+```starlark
+py_library(
+    name = "my_lib",
+    deps = [
+        ":other_lib",
+        "@pypi//google_api_core:[async_rest]",
+        "@pypi//google_api_core:[grpc]",
+        "@pypi//numpy",
+    ],
+)
+```
+
+If the lock file requests different extras for a package on different
+platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
+`@pypi//foo` includes only the extras requested for the target platform and
+`@pypi//foo:[bar]` on macOS is the same as `@pypi//foo:[]`.
+
+If the lock file requests two or more extras for a package on a platform, then
+`@pypi//foo` is a `py_library` that depends on the targets of the extras
+instead of an alias. It does not have the `pypi_name` and `pypi_version` tags,
+only the targets in the whl repositories have them.
+
+With a `uv.lock` file a package has all of the extras that are recorded for
+it in the lock file, so `@pypi//foo` may have more extras than any one of the
+packages that depend on it requests. The dependencies between the packages
+then use the `[]` targets if the wheel `METADATA` requests the dependency
+without extras, e.g. `Requires-Dist: foo`, and the targets with all of the
+extras if it requests any, e.g. `Requires-Dist: foo[bar]`. With a requirements
+file the dependencies always use the targets with all of the extras, because
+`pip` installs the extras of a requirement for everything that depends on it.
+A hub that uses both kinds of lock files is like a hub with only requirements
+files.
+
+All of the targets of a package that is in an
+{attr}`pip.parse.experimental_requirement_cycles` group include the whole
+group. The members of the group are the packages with the extras from the lock
+file, so the `[]` target of a member includes them as well.
+
 If the lock file requests an extra that the package does not provide, e.g.
-`foo[nope]`, a warning is printed when the package is loaded, e.g.
-`WARNING: foo 1.0 does not provide the extra 'nope'`, which is how `pip`
-handles the unknown extras. The extras that a package provides are the
-`Provides-Extra` fields of the wheel `METADATA` and the extras that are used in
-the markers of its requirements, e.g. `extra == "socks"`, because the old
-metadata versions do not have the `Provides-Extra` fields.
+`foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
+an unknown extra does not have any dependencies. A warning is printed when the
+package is loaded, e.g. `WARNING: foo 1.0 does not provide the extra 'nope'`,
+which is how `pip` handles the unknown extras. The extras that a package
+provides are the `Provides-Extra` fields of the wheel `METADATA` and the extras
+that are used in the markers of its requirements, e.g. `extra == "socks"`,
+because the old metadata versions do not have the `Provides-Extra` fields.
 
 When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
@@ -85,6 +145,11 @@ The `[]` and `[extra]` targets were added.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
 A warning is printed for the extras that the package does not provide.
+:::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+With a `uv.lock` file the dependencies that are requested without extras use
+the packages without extras.
 :::
 
 ## Consuming Wheel Dists Directly
