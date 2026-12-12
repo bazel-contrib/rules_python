@@ -166,6 +166,28 @@ Requires-Dist: again; extra == "all"
 
 _tests.append(_test_parse_metadata_without_provides_extra)
 
+def _test_parse_metadata_empty_extra_in_markers(env):
+    got = _parse_whl_metadata(
+        env,
+        contents = """\
+Name: foo
+Version: 0.0.1
+Requires-Dist: bar; extra == ''
+Requires-Dist: baz; "" == extra or extra == " "
+Requires-Dist: qux; extra == "" or extra == "all"
+""",
+    )
+
+    # An empty name is not an extra, the requirements are kept as they are.
+    got.provides_extra().contains_exactly(["all"])
+    got.requires_dist().contains_exactly([
+        "bar; extra == ''",
+        "baz; \"\" == extra or extra == \" \"",
+        "qux; extra == \"\" or extra == \"all\"",
+    ]).in_order()
+
+_tests.append(_test_parse_metadata_empty_extra_in_markers)
+
 def _test_parse_metadata_provides_extra_and_markers(env):
     got = _parse_whl_metadata(
         env,

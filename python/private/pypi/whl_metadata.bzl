@@ -99,6 +99,10 @@ def _extras_in_markers(requires_dist):
         # The odd items are the string literals of the marker.
         parts = marker.replace("'", "\"").split("\"")
         for i in range(1, len(parts) - 1, 2):
+            if not parts[i].strip():
+                # `extra == ""` is the package without extras.
+                continue
+
             before = parts[i - 1].rstrip()
             after = parts[i + 1].lstrip()
             if before.endswith("==") and _is_var(before.removesuffix("==").rstrip(), suffix = True):
