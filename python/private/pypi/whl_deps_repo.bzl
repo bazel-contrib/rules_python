@@ -7,7 +7,21 @@ load(":pep508_requirement.bzl", "requirement")
 # Reusable common attributes for generating BUILD.bazel from Requires-Dist in the wheel METADATA.
 whl_deps_attrs = {
     "config_load": attr.string(
-        doc = "The load location for configuration for pipstar.",
+        doc = """
+The label of a `.bzl` file with the configuration of the hub repository, e.g.
+`@pypi//:config.bzl`. It is loaded by the `BUILD.bazel` file of the wheel
+repository and must define:
+* `packages`: {type}`dict[str, None]` the normalized names of the packages in
+  the hub as keys. The dependencies on the packages that are not in it are
+  dropped.
+* `deps_without_extras`: {type}`bool` whether the dependencies that are
+  written without extras in the wheel `METADATA` use the `[]` targets of the
+  packages instead of the `pkg` targets.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The file must define `deps_without_extras`.
+:::
+""",
     ),
     "dep_template": attr.string(
         doc = """
