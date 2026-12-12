@@ -105,6 +105,21 @@ def _abs(package, label):
     else:
         return package + ":" + label
 
+# The hub, the whl repositories with a hub and the ones without it.
+_MODEL_REPO_PREFIXES = ["@pypi//", "@repo_", "@pip_"]
+
+def _is_modelled(label):
+    """Tell if the label is in the hub or in a whl repository of the model.
+
+    The other labels, e.g. the ones of `rules_python`, are left out of the
+    graph. Their string form depends on bzlmod being enabled, so the
+    repositories of the model are matched instead.
+    """
+    for prefix in _MODEL_REPO_PREFIXES:
+        if label.startswith(prefix):
+            return True
+    return False
+
 def _select(values, **_):
     """Return the values of all of the branches with their conditions."""
     conditions = [k for k in values if k != _DEFAULT]
@@ -146,8 +161,7 @@ def _add(graph, package, name, deps):
             others = []
 
         label = _abs(package, label)
-        if label.startswith("@@"):
-            # The targets outside of the repositories of the packages.
+        if not _is_modelled(label):
             continue
         edges.append(struct(label = label, condition = condition, others = others))
 
