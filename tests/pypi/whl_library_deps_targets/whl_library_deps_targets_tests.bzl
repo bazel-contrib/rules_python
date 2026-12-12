@@ -493,6 +493,75 @@ def _test_setting_names_are_unique_across_extras(env):
 
 _tests.append(_test_setting_names_are_unique_across_extras)
 
+def _test_deps_without_extras(env):
+    py_library_calls = []
+    filegroup_calls = []
+    env_marker_setting_calls = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        requires_dist = [
+            "bar",
+            "baz[socks]",
+            "qux; sys_platform == 'linux'",
+            "qux[c]; sys_platform == 'win32'",
+            "other; extra == 'a'",
+        ],
+        provides_extra = ["a"],
+        deps_without_extras = True,
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
+            alias = lambda **kwargs: None,
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: env_marker_setting_calls.append(kwargs),
+        ),
+    )
+
+    # The dependencies that are written without extras use the packages
+    # without extras. The extras of the dependencies are not used, so the
+    # `pkg` targets with all of the requested extras are used for them.
+    qux = select({
+        ":is_include_qux.2_true": ["@pypi//qux:pkg"],
+        "//conditions:default": [],
+    }) + select({
+        ":is_include_qux[]_true": ["@pypi//qux:[]"],
+        "//conditions:default": [],
+    })
+    env.expect.that_collection([
+        (c["name"], c["deps"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("pkg", ["srcs", "@pypi//bar:[]", "@pypi//baz:pkg"] + qux),
+        ("[a]", ["srcs", "@pypi//bar:[]", "@pypi//baz:pkg", "@pypi//other:[]"] + qux),
+    ])
+    env.expect.that_collection([
+        (c["name"], c["expression"])
+        for c in env_marker_setting_calls
+    ]).contains_exactly([
+        ("include_qux", "(sys_platform == \"linux\") or (sys_platform == \"win32\")"),
+        ("include_qux.2", "sys_platform == \"win32\""),
+        ("include_qux[]", "sys_platform == \"linux\""),
+    ])
+
+    # The whl targets use the wheels with all of the requested extras.
+    env.expect.that_collection([
+        (c["name"], c["data"])
+        for c in filegroup_calls
+    ]).contains_exactly([
+        ("whl", ["@pypi//bar:whl", "@pypi//baz:whl"] + select({
+            ":is_include_qux_true": ["@pypi//qux:whl"],
+            "//conditions:default": [],
+        })),
+    ])
+
+_tests.append(_test_deps_without_extras)
+
 def whl_library_deps_targets_test_suite(name):
     """create the test suite.
 

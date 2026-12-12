@@ -159,6 +159,7 @@ def _parse_modules(env, **kwargs):
             declared_deps = subjects.dict,
             default_hub = subjects.str,
             exposed_packages = subjects.dict,
+            hub_deps_without_extras = subjects.dict,
             hub_group_map = subjects.dict,
             hub_whl_map = subjects.dict,
             unified_hub_requirements_bzl = subjects.bool,
@@ -205,6 +206,7 @@ def _test_simple(env):
     )
 
     pypi.exposed_packages().contains_exactly({"pypi": ["simple"]})
+    pypi.hub_deps_without_extras().contains_exactly({"pypi": False})
     pypi.hub_group_map().contains_exactly({"pypi": {}})
     pypi.hub_whl_map().contains_exactly({"pypi": {
         "simple": {
