@@ -1,7 +1,7 @@
 """Tests to check for env construction."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:pep508_env.bzl", "platform_machine_conditions", "platform_machine_select_map", pep508_env = "env")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_env.bzl", "platform_machine_conditions", "platform_machine_cpu_select_map", "platform_machine_select_map", pep508_env = "env")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -155,6 +155,22 @@ def _test_platform_machine_conditions(env):
             "windows": None,
             "//conditions:default": "x86_64",
         },
+    })
+
+    # `py_cc_toolchain` uses the name of the CPU.
+    env.expect.that_dict({
+        key: platform_machine_cpu_select_map[key]
+        for key in [
+            "@platforms//cpu:aarch64",
+            "@platforms//cpu:armv7",
+            "@platforms//cpu:x86_32",
+            "@platforms//cpu:x86_64",
+        ]
+    }).contains_exactly({
+        "@platforms//cpu:aarch64": "aarch64",
+        "@platforms//cpu:armv7": "armv7",
+        "@platforms//cpu:x86_32": "x86_32",
+        "@platforms//cpu:x86_64": "x86_64",
     })
 
     # Each value has a target and the default is the empty value.

@@ -67,6 +67,16 @@ _platform_machine_values = {
     "x86_64": "x86_64",
 }
 
+# The values by the CPU only. This is for `py_cc_toolchain`, where the value is
+# a part of the platform tag of the extension modules on Linux, e.g.
+# `x86_32-linux-gnu`, which should not change with the values of the markers.
+platform_machine_cpu_select_map = {
+    "@platforms//cpu:" + cpu: value
+    for cpu, value in _platform_machine_values.items()
+} | {
+    _DEFAULT: "",
+}
+
 # `platform.machine()` does not return the same value for the same hardware
 # on all of the OSes and the markers of the packages rely on the difference,
 # e.g. `platform_machine == 'aarch64'` is false on macOS. The values are the
