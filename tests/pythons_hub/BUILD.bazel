@@ -1,0 +1,3 @@
+load(":pythons_hub_tests.bzl", "pythons_hub_test_suite")
+
+pythons_hub_test_suite(name = "pythons_hub_tests")
