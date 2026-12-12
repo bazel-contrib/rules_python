@@ -53,6 +53,13 @@ def _whl_deps_repo_impl(rctx):
 
     metadata = struct(**json.decode(metadata_contents))
 
+    # The `metadata` attribute is supplied by the user and may not have the
+    # extras, e.g. when it is not created from the wheel `METADATA`. Then the
+    # extras that the package provides are not known.
+    provides_extra = None
+    if hasattr(metadata, "provides_extra"):
+        provides_extra = metadata.provides_extra
+
     build_file_contents = generate_whl_library_build_bazel(
         dep_template = rctx.attr.dep_template or "@{}{{name}}//:{{target}}".format(
             rctx.attr.repo_prefix,
@@ -66,7 +73,7 @@ def _whl_deps_repo_impl(rctx):
         repo = rctx.attr.repo or (
             str(rctx.attr.metadata_file) if rctx.attr.metadata_file else None
         ),
-        provides_extra = getattr(metadata, "provides_extra", []),
+        provides_extra = provides_extra,
         extras = requirement(rctx.attr.requirement).extras if rctx.attr.requirement else [],
     )
     rctx.file("BUILD.bazel", build_file_contents)
@@ -78,7 +85,9 @@ whl_deps_repo = repository_rule(
 The subset of the METADATA contents that is needed for generation of the dependencies.
 * name: {type}`str`
 * version: {type}`str`
-* provides_extra: {type}`list[str]`
+* provides_extra: {type}`list[str]`, optional. If it is missing, the extras that
+  the package provides are not known and no warnings are printed for the
+  requested extras.
 * requires_dist: {type}`list[str]`
 """,
         ),

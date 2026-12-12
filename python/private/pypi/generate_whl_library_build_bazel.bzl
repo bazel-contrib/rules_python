@@ -25,7 +25,8 @@ _RENDER = {
     "extras": render.list,
     "group_deps": render.list,
     "include": str,
-    "provides_extra": render.list,
+    # `None` means that the extras that the package provides are not known.
+    "provides_extra": lambda extras: "None" if extras == None else render.list(extras),
     "repo": lambda maybe_label: repr(str(maybe_label)),
     "requires_dist": render.list,
     "srcs_exclude": render.list,
