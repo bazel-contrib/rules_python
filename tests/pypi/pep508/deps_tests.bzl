@@ -441,6 +441,7 @@ def test_deps_with_and_without_extras(env):
     env.expect.that_collection(got.deps).contains_exactly(["bar[]", "bar[socks]"])
 
 _tests.append(test_deps_with_and_without_extras)
+
 def _test_deps_cache(env):
     requires_dist = [
         "Bar; extra == 'a'",
