@@ -55,7 +55,7 @@ def whl_extra_label(extra):
     """
     return WHEEL_FILE_IMPL_LABEL + extra_label(extra)
 
-def requirement_label(tmpl, requirement, *, fail = fail):
+def requirement_label(tmpl, requirement, *, _fail = fail):
     """Return the label for a requirement given a label template.
 
     This is public API as `pip_utils.requirement_label` in
@@ -67,12 +67,12 @@ def requirement_label(tmpl, requirement, *, fail = fail):
             the package name and the target name.
         requirement: {type}`str` the name of the package with at most one
             extra, e.g. `foo`, `foo[]` or `foo[bar]`.
-        fail: the function to call on errors, used in tests.
+        _fail: the function to call on errors, used in tests.
 
     Returns:
-        {type}`str` the label of the `pkg` target if no extras are given, the
-        label of the `[]` target if empty extras are given, or the label of
-        the `[extra]` target if one extra is given.
+        {type}`str | None` the label of the `pkg` target if no extras are
+        given, the label of the `[]` target if empty extras are given, or the
+        label of the `[extra]` target if one extra is given. `None` on errors.
     """
     name, bracket, rest = requirement.partition("[")
     name = normalize_name(name.strip())
@@ -86,9 +86,11 @@ def requirement_label(tmpl, requirement, *, fail = fail):
         if extra.strip()
     })
     if not closing or trailing.strip():
-        fail("Only the name and an extra are supported by 'requirement', got '{}'.".format(requirement))
+        _fail("Only the name and an extra are supported by 'requirement', got '{}'.".format(requirement))
+        return None
     if len(extras) > 1:
-        fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
+        _fail("Only a single extra is supported by 'requirement', got '{}'. Depend on the target of each extra instead.".format(requirement))
+        return None
 
     return tmpl.format(name, extra_label(extras[0] if extras else ""))
 
