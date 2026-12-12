@@ -21,8 +21,18 @@ pip.override(
 
 To patch all of the wheels of a package, e.g. the wheels for each platform or
 the wheels that are built from an sdist, use {attr}`pip.override.package`. It
-can be limited to a version (`foo@1.2.3`) and to a hub
-({attr}`pip.override.hub_name`):
+can be limited to a version, written as `foo@1.2.3` or `foo==1.2.3`:
+
+```starlark
+pip.override(
+    package = "matplotlib==3.9.0",
+    patch_strip = 1,
+    patches = ["//patches:matplotlib.patch"],
+)
+```
+
+Both kinds of overrides can be limited to a hub with
+{attr}`pip.override.hub_name`:
 
 ```starlark
 pip.override(
@@ -33,14 +43,15 @@ pip.override(
 )
 ```
 
-An override of a package or a version that is not in the hubs is an error, so
-that the patch does not silently stop applying after a version bump. This also
-applies to packages that are filtered out by
+An override of a package, a version or a wheel file that is not in the hubs is
+an error, so that the patch does not silently stop applying after a version
+bump. This also applies to packages that are filtered out by
 {attr}`pip.parse.target_platforms`.
 
 If the patches depend on each other, note the order that they are applied in:
-the {attr}`pip.override.file` overrides, the `package` overrides for all hubs
-and then the `package` overrides for a single hub.
+the {attr}`pip.override.file` overrides for all hubs, the `file` overrides for
+a single hub, the `package` overrides for all hubs and then the `package`
+overrides for a single hub.
 
 :::{note}
 The patches are applied with `patch_strip = 0` by default, so use

@@ -231,7 +231,12 @@ You cannot use both the additive_build_content and additive_build_content_file a
     if config == None:
         return None
 
-    whl_overrides = parse_whl_overrides(module_ctx.modules, _fail = _fail)
+    overrides_logger = repo_utils.logger(module_ctx, "pypi:override")
+    whl_overrides = parse_whl_overrides(
+        module_ctx.modules,
+        logger = overrides_logger,
+        _fail = _fail,
+    )
 
     # Used to track all the different pip hubs and the spoke pip Python
     # versions.
@@ -380,10 +385,15 @@ You cannot use both the additive_build_content and additive_build_content_file a
         hub_overrides_info[hub.name] = struct(
             declared_name = declared_hub_names[hub.name],
             packages = out.whl_versions,
+            files = out.whl_files,
             is_partial = out.is_partial,
         )
 
-    errors = unmatched_whl_overrides(whl_overrides, hub_overrides_info)
+    errors = unmatched_whl_overrides(
+        whl_overrides,
+        hub_overrides_info,
+        logger = overrides_logger,
+    )
     if errors:
         _fail("\n".join(errors))
         return None
@@ -1113,9 +1123,9 @@ wheels of a package.
         ),
         "hub_name": attr.string(
             doc = """\
-The hub that the {attr}`pip.override.package` override applies to. If empty,
-it applies to all of the hubs. It is the {attr}`pip.parse.hub_name`; a hub that
-is renamed, e.g. the reserved `pypi` hub, can be referred to by both names.
+The hub that the override applies to. If empty, it applies to all of the hubs.
+It is the {attr}`pip.parse.hub_name`; a hub that is renamed, e.g. the reserved
+`pypi` hub, can be referred to by both names.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::""",
@@ -1123,21 +1133,24 @@ is renamed, e.g. the reserved `pypi` hub, can be referred to by both names.
         "package": attr.string(
             doc = """\
 The package which needs to be patched, e.g. `foo`, or a specific version of it,
-e.g. `foo@1.2.3`. The version is compared with the version in the wheel file
-name using the PEP 440 `==` semantics, so `foo@1.2` matches `foo-1.2.0+cpu`.
-Wildcards (`foo@1.2.*`) and version specifiers are not supported. The patches
+e.g. `foo@1.2.3` or `foo==1.2.3`. The version is compared with the version in
+the wheel file name using the PEP 440 `==` semantics, so `foo@1.2` matches
+`foo-1.2.0+cpu`. Wildcards (`foo==1.2.*`), other version specifiers, extras and
+markers are not supported. The patches
 apply to all of the wheels of the package, including the wheels that are built
 from an sdist, so that a single override works on all of the platforms.
 
 It is an error if the package, or the version of it, is not in any of the hubs
 that the override applies to, e.g. after a version bump or if the package is
-filtered out by {attr}`pip.parse.target_platforms`. The Python versions and
-platforms of a hub are checked together. The check is skipped if a part of a hub
-is not evaluated, e.g. if there is no host interpreter for a Python version.
+filtered out by {attr}`pip.parse.target_platforms`. The same applies to the
+wheels of {attr}`pip.override.file`. The Python versions and platforms of a hub
+are checked together. If nothing matches and a part of a hub is not evaluated,
+e.g. if there is no host interpreter for a Python version, the check is skipped.
 
 The patches of a wheel are applied in this order: the {attr}`pip.override.file`
-overrides, the `package` overrides for all hubs and then the `package` overrides
-with {attr}`pip.override.hub_name`.
+overrides for all hubs, the `file` overrides with {attr}`pip.override.hub_name`,
+the `package` overrides for all hubs and then the `package` overrides with
+`hub_name`.
 
 Exactly one of {attr}`pip.override.file` or `package` needs to be set.
 

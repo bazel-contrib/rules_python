@@ -350,7 +350,7 @@ def _test_override_package_version(env):
         env,
         package = "simple@0.0.2",
         want_failures = [
-            "pip.override(package = 'simple@0.0.2') does not match any version of the package in hub 'pypi', got: 0.0.1",
+            "pip.override(package = 'simple@0.0.2') does not match any version of the package in hub 'pypi'; remove the override or update the version, got: 0.0.1",
         ],
     )
 
@@ -391,7 +391,7 @@ def _test_override_package_renamed_hub(env):
         hub_name = "dep_pypi",
         environ = environ,
         want_failures = [
-            "pip.override(package = 'simple') does not match any package in hub 'dep_pypi'",
+            "pip.override(package = 'simple') does not match any package in hub 'dep_pypi'; remove the override or update the package name",
         ],
     )
 
@@ -416,7 +416,7 @@ def _test_override_package_unmatched(env):
         env,
         package = "other",
         want_failures = [
-            "pip.override(package = 'other') does not match any package in hub 'pypi'",
+            "pip.override(package = 'other') does not match any package in hub 'pypi'; remove the override or update the package name",
         ],
     )
     _parse_override_package_modules(

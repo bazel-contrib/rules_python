@@ -13,6 +13,7 @@ load(":parse_requirements.bzl", "parse_requirements")
 load(":parse_whl_name.bzl", "parse_whl_name")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
+load(":pep508_requirement.bzl", "requirement")
 load(":python_tag.bzl", "python_tag")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
 load(":whl_config_setting.bzl", "whl_config_setting")
@@ -82,6 +83,11 @@ def hub_builder(
         # is not known. The nested dict is a dict acting as a set.
         # dict[str whl_name, dict[str version, None]]
         _whl_versions = {},  # modified by _add_whl_library
+        # The wheel file names of each package, an empty string for a file
+        # name that is not known, e.g. of a wheel built from an sdist. The
+        # nested dict is a dict acting as a set.
+        # dict[str whl_name, dict[str filename, None]]
+        _whl_files = {},  # modified by _add_whl_library
         # The Python versions that are ignored, e.g. because there is no
         # host interpreter for them.
         # list[str]
@@ -125,6 +131,7 @@ def _build(self):
         exposed_packages = [],
         whl_libraries = {},
         whl_versions = {},
+        whl_files = {},
         is_partial = True,
     )
     if self._logger.failed():
@@ -161,6 +168,13 @@ def _build(self):
         whl_versions = {
             whl: sorted(versions)
             for whl, versions in self._whl_versions.items()
+        },
+        # The wheel file names of each package, an empty string for a file
+        # name that is not known.
+        # dict[str whl_name, list[str]]
+        whl_files = {
+            whl: sorted(files)
+            for whl, files in self._whl_files.items()
         },
         # Whether a part of the hub was skipped, e.g. a Python version without
         # a host interpreter, so that the hub may have more packages.
@@ -398,6 +412,8 @@ def _add_whl_library(self, *, python_version, whl, repo):
     else:
         mapping[repo.config_setting] = repo_name
         self._whl_versions.setdefault(whl.name, {})[_whl_version(repo.args)] = None
+        filename = repo.args.get("filename", "")
+        self._whl_files.setdefault(whl.name, {})[filename if filename.endswith(".whl") else ""] = None
 
 def _whl_version(args):
     """Get the version of a package from the `whl_library` args.
@@ -414,12 +430,12 @@ def _whl_version(args):
     if filename.endswith(".whl"):
         return parse_whl_name(filename).version
 
-    requirement, _, _ = args["requirement"].partition(";")
-    if "@" in requirement:
+    line = args.get("requirement", "")
+    if not line:
         return ""
 
-    _, _, version = requirement.partition("==")
-    return version.lstrip("=").strip().partition(" ")[0]
+    # A VCS or URL requirement has no pinned version.
+    return requirement(line).version
 
 ### end of setters, below we have various functions to implement the public methods
 
