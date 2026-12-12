@@ -389,7 +389,9 @@ def whl_library_deps_targets(
             "the lock file; add them to the requirements or the lock file"
         ).format(
             self_desc,
-            hub = dep_template.partition("//")[0] or "hub",
+            # The hub or, if the whl repositories depend on each other, the
+            # whl repository of this package.
+            hub = dep_template.format(name = self_name, target = "").partition("//")[0],
             deps = ", ".join(sorted(missing_extras)),
         ))
 
