@@ -227,6 +227,16 @@ def _test_member_not_locked_on_a_platform(env):
         "osx": ["a", NO_MATCH],
     })
 
+    # The same is true for the wheels.
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b"],
+        "osx": ["a"],
+    }, target = "whl")
+    expect_closure(env, graph, "b", {
+        "linux": ["a", "b"],
+        "osx": ["a", NO_MATCH],
+    }, target = "whl")
+
 _tests.append(_test_member_not_locked_on_a_platform)
 
 def _test_two_groups(env):

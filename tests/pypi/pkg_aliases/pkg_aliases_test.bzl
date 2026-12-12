@@ -218,6 +218,7 @@ def _group_targets(**kwargs):
         name = "foo",
         native = struct(
             alias = lambda *, name, actual, **_: aliases.update({name: actual}),
+            filegroup = lambda *, name, srcs, **_: aliases.update({name: srcs}),
         ),
         rules = struct(
             py_library = _py_library,
@@ -812,7 +813,21 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
 
     # There are no whl targets for the extras, so the whl target of the
     # package is in the group.
-    env.expect.that_str(got.aliases["whl"]).equals("//_groups:group_whl")
+    env.expect.that_collection(got.aliases["whl"]).contains_exactly([{
+        "//_config:is_cp312_linux_x86_64": ["//_groups:group_whl"],
+        "//_config:is_cp312_osx_aarch64": ["//_groups:group_whl"],
+        # Using the wheel on a platform that it is not locked for is an
+        # error.
+        "//conditions:default": ["//_groups:group_whl", "_no_matching_repository"],
+    }])
+
+    # The package is not in the group on the platforms that it is not locked
+    # for, so that the group can be used there.
+    env.expect.that_collection(got.aliases["_whl"]).contains_exactly([{
+        "//_config:is_cp312_linux_x86_64": ["@repo//:whl"],
+        "//_config:is_cp312_osx_aarch64": ["@repo//:whl"],
+        "//conditions:default": [],
+    }])
 
 _tests.append(_test_extras_aliases_group_with_extras_and_markers)
 

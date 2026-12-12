@@ -240,6 +240,22 @@ def pkg_aliases(
         else:
             fail("The `actual` arg must be a dictionary or a string")
 
+        if target_name == WHEEL_FILE_IMPL_LABEL and type(actual) == type({}):
+            # Like the `_pkg` target, the package is not a part of the group
+            # on the platforms that it is not locked for, so that the group
+            # library can be used on all of the platforms.
+            whl_srcs = {
+                v: ["@{}//:{}".format(repo, name)] if repo != _INCOMPATIBLE else []
+                for v, repo in actual.items()
+            }
+            whl_srcs.setdefault(_DEFAULT, [])
+            _native.filegroup(
+                name = target_name,
+                srcs = select(whl_srcs),
+                visibility = ["//_groups:__subpackages__"],
+            )
+            continue
+
         kwargs = {}
         if target_name.startswith("_"):
             kwargs["visibility"] = ["//_groups:__subpackages__"]
@@ -253,10 +269,22 @@ def pkg_aliases(
         )
 
     if group_extras:
-        _native.alias(
-            name = WHEEL_FILE_PUBLIC_LABEL,
-            actual = "//_groups:{}_whl".format(group_name),
-        )
+        group_whl = "//_groups:{}_whl".format(group_name)
+        if type(actual) == type({}) and _INCOMPATIBLE in actual.values():
+            # Using the wheel directly on a platform that the package is not
+            # locked for is still an error.
+            _native.filegroup(
+                name = WHEEL_FILE_PUBLIC_LABEL,
+                srcs = select({
+                    v: [group_whl] if repo != _INCOMPATIBLE else [group_whl, _INCOMPATIBLE]
+                    for v, repo in actual.items()
+                }),
+            )
+        else:
+            _native.alias(
+                name = WHEEL_FILE_PUBLIC_LABEL,
+                actual = group_whl,
+            )
 
     if requires_dist:
         if group_name:
