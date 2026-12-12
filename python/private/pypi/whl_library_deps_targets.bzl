@@ -304,6 +304,14 @@ def whl_library_deps_targets(
 
     reqs = parse_requires_dist(requires_dist)
 
+    # In the legacy mode the targets of the extras of the packages of the
+    # group would depend on each other and form cycles, so the dependencies
+    # on the packages of the group use their public targets, which are the
+    # group library with the extras of their requirement lines.
+    dep_extras = hub_extras
+    if group_label:
+        dep_extras = dict(hub_extras or {}) | {m: [] for m in members}
+
     # The targets of the extras use the same requirements, so the markers are
     # evaluated and the included packages are normalized once.
     cache = deps_cache(include)
@@ -325,14 +333,18 @@ def whl_library_deps_targets(
             excludes = _excludes(extra),
             extras = want_extras,
             keep_extras = deps_with_extras,
-            available_extras = hub_extras,
+            available_extras = dep_extras,
             empty_extras = deps_without_extras,
         )
 
         # The targets of the extras that are not requested are not used, so
         # there is nothing to warn about.
         if not extra or extra in used_extras:
-            missing_extras.update({dep: None for dep in package_deps.missing_extras})
+            missing_extras.update({
+                dep: None
+                for dep in package_deps.missing_extras
+                if not (group_label and dep.partition("[")[0] in members)
+            })
         conditions = _conditions(settings, package_deps)
 
         # Each library has a target with its wheel and the wheels of its

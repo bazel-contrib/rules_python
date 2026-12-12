@@ -41,8 +41,9 @@ py_test(
     target_compatible_with = SUPPORTS_BZLMOD,
     deps = [
         # The METADATA of the consumer requires `pkg[optional]`. There is no
-        # hub, so the `pkg` target of the dependency is used, which includes
-        # the extras of its requirement and not the ones from the METADATA.
+        # hub, but the config has the `optional` extra of `pkg`, so the
+        # `[optional]` target of the dependency is used, while its `pkg`
+        # target has no extras.
         "@whl_library_extras_consumer//:pkg",
     ],
 )

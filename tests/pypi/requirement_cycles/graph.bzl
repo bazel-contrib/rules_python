@@ -563,11 +563,16 @@ def installed(graph, name, platform):
     return sorted({node: None for node, _ in seen})
 
 def _installed_deps(graph, locked, req):
-    """Return the package and the extras that a requirement installs."""
+    """Return the package and the extras that a requirement installs.
+
+    The extras that are locked on any platform are used like the hub does,
+    which installs the package without the extra on the platforms that do
+    not lock it.
+    """
     deps = [
-        (req.name_, (extra,))
+        (req.name_, (extra,) if extra in locked[req.name_].extras else ())
         for extra in req.extras
-        if extra in locked[req.name_].extras
+        if extra in graph.hub_extras[req.name_]
     ]
     if deps:
         return deps
