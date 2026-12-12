@@ -118,7 +118,10 @@ all of the extras that are missing, e.g.
 `WARNING: @pypi: foo 1.0 requires bar[socks], but these extras are not in the
 lock file; add them to the requirements or the lock file`. For example, when
 compiling the requirements with `uv pip compile`, pass `--no-strip-extras` to
-keep the extras in the output.
+keep the extras in the output. The wheel repositories do not know the
+platforms of the hub, so only the `extra` in the markers of the requirement is
+evaluated: `bar[win]; sys_platform == "win32"` results in a warning even if the
+hub has no Windows platforms.
 
 With a `uv.lock` file a package has all of the extras that are recorded for
 it in the lock file, so `@pypi//foo` may have more extras than any one of the
