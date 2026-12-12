@@ -113,10 +113,12 @@ bar==0.0.1 --hash=sha256:deadb00f
         "uv_lock_foo_multi_wheel_dedup": """{"package":[{"name":"foo","version":"0.0.1","source":{"registry":"https://pypi.org/simple"},"wheels":[{"hash":"sha256:aaa","url":"https://files.pythonhosted.org/packages/foo-0.0.1-cp39-cp39-manylinux_2_17_x86_64.whl"},{"hash":"sha256:bbb","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}]}""",
         "uv_lock_foo_only": """{"package":[{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.2"}]}""",
         "uv_lock_foo_optional_deps": """{"package":[{"name":"foo","version":"0.0.1","source":{"registry":"https://pypi.org/simple"},"optional-dependencies":{"extra1":[],"extra2":[]},"wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}]}""",
+        "uv_lock_foo_path": """{"package":[{"name":"bar","source":{"path":"../bar-0.0.1-py3-none-any.whl"},"version":"0.0.1","wheels":[{"filename":"bar-0.0.1-py3-none-any.whl","hash":"sha256:deadbeef"}]},{"name":"foo","sdist":{"hash":"sha256:feedcafe"},"source":{"path":"../foo-0.0.1.tar.gz"},"version":"0.0.1"}]}""",
         "uv_lock_foo_requires_dist_extras": """{"package":[{"name":"foo","version":"0.0.1","source":{"registry":"https://pypi.org/simple"},"wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]},{"name":"root-pkg","source":{"virtual":"."},"version":"0.0.0","dependencies":[{"name":"foo"}],"metadata":{"requires-dist":[{"name":"foo","extras":["all"]}]}}]}""",
         "uv_lock_foo_resolution_markers_dedup": """{"package":[{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","resolution-markers":["sys_platform == 'linux'"],"wheels":[{"hash":"sha256:aaa","url":"https://files.pythonhosted.org/packages/foo-0.0.1-cp39-cp39-manylinux_2_17_x86_64.whl"},{"hash":"sha256:bbb","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]},{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.2","resolution-markers":["sys_platform == 'darwin'"],"wheels":[{"hash":"sha256:ccc","url":"https://files.pythonhosted.org/packages/foo-0.0.2-cp39-cp39-macosx_11_0_arm64.whl"},{"hash":"sha256:ddd","url":"https://files.pythonhosted.org/packages/foo-0.0.2-py3-none-any.whl"}]}]}""",
         "uv_lock_foo_sdist": """{"package":[{"name":"foo","sdist":{"hash":"sha256:feedcafe","url":"https://files.pythonhosted.org/packages/foo-0.0.1.tar.gz"},"source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}]}""",
         "uv_lock_foo_sha512": """{"package":[{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha512:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}]}""",
+        "uv_lock_foo_url_sdist": """{"package":[{"name":"foo","sdist":{"hash":"sha256:feedcafe"},"source":{"url":"https://example.org/archive/0123abcd.tar.gz"},"version":"0.0.1"}]}""",
         "uv_lock_foo_virtual": """{"package":[{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]},{"name":"virtual-pkg","source":{"virtual":true},"version":"0.0.0","dependencies":[{"name":"foo"}]}]}""",
         "uv_lock_foo_with_extras": """{"package":[{"name":"foo","provides-extras":["extra"],"source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]}]}""",
         "uv_lock_git_vcs": """{"package":[{"name":"foo","source":{"git":"https://github.com/org/foo?rev=deadbeef#deadbeef"},"version":"0.1.0"}]}""",
@@ -143,12 +145,14 @@ def _make_platforms(platform_names):
         )
     return platforms
 
-def parse_requirements(debug = False, ctx = None, **kwargs):
+def parse_requirements(debug = False, ctx = None, printer = None, **kwargs):
     """Get requirements by calling the original parse_requirements.
 
     Args:
       debug: If True, set verbosity to TRACE.
       ctx: An optional context overriding the default test fixtures.
+      printer: An optional function to call with the log messages instead of
+        printing them.
       **kwargs: forwarded to the underlying function.
 
     Returns:
@@ -175,7 +179,7 @@ def parse_requirements(debug = False, ctx = None, **kwargs):
                 REPO_DEBUG_ENV_VAR: "1",
                 REPO_VERBOSITY_ENV_VAR: "TRACE" if debug else "INFO",
             }.get,
-        ), "unit-test"),
+        ), "unit-test", printer = printer),
         **kwargs
     )
 
@@ -1166,6 +1170,241 @@ def _test_uv_lock_primary_source(env):
     ])
 
 _tests.append(_test_uv_lock_primary_source)
+
+def _test_uv_lock_url_sdist(env):
+    """Test that the sdist of a direct URL source uses the URL of the source."""
+
+    # uv only records the hash in the `sdist` of such a package.
+    logs = []
+    got = parse_requirements(
+        uv_lock = "uv_lock_foo_url_sdist",
+        printer = lambda *args: logs.append(args),
+    )
+    env.expect.that_collection(logs).contains_exactly([])
+    env.expect.that_collection(got).contains_exactly([
+        struct(
+            name = "foo",
+            index_url = "",
+            is_exposed = True,
+            is_multiple_versions = False,
+            srcs = [
+                struct(
+                    distribution = "foo",
+                    extra_pip_args = [],
+                    # Not `foo==0.0.1`: pip would prefer a wheel of that
+                    # version from the index to the locked sdist.
+                    requirement_line = "foo @ https://example.org/archive/0123abcd.tar.gz --hash=sha256:feedcafe",
+                    target_platforms = ["linux_x86_64"],
+                    # Not the basename of the URL, which can be anything.
+                    filename = "foo-0.0.1.tar.gz",
+                    digest = "sha256:feedcafe",
+                    url = "https://example.org/archive/0123abcd.tar.gz",
+                    yanked = None,
+                ),
+            ],
+        ),
+    ])
+
+_tests.append(_test_uv_lock_url_sdist)
+
+def _test_uv_lock_url_sdist_variants(env):
+    """Test the filename and the requirement of the direct URL sdists."""
+    cases = {
+        # name: (source, want filename, want url, want requirement)
+        "Foo.Bar": (
+            {"url": "https://example.org/a/0123abcd.tar.gz"},
+            "foo_bar-0.0.1.tar.gz",
+            "https://example.org/a/0123abcd.tar.gz",
+            "Foo.Bar @ https://example.org/a/0123abcd.tar.gz --hash=sha256:feedcafe",
+        ),
+        "fragment": (
+            {"url": "https://example.org/a/main.zip?token=a/b.txt#egg=fragment"},
+            "fragment-0.0.1.zip",
+            "https://example.org/a/main.zip?token=a/b.txt#egg=fragment",
+            "fragment @ https://example.org/a/main.zip?token=a/b.txt --hash=sha256:feedcafe",
+        ),
+        "subdirectory": (
+            {"subdirectory": "python/foo", "url": "https://example.org/a/main.tgz"},
+            "subdirectory-0.0.1.tgz",
+            "https://example.org/a/main.tgz",
+            "subdirectory @ https://example.org/a/main.tgz#subdirectory=python/foo --hash=sha256:feedcafe",
+        ),
+        # Bazel cannot download it without a filename, so it is left to pip.
+        "unsupported": (
+            {"url": "https://example.org/a/main.tar.zst"},
+            "",
+            "",
+            "unsupported @ https://example.org/a/main.tar.zst --hash=sha256:feedcafe",
+        ),
+        "upper": (
+            {"url": "https://example.org/a/MAIN.TAR.BZ2"},
+            "upper-0.0.1.tar.bz2",
+            "https://example.org/a/MAIN.TAR.BZ2",
+            "upper @ https://example.org/a/MAIN.TAR.BZ2 --hash=sha256:feedcafe",
+        ),
+    } | {
+        "ext" + ext.replace(".", "-"): (
+            {"url": "https://example.org/a/main" + ext},
+            "ext{}-0.0.1{}".format(ext.replace(".", "_"), ext),
+            "https://example.org/a/main" + ext,
+            "ext{} @ https://example.org/a/main{} --hash=sha256:feedcafe".format(ext.replace(".", "-"), ext),
+        )
+        for ext in [".tar", ".tbz", ".tar.xz", ".txz", ".tlz", ".tar.lz", ".tar.lzma"]
+    }
+
+    logs = []
+    got = parse_requirements(
+        ctx = mocks.mctx(
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv.lock": json.encode({
+                    "package": [
+                        {
+                            "name": name,
+                            "sdist": {"hash": "sha256:feedcafe"},
+                            "source": case[0],
+                            "version": "0.0.1",
+                        }
+                        for name, case in cases.items()
+                    ],
+                }),
+            },
+        ),
+        uv_lock = "uv.lock",
+        printer = lambda *args: logs.append(args),
+    )
+
+    env.expect.that_collection(logs).contains_exactly([])
+    env.expect.that_dict({
+        pkg.srcs[0].distribution: (
+            pkg.srcs[0].filename,
+            pkg.srcs[0].url,
+            pkg.srcs[0].requirement_line,
+        )
+        for pkg in got
+    }).contains_exactly({
+        name: case[1:]
+        for name, case in cases.items()
+    })
+
+    # Only the sdists that are downloaded by Bazel have the digest.
+    env.expect.that_dict({
+        pkg.srcs[0].distribution: pkg.srcs[0].digest
+        for pkg in got
+    }).contains_exactly({
+        name: "sha256:feedcafe" if case[1] else ""
+        for name, case in cases.items()
+    })
+
+_tests.append(_test_uv_lock_url_sdist_variants)
+
+def _test_uv_lock_url_sdist_with_extras(env):
+    """Test that the extras are in the direct reference."""
+    got = parse_requirements(
+        ctx = mocks.mctx(
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv.lock": json.encode({
+                    "package": [
+                        {
+                            "name": "foo",
+                            "provides-extras": ["extra"],
+                            "sdist": {"hash": "sha256:feedcafe"},
+                            "source": {"url": "https://example.org/a/main.tar.gz"},
+                            "version": "0.0.1",
+                        },
+                        {
+                            "dependencies": [{"extra": ["extra"], "name": "foo"}],
+                            "name": "root",
+                            "source": {"virtual": "."},
+                            "version": "0",
+                        },
+                    ],
+                }),
+            },
+        ),
+        uv_lock = "uv.lock",
+    )
+
+    requirement_lines = []
+    for pkg in got:
+        requirement_lines.extend([src.requirement_line for src in pkg.srcs])
+    env.expect.that_collection(requirement_lines).contains_exactly([
+        "foo[extra] @ https://example.org/a/main.tar.gz --hash=sha256:feedcafe",
+    ])
+
+_tests.append(_test_uv_lock_url_sdist_with_extras)
+
+def _test_uv_lock_path_source(env):
+    """Test that the local files of a path source are not a failure."""
+
+    # uv records no URL for them: the hash for an sdist and the filename for a
+    # wheel. There is nothing to download, so they have no sources, the same
+    # as the workspace members.
+    logs = []
+    got = parse_requirements(
+        uv_lock = "uv_lock_foo_path",
+        printer = lambda _, message: logs.append(message),
+    )
+    env.expect.that_collection(logs).contains_exactly([
+        "uv.lock: the files of '{}' that have no URL are not supported, e.g. of a `path` source. They are ignored and the package may not be available in the hub.".format(name)
+        for name in ["bar", "foo"]
+    ])
+    env.expect.that_collection(got).contains_exactly([
+        struct(
+            name = "bar",
+            index_url = "",
+            is_exposed = False,
+            is_multiple_versions = False,
+            srcs = [],
+        ),
+        struct(
+            name = "foo",
+            index_url = "",
+            is_exposed = False,
+            is_multiple_versions = False,
+            srcs = [],
+        ),
+    ])
+
+_tests.append(_test_uv_lock_path_source)
+
+def _test_uv_lock_git_source_with_local_wheel(env):
+    """Test that the files of a git source without a URL are not warned about."""
+    logs = []
+    got = parse_requirements(
+        ctx = mocks.mctx(
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv.lock": json.encode({
+                    "package": [
+                        {
+                            "name": "foo",
+                            "source": {"git": "https://github.com/org/foo?rev=deadbeef#deadbeef"},
+                            "version": "0.1.0",
+                            "wheels": [{"filename": "foo-0.1.0-py3-none-any.whl"}],
+                        },
+                    ],
+                }),
+            },
+        ),
+        uv_lock = "uv.lock",
+        printer = lambda *args: logs.append(args),
+    )
+    env.expect.that_collection(logs).contains_exactly([])
+
+    # It is built from the requirement.
+    requirement_lines = []
+    for pkg in got:
+        requirement_lines.extend([src.requirement_line for src in pkg.srcs])
+    env.expect.that_collection(requirement_lines).contains_exactly([
+        "foo @ git+https://github.com/org/foo@deadbeef",
+    ])
+
+_tests.append(_test_uv_lock_git_source_with_local_wheel)
 
 def _test_uv_lock_non_sha256_hash(env):
     """Test that non-sha256 uv.lock hashes are propagated to the sources."""

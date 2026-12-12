@@ -548,6 +548,7 @@ bzl_library(
         ":deps",
         ":patch_and_extract_whl",
         ":pypi_repo_utils",
+        ":sdist_requirement",
         ":urllib",
         ":whl_archive",
         "//python/private:auth",
@@ -714,6 +715,11 @@ bzl_library(
 bzl_library(
     name = "python_tag",
     srcs = ["python_tag.bzl"],
+)
+
+bzl_library(
+    name = "sdist_requirement",
+    srcs = ["sdist_requirement.bzl"],
 )
 
 bzl_library(

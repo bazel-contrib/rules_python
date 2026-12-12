@@ -8,6 +8,7 @@ load(":attrs.bzl", "ATTRS", "use_isolated")
 load(":deps.bzl", "all_repo_names", "record_files")
 load(":patch_and_extract_whl.bzl", "patch_and_extract_whl")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
+load(":sdist_requirement.bzl", "local_sdist_requirement")
 load(":urllib.bzl", "urllib")
 load(":whl_archive.bzl", "whl_archive_attrs")
 
@@ -246,6 +247,7 @@ def _pip_archive_impl(rctx):
     logger = repo_utils.logger(rctx)
 
     sdist_filename = None
+    requirement = rctx.attr.requirement
     extra_pip_args = []
     extra_pip_args.extend(rctx.attr.extra_pip_args)
     if rctx.attr.urls and rctx.attr.filename:
@@ -282,6 +284,13 @@ def _pip_archive_impl(rctx):
         else:
             sdist_filename = filename
 
+            # A direct reference has to be to the file that is downloaded
+            # above, otherwise `pip` downloads it from the URL once more.
+            requirement = local_sdist_requirement(
+                requirement,
+                str(rctx.path(filename)),
+            )
+
             # It is an sdist and we need to tell PyPI to use a file in this directory
             # and, allow getting build dependencies from PYTHONPATH, which we
             # setup in this repository rule, but still download any necessary
@@ -300,7 +309,7 @@ def _pip_archive_impl(rctx):
         "-m",
         "python.private.pypi.whl_installer.wheel_installer",
         "--requirement",
-        rctx.attr.requirement,
+        requirement,
     ]
     args = _parse_optional_attrs(rctx, args, extra_pip_args)
 
