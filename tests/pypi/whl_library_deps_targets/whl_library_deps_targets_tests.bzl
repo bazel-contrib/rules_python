@@ -269,6 +269,40 @@ def _test_requested_extras(env):
 
 _tests.append(_test_requested_extras)
 
+def _test_requested_extras_not_known(env):
+    alias_calls = []
+    warnings = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "Foo",
+        dep_template = "@pip_{name}//:{target}",
+        requires_dist = [],
+        # The extras are not known, e.g. the wheel is built in a build action.
+        provides_extra = None,
+        extras = ["nope"],
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: None,
+            alias = lambda **kwargs: alias_calls.append(kwargs),
+        ),
+        rules = struct(
+            warn = warnings.append,
+        ),
+    )
+
+    # The target is still created, but there is no warning.
+    env.expect.that_collection(warnings).contains_exactly([])
+    env.expect.that_collection([c["name"] for c in alias_calls]).contains_exactly([
+        "whl",
+        "pkg",
+        "[nope]",
+        "[]",
+    ])
+
+_tests.append(_test_requested_extras_not_known)
+
 def _test_requested_extras_no_deps(env):
     alias_calls = []
     py_library_calls = []

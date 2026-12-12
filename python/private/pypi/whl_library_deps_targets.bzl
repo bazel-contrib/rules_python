@@ -14,7 +14,7 @@ load(
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
 )
-load(":pep508_deps.bzl", "deps")
+load(":pep508_deps.bzl", "deps", "parse_requires_dist")
 
 def _warn(msg):
     # buildifier: disable=print
@@ -53,9 +53,13 @@ def whl_library_deps_targets(
             group rules which wrap this library and its fellows together.
         requires_dist: {type}`list[str]` The list of `Requires-Dist` values from
             the whl `METADATA`. Optional because some packages don't have them.
-        provides_extra: {type}`list[str]` The list of extras that the package
-            provides. For each extra the `[<extra>]` target is created
+        provides_extra: {type}`list[str] | None` The list of extras that the
+            package provides. For each extra the `[<extra>]` target is created
             that includes the package and the dependencies of that extra.
+            `None` means that the extras are not known, e.g. because the
+            metadata of the package is not available when the targets are
+            created, and then there are no warnings about the requested
+            extras that are not provided.
         extras: {type}`list[str]` The list of requested extras. The `pkg`
             and `whl` targets include them. The `[<extra>]` targets are also
             created for
@@ -140,7 +144,7 @@ def whl_library_deps_targets(
     # the package also get targets. They do not add any dependencies and only
     # result in a warning, which is how `pip` treats unknown extras.
     requested_extras = sorted({normalize_name(e): None for e in extras})
-    provided_extras = {normalize_name(e): None for e in provides_extra}
+    provided_extras = {normalize_name(e): None for e in provides_extra or []}
     unknown_extras = [e for e in requested_extras if e not in provided_extras]
     extras_targets = sorted(provided_extras.keys() + unknown_extras)
 
@@ -150,7 +154,7 @@ def whl_library_deps_targets(
         for t in tags
         if t.startswith("pypi_version=")
     ])
-    for extra in unknown_extras:
+    for extra in unknown_extras if provides_extra != None else []:
         rules.warn("WARNING: {} does not provide the extra '{}'".format(self_desc, extra))
     whl_file_label = ("_" if group_label and is_member("") else "") + WHEEL_FILE_PUBLIC_LABEL
 
@@ -204,6 +208,7 @@ def whl_library_deps_targets(
     # dep and the expression.
     settings = {}
 
+    reqs = parse_requires_dist(requires_dist)
     pkg_label = lambda dep: dep_template.format(name = dep, target = PY_LIBRARY_PUBLIC_LABEL)
     whl_label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL)
 
@@ -213,7 +218,7 @@ def whl_library_deps_targets(
         # requested extras are included, like in the `pkg` target.
         whl_deps = deps(
             name = self_name,
-            requires_dist = requires_dist,
+            reqs = reqs,
             include = include,
             excludes = members if is_member("") else [],
             extras = requested_extras,
@@ -230,10 +235,13 @@ def whl_library_deps_targets(
             visibility = visibility if group_label and not is_member("") else impl_vis,
         )
 
-    for name, extra, want_extras in pkg_targets if hasattr(rules, "py_library") else []:
+    if not hasattr(rules, "py_library"):
+        pkg_targets = []
+
+    for name, extra, want_extras in pkg_targets:
         package_deps = deps(
             name = self_name,
-            requires_dist = requires_dist,
+            reqs = reqs,
             include = include,
             excludes = members if is_member(extra) else [],
             extras = want_extras,
