@@ -355,6 +355,11 @@ def _test_deps_and_aliases_integration(env):
             "actual": ":pkg",
         },
         {
+            "name": "[]",
+            "actual": ":pkg",
+            "visibility": ["//:__subpackages__"],
+        },
+        {
             "name": "data",
             "actual": "@repo//:data",
         },
