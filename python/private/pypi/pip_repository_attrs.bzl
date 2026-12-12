@@ -84,7 +84,7 @@ to add it is printed otherwise. A package and all of its extras can only be in
 a single cycle, so `foo[a]` and `foo[b]` cannot be listed in two separate
 cycles. Listing a package in two cycles is an error.
 
-With bzlmod a requirement can also have an environment marker, e.g.
+A requirement can also have an environment marker, e.g.
 `foo[bar]; sys_platform == "linux"`, then it is only a part of the cycle on the
 platforms that the marker matches, see the
 [circular dependencies](/pypi/circular-dependencies) docs.

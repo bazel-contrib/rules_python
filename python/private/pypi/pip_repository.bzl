@@ -224,9 +224,8 @@ def _pip_repository_impl(rctx):
     # platform.
     requirement_cycles = {
         normalize_name(name): sorted([
-            # The markers of the members are only used with bzlmod.
             member
-            for member in group_members(group, keep_markers = False)
+            for member in group_members(group)
             if group_nodes([member]).keys()[0] in bzl_packages
         ])
         for name, group in requirement_cycles.items()
