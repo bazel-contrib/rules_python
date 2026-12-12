@@ -1,7 +1,7 @@
 """Tests to check for env construction."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_env.bzl", "platform_machine_conditions", "platform_machine_select_map", pep508_env = "env")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -47,7 +47,7 @@ def _test_env_macos(env):
         "implementation_name": "cpython",
         "implementation_version": "3.1.1",
         "os_name": "posix",
-        "platform_machine": "aarch64",
+        "platform_machine": "arm64",
         "platform_python_implementation": "CPython",
         "platform_release": "",
         "platform_system": "Darwin",
@@ -58,6 +58,111 @@ def _test_env_macos(env):
     })
 
 _tests.append(_test_env_macos)
+
+def _test_env_platform_machine(env):
+    """Test that the value is what Python reports for the OS and the CPU."""
+    got = {
+        (os, arch): pep508_env(os = os, arch = arch)["platform_machine"]
+        for os, arch in [
+            # buildifier: keep sorted
+            ("android", "aarch64"),
+            ("android", "x86_64"),
+            ("freebsd", "x86_64"),
+            ("ios", "aarch64"),
+            ("ios", "x86_64"),
+            ("linux", "aarch64"),
+            ("linux", "arm64"),
+            ("linux", "armv7"),
+            ("linux", "ppc64le"),
+            ("linux", "riscv64"),
+            ("linux", "s390x"),
+            ("linux", "x86_32"),
+            ("linux", "x86_64"),
+            ("macos", "arm64"),
+            ("osx", "aarch64"),
+            ("osx", "x86_64"),
+            ("windows", "aarch64"),
+            ("windows", "arm64"),
+            ("windows", "x86_32"),
+            ("windows", "x86_64"),
+            ("", "aarch64"),
+            ("", "x86_32"),
+        ]
+    }
+    env.expect.that_dict(got).contains_exactly({
+        # buildifier: keep sorted
+        ("android", "aarch64"): "aarch64",
+        ("android", "x86_64"): "x86_64",
+        ("freebsd", "x86_64"): "x86_64",
+        ("ios", "aarch64"): "arm64",
+        ("ios", "x86_64"): "x86_64",
+        ("linux", "aarch64"): "aarch64",
+        ("linux", "arm64"): "aarch64",
+        ("linux", "armv7"): "armv7l",
+        ("linux", "ppc64le"): "ppc64le",
+        ("linux", "riscv64"): "riscv64",
+        ("linux", "s390x"): "s390x",
+        ("linux", "x86_32"): "i686",
+        ("linux", "x86_64"): "x86_64",
+        ("macos", "arm64"): "arm64",
+        ("osx", "aarch64"): "arm64",
+        ("osx", "x86_64"): "x86_64",
+        ("windows", "aarch64"): "ARM64",
+        ("windows", "arm64"): "ARM64",
+        ("windows", "x86_32"): "x86",
+        ("windows", "x86_64"): "AMD64",
+        ("", "aarch64"): "aarch64",
+        ("", "x86_32"): "x86_32",
+    })
+
+_tests.append(_test_env_platform_machine)
+
+def _test_env_platform_machine_override(env):
+    """Test that the value that is set by the user is not changed."""
+    got = pep508_env(
+        env = {"platform_machine": "custom"},
+        os = "windows",
+        arch = "x86_64",
+    )
+    env.expect.that_str(got["platform_machine"]).equals("custom")
+
+_tests.append(_test_env_platform_machine_override)
+
+def _test_platform_machine_conditions(env):
+    """Test when the `platform_machine` config settings match."""
+    env.expect.that_dict({
+        value: platform_machine_conditions[value]
+        for value in ["AMD64", "ARM64", "aarch64", "arm64", "i686", "x86", "x86_32", "x86_64", "s390x"]
+    }).contains_exactly({
+        "AMD64": {"windows": "x86_64"},
+        "ARM64": {"windows": "aarch64"},
+        "aarch64": {
+            "ios": None,
+            "osx": None,
+            "windows": None,
+            "//conditions:default": "aarch64",
+        },
+        "arm64": {"ios": "aarch64", "osx": "aarch64"},
+        "i686": {"linux": "x86_32"},
+        "s390x": {"//conditions:default": "s390x"},
+        "x86": {"windows": "x86_32"},
+        "x86_32": {
+            "linux": None,
+            "windows": None,
+            "//conditions:default": "x86_32",
+        },
+        "x86_64": {
+            "windows": None,
+            "//conditions:default": "x86_64",
+        },
+    })
+
+    # Each value has a target and the default is the empty value.
+    env.expect.that_collection(platform_machine_select_map.values()).contains_exactly(
+        platform_machine_conditions.keys() + [""],
+    )
+
+_tests.append(_test_platform_machine_conditions)
 
 def env_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(

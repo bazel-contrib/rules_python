@@ -13,6 +13,7 @@
 # limitations under the License.
 """Tests for construction of Python version matching config settings."""
 
+load("@bazel_skylib//lib:types.bzl", "types")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
@@ -228,116 +229,138 @@ def _evaluate_partial_can_be_evaluated_again(env):
 
 _tests.append(_evaluate_partial_can_be_evaluated_again)
 
-def _evaluate_with_aliases(env):
-    # When
+# The marker of `greenlet` in the metadata of `sqlalchemy`, which relies on
+# `arm64` and `aarch64` being different values.
+_GREENLET = "platform_machine == 'aarch64' or (platform_machine == 'ppc64le' or (platform_machine == 'x86_64' or (platform_machine == 'amd64' or (platform_machine == 'AMD64' or (platform_machine == 'win32' or platform_machine == 'WIN32')))))"
+
+def _evaluate_platform_machine(env):
+    # The values are compared as they are and the env has what Python reports
+    # on the platform, so the results are the same as on the platform itself.
     for (os, cpu), tests in {
         # buildifier: @unsorted-dict-items
-        ("osx", "aarch64"): {
-            "platform_system == 'Darwin' and platform_machine == 'arm64'": True,
-            "platform_system == 'Darwin' and platform_machine == 'aarch64'": True,
-            "platform_system == 'Darwin' and platform_machine == 'amd64'": False,
-        },
-        ("osx", "x86_64"): {
-            "platform_system == 'Darwin' and platform_machine == 'amd64'": True,
-            "platform_system == 'Darwin' and platform_machine == 'x86_64'": True,
-        },
-        ("osx", "x86_32"): {
-            "platform_system == 'Darwin' and platform_machine == 'i386'": True,
-            "platform_system == 'Darwin' and platform_machine == 'i686'": True,
-            "platform_system == 'Darwin' and platform_machine == 'x86_32'": True,
-            "platform_system == 'Darwin' and platform_machine == 'x86_64'": False,
-        },
-        ("freebsd", "x86_32"): {
-            "platform_system == 'FreeBSD' and platform_machine == 'i386'": True,
-            "platform_system == 'FreeBSD' and platform_machine == 'i686'": True,
-            "platform_system == 'FreeBSD' and platform_machine == 'x86_32'": True,
-            "platform_system == 'FreeBSD' and platform_machine == 'x86_64'": False,
-            "platform_system == 'FreeBSD' and os_name == 'posix'": True,
-        },
-        # `platform.machine()` is `AMD64`, `ARM64` or `x86` on Windows.
-        ("windows", "x86_64"): {
-            "sys_platform == 'win32' and platform_machine == 'AMD64'": True,
-            "sys_platform == 'win32' and platform_machine == 'ARM64'": False,
-            "sys_platform == 'win32' and platform_machine != 'AMD64'": False,
-        },
-        ("windows", "aarch64"): {
-            "sys_platform == 'win32' and platform_machine == 'ARM64'": True,
-            "sys_platform == 'win32' and platform_machine == 'AMD64'": False,
-        },
-        ("windows", "x86_32"): {
-            "sys_platform == 'win32' and platform_machine == 'x86'": True,
-            "sys_platform == 'win32' and platform_machine == 'AMD64'": False,
-        },
-        # The aliases do not depend on the OS, the same as `arm64` on Linux.
         ("linux", "x86_64"): {
-            "platform_machine == 'AMD64'": True,
-            "platform_machine == 'AMD64' and sys_platform == 'win32'": False,
-            "platform_machine == 'ARM64'": False,
+            _GREENLET: True,
+            "'x86_64' == platform_machine": True,
+            "platform_machine != 'AMD64'": True,
+            "platform_machine == 'AMD64'": False,
+            "platform_machine == 'amd64'": False,
+            "platform_machine == 'x86_64'": True,
+            "platform_machine in 'x86_64 AMD64'": True,
+            "platform_machine not in 'arm64 aarch64'": True,
+            "sys_platform == 'linux' and platform_machine != 'AMD64'": True,
         },
         ("linux", "aarch64"): {
-            "platform_machine == 'ARM64'": True,
+            _GREENLET: True,
+            "platform_machine != 'arm64'": True,
+            "platform_machine == 'ARM64'": False,
+            "platform_machine == 'aarch64'": True,
+            "platform_machine == 'arm64'": False,
+            "platform_machine in 'arm64 aarch64'": True,
+        },
+        ("linux", "x86_32"): {
+            _GREENLET: False,
+            "platform_machine == 'i386'": False,
+            "platform_machine == 'i686'": True,
+            "platform_machine == 'x86'": False,
+            "platform_machine in 'i386 i686'": True,
+        },
+        ("linux", "armv7"): {
+            "platform_machine == 'armv7'": False,
+            "platform_machine == 'armv7l'": True,
+        },
+        ("osx", "aarch64"): {
+            _GREENLET: False,
+            "'arm64' == platform_machine": True,
+            "platform_machine != 'aarch64'": True,
+            "platform_machine == 'aarch64'": False,
+            "platform_machine == 'arm64'": True,
+            "platform_machine in 'x86_64 aarch64'": False,
+            "platform_machine not in 'x86_64 aarch64'": True,
+            "platform_system == 'Darwin' and platform_machine == 'arm64'": True,
+        },
+        ("osx", "x86_64"): {
+            _GREENLET: True,
+            "platform_machine == 'amd64'": False,
+            "platform_machine == 'x86_64'": True,
+        },
+        ("ios", "aarch64"): {
+            "platform_machine == 'aarch64'": False,
             "platform_machine == 'arm64'": True,
         },
-    }.items():  # buildifier: @unsorted-dict-items
-        for input, want in tests.items():
-            _check_evaluate(env, input, want, pep508_env(
-                os = os,
-                arch = cpu,
-                python_version = "3.2",
-            ))
-
-_tests.append(_evaluate_with_aliases)
-
-def _evaluate_with_aliases_in_env(env):
-    # The `platform_machine` of the env may be an alias as well, e.g. when it
-    # comes from the host platform.
-    for machine, tests in {
-        # The values of `platform.machine()` on Windows.
-        "AMD64": {
+        ("windows", "x86_64"): {
+            _GREENLET: True,
+            "'AMD64' == platform_machine": True,
             "platform_machine != 'AMD64'": False,
+            "platform_machine != 'x86_64'": True,
             "platform_machine == 'AMD64'": True,
             "platform_machine == 'ARM64'": False,
-            "platform_machine == 'amd64'": True,
-            "platform_machine == 'x86_64'": True,
+            "platform_machine == 'amd64'": False,
+            "platform_machine == 'x86_64'": False,
+            "platform_machine in 'AMD64 ARM64'": True,
+            "platform_machine not in 'AMD64 ARM64'": False,
+            "sys_platform == 'win32' and platform_machine == 'AMD64'": True,
         },
-        "ARM64": {
+        ("windows", "aarch64"): {
+            _GREENLET: False,
             "platform_machine == 'AMD64'": False,
             "platform_machine == 'ARM64'": True,
-            "platform_machine == 'aarch64'": True,
-            "platform_machine == 'arm64'": True,
-        },
-        "aarch64": {
-            # The other spelling of the variable
-            "platform.machine != 'arm64'": False,
-            "platform.machine == 'arm64'": True,
-        },
-        "amd64": {
-            "platform_machine != 'amd64'": False,
-            "platform_machine == 'amd64'": True,
+            "platform_machine == 'aarch64'": False,
             "platform_machine == 'arm64'": False,
+            "platform_machine in 'AMD64 ARM64'": True,
+        },
+        ("windows", "x86_32"): {
+            _GREENLET: False,
+            "platform_machine == 'AMD64'": False,
+            "platform_machine == 'i686'": False,
+            "platform_machine == 'x86'": True,
+        },
+        # The name of the CPU is used on the OSes that have no known values.
+        ("freebsd", "x86_64"): {
+            "platform_machine == 'amd64'": False,
             "platform_machine == 'x86_64'": True,
+            "platform_system == 'FreeBSD' and os_name == 'posix'": True,
+        },
+        ("freebsd", "aarch64"): {
+            "platform_machine == 'aarch64'": True,
+            "platform_machine == 'arm64'": False,
+        },
+    }.items():  # buildifier: @unsorted-dict-items
+        values = pep508_env(
+            os = os,
+            arch = cpu,
+            python_version = "3.2",
+        )
+        for input, want in tests.items():
+            _check_evaluate(env, input, want, values)
+
+            # The partial evaluation gives the same result.
+            _check_evaluate(env, input, want, values, strict = False)
+
+_tests.append(_evaluate_platform_machine)
+
+def _evaluate_platform_machine_in_env(env):
+    # The value of the env is used as it is, e.g. if it is set by the user or
+    # if it comes from the host platform. The other spelling of the variable
+    # is the same variable.
+    for machine, tests in {
+        "AMD64": {
+            "platform.machine == 'AMD64'": True,
+            "platform_machine == 'AMD64'": True,
+            "platform_machine == 'amd64'": False,
+            "platform_machine == 'x86_64'": False,
         },
         "arm64": {
             "'arm64' == platform_machine": True,
-            "platform_machine != 'arm64'": False,
-            "platform_machine == 'aarch64'": True,
-            "platform_machine == 'arm64'": True,
-            "platform_machine == 'x86_64'": False,
+            "platform.machine != 'arm64'": False,
+            "platform_machine == 'ARM64'": False,
+            "platform_machine == 'aarch64'": False,
         },
         "i386": {
-            # Only a literal that is an alias as a whole is replaced
             "'i386' in platform_machine": True,
-            "platform_machine == 'i686'": True,
+            "platform_machine == 'i686'": False,
             "platform_machine in 'i386,i686'": True,
-            "platform_machine in 'i686'": True,
-            "platform_machine in 'x86_32'": True,
+            "platform_machine in 'i686'": False,
             "platform_machine not in 'i386,i686'": False,
-        },
-        "x86": {
-            "platform_machine == 'AMD64'": False,
-            "platform_machine == 'i686'": True,
-            "platform_machine == 'x86'": True,
-            "platform_machine == 'x86_32'": True,
         },
     }.items():
         for input, want in tests.items():
@@ -352,7 +375,31 @@ def _evaluate_with_aliases_in_env(env):
                 strict = False,
             )
 
-_tests.append(_evaluate_with_aliases_in_env)
+_tests.append(_evaluate_platform_machine_in_env)
+
+def _evaluate_platform_machine_partial(env):
+    # Nothing is assumed about the machine if it is not in the env, the
+    # comparison is left to be evaluated later.
+    for input, want in {
+        "platform_machine != 'AMD64' and extra == 'foo'": 'platform_machine != "AMD64"',
+        "platform_machine == 'aarch64' or extra == 'bar'": 'platform_machine == "aarch64"',
+        "platform_machine == 'arm64' and extra == 'bar'": False,
+        "platform_machine in 'AMD64 ARM64' and sys_platform == 'win32'": 'platform_machine in "AMD64 ARM64" and sys_platform == "win32"',
+    }.items():
+        got = evaluate(input, env = {"extra": "foo"}, strict = False)
+        env.expect.where(expression = input).that_str(str(got)).equals(str(want))
+
+        # What is left evaluates the same as the marker itself.
+        for os, cpu in [("linux", "aarch64"), ("osx", "aarch64"), ("windows", "x86_64")]:
+            values = pep508_env(os = os, arch = cpu, python_version = "3.2", extra = "foo")
+            _check_evaluate(
+                env,
+                got if types.is_string(got) else input,
+                evaluate(input, env = values),
+                values,
+            )
+
+_tests.append(_evaluate_platform_machine_partial)
 
 def _expr_case(expr, want, env):
     return struct(expr = expr.strip(), want = want, env = env)

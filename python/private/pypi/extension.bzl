@@ -626,11 +626,21 @@ available toolchain information.
 Supported keys:
 * `implementation_name`, defaults to `cpython`.
 * `os_name`, defaults to a value inferred from the {attr}`os_name`.
-* `platform_machine`, defaults to a value inferred from the {attr}`arch_name`.
+* `platform_machine`, defaults to what Python reports for the
+  {attr}`arch_name` on the {attr}`os_name`, e.g. `aarch64` on Linux, `arm64` on
+  macOS and `ARM64` on Windows.
 * `platform_release`, defaults to an empty value.
 * `platform_system`, defaults to a value inferred from the {attr}`os_name`.
 * `platform_version`, defaults to `0`.
 * `sys_platform`, defaults to a value inferred from the {attr}`os_name`.
+
+The values are compared with the markers as they are.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The default of `platform_machine` depends on the {attr}`os_name` and its other
+spellings are no longer equal to it, e.g. `platform_machine == "aarch64"` is
+false on macOS, the same as in Python.
+:::
 """,
     ),
     "envsubst": attr.string_list(

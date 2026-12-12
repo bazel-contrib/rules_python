@@ -662,6 +662,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "env_marker_config_settings",
+    srcs = ["env_marker_config_settings.bzl"],
+    deps = [":pep508_env"],
+)
+
+bzl_library(
     name = "argparse",
     srcs = ["argparse.bzl"],
 )

@@ -34,41 +34,129 @@ _os_aliases = {
 # accessible to Starlark. Using CcToolchain.cpu might work, though.
 # Some targets are aliases and are omitted below as their value is implied
 # by the target they resolve to.
-platform_machine_select_map = {
-    "@platforms//cpu:aarch32": "aarch32",
-    "@platforms//cpu:aarch64": "aarch64",
+#
+# The keys are the `@platforms//cpu` names and the values are what is used for
+# `platform_machine` if there is no OS specific value below.
+_platform_machine_values = {
+    "aarch32": "aarch32",
+    "aarch64": "aarch64",
     # @platforms//cpu:arm is an alias for @platforms//cpu:aarch32
     # @platforms//cpu:arm64 is an alias for @platforms//cpu:aarch64
-    "@platforms//cpu:arm64_32": "arm64_32",
-    "@platforms//cpu:arm64e": "arm64e",
-    "@platforms//cpu:armv6-m": "armv6-m",
-    "@platforms//cpu:armv7": "armv7",
-    "@platforms//cpu:armv7-m": "armv7-m",
-    "@platforms//cpu:armv7e-m": "armv7e-m",
-    "@platforms//cpu:armv7e-mf": "armv7e-mf",
-    "@platforms//cpu:armv7k": "armv7k",
-    "@platforms//cpu:armv8-m": "armv8-m",
-    "@platforms//cpu:cortex-r52": "cortex-r52",
-    "@platforms//cpu:cortex-r82": "cortex-r82",
-    "@platforms//cpu:i386": "i386",
-    "@platforms//cpu:mips64": "mips64",
-    "@platforms//cpu:ppc": "ppc",
-    "@platforms//cpu:ppc32": "ppc32",
-    "@platforms//cpu:ppc64le": "ppc64le",
-    "@platforms//cpu:riscv32": "riscv32",
-    "@platforms//cpu:riscv64": "riscv64",
-    "@platforms//cpu:s390x": "s390x",
-    "@platforms//cpu:wasm32": "wasm32",
-    "@platforms//cpu:wasm64": "wasm64",
-    "@platforms//cpu:x86_32": "x86_32",
-    "@platforms//cpu:x86_64": "x86_64",
+    "arm64_32": "arm64_32",
+    "arm64e": "arm64e",
+    "armv6-m": "armv6-m",
+    "armv7": "armv7",
+    "armv7-m": "armv7-m",
+    "armv7e-m": "armv7e-m",
+    "armv7e-mf": "armv7e-mf",
+    "armv7k": "armv7k",
+    "armv8-m": "armv8-m",
+    "cortex-r52": "cortex-r52",
+    "cortex-r82": "cortex-r82",
+    "i386": "i386",
+    "mips64": "mips64",
+    "ppc": "ppc",
+    "ppc32": "ppc32",
+    "ppc64le": "ppc64le",
+    "riscv32": "riscv32",
+    "riscv64": "riscv64",
+    "s390x": "s390x",
+    "wasm32": "wasm32",
+    "wasm64": "wasm64",
+    "x86_32": "x86_32",
+    "x86_64": "x86_64",
+}
+
+# `platform.machine()` does not return the same value for the same hardware
+# on all of the OSes and the markers of the packages rely on the difference,
+# e.g. `platform_machine == 'aarch64'` is false on macOS. The values are the
+# same as what `uv` uses for its `--python-platform` targets:
+# https://github.com/astral-sh/uv/blob/02f0d85f2358964a18114c08cb2260cc06684c43/crates/uv-configuration/src/target_triple.rs#L1304
+#
+# The keys are the `@platforms//os` names and the `@platforms//cpu` names.
+_platform_machine_os_values = {
+    "ios": {
+        "aarch64": "arm64",
+    },
+    "linux": {
+        # `uv` has no 32-bit Linux targets, these are the values of `uname -m`
+        # that are used in the platform tags of the wheels, see
+        # https://peps.python.org/pep-0599/#the-manylinux2014-policy
+        "armv7": "armv7l",
+        "x86_32": "i686",
+    },
+    "osx": {
+        "aarch64": "arm64",
+    },
+    "windows": {
+        "aarch64": "ARM64",
+        "x86_32": "x86",
+        "x86_64": "AMD64",
+    },
+}
+
+def _platform_machine(os, cpu):
+    """Return the `platform_machine` value.
+
+    Args:
+        os: {type}`str` the `@platforms//os` name, may be empty.
+        cpu: {type}`str` the `@platforms//cpu` name.
+
+    Returns:
+        {type}`str` the value or an empty string if it cannot be determined:
+        https://docs.python.org/3/library/platform.html#platform.machine
+    """
+    os_values = _platform_machine_os_values.get(os, {})
+    return os_values.get(cpu, _platform_machine_values.get(cpu, ""))
+
+def _platform_machine_conditions():
+    """Return when the `platform_machine` has each of the values.
+
+    Returns:
+        {type}`dict[str, dict[str, str | None]]` the `@platforms//cpu` name
+        that the value is used for by the `@platforms//os` name, where the
+        `//conditions:default` key is for the rest of the OSes. The CPU is
+        `None` if the OS does not use the value.
+    """
+    conditions = {}
+    for cpu, value in _platform_machine_values.items():
+        conditions.setdefault(value, {})[_DEFAULT] = cpu
+
+    for os, values in _platform_machine_os_values.items():
+        for cpu, value in values.items():
+            conditions.setdefault(value, {})[os] = cpu
+
+            # The OS does not use the default value of the CPU.
+            default_value = conditions[_platform_machine_values[cpu]]
+            if os in default_value:
+                fail("BUG: '{}' is used for 2 CPUs on '{}'".format(
+                    _platform_machine_values[cpu],
+                    os,
+                ))
+            default_value[os] = None
+
+    return conditions
+
+# See {obj}`_platform_machine_conditions`, this is used to define the
+# `//python/config_settings/platform_machine:<value>` targets.
+platform_machine_conditions = _platform_machine_conditions()
+
+# The labels are absolute, because the map is also used outside this repo,
+# e.g. for the toolchains of the local runtimes.
+platform_machine_select_map = {
+    str(Label("//python/config_settings/platform_machine:" + value)): value
+    for value in platform_machine_conditions
+} | {
     # The value is empty string if it cannot be determined:
     # https://docs.python.org/3/library/platform.html#platform.machine
     _DEFAULT: "",
 }
 
 # Platform system returns results from the `uname` call.
-_platform_system_values = {
+#
+# This is also used to define the
+# `//python/config_settings/platform_system:<value>` targets.
+platform_system_values = {
     # See https://peps.python.org/pep-0738/#platform
     "android": "Android",
     "freebsd": "FreeBSD",
@@ -84,7 +172,7 @@ _platform_system_values = {
 
 platform_system_select_map = {
     "@platforms//os:{}".format(bazel_os): py_system
-    for bazel_os, py_system in _platform_system_values.items()
+    for bazel_os, py_system in platform_system_values.items()
 } | {
     # The value is empty string if it cannot be determined:
     # https://docs.python.org/3/library/platform.html#platform.machine
@@ -116,7 +204,10 @@ platform_system_select_map = {
 # (**) Prior Python 3.8 could also be aix5 or aix7; use sys.platform.startswith()
 #
 # We are using only the subset that we actually support.
-_sys_platform_values = {
+#
+# This is also used to define the
+# `//python/config_settings/sys_platform:<value>` targets.
+sys_platform_values = {
     # These values are decided by the sys.platform docs.
     "android": "android",
     "emscripten": "emscripten",
@@ -136,7 +227,7 @@ _sys_platform_values = {
 sys_platform_select_map = {
     # These values are decided by the sys.platform docs.
     "@platforms//os:{}".format(bazel_os): py_platform
-    for bazel_os, py_platform in _sys_platform_values.items()
+    for bazel_os, py_platform in sys_platform_values.items()
 } | {
     # For lack of a better option, use empty string. No standard doc/spec
     # about sys_platform value.
@@ -189,15 +280,18 @@ def env(*, env = None, os, arch, python_version = "", extra = None):
             "python_version": "{}.{}".format(major, minor),
         }
 
+    os = _os_aliases.get(os, os)
+    if arch:
+        env.setdefault(
+            "platform_machine",
+            _platform_machine(os, _cpu_aliases.get(arch, arch)),
+        )
+
     if os:
-        os = "@platforms//os:{}".format(_os_aliases.get(os, os))
+        os = "@platforms//os:{}".format(os)
         _set_default(env, "os_name", os_name_select_map, os)
         _set_default(env, "platform_system", platform_system_select_map, os)
         _set_default(env, "sys_platform", sys_platform_select_map, os)
-
-    if arch:
-        arch = "@platforms//cpu:{}".format(_cpu_aliases.get(arch, arch))
-        _set_default(env, "platform_machine", platform_machine_select_map, arch)
 
     set_missing_env_defaults(env)
 

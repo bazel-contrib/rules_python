@@ -6,6 +6,7 @@ load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:env_marker_info.bzl", "EnvMarkerInfo")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:env_marker_setting.bzl", "env_marker_setting")  # buildifier: disable=bzl-visibility
+load("//tests/support/platforms:platforms.bzl", "platform_targets")
 
 def _custom_env_markers_impl(ctx):
     _ = ctx  # @unused
@@ -54,6 +55,31 @@ def _test_expr(name):
         )
 
     cases = {
+        # The `platform_machine` depends on the OS and the CPU.
+        "platform_machine_{}_{}".format(platform.name, expected.lower()): {
+            "config_settings": {
+                "//command_line_option:platforms": [platform],
+            },
+            "expected": expected,
+            "expression": expression,
+        }
+        for platform, expected, expression in [
+            (platform_targets.LINUX_AARCH64, "TRUE", "platform_machine == 'aarch64' and sys_platform == 'linux'"),
+            (platform_targets.LINUX_AARCH64, "FALSE", "platform_machine == 'arm64' or platform_machine == 'ARM64'"),
+            (platform_targets.LINUX_X86_64, "TRUE", "platform_machine == 'x86_64' and platform_machine != 'AMD64'"),
+            (platform_targets.LINUX_X86_64, "FALSE", "platform_machine == 'AMD64' or platform_machine == 'amd64'"),
+            (platform_targets.MAC_AARCH64, "TRUE", "platform_machine == 'arm64' and sys_platform == 'darwin'"),
+            (platform_targets.MAC_AARCH64, "FALSE", "platform_machine == 'aarch64' or platform_machine == 'ARM64'"),
+            (platform_targets.MAC_X86_64, "TRUE", "platform_machine == 'x86_64'"),
+            (platform_targets.MAC_X86_64, "FALSE", "platform_machine == 'AMD64' or platform_machine == 'arm64'"),
+            (platform_targets.WINDOWS_AARCH64, "TRUE", "platform_machine == 'ARM64' and sys_platform == 'win32'"),
+            (platform_targets.WINDOWS_AARCH64, "FALSE", "platform_machine == 'aarch64' or platform_machine == 'arm64'"),
+            (platform_targets.WINDOWS_X86_64, "TRUE", "platform_machine == 'AMD64' and sys_platform == 'win32'"),
+            (platform_targets.WINDOWS_X86_64, "FALSE", "platform_machine == 'x86_64' or platform_machine == 'amd64'"),
+            # An s390x Linux, the name of the CPU is the value.
+            (platform_targets.EXOTIC_UNIX, "TRUE", "platform_machine == 's390x'"),
+        ]
+    } | {
         "python_full_version_lt_negative": {
             "config_settings": {
                 labels.PYTHON_VERSION: "3.12.0",
