@@ -1,0 +1,18 @@
+"""A package that looks like a testonly package of a PyPI hub."""
+
+load("//python:py_library.bzl", "py_library")
+
+package(default_visibility = ["//tests/entry_points:__pkg__"])
+
+py_library(
+    name = "pkg",
+    testonly = True,
+    srcs = ["testonly_script.py"],
+    imports = ["."],
+)
+
+filegroup(
+    name = "dist_info",
+    testonly = True,
+    srcs = ["entry_points.txt"],
+)

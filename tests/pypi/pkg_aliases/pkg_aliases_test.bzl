@@ -55,6 +55,153 @@ def _test_legacy_aliases(env):
 
 _tests.append(_test_legacy_aliases)
 
+def _testonly_mocks():
+    got = {}
+    attrs = {}
+
+    def _add(kind):
+        def _rule(name, **kwargs):
+            got.setdefault(name, (kind, kwargs.get("testonly", False)))
+            attrs.setdefault(name, kwargs)
+
+        return _rule
+
+    return got, struct(
+        # dict[str, dict[str, Any]]: the attributes of the targets by name.
+        attrs = attrs,
+        native = struct(
+            alias = _add("alias"),
+            filegroup = _add("filegroup"),
+        ),
+        rules = struct(
+            py_library = _add("py_library"),
+        ),
+    )
+
+def _test_testonly_aliases(env):
+    got, mocks = _testonly_mocks()
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        testonly = True,
+        testonly_visibility = ["@repo//:__pkg__"],
+        native = mocks.native,
+        rules = mocks.rules,
+    )
+
+    # Bazel does not enforce `testonly` on aliases, so the public targets are
+    # wrapped.
+    env.expect.that_dict(got).contains_exactly({
+        "data": ("filegroup", True),
+        "dist_info": ("filegroup", True),
+        "extracted_whl_files": ("filegroup", True),
+        "foo": ("alias", True),
+        "pkg": ("py_library", True),
+        "srcs": ("alias", True),
+        "whl": ("filegroup", True),
+        "whl_file": ("alias", True),
+        "_testonly_data": ("alias", False),
+        "_testonly_dist_info": ("alias", False),
+        "_testonly_extracted_whl_files": ("alias", False),
+        "_testonly_pkg": ("alias", False),
+        "_testonly_whl": ("alias", False),
+    })
+
+    # Depending on the wrapped targets bypasses `testonly`, so only the whl
+    # repositories can see the ones that they need.
+    env.expect.that_dict({
+        name: mocks.attrs[name].get("visibility")
+        for name in got
+        if name.startswith("_testonly_")
+    }).contains_exactly({
+        "_testonly_data": ["//visibility:private"],
+        "_testonly_dist_info": ["//visibility:private"],
+        "_testonly_extracted_whl_files": ["//visibility:private"],
+        "_testonly_pkg": ["@repo//:__pkg__"],
+        "_testonly_whl": ["@repo//:__pkg__"],
+    })
+
+    # The `pkg` has the same default outputs as the target that it wraps.
+    env.expect.that_dict(mocks.attrs["pkg"]).contains_exactly({
+        "deps": [":_testonly_pkg"],
+        "precompile": "disabled",
+        "srcs": [":_testonly_pkg"],
+        "testonly": True,
+    })
+    env.expect.that_dict(mocks.attrs["whl"]).contains_exactly({
+        "srcs": [":_testonly_whl"],
+        "testonly": True,
+    })
+
+_tests.append(_test_testonly_aliases)
+
+def _test_testonly_aliases_are_private_by_default(env):
+    got, mocks = _testonly_mocks()
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        testonly = True,
+        native = mocks.native,
+        rules = mocks.rules,
+    )
+
+    env.expect.that_dict({
+        name: mocks.attrs[name].get("visibility")
+        for name in got
+        if name.startswith("_testonly_")
+    }).contains_exactly({
+        "_testonly_data": ["//visibility:private"],
+        "_testonly_dist_info": ["//visibility:private"],
+        "_testonly_extracted_whl_files": ["//visibility:private"],
+        "_testonly_pkg": ["//visibility:private"],
+        "_testonly_whl": ["//visibility:private"],
+    })
+
+_tests.append(_test_testonly_aliases_are_private_by_default)
+
+def _test_testonly_group_aliases(env):
+    got, mocks = _testonly_mocks()
+    pkg_aliases(
+        name = "foo",
+        actual = "repo",
+        group_name = "my_group",
+        testonly = True,
+        testonly_visibility = ["@repo//:__pkg__", "//_groups:__pkg__"],
+        native = mocks.native,
+        rules = mocks.rules,
+    )
+
+    # The private targets are used by the non-testonly group libraries.
+    env.expect.that_dict(got).contains_at_least({
+        "foo": ("alias", True),
+        "pkg": ("py_library", True),
+        "whl": ("filegroup", True),
+        "_pkg": ("alias", False),
+        "_testonly_pkg": ("alias", False),
+        "_testonly_whl": ("alias", False),
+        "_whl": ("alias", False),
+    })
+
+    # The whl repositories that are not in the group depend on the group
+    # through the targets that the testonly targets wrap.
+    env.expect.that_dict({
+        name: (mocks.attrs[name]["actual"], mocks.attrs[name]["visibility"])
+        for name in ["_pkg", "_testonly_pkg", "_testonly_whl", "_whl"]
+    }).contains_exactly({
+        "_pkg": ("@repo//:pkg", ["//_groups:__subpackages__"]),
+        "_testonly_pkg": (
+            "//_groups:my_group_pkg",
+            ["@repo//:__pkg__", "//_groups:__pkg__"],
+        ),
+        "_testonly_whl": (
+            "//_groups:my_group_whl",
+            ["@repo//:__pkg__", "//_groups:__pkg__"],
+        ),
+        "_whl": ("@repo//:whl", ["//_groups:__subpackages__"]),
+    })
+
+_tests.append(_test_testonly_group_aliases)
+
 def _test_config_setting_aliases(env):
     # Use this function as it is used in pip_repository
     got = {}

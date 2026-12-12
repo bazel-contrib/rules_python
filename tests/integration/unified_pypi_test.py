@@ -33,6 +33,71 @@ class UnifiedPypiTest(runner.TestCase):
             'ERROR: PyPI package "six" is not available when building under PyPI hub "pypi_filtered"\\. Try adding it to the requirements of this hub',
         )
 
+    def test_configure_testonly(self):
+        self.run_bazel(
+            "test",
+            "//:test_testonly",
+            "//:test_testonly_dep",
+            "//:test_testonly_unified",
+            "//:test_all_testonly_requirements",
+        )
+        self.run_bazel(
+            "build",
+            "//:bin_all_requirements",
+            "//:bin_testonly_dep",
+            "//:all_testonly_whl_and_data",
+        )
+        result = self.run_bazel("build", "//:bin_testonly", check=False)
+        self.assertNotEqual(
+            result.exit_code,
+            0,
+            "Expected the testonly package to be rejected in a binary",
+        )
+        self.assert_result_matches(
+            result,
+            r"non-test target '//:bin_testonly' depends on testonly",
+        )
+
+    def test_configure_testonly_wrapped_targets_are_not_public(self):
+        result = self.run_bazel("build", "//:bin_testonly_wrapped", check=False)
+        self.assertNotEqual(
+            result.exit_code,
+            0,
+            "Expected the target that the testonly target wraps to be hidden",
+        )
+        self.assert_result_matches(
+            result,
+            r"alias '[^']*//six:_testonly_pkg'.*is not visible from",
+        )
+
+    def test_configure_testonly_pkg_has_default_outputs(self):
+        result = self.run_bazel(
+            "cquery",
+            "--output=files",
+            "@pypi_testonly//colorama:pkg",
+        )
+        self.assert_result_matches(result, r"colorama/__init__\.py")
+
+    def test_configure_venvs(self):
+        self.run_bazel(
+            "test",
+            "//:test_venv_colorama",
+            "//:test_venv_dev",
+            "//:test_venv_hidden_package",
+            "//:test_default",
+        )
+        self.run_bazel("cquery", "//:bin_venv_six")
+        result = self.run_bazel("build", "//:bin_venv_six", check=False)
+        self.assertNotEqual(
+            result.exit_code,
+            0,
+            "Expected build to fail during execution phase",
+        )
+        self.assert_result_matches(
+            result,
+            'ERROR: PyPI package "six" is not available when building under the venv "pypi_b_colorama" of PyPI hub "pypi_b"\\. Try adding it to the dependency_groups of this venv in pip\\.configure',
+        )
+
     def test_default_fallback_hub(self):
         self.run_bazel("test", "//:test_default")
 

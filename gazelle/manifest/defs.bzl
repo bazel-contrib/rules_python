@@ -116,6 +116,8 @@ def gazelle_python_manifest(
             manifest_generator_hash,
         ] + ([lockfiles] if lockfiles else []),
         tags = ["manual"],
+        # The `modules_mapping` may be testonly.
+        testonly = kwargs.get("testonly"),
     )
 
     py_binary(
