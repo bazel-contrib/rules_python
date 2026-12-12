@@ -115,11 +115,12 @@ def _hub_repo_impl(rctx):
             labels = render.dict(
                 {
                     name: 'Label("@{}//:python")'.format(name)
-                    for name in rctx.attr.host_compatible_repo_names
+                    # Same keys as `INTERPRETER_PLATFORMS`.
+                    for name in rctx.attr.host_compatible_repo_platforms
                 },
                 value_repr = str,
             ),
-            platforms = render.dict(rctx.attr.host_compatible_repo_platforms),
+            platforms = json.encode_indent(rctx.attr.host_compatible_repo_platforms, indent = "    "),
         ),
         executable = False,
     )
@@ -159,12 +160,9 @@ This rule also writes out the various toolchains for the different Python versio
             doc = "Default Python version for the build in `X.Y` or `X.Y.Z` format.",
             mandatory = True,
         ),
-        "host_compatible_repo_names": attr.string_list(
-            doc = "Names of `host_compatible_python_repo` repos.",
-            mandatory = True,
-        ),
         "host_compatible_repo_platforms": attr.string_list_dict(
-            doc = "The `{os}_{arch}` platforms each `host_compatible_python_repo` repo has a runtime for.",
+            doc = "The `host_compatible_python_repo` repos, and the `{os}_{arch}` platforms each has a runtime for.",
+            mandatory = True,
         ),
         "minor_mapping": attr.string_dict(
             doc = "The minor mapping of the `X.Y` to `X.Y.Z` format that is used in config settings.",

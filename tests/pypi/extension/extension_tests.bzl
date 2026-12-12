@@ -1071,6 +1071,59 @@ def _test_host_interpreters(env):
 
 _tests.append(_test_host_interpreters)
 
+def _test_skips_version_without_host_runtime(env):
+    pypi = _parse_modules(
+        env,
+        module_ctx = _pypi_mock_mctx(
+            _mod(
+                name = "rules_python",
+                parse = [
+                    _parse(
+                        hub_name = "pypi",
+                        python_version = python_version,
+                        simpleapi_skip = ["simple"],
+                        requirements_lock = "requirements.txt",
+                    )
+                    for python_version in ["3.13", "3.12"]
+                ],
+            ),
+            os_name = "windows",
+            arch_name = "aarch64",
+        ),
+        available_interpreters = {
+            "python_3_12_host": "python_3_12_interpreter",
+            "python_3_13_host": "python_3_13_interpreter",
+        },
+        interpreter_platforms = {
+            "python_3_12_host": ["linux_x86_64", "windows_x86_64"],
+            "python_3_13_host": ["linux_x86_64", "windows_aarch64"],
+        },
+        minor_mapping = {"3.12": "3.12.11", "3.13": "3.13.5"},
+    )
+
+    # Here 3.12 has no runtime for windows aarch64, so the hub only has 3.13.
+    # (3.9 would not show the check: the default `win_arm64` platform needs
+    # 3.11 or newer.)
+    pypi.hub_whl_map().contains_exactly({"pypi": {
+        "simple": {
+            "pypi_313_simple": [
+                whl_config_setting(
+                    version = "3.13",
+                ),
+            ],
+        },
+    }})
+    pypi.whl_libraries().contains_exactly({
+        "pypi_313_simple": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "python_interpreter_target": "python_3_13_interpreter",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef --hash=sha256:deadbaaf",
+        },
+    })
+
+_tests.append(_test_skips_version_without_host_runtime)
+
 def extension_test_suite(name):
     """Create the test suite.
 
