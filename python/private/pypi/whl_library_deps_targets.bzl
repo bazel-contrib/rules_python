@@ -190,7 +190,9 @@ def whl_library_deps_targets(
     # NOTE: the hub extras are requested for any version of the package in the
     # hub, so the warning below may be for a version that the extra is not
     # requested for.
-    self_hub_extras = (hub_extras or {}).get(self_name, [])
+    # A `None` value is the format of the `packages` in the hub `config.bzl`
+    # before the extras were recorded.
+    self_hub_extras = (hub_extras or {}).get(self_name) or []
     unknown_extras = sorted({
         normalize_name(e): None
         for e in requested_extras + list(self_hub_extras)

@@ -261,8 +261,10 @@ def pkg_aliases(
             extra_label = whl_extra_label,
             # The wheel of the package is the same file in all of the
             # targets, so it is the only default output unless the wheels of
-            # a group are added.
-            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps),
+            # a group are added. The targets are also `data`, because a
+            # `filegroup` does not forward the `data` runfiles of its `srcs`
+            # without `--incompatible_filegroup_runfiles_for_data`.
+            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps),
         ),
     ]
     for kind in kinds:

@@ -326,6 +326,37 @@ def _test_unknown_extras_in_hub_no_deps(env):
 
 _tests.append(_test_unknown_extras_in_hub_no_deps)
 
+def _test_hub_extras_not_known(env):
+    py_library_calls = []
+
+    whl_library_deps_targets(
+        name = "foo-1.0-py3-none-any.whl",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        requires_dist = ["bar"],
+        provides_extra = [],
+        include = ["bar", "foo"],
+        # The `packages` of a hub `config.bzl` in the format from before the
+        # extras were recorded.
+        hub_extras = {"bar": None, "foo": None},
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: None,
+            alias = lambda **kwargs: None,
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: None,
+            warn = lambda msg: None,
+        ),
+    )
+
+    # No extras are available, so there are no targets for them.
+    env.expect.that_collection([c["name"] for c in py_library_calls]).contains_exactly(["pkg"])
+
+_tests.append(_test_hub_extras_not_known)
+
 def _test_requested_extras(env):
     alias_calls = []
     py_library_calls = []
