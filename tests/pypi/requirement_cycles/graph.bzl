@@ -528,6 +528,10 @@ def installed(graph, name, platform):
         for node, with_extras in queue:
             pkg = graph.versions[node][locked[node].version]
             extras = list(locked[node].extras) if with_extras else []
+
+            # The package may request its own extras, which the targets
+            # resolve, e.g. `a[x]; extra != "never"`.
+            extras = _self_extras(pkg, node, env, extras)
             for line in pkg.requires_dist:
                 req = requirement(line)
                 if req.name_ == node or req.name_ not in locked:
@@ -541,6 +545,23 @@ def installed(graph, name, platform):
         queue = next_queue
 
     return sorted({node: None for node, _ in seen})
+
+def _self_extras(pkg, name, env, extras):
+    """Return the extras together with the extras that they request from the package."""
+    extras = {e: None for e in extras}
+    reqs = [requirement(line) for line in pkg.requires_dist]
+    for _ in range(len(reqs) + 1):
+        found = {}
+        for req in reqs:
+            if req.name_ != name:
+                continue
+            if req.marker and not _any_extra(req.marker, env, list(extras)):
+                continue
+            found.update({e: None for e in req.extras if e not in extras})
+        if not found:
+            break
+        extras.update(found)
+    return list(extras)
 
 def _any_extra(marker, env, extras):
     for extra in extras or [""]:
