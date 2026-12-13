@@ -18,6 +18,7 @@ load("@bazel_features//:features.bzl", "bazel_features")
 load("@pypackaging.bzl", "pypackaging")
 load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "PLATFORMS")
 load(":auth.bzl", "AUTH_ATTRS")
+load(":envvars.bzl", "envvars")
 load(":full_version.bzl", "full_version")
 load(
     ":pbs_manifest.bzl",
@@ -72,7 +73,7 @@ def parse_modules(
               platform suffix.
             * register_coverage_tool: bool
     """
-    if module_ctx.getenv("RULES_PYTHON_BZLMOD_DEBUG", "0") == "1":
+    if module_ctx.getenv(envvars.BZLMOD_DEBUG, "0") == "1":
         debug_info = {
             "toolchains_registered": [],
         }
@@ -1670,7 +1671,7 @@ python = module_extension(
         "single_version_platform_override": _single_version_platform_override,
         "toolchain": _toolchain,
     },
-    environ = ["RULES_PYTHON_BZLMOD_DEBUG"],
+    environ = [envvars.BZLMOD_DEBUG],
     os_dependent = True,
     arch_dependent = True,
 )

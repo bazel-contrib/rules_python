@@ -150,6 +150,7 @@ bzl_library(
         ":unified_hub_repo",
         ":whl_library",
         "//python/private:auth",
+        "//python/private:envvars",
         "//python/private:normalize_name",
         "//python/private:pyproject_utils",
         "//python/private:repo_utils",
@@ -331,6 +332,7 @@ bzl_library(
     name = "pip_repository",
     srcs = ["pip_repository.bzl"],
     deps = [
+        ":attrs",
         ":default_platforms",
         ":hash",
         ":parse_requirements",
@@ -339,6 +341,7 @@ bzl_library(
         ":pypi_repo_utils",
         ":render_pkg_aliases",
         ":requirements_files_by_platform",
+        "//python/private:envvars",
         "//python/private:normalize_name",
         "//python/private:repo_utils",
         "//python/private:text_util",
@@ -553,6 +556,7 @@ bzl_library(
         ":whl_archive",
         "//python/private:auth",
         "//python/private:envsubst",
+        "//python/private:envvars",
         "//python/private:is_standalone_interpreter",
         "//python/private:repo_utils",
     ],
@@ -567,6 +571,7 @@ bzl_library(
         ":whl_deps_repo",
         ":whl_file_repo",
         "//python/private:auth",
+        "//python/private:envvars",
         "//python/private:repo_utils",
     ],
 )
@@ -579,6 +584,7 @@ bzl_library(
         ":patch_whl",
         ":urllib",
         "//python/private:auth",
+        "//python/private:envvars",
         "//python/private:repo_utils",
     ],
 )
@@ -589,6 +595,7 @@ bzl_library(
     deps = [
         ":generate_whl_library_build_bazel",
         ":pep508_requirement",
+        "//python/private:envvars",
         "//python/private:repo_utils",
     ],
 )
@@ -663,6 +670,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "attrs",
+    srcs = ["attrs.bzl"],
+    deps = ["//python/private:envvars"],
+)
+
+bzl_library(
     name = "labels",
     srcs = ["labels.bzl"],
     deps = ["//python/private:normalize_name"],
@@ -671,11 +684,6 @@ bzl_library(
 bzl_library(
     name = "argparse",
     srcs = ["argparse.bzl"],
-)
-
-bzl_library(
-    name = "attrs",
-    srcs = ["attrs.bzl"],
 )
 
 bzl_library(
