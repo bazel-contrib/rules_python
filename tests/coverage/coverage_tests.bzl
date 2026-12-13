@@ -15,12 +15,20 @@ _TOOLCHAIN_COVERAGE_VERSION = "3.12.16"
 # A version without the coverage tool of the toolchain.
 _NO_TOOLCHAIN_COVERAGE_VERSION = "3.14"
 
-_TOOLCHAIN_COVERAGE = matching.str_matches("*rules_python_coverage_*/coverage/__init__.py")
+_TOOLCHAIN_COVERAGE = matching.str_matches(
+    "*rules_python_coverage_*/coverage/__init__.py",
+)
 _FLAG_COVERAGE = matching.str_matches("*dev_pip_*/coverage/__init__.py")
 
 _tests = []
 
-def _coverage_test(name, *, impl, python_version, collect_code_coverage = True, coverage_flag = None):
+def _coverage_test(
+        name,
+        *,
+        impl,
+        python_version,
+        collect_code_coverage = True,
+        coverage_flag = ""):
     rt_util.helper_target(
         py_binary,
         name = name + "_subject",
@@ -31,7 +39,7 @@ def _coverage_test(name, *, impl, python_version, collect_code_coverage = True, 
         labels.PYTHON_VERSION: python_version,
     }
     if coverage_flag:
-        config_settings[str(Label("//python/config_settings:coverage"))] = coverage_flag
+        config_settings[labels.COVERAGE] = coverage_flag
     analysis_test(
         name = name,
         impl = impl,

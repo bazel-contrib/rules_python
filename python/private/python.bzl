@@ -45,6 +45,7 @@ load(
 # for in `MODULE.bazel`.
 # LINT.IfChange(coverage_python_versions)
 _COVERAGE_PYTHON_VERSIONS = [
+    # keep-sorted start numeric=yes
     "3.9",
     "3.10",
     "3.11",
@@ -52,6 +53,7 @@ _COVERAGE_PYTHON_VERSIONS = [
     "3.13",
     "3.14",
     "3.15",
+    # keep-sorted end
 ]
 # LINT.ThenChange(//MODULE.bazel:coverage_python_versions)
 
@@ -326,7 +328,10 @@ def _python_impl(module_ctx):
         # `coverage` package, like the versions without the bundled wheels
         # before, instead of failing the analysis.
         major_minor, _, _ = full_python_version.rpartition(".")
-        if kwargs["register_coverage_tool"] and major_minor in _COVERAGE_PYTHON_VERSIONS:
+        if (
+            kwargs["register_coverage_tool"] and
+            major_minor in _COVERAGE_PYTHON_VERSIONS
+        ):
             coverage_python_versions.append(full_python_version)
 
         host_platforms = {}
@@ -1315,21 +1320,22 @@ Then the python interpreter will be available as `my_python_name`.
     attrs = {
         "configure_coverage_tool": attr.bool(
             mandatory = False,
-            doc = """\
-Whether or not to configure the default coverage tool provided by `rules_python` for the compatible
-toolchains.
+            doc = """
+Whether or not to configure the default coverage tool provided by
+`rules_python` for the compatible toolchains.
 
-The `coverage` package is added to the dependencies of the {obj}`py_test` and {obj}`py_binary`
-targets when coverage is collected, unless the {flag}`--coverage` flag or the
-{attr}`py_runtime.coverage_tool` is set. It is locked per `X.Y` Python version, so it is used
-for all of the `X.Y.Z` toolchains if this is set for any of them. See {doc}`/coverage` for
-more details.
+The `coverage` package is added to the dependencies of the {obj}`py_test` and
+{obj}`py_binary` targets when coverage is collected, unless the
+{flag}`--coverage` flag or the {attr}`py_runtime.coverage_tool` is set. It is
+locked per `X.Y` Python version, so it is used for all of the `X.Y.Z`
+toolchains if this is set for any of them. See {doc}`/coverage` for more
+details.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-The `coverage` package comes from a pip hub that is locked with a `uv.lock` file in
-`rules_python`, which has the wheels for all of the platforms of the toolchains. It is
-added to the dependencies of the executables instead of being the
-{attr}`py_runtime.coverage_tool` of the toolchains.
+The `coverage` package comes from a pip hub that is locked with a `uv.lock`
+file in `rules_python`, which has the wheels for all of the platforms of the
+toolchains. It is added to the dependencies of the executables instead of being
+the {attr}`py_runtime.coverage_tool` of the toolchains.
 :::
 """,
         ),

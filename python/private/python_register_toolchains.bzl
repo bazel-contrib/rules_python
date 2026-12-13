@@ -173,7 +173,11 @@ def python_register_toolchains(
         # NOTE: With bzlmod the `coverage` package from the
         # `rules_python_coverage` pip hub is added to the dependencies of the
         # executables instead, see `python.toolchain.configure_coverage_tool`.
-        if register_coverage_tool and coverage_tool == None and not bzlmod_toolchain_call:
+        if (
+            register_coverage_tool and
+            coverage_tool == None and
+            not bzlmod_toolchain_call
+        ):
             coverage_tool = coverage_dep(
                 name = "{name}_{platform}_coverage".format(
                     name = name,
