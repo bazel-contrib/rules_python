@@ -19,6 +19,7 @@ load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("@toml.bzl", "toml")
 load("//python/private:auth.bzl", "AUTH_ATTRS")
+load("//python/private:envvars.bzl", "envvars")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:pyproject_utils.bzl", "read_pyproject", "version_from_requires_python")
 load("//python/private:repo_utils.bzl", "repo_utils")
@@ -270,7 +271,10 @@ You cannot use both the additive_build_content and additive_build_content_file a
     hub_pyproject = {}
     simpleapi_cache = pypi_cache(mctx = module_ctx)
 
-    is_pypi_hub_reserved = module_ctx.getenv("RULES_PYTHON_PYPI_HUB_RESERVED", "0") == "1"
+    is_pypi_hub_reserved = module_ctx.getenv(
+        envvars.PYPI_HUB_RESERVED,
+        "0",
+    ) == "1"
     renamed_default_hub = None
 
     for mod in module_ctx.modules:
@@ -368,6 +372,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
     # Where hub, whl, and pip are the repo names
     hub_whl_map = {}
     hub_group_map = {}
+    hub_target_platforms = {}
     exposed_packages = {}
     extra_aliases = {}
     whl_libraries = {}
@@ -385,6 +390,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
         extra_aliases[hub.name] = out.extra_aliases
         hub_group_map[hub.name] = out.group_map
         hub_whl_map[hub.name] = out.whl_map
+        hub_target_platforms[hub.name] = out.target_platforms
         hubs[hub.name] = struct(
             # str: module that created the hub.
             module_name = hub.module_name,
@@ -425,6 +431,9 @@ You cannot use both the additive_build_content and additive_build_content_file a
         facts = simpleapi_cache.get_facts(),
         hub_group_map = hub_group_map,
         hub_whl_map = hub_whl_map,
+        # dict[str hub, dict[str python_version, list[str]]]: the platforms
+        # that the hubs are configured for.
+        hub_target_platforms = hub_target_platforms,
         unified_hub_requirements_bzl = config.unified_hub_requirements_bzl,
         whl_libraries = whl_libraries,
         whl_mods = whl_mods,
@@ -576,6 +585,7 @@ def _pip_impl(module_ctx):
             packages = mods.exposed_packages.get(hub_name, []),
             platform_config_settings = mods.platform_config_settings.get(hub_name, {}),
             groups = mods.hub_group_map.get(hub_name),
+            target_platforms = mods.hub_target_platforms.get(hub_name, {}),
             # The hubs configured with `pip.configure` hide the other packages.
             hide_unexposed_packages = hub_name in mods.configured_hubs,
             public_packages = mods.configured_hubs.get(hub_name, []),
@@ -1012,7 +1022,10 @@ any custom platforms configured with {obj}`pip.default`.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-Added support for `"*"` to select all of the configured platforms.
+* Added support for `"*"` to select all of the configured platforms.
+* The targets of the packages that have no wheel for a platform that is listed
+  here are incompatible with it instead of failing the analysis, see
+  {ref}`unavailable-packages`.
 :::
 """,
         ),
@@ -1232,7 +1245,7 @@ See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
 )
 
 pypi = module_extension(
-    environ = ["RULES_PYTHON_PYPI_HUB_RESERVED"],
+    environ = [envvars.PYPI_HUB_RESERVED],
     doc = """\
 This extension is used to make dependencies from pip available.
 

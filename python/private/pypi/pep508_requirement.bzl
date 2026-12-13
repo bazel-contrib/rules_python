@@ -17,6 +17,11 @@
 
 load("@pypackaging.bzl", "pypackaging")
 
+_NAME_START_CHARS = (
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+)
+_NAME_CHARS = _NAME_START_CHARS + "-_."
+
 def requirement(spec):
     """Parse a PEP508 requirement line
 
@@ -56,6 +61,41 @@ def requirement(spec):
         # list[str]: sorted normalized extra names using `_` separators.
         extras = [e.replace("-", "_") for e in req.extras],
     )
+
+def strip_extras(requirement_line):
+    """Remove the extras from the requirement line.
+
+    The rest of the line, e.g. the hashes and the other options, is kept
+    byte for byte as it is written.
+
+    Args:
+        requirement_line: {type}`str` the requirement line, e.g.
+            `foo[bar]==1.0 --hash=sha256:...`.
+
+    Returns:
+        The requirement line without the extras, e.g.
+        `foo==1.0 --hash=sha256:...`.
+    """
+
+    # Only the package name prefix is read, so that the rest of the line, e.g.
+    # a URL with a `;` or a `[`, is not parsed. The extras follow the name and
+    # optional whitespace.
+    rest = requirement_line.lstrip(" \t")
+    if not rest:
+        return requirement_line
+    if rest[0] not in _NAME_START_CHARS:
+        return requirement_line
+
+    rest = rest.lstrip(_NAME_CHARS).lstrip(" \t")
+    if not rest.startswith("["):
+        return requirement_line
+
+    bracket = len(requirement_line) - len(rest)
+    end = requirement_line.find("]", bracket)
+    if end < 0:
+        return requirement_line
+
+    return requirement_line[:bracket] + requirement_line[end + 1:]
 
 def split_options(line):
     """Split the `requirements.txt` options, which are not a part of PEP 508.
