@@ -21,15 +21,40 @@ load(
 _GRAPHS = 100
 
 # The markers that the requirements may have.
-_MARKERS = ["", "sys_platform == 'linux'", "python_version < '3.12'"]
+_MARKERS = [
+    # keep-sorted start
+    "",
+    "python_version < '3.12'",
+    "sys_platform == 'linux'",
+    # keep-sorted end
+]
+
+_tests = []
 
 def _rand(state, n):
-    """Return the next state of a linear congruential generator and a number below `n`."""
+    """Return the next LCG state and a value in `[0, n)`.
+
+    Args:
+        state: {type}`int` current generator state.
+        n: {type}`int` exclusive upper bound for the generated value.
+
+    Returns:
+        {type}`tuple[int, int]` next state and random integer below `n`.
+    """
     state = (state * 1103515245 + 12345) % 2147483648
     return state, (state // 65536) % n
 
 def _package_graph(state):
-    """Return the next state and the packages, the lock and the groups of a graph."""
+    """Generate a random package graph, lock table, and cycle groups.
+
+    Args:
+        state: {type}`int` current generator state.
+
+    Returns:
+        {type}`tuple` of `(state, packages, lock, groups)` where `state` is
+        `int`, `packages` is `dict[str, struct]`, `lock` is
+        `dict[str, dict[str, str]]`, and `groups` is `dict[str, list[str]]`.
+    """
     state, n = _rand(state, 3)
     names = ["p{}".format(i) for i in range(n + 2)]
 
@@ -62,7 +87,10 @@ def _package_graph(state):
             edges[name][dep] = None
 
     packages = {
-        name: pkg(requires_dist = requires[name], provides_extra = provides[name])
+        name: pkg(
+            requires_dist = requires[name],
+            provides_extra = provides[name],
+        )
         for name in names
     }
 
@@ -80,12 +108,23 @@ def _package_graph(state):
         lock[platform] = {}
         for name in names:
             state, with_extra = _rand(state, 2)
-            lock[platform][name] = "[x]" if with_extra and provides[name] else ""
+            if with_extra and provides[name]:
+                lock[platform][name] = "[x]"
+            else:
+                lock[platform][name] = ""
 
     return state, packages, lock, groups
 
 def _reachable(edges, start):
-    """Return the nodes that can be reached from the start node."""
+    """Return the nodes reachable from `start`.
+
+    Args:
+        edges: {type}`dict[str, dict[str, None]]` adjacency mapping of nodes.
+        start: {type}`str` starting node name.
+
+    Returns:
+        {type}`dict[str, None]` set of reachable node names.
+    """
     seen = {start: None}
     queue = [start]
     for _ in range(len(edges) + 1):
@@ -99,7 +138,15 @@ def _reachable(edges, start):
     return seen
 
 def _groups(names, edges):
-    """Return the strongly connected components with more than one package."""
+    """Return strongly connected components with more than one package.
+
+    Args:
+        names: {type}`list[str]` package names in the graph.
+        edges: {type}`dict[str, dict[str, None]]` adjacency mapping of nodes.
+
+    Returns:
+        {type}`dict[str, list[str]]` group names mapped to member lists.
+    """
     reachable = {name: _reachable(edges, name) for name in names}
     groups = {}
     done = {}
@@ -121,7 +168,12 @@ def _test_fuzz(env, legacy):
     state = 42
     for _ in range(_GRAPHS):
         state, packages, lock, groups = _package_graph(state)
-        graph = build_graph(packages = packages, lock = lock, groups = groups, legacy = legacy)
+        graph = build_graph(
+            packages = packages,
+            lock = lock,
+            groups = groups,
+            legacy = legacy,
+        )
         expect_no_cycle(env, graph)
         for name in packages:
             expect_contains_installed(env, graph, name)
@@ -129,8 +181,12 @@ def _test_fuzz(env, legacy):
 def _test_fuzz_hub(env):
     _test_fuzz(env, legacy = False)
 
+_tests.append(_test_fuzz_hub)
+
 def _test_fuzz_legacy(env):
     _test_fuzz(env, legacy = True)
+
+_tests.append(_test_fuzz_legacy)
 
 def fuzz_test_suite(name):
     """Create the test suite.
@@ -138,4 +194,4 @@ def fuzz_test_suite(name):
     Args:
         name: the name of the test suite
     """
-    test_suite(name = name, basic_tests = [_test_fuzz_hub, _test_fuzz_legacy])
+    test_suite(name = name, basic_tests = _tests)
