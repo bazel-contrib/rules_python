@@ -53,6 +53,22 @@ pip.parse(
 )
 use_repo(pip, "pypi_b")
 
+# `pypi_c` supplies `six` only on Windows, so that the targets that depend on
+# it are incompatible when building for a Linux or macOS host.
+pip.parse(
+    hub_name = "pypi_c",
+    python_version = "3.11",
+    requirements_by_platform = {
+        "//:requirements_b.txt": "windows_*",
+        "//:requirements_b_without_six.txt": "linux_*,osx_*",
+    },
+    target_platforms = [
+        "{os}_{arch}",
+        "windows_x86_64",
+    ],
+)
+use_repo(pip, "pypi_c")
+
 # `pypi_filtered` only exposes the `[project] dependencies` of the
 # `pyproject.toml`, the other packages are not public.
 pip.parse(

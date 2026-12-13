@@ -14,7 +14,7 @@ path = "shrubbery/src/lib.rs"
 
 [dependencies]
 # keep-sorted start
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 argfile = "1.0.0"
 base64 = "0.23.1"
 configparser = "3.3.0"
