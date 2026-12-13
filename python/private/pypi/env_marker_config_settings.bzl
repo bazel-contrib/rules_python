@@ -46,6 +46,7 @@ def platform_machine_config_settings():
                     } | {
                         _DEFAULT: _NEVER,
                     }),
+                    tags = ["manual"],
                 )
 
         native.alias(

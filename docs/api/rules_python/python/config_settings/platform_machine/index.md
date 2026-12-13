@@ -16,14 +16,27 @@ The value does not only depend on the CPU, the same hardware has a different
 name on each OS. A target does not match the platforms that use a different
 value for the same CPU, e.g. `:aarch64` does not match macOS or Windows.
 
-| CPU | Linux, Android | Apple OSes | Windows | FreeBSD, OpenBSD | NetBSD | other OSes |
-|---|---|---|---|---|---|---|
-| `aarch64` | `aarch64` | `arm64` | `ARM64` | `arm64` | `evbarm` | `aarch64` |
-| `x86_64` | `x86_64` | `x86_64` | `AMD64` | `amd64` | `amd64` | `x86_64` |
-| `x86_32` | `i686` | `x86_32` | `x86` | `i386` | `i386` | `x86_32` |
-| `i386` | `i686` | `i386` | `x86` | `i386` | `i386` | `i386` |
-| `armv7`, `aarch32` | `armv7l` | CPU name | CPU name | CPU name | CPU name | CPU name |
-| `arm64e` | `arm64e` | `arm64` | `arm64e` | `arm64e` | `arm64e` | `arm64e` |
+The values on Linux, Android, the Apple OSes and Windows:
+
+| CPU | Linux, Android | Apple OSes | Windows |
+|---|---|---|---|
+| `aarch64` | `aarch64` | `arm64` | `ARM64` |
+| `x86_64` | `x86_64` | `x86_64` | `AMD64` |
+| `x86_32` | `i686` | `x86_32` | `x86` |
+| `i386` | `i686` | `i386` | `x86` |
+| `armv7`, `aarch32` | `armv7l` | CPU name | CPU name |
+| `arm64e` | `arm64e` | `arm64` | `arm64e` |
+
+The values on the BSDs and the other OSes:
+
+| CPU | FreeBSD, OpenBSD | NetBSD | other OSes |
+|---|---|---|---|
+| `aarch64` | `arm64` | `evbarm` | `aarch64` |
+| `x86_64` | `amd64` | `amd64` | `x86_64` |
+| `x86_32` | `i386` | `i386` | `x86_32` |
+| `i386` | `i386` | `i386` | `i386` |
+| `armv7`, `aarch32` | CPU name | CPU name | CPU name |
+| `arm64e` | `arm64e` | `arm64e` | `arm64e` |
 
 The CPUs are the `@platforms//cpu` constraints and the Apple OSes are macOS,
 iOS, tvOS, visionOS and watchOS. The name of the CPU is the value for all of

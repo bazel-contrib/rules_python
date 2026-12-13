@@ -124,12 +124,12 @@ _tests.append(_test_env_platform_machine_override)
 def _test_platform_machine_conditions(env):
     """Test that the `platform_machine` config settings match the env."""
     default = "//conditions:default"
-    cpus = sorted({
-        cpu: None
-        for conditions in platform_machine_conditions.values()
-        for os_cpus in conditions.values()
-        for cpu in os_cpus
-    })
+    cpus = {}
+    for conditions in platform_machine_conditions.values():
+        for os_cpus in conditions.values():
+            for cpu in os_cpus:
+                cpus[cpu] = None
+    cpus = sorted(cpus)
 
     # `emscripten` is an OS that is not in the table.
     for os in [

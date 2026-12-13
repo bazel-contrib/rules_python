@@ -38,6 +38,7 @@ _os_aliases = {
 # The keys are the `@platforms//cpu` names and the values are what is used for
 # `platform_machine` if there is no OS specific value below.
 _platform_machine_values = {
+    # keep-sorted start
     "aarch32": "aarch32",
     "aarch64": "aarch64",
     # @platforms//cpu:arm is an alias for @platforms//cpu:aarch32
@@ -65,6 +66,7 @@ _platform_machine_values = {
     "wasm64": "wasm64",
     "x86_32": "x86_32",
     "x86_64": "x86_64",
+    # keep-sorted end
 }
 
 # The values by the CPU only. This is for `py_cc_toolchain`, where the value is
@@ -85,30 +87,37 @@ platform_machine_cpu_select_map = {
 
 # Apple silicon is `arm64`, the same as `uv` has for macOS and iOS.
 _APPLE_PLATFORM_MACHINE = {
+    # keep-sorted start
     "aarch64": "arm64",
     "arm64e": "arm64",
+    # keep-sorted end
 }
 
 # The BSDs name the machines differently, `platform.machine()` is
 # `uname -m`, see https://www.freebsd.org/platforms/ and
 # https://www.openbsd.org/plat.html
 _BSD_PLATFORM_MACHINE = {
+    # keep-sorted start
     "aarch64": "arm64",
     "x86_32": "i386",
     "x86_64": "amd64",
+    # keep-sorted end
 }
 
 # The 32-bit Linux values are the values of `uname -m` that are used in the
 # platform tags of the wheels, see
 # https://peps.python.org/pep-0599/#the-manylinux2014-policy
 _LINUX_32_BIT_PLATFORM_MACHINE = {
+    # keep-sorted start
     "aarch32": "armv7l",
     "armv7": "armv7l",
     "i386": "i686",
     "x86_32": "i686",
+    # keep-sorted end
 }
 
 _platform_machine_os_values = {
+    # keep-sorted start block=yes
     # Android has the Linux kernel and the same `uname -m` values, the 64-bit
     # ones are the same as what `uv` uses for its Android targets (see below)
     # and PEP 738 lists the ABIs: https://peps.python.org/pep-0738/
@@ -141,21 +150,8 @@ _platform_machine_os_values = {
         "x86_32": "x86",
         "x86_64": "AMD64",
     },
+    # keep-sorted end
 }
-
-def _platform_machine(os, cpu):
-    """Return the `platform_machine` value.
-
-    Args:
-        os: {type}`str` the `@platforms//os` name, may be empty.
-        cpu: {type}`str` the `@platforms//cpu` name.
-
-    Returns:
-        {type}`str` the value or an empty string if it cannot be determined:
-        https://docs.python.org/3/library/platform.html#platform.machine
-    """
-    os_values = _platform_machine_os_values.get(os, {})
-    return os_values.get(cpu, _platform_machine_values.get(cpu, ""))
 
 # When the `platform_machine` has each of the values: the `@platforms//cpu`
 # names that the value is used for by the `@platforms//os` name, where the
@@ -166,6 +162,7 @@ def _platform_machine(os, cpu):
 # This is used to define the
 # `//python/config_settings/platform_machine:<value>` targets.
 platform_machine_conditions = {
+    # keep-sorted start block=yes
     "AMD64": {"windows": ["x86_64"]},
     "ARM64": {"windows": ["aarch64"]},
     "aarch32": {
@@ -267,6 +264,7 @@ platform_machine_conditions = {
         "windows": [],
         "//conditions:default": ["x86_64"],
     },
+    # keep-sorted end
 }
 
 platform_machine_select_map = {
@@ -371,6 +369,20 @@ os_name_select_map = {
     "@platforms//os:windows": "nt",
     _DEFAULT: "posix",
 }
+
+def _platform_machine(os, cpu):
+    """Return the `platform_machine` value.
+
+    Args:
+        os: {type}`str` the `@platforms//os` name, may be empty.
+        cpu: {type}`str` the `@platforms//cpu` name.
+
+    Returns:
+        {type}`str` the value or an empty string if it cannot be determined:
+        https://docs.python.org/3/library/platform.html#platform.machine
+    """
+    os_values = _platform_machine_os_values.get(os, {})
+    return os_values.get(cpu, _platform_machine_values.get(cpu, ""))
 
 def env(*, env = None, os, arch, python_version = "", extra = None):
     """Return an env target platform
