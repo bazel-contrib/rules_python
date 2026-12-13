@@ -1,4 +1,4 @@
-"""Unit tests for `runner.make_writable`."""
+"""Unit tests for `runner`."""
 
 from __future__ import annotations
 
@@ -87,3 +87,37 @@ def test_new_file_is_removed(workspace: pathlib.Path) -> None:
     restore()
 
     assert not path.exists()
+
+
+def test_shared_cache_bazelrc(tmp_path: pathlib.Path) -> None:
+    if os.name == "nt":
+        pytest.skip("the shared cache is disabled on Windows")
+    cache = tmp_path / "home" / ".cache" / "rules_python_integration"
+
+    bazelrc = runner.shared_cache_bazelrc({"HOME": str(tmp_path / "home")}, tmp_path)
+
+    assert bazelrc is not None  # type assert
+    assert bazelrc == tmp_path / "shared_cache.bazelrc"
+    assert bazelrc.read_text() == (
+        f"common --repository_cache={cache / 'repos'}\n"
+        f"build --disk_cache={cache / 'disk'}\n"
+        "build --experimental_disk_cache_gc_max_size=5G\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "environ",
+    [
+        pytest.param({}, id="no_home"),
+        pytest.param({"HOME": ""}, id="empty_home"),
+        pytest.param(
+            {"HOME": "/home/user", "RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE": "0"},
+            id="opt_out",
+        ),
+    ],
+)
+def test_shared_cache_bazelrc_disabled(
+    environ: dict[str, str], tmp_path: pathlib.Path
+) -> None:
+    assert runner.shared_cache_bazelrc(environ, tmp_path) is None
+    assert list(tmp_path.iterdir()) == []

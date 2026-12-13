@@ -45,25 +45,22 @@ def _workspace_bazel_versions(versions):
             result.append(version)
     return result
 
-def _test_runner(*, name, bazel_version, py_main, bzlmod, py_deps, py_data):
-    if py_main:
-        test_runner = "{}_bazel_{}_py_runner".format(name, bazel_version)
-        py_test(
-            name = test_runner,
-            srcs = [py_main],
-            main = py_main,
-            data = py_data,
-            deps = [":runner_lib"] + py_deps,
-            # Hide from ... patterns; should only be run as part
-            # of the bazel integration test
-            tags = ["manual"],
-        )
-        return test_runner
+def _test_runner(*, name, bazel_version, py_main, py_deps, py_data):
+    if not py_main:
+        return "//tests/integration:default_test_runner"
 
-    if bzlmod:
-        return "//tests/integration:test_runner"
-    else:
-        return "//tests/integration:workspace_test_runner"
+    test_runner = "{}_bazel_{}_py_runner".format(name, bazel_version)
+    py_test(
+        name = test_runner,
+        srcs = [py_main],
+        main = py_main,
+        data = py_data,
+        deps = [":runner_lib"] + py_deps,
+        # Hide from ... patterns; should only be run as part
+        # of the bazel integration test
+        tags = ["manual"],
+    )
+    return test_runner
 
 def rules_python_integration_test(
         name,
@@ -83,13 +80,14 @@ def rules_python_integration_test(
         workspace_path: The directory name. Defaults to `name` without the
             `_test` suffix.
         bzlmod: bool, default True. If true, run with bzlmod enabled, otherwise
-            disable bzlmod. Python test runners (see `py_main`) are told the
-            mode via the `RULES_PYTHON_INTEGRATION_TEST_BZLMOD` environment
-            variable, which `runner.TestCase` turns into Bazel flags.
+            disable bzlmod. The test runner is told the mode via the
+            `RULES_PYTHON_INTEGRATION_TEST_BZLMOD` environment variable, which
+            `runner.TestCase` turns into Bazel flags.
         tags: Test tags.
-        py_main: Optional `.py` file to run tests using. When specified, a
-            python based test runner is used, and this source file is the main
-            entry point and responsible for executing tests.
+        py_main: Optional `.py` file to run tests using. This source file is
+            the main entry point of a `runner.TestCase` based test runner and
+            responsible for executing tests. Defaults to `default_test.py`,
+            which runs `bazel info` and `bazel test //...`.
         py_deps: Optional test runner deps to use for setup.
         py_data: Optional test runner data files to use for setup.
         bazel_versions: `list[str] | None`, the bazel versions to test. If
@@ -97,7 +95,9 @@ def rules_python_integration_test(
             Bazel 7 and 8 when `bzlmod` is False, the versions that evaluate
             WORKSPACE.
         env: `dict[str, str] | None`, additional environment variables for
-            the test.
+            the test. Set `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE` to `"0"`
+            to not share the inner Bazel's repository and disk caches with
+            other tests; see `runner.shared_cache_bazelrc()`.
         **kwargs: Passed to the upstream `bazel_integration_tests` rule.
     """
     workspace_path = workspace_path or name.removesuffix("_test")
@@ -105,11 +105,10 @@ def rules_python_integration_test(
     py_data = py_data or []
     tags = tags or []
     env = dict(env or {})
-    if py_main:
-        env.setdefault(
-            "RULES_PYTHON_INTEGRATION_TEST_BZLMOD",
-            "1" if bzlmod else "0",
-        )
+    env.setdefault(
+        "RULES_PYTHON_INTEGRATION_TEST_BZLMOD",
+        "1" if bzlmod else "0",
+    )
 
     # Because glob expansion happens at loading time, the bazel-* symlinks
     # in the workspaces can recursively expand to tens-of-thousands of entries,
@@ -152,7 +151,6 @@ def rules_python_integration_test(
             py_main = py_main,
             py_deps = py_deps,
             py_data = py_data,
-            bzlmod = bzlmod,
         )
         bazel_integration_test(
             name = "{}_bazel_{}".format(name, bazel_version),
@@ -169,8 +167,8 @@ def rules_python_integration_test(
                 # there doesn't appear to be a way to tell Bazel to limit their
                 # concurrency, only disable it entirely with exclusive.
                 "exclusive",
-                # The default_test_runner() assumes it can write to the user's home
-                # directory for caching purposes. Give it access.
+                # The runner shares the inner Bazel caches under the user's
+                # home directory; see `runner.shared_cache_bazelrc()`.
                 "no-sandbox",
                 # The CI RBE setup can't successfully run these tests remotely.
                 "no-remote-exec",

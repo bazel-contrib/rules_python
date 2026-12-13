@@ -21,7 +21,7 @@ import re
 import shlex
 import subprocess
 import unittest
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 _logger = logging.getLogger(__name__)
 
@@ -41,6 +41,49 @@ def _windows_short_base_dir(outer_test_tmpdir: pathlib.Path) -> pathlib.Path | N
             digest = hashlib.sha256(str(outer_test_tmpdir).encode()).hexdigest()[:8]
             return parent.parent / digest
     return None
+
+
+# Set to "0" (e.g. via the `env` of `rules_python_integration_test()`) to keep
+# the inner Bazel caches private to the test, e.g. to test a cold fetch.
+_SHARED_CACHE_ENV = "RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE"
+
+# Caps the shared disk cache; Bazel removes the oldest entries beyond it.
+_DISK_CACHE_MAX_SIZE = "5G"
+
+
+def shared_cache_bazelrc(
+    environ: Mapping[str, str], test_tmp_dir: pathlib.Path
+) -> pathlib.Path | None:
+    """Writes a bazelrc that shares the inner Bazel caches across tests.
+
+    The inner Bazel keeps its `output_user_root`, and with it the default
+    repository cache, under the test's `TEST_TMPDIR`, so every test fetches
+    and builds everything again. Pointing all tests at one repository cache
+    and one disk cache under `$HOME/.cache` lets them reuse downloads and
+    action outputs. The flags go into an rc file because `--disk_cache` is
+    only valid for build-like commands; the workspace `.bazelrc` is still
+    read.
+
+    Args:
+        environ: The environment of the test.
+        test_tmp_dir: Directory to write the rc file to.
+
+    Returns:
+        The rc file to pass with `--bazelrc`, or None when `HOME` is unset,
+        on Windows, or when the test opts out with
+        `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE=0`.
+    """
+    home = environ.get("HOME")
+    if not home or os.name == "nt" or environ.get(_SHARED_CACHE_ENV) == "0":
+        return None
+    cache_dir = pathlib.Path(home) / ".cache" / "rules_python_integration"
+    bazelrc = test_tmp_dir / "shared_cache.bazelrc"
+    bazelrc.write_text(
+        f"common --repository_cache={cache_dir / 'repos'}\n"
+        f"build --disk_cache={cache_dir / 'disk'}\n"
+        f"build --experimental_disk_cache_gc_max_size={_DISK_CACHE_MAX_SIZE}\n"
+    )
+    return bazelrc
 
 
 def make_writable(path: pathlib.Path) -> Callable[[], None]:
@@ -158,9 +201,12 @@ class TestCase(unittest.TestCase):
             # execution has entirely different directories for these.
             self.tmp_dir = outer_test_tmpdir / "bit_tmp"
             startup_flags = ()
-        self.bazel_cmd = (*interpreter, str(bazel), *startup_flags)
         self.test_tmp_dir.mkdir(parents=True, exist_ok=True)
         self.tmp_dir.mkdir(parents=True, exist_ok=True)
+        bazelrc = shared_cache_bazelrc(os.environ, self.test_tmp_dir)
+        if bazelrc is not None:
+            startup_flags = (*startup_flags, f"--bazelrc={bazelrc}")
+        self.bazel_cmd = (*interpreter, str(bazel), *startup_flags)
         self.bazel_env = {
             "PATH": os.environ["PATH"],
             "TEST_TMPDIR": str(self.test_tmp_dir),
@@ -170,7 +216,7 @@ class TestCase(unittest.TestCase):
             # If not present, it can't find some bash helpers in @bazel_tools
             "RUNFILES_DIR": os.environ["TEST_SRCDIR"],
         }
-        # Always set by `rules_python_integration_test()` for Python runners;
+        # Always set by `rules_python_integration_test()`;
         # "0" runs the inner Bazel in WORKSPACE mode.
         self.bzlmod = os.environ["RULES_PYTHON_INTEGRATION_TEST_BZLMOD"] == "1"
         # Flags inserted after the command of every Bazel invocation.
