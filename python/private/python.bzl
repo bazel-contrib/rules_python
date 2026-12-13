@@ -726,6 +726,30 @@ def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
 
         default["platforms"] = override_first
 
+def _is_invalid_minor_version(version_str):
+    """Checks whether a `minor_mapping` key is invalid.
+
+    Args:
+        version_str: {type}`str` the `minor_mapping` key to check.
+
+    Returns:
+        {type}`bool` True if `version_str` is not a valid minor version key.
+    """
+    parsed = pypackaging.version.try_parse(version_str)
+    if parsed == None:
+        return True
+
+    # Single-segment keys (e.g. "3") are allowed for backwards compatibility.
+    if len(parsed.release) > 2:
+        return True
+
+    return any([
+        parsed.pre,
+        parsed.post,
+        parsed.dev,
+        parsed.local,
+    ])
+
 def _process_global_overrides(*, tag, default, _fail = fail):
     if tag.available_python_versions:
         available_versions = default["tool_versions"]
@@ -743,18 +767,18 @@ def _process_global_overrides(*, tag, default, _fail = fail):
 
     if tag.minor_mapping:
         for minor_version, full_version in tag.minor_mapping.items():
-            parsed = pypackaging.version.try_parse(minor_version)
-            is_minor_version = parsed != None and len(parsed.release) <= 2
-            if is_minor_version:
-                has_suffix = parsed.pre or parsed.post or parsed.dev or parsed.local
-                is_minor_version = not has_suffix
-
-            if not is_minor_version:
-                _fail("Expected the key to be of `X.Y` format but got `{}`".format(minor_version))
+            if _is_invalid_minor_version(minor_version):
+                _fail((
+                    "Expected the `minor_mapping` key to be of `X.Y` " +
+                    "format but got `{}`"
+                ).format(minor_version))
                 return
 
             if pypackaging.version.try_parse(full_version) == None:
-                _fail("Expected the value to be a valid PEP 440 version but got `{}`".format(full_version))
+                _fail((
+                    "Expected the `minor_mapping` value to be a valid " +
+                    "PEP 440 version but got `{}`"
+                ).format(full_version))
                 return
 
         default["minor_mapping"] = tag.minor_mapping
