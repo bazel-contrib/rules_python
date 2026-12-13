@@ -615,10 +615,10 @@ def get_host_impl_repo_name(*, rctx, logger, python_version, os_name, cpu_name, 
         return meta.impl_repo_name
 
     if candidates:
-        env_var = "RULES_PYTHON_REPO_TOOLCHAIN_{}_{}_{}".format(
-            (python_version or candidates[0][1].python_version).replace(".", "_"),
-            os_name.upper(),
-            cpu_name.upper(),
+        env_var = envvars.REPO_TOOLCHAIN.format(
+            version = (python_version or candidates[0][1].python_version).replace(".", "_"),
+            os = os_name.upper(),
+            arch = cpu_name.upper(),
         )
         candidate_names = [platform for platform, _ in candidates]
         preference = rctx.getenv(env_var)

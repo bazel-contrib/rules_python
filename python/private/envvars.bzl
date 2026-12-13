@@ -1,6 +1,8 @@
 """Names of the environment variables read by repository rules and extensions.
 
 This file must not load anything, so that it can be loaded from anywhere.
+
+See `docs/environment-variables.md` for what each variable does.
 """
 
 envvars = struct(
@@ -11,4 +13,6 @@ envvars = struct(
     PYPI_HUB_RESERVED = "RULES_PYTHON_PYPI_HUB_RESERVED",
     REPO_DEBUG = "RULES_PYTHON_REPO_DEBUG",
     REPO_DEBUG_VERBOSITY = "RULES_PYTHON_REPO_DEBUG_VERBOSITY",
+    # A template; format it with `version`, `os` and `arch`.
+    REPO_TOOLCHAIN = "RULES_PYTHON_REPO_TOOLCHAIN_{version}_{os}_{arch}",
 )
