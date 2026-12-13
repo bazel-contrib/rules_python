@@ -7,6 +7,10 @@ from tests.integration import runner
 
 
 class UnifiedPypiTest(runner.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_workspace_files_writable("MODULE.bazel")
+
     def test_configure_hides_unexposed_packages(self):
         self.run_bazel("test", "//:test_filtered_direct")
         result = self.run_bazel("build", "//:bin_filtered_six", check=False)
