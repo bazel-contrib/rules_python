@@ -318,6 +318,58 @@ calls and select which platforms they want to target via the
 )
 ```
 
+(unavailable-packages)=
+### Packages that are not available for a platform
+
+A package may have no wheel for the configuration that is being built:
+
+1. The hub is configured for the platform and Python version (see
+   {attr}`pip.parse.target_platforms`), but the package has no wheel there,
+   e.g. a Linux-only package when building for Windows. The targets of the
+   package and their dependents are then
+   [incompatible](https://bazel.build/extending/platforms#skipping-incompatible-targets):
+   wildcard patterns, such as `bazel build //...` and `bazel test //...`, skip
+   them, and an explicitly requested target fails with a dependency chain that
+   names the reason:
+
+   ```
+   ERROR: Target //foo:foo_test is incompatible and cannot be built, but was explicitly requested.
+   Dependency chain:
+       //foo:foo_test (...)
+       @@rules_python+pip+my_hub//numpy:pkg (...)
+       @@rules_python+pip+my_hub//numpy:_no_wheel_for_current_config (...)   <-- target platform (//:my_platform) didn't satisfy constraint @@rules_python+//python/private/pypi:wheel_available_for_current_config
+   ```
+2. The hub is not configured for the platform or Python version at all. This
+   is a configuration mistake and the analysis fails as before.
+
+:::{caution}
+Skipping is silent, so a missing wheel can cause tests to be skipped by
+accident. Use the `fail_at_execution` mode below to make it an error.
+:::
+
+To keep the targets of the first case analysable, e.g. for an aspect, set the
+{flag}`--unavailable_package_mode` flag to `fail_at_execution`. Then building
+the package, or a binary or a test that depends on it, fails with an error
+that lists the configurations that the package is available for.
+
+To see that list, build the error target of the package:
+
+```shell
+bazel build @my_hub//numpy:_no_wheel_for_current_config_error \
+    --platforms=//:my_platform
+```
+
+In `WORKSPACE`, only the Python versions of a `multi_pip_parse` hub that do not
+have the package make its targets incompatible, and only if the
+`default_version` is unset or does not have the package either; otherwise the
+package of the `default_version` is used. There is no per-platform handling.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The targets of a package without a wheel for a configured platform are
+incompatible instead of failing the analysis. Added the
+{flag}`--unavailable_package_mode` flag.
+:::
+
 ### Using `download_only` attribute
 
 Let's say you have two requirements files:

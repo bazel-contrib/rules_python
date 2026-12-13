@@ -1,7 +1,8 @@
 ""
 
 load("//python/private:auth.bzl", "AUTH_ATTRS")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load("//python/private:envvars.bzl", "envvars")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load(":attrs.bzl", "ATTRS")
 load(":patch_and_extract_whl.bzl", "patch_and_extract_whl")
 load(":whl_deps_repo.bzl", "whl_deps_attrs")
@@ -105,12 +106,12 @@ whl_archive = repository_rule(
         "_rule_name": attr.string(default = "whl_archive"),
     },
     doc = """
-Download and extracts a single wheel based into a bazel repo based on the requirement string passed in.
+Download and extract a wheel into a Bazel repo from `whl_file` or `urls`.
 
 Does not depend on any python.
 """,
     implementation = _whl_archive_impl,
     environ = [
-        REPO_DEBUG_ENV_VAR,
+        envvars.REPO_DEBUG,
     ],
 )

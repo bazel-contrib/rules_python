@@ -36,8 +36,9 @@ def deps(
             METADATA file.
         excludes: {type}`list[str]` what dependencies should we exclude, e.g.
             `foo` or `foo[bar]`, in the same format as the returned values.
-        include: {type}`list[str]` what packages should we exclude. If it is not
-            specified, then we will include all deps from `requires_dist`.
+        include: {type}`list[str]` normalized base package names (without
+            extras) to include, even when `keep_extras` is `True`. If empty,
+            all deps from `requires_dist` are included.
         extras: {type}`list[str]` the requested extras to generate targets for.
         keep_extras: {type}`bool` keep the extras of the dependencies, if
             `True`, the dependencies with extras are returned as `foo[bar]`.
@@ -45,8 +46,8 @@ def deps(
     Returns:
         A struct with attributes:
         * deps: {type}`list[str]` dependencies to include unconditionally.
-        * deps_select: {type}`dict[str, list[str]]` dependencies to include on particular
-              subset of target platforms.
+        * deps_select: {type}`dict[str, str]` conditional dependencies mapped
+          to their PEP 508 environment marker expression.
 
         The dependencies are normalized names, e.g. `foo`, or normalized names
         with a single extra, e.g. `foo[bar]`, if the dependency is requested
@@ -141,7 +142,7 @@ def _resolve_extras(self_name, reqs, extras):
 
     self_reqs = []
     for req in reqs:
-        if req.name_ != self_name:
+        if req.name != self_name:
             continue
 
         if req.marker == None:
@@ -182,10 +183,7 @@ def _resolve_extras(self_name, reqs, extras):
 
 def _evaluate_any(req, extras):
     for extra in extras:
-        # Only the `extra` is known here, so the rest of the marker (e.g.
-        # `python_version >= "3.10"`) is left unevaluated. The extras are not
-        # resolved per platform, so such a requirement counts as needed.
-        if evaluate(req.marker, env = {"extra": extra}, strict = False) != False:
+        if evaluate(req.marker, env = {"extra": extra}):
             return True
 
     return False
