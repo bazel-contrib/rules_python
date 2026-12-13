@@ -325,7 +325,12 @@ def whl_library_deps_targets(
     # The targets of the extras use the same requirements, so the markers are
     # evaluated and the included packages are normalized once.
     cache = deps_cache(include)
-    select_fn = rules.select if hasattr(rules, "select") else select
+    # Default `rules` structs and existing test mocks omit `select` when they
+    # do not inspect conditional dependencies.
+    if hasattr(rules, "select"):
+        select_fn = rules.select
+    else:
+        select_fn = select
 
     def _whl_label(dep):
         # The wheels of the same package as `_pkg_label` uses.
