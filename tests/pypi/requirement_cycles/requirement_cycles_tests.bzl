@@ -233,9 +233,9 @@ def _test_member_not_locked_on_a_platform(env):
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {
         "linux": ["a", "b"],
-        # The group library only has the members that are locked for the
-        # platform.
-        "osx": ["a"],
+        # NOTE: the group library needs all of its members, so `a` cannot be
+        # used on the platforms that `b` is not locked for.
+        "osx": ["a", NO_MATCH],
     })
     expect_closure(env, graph, "b", {
         "linux": ["a", "b"],
@@ -245,7 +245,7 @@ def _test_member_not_locked_on_a_platform(env):
     # The same is true for the wheels.
     expect_closure(env, graph, "a", {
         "linux": ["a", "b"],
-        "osx": ["a"],
+        "osx": ["a", NO_MATCH],
     }, target = "whl")
     expect_closure(env, graph, "b", {
         "linux": ["a", "b"],
