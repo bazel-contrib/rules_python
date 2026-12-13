@@ -132,11 +132,14 @@ def _get_download_file_name(url, output = ""):
 
     Args:
         url: {type}`string` The URL being downloaded.
-        output: {type}`string` The explicit output path, if any.
+        output: {type}`string | MockPath` The explicit output path, if any.
 
     Returns:
         {type}`string` The file name.
     """
+    if hasattr(output, "_path"):
+        # A mock path from `mctx.path`
+        return output._path
     if output:
         return str(output)
     return str(url).split("?")[0].split("/")[-1]
