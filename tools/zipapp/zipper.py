@@ -1,14 +1,57 @@
+"""Creates a zip archive from a pipe-delimited runfiles manifest.
+
+Usage:
+    zipper.py zipper <manifest> <output> [options]
+
+Input file format:
+    Line-oriented manifest using `regular|...`, `rf-empty|...`, `rf-file|...`,
+    `rf-symlink|...`, `rf-root-symlink|...`, and `symlink|...` records.
+"""
+
+from __future__ import annotations
+
 import argparse
 import os
 import posixpath
 import shutil
 import sys
 import zipfile
+from collections.abc import Sequence
 from os.path import dirname
 
 # Unix permission bit for symlink (S_IFLNK)
 # S_IFLNK is usually 0o120000
 S_IFLNK = 0o120000
+_SUBCOMMAND = "zipper"
+
+
+def _consume_subcommand(argv: Sequence[str]) -> list[str]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        argv: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Remaining arguments after the leading subcommand. Exits with code 0
+        for help flags or code 1 for a missing or unknown subcommand.
+    """
+    prog = sys.argv[0]
+    usage = f"Usage: {prog} {_SUBCOMMAND} [args...]"
+    if not argv:
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    subcommand = argv[0]
+    if subcommand in ("-h", "--help", "help"):
+        print(usage)
+        sys.exit(0)
+    if subcommand != _SUBCOMMAND:
+        print(
+            f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'",
+            file=sys.stderr,
+        )
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    return list(argv[1:])
 
 
 def unix_join(*parts):
@@ -289,8 +332,14 @@ def create_zip(
             _write_entry(zf, entry, compress_type, seen, platform_pathsep)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Create a zip file from a manifest.")
+def main(argv: Sequence[str] | None = None) -> None:
+    raw_args = sys.argv[1:] if argv is None else argv
+    sub_args = _consume_subcommand(raw_args)
+
+    parser = argparse.ArgumentParser(
+        prog=f"{sys.argv[0]} {_SUBCOMMAND}",
+        description="Create a zip file from a manifest.",
+    )
     parser.add_argument(
         "manifest",
         help="""
@@ -361,7 +410,7 @@ into account.
         choices=["0", "1"],
         help="Whether to store runfiles symlinks to packed files as symlinks",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(sub_args)
 
     try:
         create_zip(

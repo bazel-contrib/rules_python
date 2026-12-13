@@ -88,6 +88,15 @@ platform(
     ],
 )
 
+# The `pypi_b` hub is not configured for this platform.
+platform(
+    name = "linux_s390x",
+    constraint_values = [
+        "@platforms//cpu:s390x",
+        "@platforms//os:linux",
+    ],
+)
+
 platform(
     name = "windows_x86_64",
     constraint_values = [
