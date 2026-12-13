@@ -701,6 +701,66 @@ def test_pre_release_bound_is_not_simplified(env):
 
 _tests.append(test_pre_release_bound_is_not_simplified)
 
+def test_self_extras_excluded_upper_bound_is_not_made_strict(env):
+    """`<= "3.13.0"` and `!= "3.13.0"` hold for the pre-releases of `3.13.0`.
+
+    They are not the same as `< "3.13.0"`, which does not hold for them.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'all' and python_full_version <= '3.13.0'",
+            "dep; extra == 'b' and python_full_version != '3.13.0'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    for python_full_version, want in {
+        "3.12.0": True,
+        "3.13.0": False,
+        "3.13.0rc1": True,
+        "3.13.1": False,
+    }.items():
+        env.expect.where(python_full_version = python_full_version).that_bool(evaluate(
+            got.deps_select["dep"],
+            env = {"python_full_version": python_full_version},
+        )).equals(want)
+
+_tests.append(test_self_extras_excluded_upper_bound_is_not_made_strict)
+
+def test_self_extras_adjacent_bounds_are_not_merged(env):
+    """`< "3.13"` or `>= "3.13"` does not hold for the pre-releases of `3.13`.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'all' and python_full_version < '3.13'",
+            "foo[b]; extra == 'all' and python_full_version >= '3.13'",
+            "dep; extra == 'b'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    for python_full_version, want in {
+        "3.12.0": True,
+        "3.13.0": True,
+        "3.13.0rc1": False,
+    }.items():
+        env.expect.where(python_full_version = python_full_version).that_bool(evaluate(
+            got.deps_select["dep"],
+            env = {"python_full_version": python_full_version},
+        )).equals(want)
+
+_tests.append(test_self_extras_adjacent_bounds_are_not_merged)
+
 def _test_can_get_deps_based_on_specific_python_version(env):
     requires_dist = [
         "bar",

@@ -210,6 +210,15 @@ _VERSION_VARIABLES = [
 
 _VERSION_OPERATORS = ["!=", "<", "<=", "==", ">", ">="]
 
+# The version variables whose values are always final releases, e.g. `3.13`,
+# so that the strict bounds are folded with the excluded versions and the
+# adjacent intervals. PEP 440 compares the strict bounds of the other
+# variables differently, e.g. `<= "3.13.0"` and `!= "3.13.0"` hold for
+# `python_full_version` `3.13.0rc1`, but `< "3.13.0"` does not.
+_RELEASE_VARIABLES = [
+    "python_version",
+]
+
 def _condition(*, intervals = {}, opaque = (), text = None):
     """Create a condition, the markers that all need to hold.
 
@@ -426,7 +435,7 @@ def _and(condition, other):
     intervals = dict(condition.intervals)
     for var, interval in other.intervals.items():
         if var in intervals:
-            interval = _intersect_intervals(intervals[var], interval)
+            interval = _intersect_intervals(intervals[var], interval, fold = var in _RELEASE_VARIABLES)
             if interval == None:
                 return None
         intervals[var] = interval
@@ -440,12 +449,14 @@ def _and(condition, other):
         opaque = tuple(sorted(opaque)),
     )
 
-def _intersect_intervals(interval, other):
+def _intersect_intervals(interval, other, *, fold):
     """Intersect two version intervals.
 
     Args:
         interval: {type}`struct` the interval, see `_condition`.
         other: {type}`struct` the other interval.
+        fold: {type}`bool` whether the values are always final releases,
+            see `_RELEASE_VARIABLES`.
 
     Returns:
         {type}`struct | None` the intersection or `None` if it is empty.
@@ -458,9 +469,9 @@ def _intersect_intervals(interval, other):
     if upper == None or (other.upper != None and _is_tighter(other.upper, upper, -1)):
         upper = other.upper
 
-    return _normalize_interval(lower, upper, interval.excluded + other.excluded)
+    return _normalize_interval(lower, upper, interval.excluded + other.excluded, fold = fold)
 
-def _normalize_interval(lower, upper, excluded):
+def _normalize_interval(lower, upper, excluded, *, fold):
     """Create an interval with only the excluded versions within the bounds.
 
     Args:
@@ -468,15 +479,18 @@ def _normalize_interval(lower, upper, excluded):
         upper: {type}`struct | None` the upper bound.
         excluded: {type}`list[struct]` the excluded versions, in any order
             and possibly outside of the bounds.
+        fold: {type}`bool` whether to fold the excluded versions into the
+            inclusive bounds, see `_RELEASE_VARIABLES`.
 
     Returns:
         {type}`struct | None` the interval or `None` if it is empty.
     """
-    for bound in excluded:
-        if lower != None and lower.inclusive and bound.key == lower.key:
-            lower = struct(key = lower.key, text = lower.text, inclusive = False)
-        if upper != None and upper.inclusive and bound.key == upper.key:
-            upper = struct(key = upper.key, text = upper.text, inclusive = False)
+    if fold:
+        for bound in excluded:
+            if lower != None and lower.inclusive and bound.key == lower.key:
+                lower = struct(key = lower.key, text = lower.text, inclusive = False)
+            if upper != None and upper.inclusive and bound.key == upper.key:
+                upper = struct(key = upper.key, text = upper.text, inclusive = False)
 
     if lower != None and upper != None:
         if lower.key > upper.key:
@@ -491,6 +505,10 @@ def _normalize_interval(lower, upper, excluded):
             continue
         if _contains(bounds, bound.key):
             kept.append(bound)
+
+    if kept and lower != None and upper != None and lower.key == upper.key:
+        # The only allowed version is excluded.
+        return None
 
     return _interval(lower, upper, tuple(kept))
 
@@ -517,12 +535,14 @@ def _contains(interval, key):
             return False
     return True
 
-def _union_intervals(interval, other):
+def _union_intervals(interval, other, *, fold):
     """Unite two version intervals.
 
     Args:
         interval: {type}`struct` the interval, see `_interval`.
         other: {type}`struct` the other interval.
+        fold: {type}`bool` whether to unite the intervals that meet at a
+            strict bound, see `_RELEASE_VARIABLES`.
 
     Returns:
         {type}`struct | None` the union or `None` if it is not a single
@@ -537,9 +557,12 @@ def _union_intervals(interval, other):
     if first_upper != None and other.lower != None:
         if first_upper.key < other.lower.key:
             return None
-        if first_upper.key == other.lower.key and not (first_upper.inclusive or other.lower.inclusive):
-            # The intervals meet at a version that neither of them allows.
-            excluded.append(first_upper)
+        if first_upper.key == other.lower.key and not (first_upper.inclusive and other.lower.inclusive):
+            if not fold:
+                return None
+            if not first_upper.inclusive and not other.lower.inclusive:
+                # The intervals meet at a version that neither of them allows.
+                excluded.append(first_upper)
 
     upper = first_upper
     if upper != None and (other.upper == None or _is_tighter(upper, other.upper, -1)):
@@ -550,7 +573,7 @@ def _union_intervals(interval, other):
         if not _contains(interval, bound.key) and not _contains(other, bound.key):
             kept.append(bound)
 
-    return _normalize_interval(interval.lower, upper, kept)
+    return _normalize_interval(interval.lower, upper, kept, fold = fold)
 
 def _is_tighter(bound, other, direction):
     """Check if a bound is tighter than another one.
@@ -623,7 +646,7 @@ def _merge(condition, other):
         if intervals[var] == interval:
             continue
         differing += 1
-        union = _union_intervals(intervals[var], interval)
+        union = _union_intervals(intervals[var], interval, fold = var in _RELEASE_VARIABLES)
         if union == None:
             return None
         if union == _interval():
