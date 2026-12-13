@@ -50,6 +50,12 @@ def _test_direct_reference(env):
             "/tmp/café/a&b/it's/foo-0.0.1.tar.gz",
             "foo @ file:///tmp/caf%C3%A9/a%26b/it%27s/foo-0.0.1.tar.gz",
         ),
+        # A `\\` is a literal character in a POSIX path.
+        (
+            "foo @ https://example.org/foo.tar.gz",
+            "/tmp/a\\b/foo-0.0.1.tar.gz",
+            "foo @ file:///tmp/a%5Cb/foo-0.0.1.tar.gz",
+        ),
         # A UNC path on Windows.
         (
             "foo @ https://example.org/foo.tar.gz",

@@ -73,11 +73,19 @@ def local_sdist_requirement(requirement, path):
     return "".join(parts)
 
 def _file_url_path(path):
-    """Percent-encode an absolute path for a `file://` URL."""
-    path = path.replace("\\", "/")
+    """Percent-encode an absolute path for a `file://` URL.
+
+    A `\\` is a separator only in a Windows path, e.g. `C:\\foo` or
+    `\\\\server\\share`; in a POSIX path it is a literal character and is
+    percent-encoded.
+    """
     drive = ""
     if len(path) > 1 and path[1] == ":" and path[0].isalpha():
-        # e.g. `C:/foo` on Windows
+        # e.g. `C:\foo` on Windows
+        path = path.replace("\\", "/")
         drive, path = "/" + path[:2], path[2:]
+    elif path.startswith("\\\\"):
+        # A UNC path, e.g. `\\server\share` on Windows
+        path = path.replace("\\", "/")
 
     return drive + "".join([_ESCAPES.get(c, c) for c in path.elems()])
