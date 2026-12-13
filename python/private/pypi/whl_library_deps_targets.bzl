@@ -257,8 +257,6 @@ def whl_library_deps_targets(
     # The targets of the extras use the same requirements, so the markers are
     # evaluated and the included packages are normalized once.
     cache = deps_cache(include)
-    select_fn = rules.select if hasattr(rules, "select") else select
-
     def _pkg_label(dep):
         # The dependencies without extras are returned as `foo[]`, if they
         # need to use the package without extras.
@@ -269,6 +267,12 @@ def whl_library_deps_targets(
         )
 
     whl_label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL)
+    # Default `rules` structs and existing test mocks omit `select` when they
+    # do not inspect conditional dependencies.
+    if hasattr(rules, "select"):
+        select_fn = rules.select
+    else:
+        select_fn = select
 
     if hasattr(native, "filegroup"):
         # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
