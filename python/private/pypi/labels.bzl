@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Constants and helpers used by parts of pip_repository for naming libraries and wheels."""
+"""Constants and helpers used by parts of pip_repository for naming libraries
+and wheels.
+"""
 
 load("//python/private:normalize_name.bzl", "normalize_name")
 
@@ -39,19 +41,43 @@ def extra_label(extra):
     """
     return "[{}]".format(extra)
 
-def group_member(spec):
+def group_member(spec, _fail = fail):
     """Normalize a member of a dependency group.
 
     Args:
         spec: {type}`str` the package name, e.g. `Foo`, or the package name
             with a single extra, e.g. `Foo[Bar]`.
+        _fail: {type}`callable` the failure function, mainly for testing.
 
     Returns:
-        The normalized member, e.g. `foo` or `foo[bar]`.
+        {type}`str | None` the normalized member, e.g. `foo` or `foo[bar]`, or
+        `None` on failure.
     """
-    name, _, extra = spec.partition("[")
+    name, open_bracket, rest = spec.partition("[")
+    if not open_bracket:
+        if "]" in name:
+            _fail("Invalid group member syntax: {}".format(spec))
+            return None
+        return normalize_name(name.strip())
+
+    extra, close_bracket, tail = rest.partition("]")
+    if not close_bracket:
+        _fail("Invalid group member syntax: {}".format(spec))
+        return None
+    if "[" in extra:
+        _fail("Invalid group member syntax: {}".format(spec))
+        return None
+    if tail.strip():
+        _fail("Invalid group member syntax: {}".format(spec))
+        return None
+
     if "," in extra:
-        fail("Expected at most one extra, list each of them separately: {}".format(spec))
+        msg = "Expected at most one extra, list each of them separately: {}"
+        _fail(msg.format(spec))
+        return None
+
     name = normalize_name(name.strip())
-    extra = normalize_name(extra.partition("]")[0].strip()) if extra else ""
-    return "{}[{}]".format(name, extra) if extra else name
+    extra = normalize_name(extra.strip())
+    if not extra:
+        return name
+    return "{}[{}]".format(name, extra)

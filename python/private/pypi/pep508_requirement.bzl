@@ -17,6 +17,11 @@
 
 load("@pypackaging.bzl", "pypackaging")
 
+_NAME_START_CHARS = (
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+)
+_NAME_CHARS = _NAME_START_CHARS + "-_."
+
 def requirement(spec):
     """Parse a PEP508 requirement line
 
@@ -68,30 +73,24 @@ def strip_extras(requirement_line):
             `foo[bar]==1.0 --hash=sha256:...`.
 
     Returns:
-        The requirement line without the extras, e.g. `foo==1.0 --hash=sha256:...`.
+        The requirement line without the extras, e.g.
+        `foo==1.0 --hash=sha256:...`.
     """
 
     # Only the package name prefix is read, so that the rest of the line, e.g.
     # a URL with a `;` or a `[`, is not parsed. The extras follow the name and
-    # an optional whitespace.
-    bracket = -1
-    seen_name = False
-    for i, c in enumerate(requirement_line.elems()):
-        if c.isalnum() or c in ("-", "_", "."):
-            if seen_name and requirement_line[i - 1] in (" ", "\t"):
-                return requirement_line
-            seen_name = True
-        elif c in (" ", "\t"):
-            continue
-        elif c == "[" and seen_name:
-            bracket = i
-            break
-        else:
-            return requirement_line
-
-    if bracket < 0:
+    # optional whitespace.
+    rest = requirement_line.lstrip(" \t")
+    if not rest:
+        return requirement_line
+    if rest[0] not in _NAME_START_CHARS:
         return requirement_line
 
+    rest = rest.lstrip(_NAME_CHARS).lstrip(" \t")
+    if not rest.startswith("["):
+        return requirement_line
+
+    bracket = len(requirement_line) - len(rest)
     end = requirement_line.find("]", bracket)
     if end < 0:
         return requirement_line

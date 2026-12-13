@@ -14,7 +14,11 @@
 """Tests for parsing the requirement specifier."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:pep508_requirement.bzl", "requirement", "strip_extras")  # buildifier: disable=bzl-visibility
+load(
+    "//python/private/pypi:pep508_requirement.bzl",
+    "requirement",
+    "strip_extras",
+)  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -56,22 +60,49 @@ def _test_requirement_line_parsing(env):
 _tests.append(_test_requirement_line_parsing)
 
 def _test_strip_extras(env):
-    for line, want in {
-        " foo [bar] ==1.0": " foo  ==1.0",
-        "foo": "foo",
-        "foo -C key[0]": "foo -C key[0]",
-        "foo @ https://example.org/foo[1].whl": "foo @ https://example.org/foo[1].whl",
-        "foo [bar]==1": "foo ==1",
-        "foo [bar]==1.0": "foo ==1.0",
-        "foo==1.0 --hash=sha256:deadbeef": "foo==1.0 --hash=sha256:deadbeef",
-        "foo==1.0 ; python_version < '3.12' --hash=sha256:deadbeef": "foo==1.0 ; python_version < '3.12' --hash=sha256:deadbeef",
-        "foo[bar,baz] @ https://example.org/foo.whl": "foo @ https://example.org/foo.whl",
-        "foo[bar]": "foo",
-        "foo[bar] @ https://example.org/a;b/foo.whl": "foo @ https://example.org/a;b/foo.whl",
-        "foo[bar] @ https://example.org/a[1]/foo.whl --hash=sha256:deadbeef": "foo @ https://example.org/a[1]/foo.whl --hash=sha256:deadbeef",
-        "foo[bar] @ https://example.org/foo.whl": "foo @ https://example.org/foo.whl",
-        "foo[bar]==1.0 --hash=sha256:deadbeef": "foo==1.0 --hash=sha256:deadbeef",
-    }.items():
+    for line, want in [
+        (" foo [bar] ==1.0", " foo  ==1.0"),
+        ("-Ckey[0]=val", "-Ckey[0]=val"),
+        (".[dev]", ".[dev]"),
+        ("foo", "foo"),
+        ("foo -C key[0]", "foo -C key[0]"),
+        (
+            "foo @ https://example.org/foo[1].whl",
+            "foo @ https://example.org/foo[1].whl",
+        ),
+        ("foo [bar]==1", "foo ==1"),
+        ("foo [bar]==1.0", "foo ==1.0"),
+        (
+            "foo==1.0 --hash=sha256:deadbeef",
+            "foo==1.0 --hash=sha256:deadbeef",
+        ),
+        (
+            "foo==1.0 ; python_version < '3.12' --hash=sha256:deadbeef",
+            "foo==1.0 ; python_version < '3.12' --hash=sha256:deadbeef",
+        ),
+        (
+            "foo[bar,baz] @ https://example.org/foo.whl",
+            "foo @ https://example.org/foo.whl",
+        ),
+        ("foo[bar", "foo[bar"),
+        ("foo[bar]", "foo"),
+        (
+            "foo[bar] @ https://example.org/a;b/foo.whl",
+            "foo @ https://example.org/a;b/foo.whl",
+        ),
+        (
+            "foo[bar] @ https://example.org/a[1]/foo.whl --hash=sha256:deadbeef",
+            "foo @ https://example.org/a[1]/foo.whl --hash=sha256:deadbeef",
+        ),
+        (
+            "foo[bar] @ https://example.org/foo.whl",
+            "foo @ https://example.org/foo.whl",
+        ),
+        (
+            "foo[bar]==1.0 --hash=sha256:deadbeef",
+            "foo==1.0 --hash=sha256:deadbeef",
+        ),
+    ]:
         env.expect.where(line = line).that_str(strip_extras(line)).equals(want)
 
 _tests.append(_test_strip_extras)
