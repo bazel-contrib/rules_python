@@ -133,14 +133,13 @@ def render_pkg_aliases(
         # The members that are not in the hub are ignored, so that the group
         # libraries do not depend on the targets that do not exist.
         packages = {normalize_name(name): None for name in aliases}
-        requirement_cycles = {
-            name: [
-                member
-                for member in group_members(whls)
-                if group_nodes([member]).keys()[0] in packages
-            ]
-            for name, whls in requirement_cycles.items()
-        }
+        hub_cycles = {}
+        for name, whls in requirement_cycles.items():
+            hub_cycles[name] = []
+            for member in group_members(whls):
+                if group_nodes([member]).keys()[0] in packages:
+                    hub_cycles[name].append(member)
+        requirement_cycles = hub_cycles
 
         whl_group_mapping = group_name_by_package(requirement_cycles)
         for members in requirement_cycles.values():
