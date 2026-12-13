@@ -271,7 +271,10 @@ You cannot use both the additive_build_content and additive_build_content_file a
     hub_pyproject = {}
     simpleapi_cache = pypi_cache(mctx = module_ctx)
 
-    is_pypi_hub_reserved = module_ctx.getenv(envvars.PYPI_HUB_RESERVED, "0") == "1"
+    is_pypi_hub_reserved = module_ctx.getenv(
+        envvars.PYPI_HUB_RESERVED,
+        "0",
+    ) == "1"
     renamed_default_hub = None
 
     for mod in module_ctx.modules:

@@ -615,8 +615,9 @@ def get_host_impl_repo_name(*, rctx, logger, python_version, os_name, cpu_name, 
         return meta.impl_repo_name
 
     if candidates:
-        env_var = envvars.REPO_TOOLCHAIN.format(
-            version = (python_version or candidates[0][1].python_version).replace(".", "_"),
+        version = python_version or candidates[0][1].python_version
+        env_var = envvars.REPO_TOOLCHAIN_TEMPLATE.format(
+            version = version.replace(".", "_"),
             os = os_name.upper(),
             arch = cpu_name.upper(),
         )

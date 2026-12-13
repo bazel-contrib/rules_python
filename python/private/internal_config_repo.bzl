@@ -96,7 +96,11 @@ def _internal_config_repo_impl(rctx):
 
     rctx.file("rules_python_config.bzl", _CONFIG_TEMPLATE.format(
         build_python_zip_default = repo_utils.get_platforms_os_name(rctx) == "windows",
-        enable_deprecation_warnings = _bool_from_environ(rctx, envvars.DEPRECATION_WARNINGS, _ENABLE_DEPRECATION_WARNINGS_DEFAULT),
+        enable_deprecation_warnings = _bool_from_environ(
+            rctx,
+            envvars.DEPRECATION_WARNINGS,
+            _ENABLE_DEPRECATION_WARNINGS_DEFAULT,
+        ),
         builtin_py_info_symbol = builtin_py_info_symbol,
         builtin_py_runtime_info_symbol = builtin_py_runtime_info_symbol,
         builtin_py_cc_link_params_provider = builtin_py_cc_link_params_provider,

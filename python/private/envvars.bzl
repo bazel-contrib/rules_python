@@ -6,6 +6,7 @@ See `docs/environment-variables.md` for what each variable does.
 """
 
 envvars = struct(
+    # keep-sorted start
     BZLMOD_DEBUG = "RULES_PYTHON_BZLMOD_DEBUG",
     DEPRECATION_WARNINGS = "RULES_PYTHON_DEPRECATION_WARNINGS",
     PIP_ISOLATED = "RULES_PYTHON_PIP_ISOLATED",
@@ -14,5 +15,6 @@ envvars = struct(
     REPO_DEBUG = "RULES_PYTHON_REPO_DEBUG",
     REPO_DEBUG_VERBOSITY = "RULES_PYTHON_REPO_DEBUG_VERBOSITY",
     # A template; format it with `version`, `os` and `arch`.
-    REPO_TOOLCHAIN = "RULES_PYTHON_REPO_TOOLCHAIN_{version}_{os}_{arch}",
+    REPO_TOOLCHAIN_TEMPLATE = "RULES_PYTHON_REPO_TOOLCHAIN_{version}_{os}_{arch}",
+    # keep-sorted end
 )

@@ -331,6 +331,7 @@ bzl_library(
     name = "pip_repository",
     srcs = ["pip_repository.bzl"],
     deps = [
+        ":attrs",
         ":default_platforms",
         ":hash",
         ":parse_requirements",
@@ -668,14 +669,14 @@ bzl_library(
 )
 
 bzl_library(
-    name = "argparse",
-    srcs = ["argparse.bzl"],
-)
-
-bzl_library(
     name = "attrs",
     srcs = ["attrs.bzl"],
     deps = ["//python/private:envvars"],
+)
+
+bzl_library(
+    name = "argparse",
+    srcs = ["argparse.bzl"],
 )
 
 bzl_library(
