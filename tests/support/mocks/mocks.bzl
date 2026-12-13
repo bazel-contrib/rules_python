@@ -452,7 +452,10 @@ def _rctx_execute(
         custom_reporter,
     )  # @unused
     self.execute_calls.append(arguments)
-    return_code = self.mock_execute_return_code(arguments) if self.mock_execute_return_code else 0
+    if self.mock_execute_return_code:
+        return_code = self.mock_execute_return_code(arguments)
+    else:
+        return_code = 0
     return struct(return_code = return_code, stdout = "", stderr = "")
 
 def _rctx_symlink(self, target, link_name):

@@ -181,7 +181,8 @@ def _test_mkdirs_continues_after_a_failed_batch(env):
     mock_rctx = mocks.rctx(
         os_name = "linux",
         mock_which = {"mkdir": "/bin/mkdir"},
-        mock_execute_return_code = lambda args: 1 if len(args) > 3 else 0,  # only the first batch has several dirs
+        # Only the first batch has several dirs.
+        mock_execute_return_code = lambda args: 1 if len(args) > 3 else 0,
     )
     dirs = _long_dirs(4)
 
