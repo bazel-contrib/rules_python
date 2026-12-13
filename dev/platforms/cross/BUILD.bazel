@@ -7,8 +7,10 @@
 # The Windows ones target gnullvm, Rust's MinGW ABI with LLVM's tools, instead
 # of MSVC; see rust_release_cross in MODULE.bazel. They use msvcrt.dll as the C
 # runtime: Rust's standard library links -lmsvcrt, which hermetic-llvm's UCRT
-# setup resolves to msvcrt.dll, so with UCRT the files would import both. They're tagged "manual"
-# because @llvm is a bzlmod dev dependency, which WORKSPACE builds don't have.
+# setup resolves to msvcrt.dll, so with UCRT the files would import both.
+#
+# They're tagged "manual" because @llvm is a bzlmod dev dependency, which
+# WORKSPACE builds don't have.
 
 package(default_visibility = ["//:__subpackages__"])
 
