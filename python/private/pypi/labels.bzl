@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Constants and helpers used by parts of pip_repository for naming libraries and wheels."""
+"""Constants and helpers used by parts of pip_repository for naming libraries
+and wheels.
+"""
 
 load("@pypackaging.bzl", "pypackaging")
 load("//python/private:normalize_name.bzl", "normalize_name")
@@ -27,6 +29,14 @@ PY_SRCS_LABEL = "srcs"
 DATA_LABEL = "data"
 DIST_INFO_LABEL = "dist_info"
 NODEPS_LABEL = "no_deps"
+
+# The target of a package that the hub is configured for, but that has no
+# wheel for the current configuration, see `unavailable_package`.
+UNAVAILABLE_PACKAGE_LABEL = "_no_wheel_for_current_config"
+
+# Building this target of a package fails with the list of the config settings
+# that the package has a wheel for.
+NO_MATCH_ERROR_LABEL = "_no_wheel_for_current_config_error"
 
 def extra_label(extra):
     """Return the label name for the target that includes an extra.

@@ -16,6 +16,7 @@ load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement", "strip_extras")
 load(":python_tag.bzl", "python_tag")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
+load(":urllib.bzl", "urllib")
 load(":whl_config_setting.bzl", "whl_config_setting")
 load(":whl_repo_name.bzl", "pypi_repo_name", "whl_repo_name")
 
@@ -124,6 +125,7 @@ def _build(self):
         extra_aliases = {},
         exposed_packages = [],
         whl_libraries = {},
+        target_platforms = {},
     )
     if self._logger.failed():
         return ret
@@ -146,6 +148,20 @@ def _build(self):
             "group_deps": self._group_map[group_name],
             "group_name": group_name,
         }
+
+    # The keys of `_platforms()` are in the `{abi}_{platform}` format and the
+    # config settings of the hub use the `X.Y` Python version.
+    target_platforms = {}
+    for python_version, platforms in self._platforms.items():
+        if not platforms:
+            # An empty list would match all of the platforms of the Python
+            # version in `pkg_aliases`, but the hub is configured for none.
+            continue
+
+        target_platforms.setdefault(_major_minor_version(python_version), {}).update({
+            key.partition("_")[2]: None
+            for key in platforms
+        })
 
     return struct(
         # The config settings for matching repo spokes.
@@ -174,6 +190,12 @@ def _build(self):
         # Mapping of whl_library repo names and their kwargs.
         # dict[str repo_name, dict[str, object] kwargs]
         whl_libraries = self._whl_libraries,
+        # The platforms that the hub is configured for by the Python version.
+        # dict[str python_version, list[str]]
+        target_platforms = {
+            python_version: sorted(platforms)
+            for python_version, platforms in target_platforms.items()
+        },
     )
 
 def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version = None):
@@ -365,6 +387,61 @@ def _diff_dict(first, second):
     else:
         return None
 
+def _describe_whl_library(args, repo_name):
+    """Describe a `whl_library` for an error message.
+
+    Args:
+        args: {type}`dict[str, object]` the `whl_library` kwargs.
+        repo_name: {type}`str` the name of the repository.
+
+    Returns:
+        {type}`str` the file name if it is known, otherwise the requirement
+        without the hashes, otherwise the name of the repository.
+    """
+    filename = args.get("filename")
+    if filename:
+        return filename
+
+    requirement = args.get("requirement") or ""
+    requirement = requirement.partition(" --hash")[0].strip()
+    if requirement:
+        return urllib.redact_userinfo(requirement)
+
+    return repo_name
+
+def _describe_conflicting_whl_libraries(
+        first_args,
+        first_repo,
+        second_args,
+        second_repo):
+    """Describe two conflicting `whl_library` entries distinctly.
+
+    Args:
+        first_args: {type}`dict[str, object]` kwargs of the existing entry.
+        first_repo: {type}`str` repository name of the existing entry.
+        second_args: {type}`dict[str, object]` kwargs of the incoming entry.
+        second_repo: {type}`str` repository name of the incoming entry.
+
+    Returns:
+        {type}`tuple[str, str]` two distinct descriptions, preferring
+        filenames, then download URLs without credentials, then repository
+        names.
+    """
+    first = _describe_whl_library(first_args, first_repo)
+    second = _describe_whl_library(second_args, second_repo)
+    if first != second:
+        return first, second
+
+    first_urls = first_args.get("urls")
+    second_urls = second_args.get("urls")
+    if first_urls and second_urls:
+        first_url = urllib.redact_userinfo(first_urls[0])
+        second_url = urllib.redact_userinfo(second_urls[0])
+        if first_url != second_url:
+            return first_url, second_url
+
+    return first_repo, second_repo
+
 def _add_whl_library(self, *, python_version, whl, repo):
     """Add a whl_library and kwargs to call it with for the hub.
 
@@ -406,16 +483,34 @@ def _add_whl_library(self, *, python_version, whl, repo):
     self._whl_library_packages[repo_name] = whl.name
 
     mapping = self._whl_map.setdefault(whl.name, {})
-    if repo.config_setting in mapping and mapping[repo.config_setting] != repo_name:
-        fail(
-            "attempting to override an existing repo '{}' for config setting '{}' with a new repo '{}'".format(
-                mapping[repo.config_setting],
-                repo.config_setting,
-                repo_name,
-            ),
+    existing = mapping.get(repo.config_setting)
+    if existing and existing != repo_name:
+        platforms = repo.config_setting.target_platforms or ["all"]
+        first, second = _describe_conflicting_whl_libraries(
+            self._whl_libraries[existing],
+            existing,
+            repo.args,
+            repo_name,
         )
-    else:
-        mapping[repo.config_setting] = repo_name
+        self._logger.fail(lambda: (
+            "The lock file has more than one entry of '{name}' for Python " +
+            "{version} on the same platforms ({platforms}): '{first}' and " +
+            "'{second}'.\n" +
+            "This usually happens with the uv `[tool.uv] conflicts` " +
+            "setting, which is not supported yet (see " +
+            "https://github.com/bazel-contrib/rules_python/issues/4644); " +
+            "until then use a separate lock file (project) and hub for each " +
+            "of the conflicting groups."
+        ).format(
+            name = whl.name,
+            version = python_version,
+            platforms = ", ".join(platforms),
+            first = first,
+            second = second,
+        ))
+        return
+
+    mapping[repo.config_setting] = repo_name
 
 ### end of setters, below we have various functions to implement the public methods
 

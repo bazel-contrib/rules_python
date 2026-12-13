@@ -73,6 +73,7 @@ _tests.append(_test_legacy_aliases)
 def _test_config_setting_aliases(env):
     # Use this function as it is used in pip_repository
     got = {}
+    unavailable = {}
     actual_no_match_error = []
 
     def mock_select(value, no_match_error = None):
@@ -89,6 +90,9 @@ def _test_config_setting_aliases(env):
         native = struct(
             alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
         ),
+        rules = struct(
+            unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
+        ),
         select = mock_select,
     )
 
@@ -97,13 +101,31 @@ def _test_config_setting_aliases(env):
         "pkg": ":[]",
         "[]": {
             "//:my_config_setting": "@bar_baz_repo//:[]",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
-        # This will be printing the current config values and will make sure we
-        # have an error.
-        "_no_matching_repository": {Label("//python/config_settings:is_not_matching_current_config"): labels.NONE},
+        # Building this prints the current config values and fails with an
+        # error that explains why the package is incompatible.
+        "_no_wheel_for_current_config_error": {Label("//python/config_settings:is_not_matching_current_config"): labels.NONE},
     }
     env.expect.that_dict(got).contains_at_least(want)
+
+    # The hub is not configured for anything else, so all of the targets fail
+    # the analysis if there is no match and nothing is incompatible.
+    for name in [
+        "[]",
+        "_whl[]",
+        "data",
+        "dist_info",
+        "extracted_whl_files",
+        "srcs",
+        "whl_file",
+        "my_special",
+    ]:
+        env.expect.that_dict(got[name]).contains_exactly({
+            "//:my_config_setting": "@bar_baz_repo//:" + name,
+            "//conditions:default": "_no_wheel_for_current_config_error",
+        })
+    env.expect.that_dict(unavailable).contains_exactly({})
     env.expect.that_collection(actual_no_match_error).has_size(1)
     env.expect.that_str(actual_no_match_error[0]).contains("""\
 configuration settings:
@@ -115,6 +137,156 @@ configuration settings:
     )
 
 _tests.append(_test_config_setting_aliases)
+
+def _test_unavailable_platforms(env):
+    got = {}
+    unavailable = {}
+    actual_no_match_error = []
+
+    def mock_select(value, no_match_error = None):
+        if no_match_error and no_match_error not in actual_no_match_error:
+            actual_no_match_error.append(no_match_error)
+        return value
+
+    def mock_alias(*, name, actual, visibility = None, tags = None):
+        _ = visibility, tags  # @unused
+        got.update({name: actual})
+
+    pkg_aliases(
+        name = "bar_baz",
+        actual = {
+            whl_config_setting(
+                version = "3.11",
+                target_platforms = ("cp311_linux_x86_64",),
+            ): "repo_311",
+            # This is used for all of the platforms of the Python version.
+            whl_config_setting(version = "3.12"): "repo_312",
+        },
+        extra_aliases = ["my_special"],
+        target_platforms = {
+            "3.11": ["linux_x86_64", "windows_x86_64"],
+            "3.12": ["linux_x86_64", "windows_x86_64"],
+            "3.13": ["linux_x86_64_freethreaded"],
+        },
+        native = struct(
+            alias = mock_alias,
+        ),
+        rules = struct(
+            unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
+        ),
+        select = mock_select,
+    )
+
+    # The hub is configured for the platforms that the package has no wheel
+    # for, so all of the targets are incompatible with them and the targets
+    # depending on them are skipped. Anything else is an error.
+    for name in [
+        "[]",
+        "_whl[]",
+        "data",
+        "dist_info",
+        "extracted_whl_files",
+        "srcs",
+        "whl_file",
+        "my_special",
+    ]:
+        env.expect.that_dict(got[name]).contains_exactly({
+            "//_config:is_cp311_linux_x86_64": "@repo_311//:" + name,
+            "//_config:is_cp311_windows_x86_64": "_no_wheel_for_current_config",
+            "//_config:is_cp312": "@repo_312//:" + name,
+            "//_config:is_cp313_linux_x86_64_freethreaded": "_no_wheel_for_current_config",
+            "//conditions:default": "_no_wheel_for_current_config_error",
+        })
+
+    # The target lists the config settings that the package has a wheel for.
+    env.expect.that_dict(unavailable).contains_exactly({
+        "_no_wheel_for_current_config": {
+            "config_settings": [
+                "//_config:is_cp311_linux_x86_64",
+                "//_config:is_cp312",
+            ],
+            "package": "bar_baz",
+            "visibility": ["//visibility:private"],
+        },
+    })
+
+    # The error only lists the config settings with a wheel.
+    env.expect.that_collection(actual_no_match_error).has_size(1)
+    env.expect.that_str(actual_no_match_error[0]).contains("""\
+configuration settings:
+    //_config:is_cp311_linux_x86_64
+    //_config:is_cp312
+
+""")
+
+_tests.append(_test_unavailable_platforms)
+
+def _test_available_on_all_platforms(env):
+    unavailable = {}
+
+    pkg_aliases(
+        name = "bar_baz",
+        actual = {
+            whl_config_setting(
+                version = "3.11",
+                target_platforms = ("cp311_linux_x86_64", "cp311_windows_x86_64"),
+            ): "repo_311",
+        },
+        target_platforms = {
+            "3.11": ["linux_x86_64", "windows_x86_64"],
+        },
+        native = struct(
+            alias = lambda **_: None,
+        ),
+        rules = struct(
+            unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
+        ),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    env.expect.that_dict(unavailable).contains_exactly({})
+
+_tests.append(_test_available_on_all_platforms)
+
+def _test_no_platforms_for_python_version(env):
+    got = {}
+    unavailable = {}
+
+    def mock_alias(*, name, actual, visibility = None, tags = None):
+        _ = visibility, tags  # @unused
+        got.update({name: actual})
+
+    pkg_aliases(
+        name = "bar_baz",
+        actual = {
+            whl_config_setting(
+                version = "3.11",
+                target_platforms = ("cp311_linux_x86_64",),
+            ): "repo_311",
+        },
+        target_platforms = {
+            # The markers of the hub exclude all of the platforms, so the hub
+            # is not configured for any platform of this Python version.
+            "3.12": [],
+        },
+        native = struct(
+            alias = mock_alias,
+        ),
+        rules = struct(
+            unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
+        ),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    # The wildcard config setting of the Python version is not incompatible,
+    # so the analysis fails for it.
+    env.expect.that_dict(got["[]"]).contains_exactly({
+        "//_config:is_cp311_linux_x86_64": "@repo_311//:[]",
+        "//conditions:default": "_no_wheel_for_current_config_error",
+    })
+    env.expect.that_dict(unavailable).contains_exactly({})
+
+_tests.append(_test_no_platforms_for_python_version)
 
 def _test_config_setting_aliases_many(env):
     # Use this function as it is used in pip_repository
@@ -151,7 +323,7 @@ def _test_config_setting_aliases_many(env):
                 "//:another_config_setting",
             ): "@bar_baz_repo//:my_special",
             "//:third_config_setting": "@foo_repo//:my_special",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
     }
     env.expect.that_dict(got).contains_at_least(want)
@@ -201,7 +373,7 @@ def _test_multiplatform_whl_aliases(env):
             "//:my_config_setting": "@bzlmod_repo//:[]",
             "//_config:is_cp39": "@version_repo//:[]",
             "//_config:is_cp39_linux_x86_64": "@version_platform_repo//:[]",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
     }
     env.expect.that_dict(got).contains_at_least(want)
@@ -261,6 +433,7 @@ def _group_targets(**kwargs):
     wheels = {}
     settings = {}
     visibilities = {}
+    unavailable = []
 
     def _py_library(*, name, deps, visibility = None, **_):
         libraries[name] = deps
@@ -284,6 +457,7 @@ def _group_targets(**kwargs):
         rules = struct(
             py_library = _py_library,
             env_marker_setting = lambda *, name, expression, **_: settings.update({name: expression}),
+            unavailable_package = lambda *, name, **_: unavailable.append(name),
         ),
         # The values are lists, so that the dependencies can be added to them.
         select = lambda value, no_match_error = None: [value],
@@ -293,6 +467,7 @@ def _group_targets(**kwargs):
         aliases = aliases,
         libraries = libraries,
         settings = settings,
+        unavailable = unavailable,
         visibility = visibilities,
         wheels = wheels,
     )
@@ -332,6 +507,42 @@ def _test_group_aliases(env):
     env.expect.that_dict(got.settings).contains_exactly({})
 
 _tests.append(_test_group_aliases)
+
+def _test_group_aliases_no_match(env):
+    got = _group_targets(
+        actual = {
+            "//_config:is_cp311_linux_x86_64": "repo",
+        },
+        group_name = "my_group",
+        target_platforms = {
+            "3.11": ["linux_x86_64", "windows_x86_64"],
+        },
+    )
+
+    # The group library depends on the members of the group in each package,
+    # so the whole group is incompatible if one of the members has no wheel
+    # for a platform of the hub.
+    member = {
+        "//_config:is_cp311_linux_x86_64": ["@repo//:[]"],
+        "//_config:is_cp311_windows_x86_64": ["_no_wheel_for_current_config"],
+        "//conditions:default": ["_no_wheel_for_current_config_error"],
+    }
+    env.expect.that_dict(got.libraries).contains_at_least({
+        "_[]": [member],
+        "_pkg": [":_[]"],
+    })
+    env.expect.that_dict(got.wheels).contains_at_least({
+        "_whl": [":_whl_member[]"],
+        "_whl_member[]": [{
+            setting: [_whl_label(label) for label in labels]
+            for setting, labels in member.items()
+        }],
+    })
+    env.expect.that_collection(got.unavailable).contains_exactly([
+        "_no_wheel_for_current_config",
+    ])
+
+_tests.append(_test_group_aliases_no_match)
 
 def _test_deps_and_aliases(env):
     # Use this function as it is used in pip_repository
@@ -630,37 +841,37 @@ def _test_extras_aliases(env):
             _LINUX: "@repo//:_whl[]",
             _OSX: "@repo//:_whl[]",
             _WINDOWS: "@other_repo//:_whl[]",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
         "_whl[bar]": {
             _LINUX: "@repo//:_whl[bar]",
             _OSX: "@repo//:_whl[]",
             _WINDOWS: "@other_repo//:_whl[]",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
         "_whl[baz]": {
             _LINUX: "@repo//:_whl[]",
             _OSX: "@repo//:_whl[baz]",
             _WINDOWS: "@other_repo//:_whl[]",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
         "[]": {
             _LINUX: "@repo//:[]",
             _OSX: "@repo//:[]",
             _WINDOWS: "@other_repo//:[]",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
         "[bar]": {
             _LINUX: "@repo//:[bar]",
             _OSX: "@repo//:[]",
             _WINDOWS: "@other_repo//:[]",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
         "[baz]": {
             _LINUX: "@repo//:[]",
             _OSX: "@repo//:[baz]",
             _WINDOWS: "@other_repo//:[]",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
     }
     env.expect.that_dict(got).contains_at_least(want)
@@ -721,7 +932,7 @@ def _test_extras_aliases_union(env):
             _LINUX: "@repo//:srcs",
             _OSX: "@repo//:srcs",
             _WINDOWS: "@repo//:srcs",
-            "//conditions:default": "_no_matching_repository",
+            "//conditions:default": "_no_wheel_for_current_config_error",
         },
     })
 
@@ -808,27 +1019,27 @@ def _test_extras_aliases_group(env):
         "[]": [{
             _LINUX: [group, "@repo//:[]"],
             _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
+            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
         "[bar]": [{
             _LINUX: [group, "@repo//:[bar]"],
             _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
+            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
         "[baz]": [{
             _LINUX: [group, "@repo//:[baz]"],
             _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
+            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
         "pkg": [{
             _LINUX: [group, "@repo//:[bar]", "@repo//:[baz]"],
             _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
+            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
         "_[]": [{
             _LINUX: ["@repo//:[]"],
             _OSX: ["@repo//:[]"],
-            "//conditions:default": [],
+            "//conditions:default": ["_no_wheel_for_current_config_error"],
         }],
         "_pkg": [":_[]"],
     }
@@ -863,32 +1074,32 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
         "[]": [{
             _LINUX: [group, "@repo//:[]"],
             _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
+            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
         "[bar]": [{
             _LINUX: [group, "@repo//:[bar]"],
             _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
+            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
         "[other]": [{
             _LINUX: [group, "@repo//:[]"],
             _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
+            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
         "pkg": [{
             _LINUX: [group, "@repo//:[bar]"],
             _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_matching_repository"],
+            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
         "_[bar]": [{
             _LINUX: ["@repo//:[bar]"],
             _OSX: ["@repo//:[]"],
-            "//conditions:default": [],
+            "//conditions:default": ["_no_wheel_for_current_config_error"],
         }],
         "_[other]": [{
             _LINUX: ["@repo//:[]"],
             _OSX: ["@repo//:[]"],
-            "//conditions:default": [],
+            "//conditions:default": ["_no_wheel_for_current_config_error"],
         }],
         "_pkg": [
             {
@@ -907,7 +1118,7 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
     env.expect.that_collection(got.wheels["whl"]).contains_exactly([{
         _LINUX: ["//_groups:group_whl", "@repo//:_whl[bar]"],
         _OSX: ["//_groups:group_whl", "@repo//:_whl[]"],
-        "//conditions:default": ["//_groups:group_whl", "_no_matching_repository"],
+        "//conditions:default": ["//_groups:group_whl", "_no_wheel_for_current_config_error"],
     }])
 
 _tests.append(_test_extras_aliases_group_with_extras_and_markers)

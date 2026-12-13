@@ -1,7 +1,8 @@
 """Store an original or patched wheel separately from its extracted files."""
 
 load("//python/private:auth.bzl", "AUTH_ATTRS", "get_auth")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load("//python/private:envvars.bzl", "envvars")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load(":attrs.bzl", "ATTRS")
 load(":patch_whl.bzl", "patch_whl")
 load(":urllib.bzl", "urllib")
@@ -88,5 +89,5 @@ whl_file_repo = repository_rule(
     attrs = whl_file_repo_attrs | {
         "_rule_name": attr.string(default = "whl_file_repo"),
     },
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )
