@@ -18,6 +18,7 @@ load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python:versions.bzl", "TOOL_VERSIONS")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
+load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visibility
 load("//python/private:python.bzl", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:python_ext.bzl", "python_ext")
@@ -344,7 +345,7 @@ def _test_first_occurance_of_the_toolchain_wins(env):
                 _rules_python_module(),
             ],
             environ = {
-                "RULES_PYTHON_BZLMOD_DEBUG": "1",
+                envvars.BZLMOD_DEBUG: "1",
             },
         ),
         logger = repo_utils.logger(verbosity_level = 0, name = "python"),
