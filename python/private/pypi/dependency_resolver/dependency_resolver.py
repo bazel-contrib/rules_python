@@ -74,6 +74,38 @@ def _select_golden_requirements_file(
         return requirements_txt
 
 
+def _absolute_path_prefix(
+    requirements_file: str, resolved_requirements_file: str
+) -> str:
+    """Returns the absolute path prefix to strip from the lock file annotations.
+
+    Files in the runfiles directory have the following naming schema:
+    Main repo: __main__/<path_to_file>
+    External repo: <workspace name>/<path_to_file>
+    We want to strip both __main__ and <workspace name> from the absolute prefix
+    to keep the requirements lock file agnostic.
+
+    On Windows, the launcher sets `RUNFILES_DIR` with backslashes, so the
+    runfiles paths mix separators, e.g. `c:\\x.runfiles/repo/file`. The
+    annotations use forward slashes (see `annotation_style_split()`), so the
+    prefix has to use them too.
+
+    Args:
+        requirements_file: The runfiles path of the lock file, e.g.
+            `repo/requirements_lock.txt`.
+        resolved_requirements_file: The absolute path of the lock file.
+
+    Returns:
+        The absolute path of the repository directory in the runfiles, with
+        forward slashes and a trailing slash.
+    """
+    repository_prefix = requirements_file[: requirements_file.index("/") + 1]
+    prefix = resolved_requirements_file[
+        : -(len(requirements_file) - len(repository_prefix))
+    ]
+    return prefix.replace("\\", "/")
+
+
 def _locate(bazel_runfiles, file):
     """Look up the file via Rlocation"""
 
@@ -112,15 +144,10 @@ def main(
     resolved_srcs = [_locate(bazel_runfiles, src) for src in srcs]
     resolved_requirements_file = _locate(bazel_runfiles, requirements_file)
 
-    # Files in the runfiles directory has the following naming schema:
-    # Main repo: __main__/<path_to_file>
-    # External repo: <workspace name>/<path_to_file>
-    # We want to strip both __main__ and <workspace name> from the absolute prefix
-    # to keep the requirements lock file agnostic.
     repository_prefix = requirements_file[: requirements_file.index("/") + 1]
-    absolute_path_prefix = resolved_requirements_file[
-        : -(len(requirements_file) - len(repository_prefix))
-    ]
+    absolute_path_prefix = _absolute_path_prefix(
+        requirements_file, resolved_requirements_file
+    )
 
     # As srcs might contain references to generated files we want to
     # use the runfiles file first. Thus, we need to compute the relative path
