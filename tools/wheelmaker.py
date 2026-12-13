@@ -398,14 +398,17 @@ def get_new_requirement_line(reqs_text: str, extra: str) -> str:
         req_spec = str(req.specifier)
 
     base = f"Requires-Dist: {req.name}{req_extra_deps}{req_spec}"
+    # PEP 508 requires whitespace before `;` after a URL, because `;` is a
+    # valid URL character.
+    sep = " ; " if req.url else "; "
 
     if req.marker:
         if extra:
-            return f"{base}; ({req.marker}) and {extra}"
+            return f"{base}{sep}({req.marker}) and {extra}"
         else:
-            return f"{base}; {req.marker}"
+            return f"{base}{sep}{req.marker}"
     elif extra:
-        return f"{base}; {extra}"
+        return f"{base}{sep}{extra}"
     else:
         return base
 

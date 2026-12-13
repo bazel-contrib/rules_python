@@ -657,6 +657,62 @@ fn test_end_to_end_customized_wheel_and_record() {
 }
 
 #[test]
+fn test_version_is_normalized_after_stamping() {
+    // `py_wheel` does not normalize a version with placeholders, so it has to be done here.
+    let tmp = TempDir::new("stamped_version");
+    let volatile_file = tmp.path().join("volatile-status.txt");
+    fs::write(&volatile_file, "BUILD_TIMESTAMP 123456\n")
+        .expect("volatile status file should be writable");
+    let stable_file = tmp.path().join("stable-status.txt");
+    fs::write(&stable_file, "BUILD_USER Alice\n").expect("stable status file should be writable");
+    let metadata_file = tmp.path().join("metadata.txt");
+    fs::write(&metadata_file, "Metadata-Version: 2.1\nName: mydist\n")
+        .expect("metadata.txt should be writable");
+
+    let out_whl = tmp.path().join("out.whl");
+    let name_file = tmp.path().join("out.name");
+    assert_eq!(
+        run_cli([
+            "--name",
+            "mydist",
+            "--version",
+            "v01.0-DEV_{BUILD_TIMESTAMP}+Ubuntu_{BUILD_USER}",
+            "--out",
+            out_whl.to_str().expect("out_whl path should be UTF-8"),
+            "--name_file",
+            name_file.to_str().expect("name_file path should be UTF-8"),
+            "--metadata_file",
+            metadata_file
+                .to_str()
+                .expect("metadata_file path should be UTF-8"),
+            "--volatile_status_file",
+            volatile_file
+                .to_str()
+                .expect("volatile_file path should be UTF-8"),
+            "--stable_status_file",
+            stable_file
+                .to_str()
+                .expect("stable_file path should be UTF-8"),
+        ]),
+        ExitCode::SUCCESS
+    );
+
+    assert_eq!(
+        fs::read_to_string(&name_file).expect("out.name should be readable"),
+        "mydist-1.0.dev123456+ubuntu.alice-py3-none-any.whl"
+    );
+    let entries: HashMap<String, ParsedZipEntry> = read_zip_entries(&out_whl)
+        .into_iter()
+        .map(|e| (e.name.clone(), e))
+        .collect();
+    assert!(
+        entries["mydist-1.0.dev123456+ubuntu.alice.dist-info/METADATA"]
+            .text()
+            .contains("\nVersion: 1.0.dev123456+ubuntu.alice\n")
+    );
+}
+
+#[test]
 fn test_stamping_semantics_and_empty_requires_and_no_compress() {
     let tmp = TempDir::new("stamping");
     let volatile_file = tmp.path().join("volatile-status.txt");
