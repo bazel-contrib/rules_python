@@ -2,6 +2,8 @@ import os
 import shutil
 import zipfile
 
+import pytest
+
 from tools.zipapp import zipper
 
 
@@ -504,3 +506,27 @@ def test_link_packed_runfiles_symlinks_shadowed_and_sorted(tmp_path):
             is_symlink_file=True,
             target=symlink_target_path("../a_copy.so"),
         )
+
+
+def test_subcommand_validation(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        zipper.main([])
+    assert exc.value.code == 1
+
+    with pytest.raises(SystemExit) as exc:
+        zipper.main(["wrong_subcommand"])
+    assert exc.value.code == 1
+
+    for help_arg in ("-h", "--help", "help"):
+        with pytest.raises(SystemExit) as exc:
+            zipper.main([help_arg])
+        assert exc.value.code == 0
+
+    src = tmp_path / "hello.txt"
+    src.write_text("hello")
+    manifest = tmp_path / "manifest.txt"
+    manifest.write_text(f"regular|0|hello.txt|{src}\n")
+    out_zip = tmp_path / "out.zip"
+    zipper.main(["zipper", str(manifest), str(out_zip)])
+    with zipfile.ZipFile(out_zip, "r") as zf:
+        assert zf.read("hello.txt") == b"hello"
