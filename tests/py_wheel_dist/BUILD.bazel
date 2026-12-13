@@ -1,4 +1,5 @@
 load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//python:py_test.bzl", "py_test")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -12,4 +13,11 @@ rust_test(
     deps = [
         "//crates/py_wheel_dist:py_wheel_dist_lib",
     ],
+)
+
+py_test(
+    name = "py_wheel_dist_py_test",
+    size = "small",
+    srcs = ["py_wheel_dist_py_test.py"],
+    deps = ["//python/private:py_wheel_dist_lib"],
 )
