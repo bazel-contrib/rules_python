@@ -282,9 +282,26 @@ def split_options(line):
     if " -" not in line and "\t-" not in line:
         return line, ""
 
+    # A direct URL cannot contain unencoded whitespace, so its apostrophes do
+    # not start a quoted string: the options start at the first
+    # whitespace-prefixed `-` before the marker.
+    start = 0
+    name, at, url = line.partition("@")
+    if at and ";" not in name and " -" not in name and "\t-" not in name:
+        prev = ""
+        for i, c in enumerate(url.elems()):
+            if c == ";":
+                start = len(name) + len(at) + i
+                break
+            if c == "-" and prev in (" ", "\t"):
+                end = len(name) + len(at) + i
+                return line[:end], line[end:]
+            prev = c
+
     quote = None
     prev = ""
-    for i, c in enumerate(line.elems()):
+    for i in range(start, len(line)):
+        c = line[i]
         if quote:
             if c == quote:
                 quote = None
