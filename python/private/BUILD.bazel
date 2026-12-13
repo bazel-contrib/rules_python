@@ -874,10 +874,20 @@ bzl_library(
         # everything and sub-targets must be used instead
         "@rules_cc//cc:bzl_srcs",
         "@rules_cc//cc/toolchains:toolchain_rules",
-    ] + cc_common_deps("cc_common", "cc_info", "cc_shared_library_hint_info", "cc_shared_library_info"),
+    ] + cc_common_deps(
+        "cc_common",
+        "cc_info",
+        "cc_shared_library_hint_info",
+        "cc_shared_library_info",
+    ),
     deps = [
         ":bazel_tools",
-    ] + cc_common_deps("cc_common", "cc_info", "cc_shared_library_hint_info", "cc_shared_library_info"),
+    ] + cc_common_deps(
+        "cc_common",
+        "cc_info",
+        "cc_shared_library_hint_info",
+        "cc_shared_library_info",
+    ),
 )
 
 bzl_library(
