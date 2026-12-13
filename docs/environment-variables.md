@@ -78,9 +78,9 @@ exit.
 
 ::::{envvar} RULES_PYTHON_FAIL_ON_DEPRECATION
 
-When `1`, `rules_python` fails the build instead of printing a deprecation
-warning, e.g. about implicit `__init__.py` creation, `--build_python_zip` or
-the reserved `pypi` hub name.
+When `1`, `rules_python` fails the build instead of printing the deprecation
+warnings about implicit `__init__.py` creation, `--build_python_zip` and the
+reserved `pypi` hub name.
 Use it in CI to keep a workspace free of deprecated functionality. A target
 that sets `legacy_create_init = 1` still only gets a warning. Defaults to `0`
 if unset.

@@ -51,4 +51,5 @@ pip.parse(
 )
 
 # The unified `@pypi` hub routes the packages to the `pypi_deps` hub.
+pip.default(default_hub = "pypi_deps")
 use_repo(pip, "pypi")

@@ -57,7 +57,10 @@ pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
 
 # The unified `@pypi` hub routes the packages to the `pypi_deps` hub. Its
 # `requirements.bzl` keeps the `requirement()` calls in BUILD files working.
-pip.default(unified_hub_requirements_bzl = True)
+pip.default(
+    default_hub = "pypi_deps",
+    unified_hub_requirements_bzl = True,
+)
 use_repo(pip, "pypi")
 
 pip.parse(
