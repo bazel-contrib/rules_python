@@ -17,7 +17,10 @@ load(
     "pkg",
 )
 
-# The number of the graphs that each test creates.
+# The number of the graphs that each test creates. It is enough to have
+# cycles through the markers and the locked extras in each mode, while each
+# graph is created at analysis time, so the test stays fast with
+# `--config=fast-tests`.
 _GRAPHS = 100
 
 # The markers that the requirements may have.

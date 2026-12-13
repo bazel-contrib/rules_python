@@ -255,10 +255,12 @@ def _conditions(package, condition):
     Returns:
         {type}`list[str]` resolved absolute condition labels.
     """
-    return [
-        _abs_label(package, c)
-        for c in (condition if types.is_tuple(condition) else [condition])
-    ]
+    if not types.is_tuple(condition):
+        condition = (condition,)
+    ret = []
+    for c in condition:
+        ret.append(_abs_label(package, c))
+    return ret
 
 def _add(graph, package, name, deps):
     """Record the dependencies of a target.
@@ -267,25 +269,28 @@ def _add(graph, package, name, deps):
         graph: the graph to add to.
         package: {type}`str` the label of the package without the target name.
         name: {type}`str` the name of the target.
-        deps: a label, a `select` or a list of labels and of `select`
-            branches.
+        deps: {type}`list[str | struct]` labels and branches of a `select`,
+            see `_select`.
     """
+    if not types.is_list(deps):
+        fail("Expected a list of dependencies, got: {}".format(deps))
+
     edges = []
-    for dep in deps if types.is_list(deps) else [deps]:
-        if not types.is_string(dep):
+    for dep in deps:
+        # The edges of the labels that are not in a `select` hold on all of
+        # the platforms.
+        any_of = []
+        none_of = []
+        if types.is_string(dep):
+            target_label = dep
+        else:
             # A branch of a `select`, see `_select`.
             target_label = dep.label
             if dep.condition == _DEFAULT:
-                condition = _DEFAULT
+                for other in dep.conditions:
+                    none_of.extend(_conditions(package, other))
             else:
-                condition = _conditions(package, dep.condition)
-            others = []
-            for other in dep.conditions:
-                others.extend(_conditions(package, other))
-        else:
-            target_label = dep
-            condition = None
-            others = []
+                any_of = _conditions(package, dep.condition)
 
         target_label = _abs_label(package, target_label)
         if not _is_modelled(target_label):
@@ -293,10 +298,12 @@ def _add(graph, package, name, deps):
         edges.append(struct(
             # str: resolved dependency target label.
             label = target_label,
-            # str | list[str] | None: select condition, `_DEFAULT`, or None.
-            condition = condition,
-            # list[str]: non-default branch condition labels for `_DEFAULT`.
-            others = others,
+            # list[str]: the conditions that the edge needs one of, or empty
+            # if it does not need any.
+            any_of = any_of,
+            # list[str]: the conditions that must not hold, which are the
+            # other branches for the `//conditions:default` branch.
+            none_of = none_of,
         ))
 
     key = "{}:{}".format(package, name)
@@ -316,7 +323,8 @@ def _mocks(graph, package):
     """
 
     def _alias(*, name, actual, **_):
-        _add(graph, package, name, actual)
+        # The `actual` is a label or the branches of a `select`.
+        _add(graph, package, name, [actual] if types.is_string(actual) else actual)
 
     def _filegroup(*, name, srcs = [], data = [], **_):
         _add(graph, package, name, srcs + data)
@@ -353,7 +361,8 @@ def _whl_library(
         extras,
         dep_template,
         group_name,
-        groups):
+        groups,
+        all_locked):
     """Instantiate mocked wheel library targets for a package version.
 
     Args:
@@ -366,20 +375,17 @@ def _whl_library(
         dep_template: {type}`str` label template for wheel dependencies.
         group_name: {type}`str | None` cycle group name, if any.
         groups: {type}`dict[str, list[str]]` cycle group definitions.
+        all_locked: {type}`dict[str, None]` the packages that are locked on
+            any platform, which are the packages of the hub.
     """
     native, rules = _mocks(graph, package)
-
-    # The packages of the hub are the ones that are locked on any platform.
-    included = {}
-    for packages in graph.locked.values():
-        included.update(packages)
     whl_library_deps_targets(
         name = "{}-{}-py3-none-any.whl".format(name, version),
         metadata_name = name,
         requires_dist = pkg.requires_dist,
         # The extras are passed to the whl repositories.
         extras = list(extras),
-        include = included.keys(),
+        include = all_locked.keys(),
         dep_template = dep_template,
         group_name = group_name,
         group_deps = groups.get(group_name, []),
@@ -438,6 +444,9 @@ def _group_libraries(graph, *, package, repo_prefix, groups):
             lib.whl_deps,
         )
 
+# The helper is called in the analysis tests and returns a struct instead of
+# creating targets: the real macros that it calls get mocked `native` and
+# `rules` structs, which record the targets in the graph.
 # buildifier: disable=unnamed-macro
 def build_graph(*, packages, lock = None, groups = {}, legacy = False):
     """Create the targets of the packages and return their dependencies.
@@ -482,62 +491,117 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
         legacy = legacy,
     )
 
-    # The members that are not in the lock file are ignored when the
-    # repositories are created.
     all_locked = {}
-    for packages in locked.values():
-        all_locked.update({name: None for name in packages})
-    groups = {
-        group_name: [
-            m
-            for m in members
-            if normalize_name(m.partition("[")[0]) in all_locked
-        ]
-        for group_name, members in groups.items()
-    }
-    group_names = {
-        normalize_name(member.partition("[")[0]): group_name
-        for group_name, members in groups.items()
-        for member in members
-    }
+    for platform_locked in locked.values():
+        for name in platform_locked:
+            all_locked[name] = None
+    groups = _locked_groups(groups, all_locked, legacy)
+    group_names = {}
+    for group_name, members in groups.items():
+        for member in members:
+            group_names[_member_name(member)] = group_name
 
     if legacy:
-        for name in sorted(all_locked):
-            extras = {}
-            version = None
-            for packages in locked.values():
-                if name in packages:
-                    version = packages[name].version
-                    extras.update({e: None for e in packages[name].extras})
-            repo = "@pip_{}//".format(name)
-            graph.repos[repo] = name
-            _whl_library(
-                graph,
-                package = repo,
-                name = name,
-                version = version,
-                pkg = versions[name][version],
-                extras = sorted(extras),
-                dep_template = "@pip_{name}//:{target}",
-                group_name = group_names.get(name),
-                groups = groups,
-            )
-        _group_libraries(
-            graph,
-            package = "@pip__config//_groups",
-            repo_prefix = "pip_",
-            groups = groups,
-        )
-        return graph
+        _legacy_repos(graph, all_locked = all_locked, groups = groups, group_names = group_names)
+    else:
+        _hub_repos(graph, all_locked = all_locked, groups = groups, group_names = group_names)
+    return graph
 
+def _member_name(member):
+    """Return the normalized package name of a member of a group.
+
+    Args:
+        member: {type}`str` the member, e.g. `foo[bar]`.
+
+    Returns:
+        {type}`str` the normalized package name, e.g. `foo`.
+    """
+    return normalize_name(member.partition("[")[0])
+
+def _locked_groups(groups, all_locked, legacy):
+    """Return the groups without the members that are not locked.
+
+    Args:
+        groups: {type}`dict[str, list[str]]` the
+            `experimental_requirement_cycles` value.
+        all_locked: {type}`dict[str, None]` the packages that are locked on
+            any platform.
+        legacy: {type}`bool` whether the targets are created without a hub.
+
+    Returns:
+        {type}`dict[str, list[str]]` the groups.
+    """
+    if not legacy:
+        # NOTE: the hub keeps the members that are not locked, see
+        # `_test_group_with_unrelated_packages`.
+        return groups
+
+    # `pip_parse` only keeps the members that are in the lock file.
+    ret = {}
+    for group_name, members in groups.items():
+        ret[group_name] = []
+        for member in members:
+            if _member_name(member) in all_locked:
+                ret[group_name].append(member)
+    return ret
+
+def _legacy_repos(graph, *, all_locked, groups, group_names):
+    """Create the targets of a whl repository per package without a hub.
+
+    Args:
+        graph: {type}`struct` mutable graph state.
+        all_locked: {type}`dict[str, None]` the packages that are locked on
+            any platform.
+        groups: {type}`dict[str, list[str]]` cycle group definitions.
+        group_names: {type}`dict[str, str]` the packages to their groups.
+    """
+    for name in sorted(all_locked):
+        extras = {}
+        version = None
+        for platform_locked in graph.locked.values():
+            if name in platform_locked:
+                version = platform_locked[name].version
+                for extra in platform_locked[name].extras:
+                    extras[extra] = None
+        repo = "@pip_{}//".format(name)
+        graph.repos[repo] = name
+        _whl_library(
+            graph,
+            package = repo,
+            name = name,
+            version = version,
+            pkg = graph.versions[name][version],
+            extras = sorted(extras),
+            dep_template = "@pip_{name}//:{target}",
+            group_name = group_names.get(name),
+            groups = groups,
+            all_locked = all_locked,
+        )
+    _group_libraries(
+        graph,
+        package = "@pip__config//_groups",
+        repo_prefix = "pip_",
+        groups = groups,
+    )
+
+def _hub_repos(graph, *, all_locked, groups, group_names):
+    """Create the targets of the whl repositories and of the hub.
+
+    Args:
+        graph: {type}`struct` mutable graph state.
+        all_locked: {type}`dict[str, None]` the packages that are locked on
+            any platform.
+        groups: {type}`dict[str, list[str]]` cycle group definitions.
+        group_names: {type}`dict[str, str]` the packages to their groups.
+    """
     for name in sorted(all_locked):
         # The whl repositories for each platform.
         repos = {}
-        for platform, packages in locked.items():
-            if name not in packages:
+        for platform, platform_locked in graph.locked.items():
+            if name not in platform_locked:
                 continue
 
-            locked_pkg = packages[name]
+            locked_pkg = platform_locked[name]
             ver_slug = locked_pkg.version.replace(".", "_")
             repo = "repo_{}_{}".format(name, ver_slug)
             if locked_pkg.extras:
@@ -553,11 +617,12 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
                 package = package,
                 name = name,
                 version = locked_pkg.version,
-                pkg = versions[name][locked_pkg.version],
+                pkg = graph.versions[name][locked_pkg.version],
                 extras = locked_pkg.extras,
                 dep_template = "@pypi//{name}:{target}",
                 group_name = group_names.get(name),
                 groups = groups,
+                all_locked = all_locked,
             )
 
         _hub_package(
@@ -573,7 +638,6 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
         repo_prefix = "",
         groups = groups,
     )
-    return graph
 
 def label(graph, name, target = PY_LIBRARY_PUBLIC_LABEL):
     """Return the label of the target of the package that the users depend on.
@@ -601,6 +665,10 @@ def find_cycle(graph):
         {type}`list[str]` the labels of the cycle or an empty list.
     """
     edges = graph.edges
+
+    # Every target is pushed and popped once and every edge is looked at
+    # once, so the search takes at most this many steps. The labels that are
+    # not targets of the graph, e.g. the leaves, are never pushed.
     steps = 2
     for deps in edges.values():
         steps += len(deps) + 2
@@ -628,7 +696,7 @@ def find_cycle(graph):
             next_dep[node] += 1
             if dep in next_dep:
                 return path[path.index(dep):] + [dep]
-            if dep not in done:
+            if dep in edges and dep not in done:
                 next_dep[dep] = 0
                 path.append(dep)
 
@@ -694,11 +762,15 @@ def _is_active(graph, edge, platform):
     Returns:
         {type}`bool` true if `edge` applies on `platform`.
     """
-    if edge.condition == None:
+    for condition in edge.none_of:
+        if _holds(graph, condition, platform):
+            return False
+    if not edge.any_of:
         return True
-    if edge.condition == _DEFAULT:
-        return not any([_holds(graph, c, platform) for c in edge.others])
-    return any([_holds(graph, c, platform) for c in edge.condition])
+    for condition in edge.any_of:
+        if _holds(graph, condition, platform):
+            return True
+    return False
 
 def closure(graph, root, platform):
     """Return the packages that the target brings on the platform.
@@ -770,16 +842,29 @@ def installed(graph, name, platform):
                 req = requirement(line)
                 if req.name_ in seen or req.name_ not in locked:
                     continue
-                if req.marker and not any([
-                    evaluate(req.marker, env = env | {"extra": extra})
-                    for extra in list(locked[node].extras) or [""]
-                ]):
+                if req.marker and not _any_extra(req.marker, env, locked[node].extras):
                     continue
                 seen[req.name_] = None
                 next_queue.append(req.name_)
         queue = next_queue
 
     return sorted(seen)
+
+def _any_extra(marker, env, extras):
+    """Return whether the marker holds for any of the extras.
+
+    Args:
+        marker: {type}`str` the marker of the requirement.
+        env: {type}`dict[str, str]` the environment of the platform.
+        extras: {type}`tuple[str, ...]` the extras, none means no extras.
+
+    Returns:
+        {type}`bool` true if the marker holds.
+    """
+    for extra in list(extras) or [""]:
+        if evaluate(marker, env = env | {"extra": extra}):
+            return True
+    return False
 
 def expect_no_cycle(env, graph):
     """Expect that there are no cycles and that all of the targets exist.
@@ -811,15 +896,16 @@ def expect_closure(env, graph, name, want, target = PY_LIBRARY_PUBLIC_LABEL):
         graph: the value returned by `build_graph`.
         name: {type}`str` the package name.
         want: {type}`dict[str, list[str]]` the platform names to the names of
-            the packages. A key can have multiple platform names separated
-            by a space, and `*` is all of the remaining platforms.
+            the packages, and `*` for all of the remaining platforms.
         target: {type}`str` the name of the target of the package.
     """
     want_by_platform = {}
-    for platforms, packages in want.items():
-        for platform in platforms.split(" "):
-            if platform != "*":
-                want_by_platform[platform] = packages
+    for platform, packages in want.items():
+        if platform == "*":
+            continue
+        if platform not in PLATFORMS:
+            fail("Unknown platform: {}".format(platform))
+        want_by_platform[platform] = packages
     if "*" in want:
         for platform in PLATFORMS:
             want_by_platform.setdefault(platform, want["*"])
