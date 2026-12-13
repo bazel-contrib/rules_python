@@ -668,14 +668,14 @@ bzl_library(
 )
 
 bzl_library(
-    name = "attrs",
-    srcs = ["attrs.bzl"],
-    deps = ["//python/private:envvars"],
+    name = "argparse",
+    srcs = ["argparse.bzl"],
 )
 
 bzl_library(
-    name = "argparse",
-    srcs = ["argparse.bzl"],
+    name = "attrs",
+    srcs = ["attrs.bzl"],
+    deps = ["//python/private:envvars"],
 )
 
 bzl_library(
