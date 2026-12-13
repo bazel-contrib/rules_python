@@ -22,7 +22,6 @@ load(":py_exec_tools_toolchain.bzl", "current_interpreter_executable")
 load(":py_interpreter_program.bzl", "py_interpreter_program")
 load(":sentinel_impl.bzl", "sentinel")
 load(":stamp_impl.bzl", "stamp_build_setting")
-load(":uncachable_version_file.bzl", "define_uncachable_version_file")
 load(":visibility.bzl", "NOT_ACTUALLY_PUBLIC")
 
 package(
@@ -55,24 +54,6 @@ filegroup(
     visibility = ["//python:__pkg__"],
 )
 
-alias(
-    name = "build_data_writer",
-    actual = select({
-        "@platforms//os:windows": ":build_data_writer.ps1",
-        "//conditions:default": ":build_data_writer.sh",
-    }),
-    # Not actually public. Only public because it's an implicit dependency of
-    # rules built via py_binary_rule_builder() / py_test_rule_builder().
-    visibility = ["//visibility:public"],
-)
-
-define_uncachable_version_file(
-    name = "uncachable_version_file",
-    # Not actually public. Only public because it's an implicit dependency of
-    # rules built via py_binary_rule_builder() / py_test_rule_builder().
-    visibility = ["//visibility:public"],
-)
-
 # Needed to define bzl_library targets for docgen. (We don't define the
 # bzl_library target here because it'd give our users a transitive dependency
 # on Skylib.)
@@ -81,7 +62,6 @@ exports_files(
         "coverage.patch",
         "py_package.bzl",
         "py_wheel.bzl",
-        "version.bzl",
         "reexports.bzl",
         "stamp_impl.bzl",
         "util.bzl",
@@ -258,7 +238,7 @@ py_library(
 sentinel(
     name = "sentinel",
     # Not actually public. Only public because it's the resolved default of
-    # uncachable_version_file, an implicit dependency of rules built via
+    # coverage_if_target_config, an implicit dependency of rules built via
     # py_binary_rule_builder() / py_test_rule_builder().
     visibility = ["//visibility:public"],
 )
@@ -383,10 +363,10 @@ bzl_library(
     deps = [
         ":common_labels",
         ":text_util",
-        ":version",
         ":visibility",
         "@bazel_skylib//lib:selects",
         "@bazel_skylib//rules:common_settings",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
@@ -438,10 +418,10 @@ bzl_library(
     srcs = ["hermetic_runtime_repo_setup.bzl"],
     deps = [
         ":py_exec_tools_toolchain",
-        ":version",
         "//python:py_runtime",
         "//python:py_runtime_pair",
         "//python/cc:py_cc_toolchain",
+        "@pypackaging.bzl//:pypackaging",
         "@rules_cc//cc:core_rules",
     ],
 )
@@ -605,6 +585,7 @@ bzl_library(
         ":reexports",
         ":rule_builders",
         ":sentinel_impl",
+        ":stamp_impl",
         ":toolchain_types",
         ":transition_labels",
         ":venv_runfiles",
@@ -779,8 +760,8 @@ bzl_library(
         ":stamp_impl",
         ":toolchain_types",
         ":transition_labels",
-        ":version",
         "//python/private/toolchains:shrubbery_toolchain",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
@@ -798,9 +779,9 @@ bzl_library(
         ":repo_utils",
         ":runtimes_manifest",
         ":toolchains_repo",
-        ":version",
         "//python:versions",
         "@bazel_features//:features",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
@@ -971,7 +952,7 @@ bzl_library(
     name = "pyproject_utils",
     srcs = ["pyproject_utils.bzl"],
     deps = [
-        ":version",
+        "@pypackaging.bzl//:pypackaging",
         "@toml.bzl//:toml",
     ],
 )
@@ -1085,11 +1066,6 @@ bzl_library(
 bzl_library(
     name = "toolchain_types",
     srcs = ["toolchain_types.bzl"],
-)
-
-bzl_library(
-    name = "version",
-    srcs = ["version.bzl"],
 )
 
 bzl_library(

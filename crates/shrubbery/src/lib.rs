@@ -10,7 +10,6 @@ use std::process::ExitCode;
 /// Subcommand name constants supported by `shrubbery`.
 pub mod subcommands {
     // keep-sorted start case=no
-    pub const BUILD_DATA_WRITER: &str = "build_data_writer";
     pub const EXE_ZIP_MAKER: &str = "exe_zip_maker";
     pub const EXTRACT_WHEEL_FILES: &str = "extract_wheel_files";
     pub const PY_CONSOLE_SCRIPT_GEN: &str = "py_console_script_gen";
@@ -27,7 +26,6 @@ pub mod subcommands {
 /// Canonical subcommand names supported by `shrubbery`.
 pub const SUBCOMMANDS: &[&str] = &[
     // keep-sorted start case=no
-    subcommands::BUILD_DATA_WRITER,
     subcommands::EXE_ZIP_MAKER,
     subcommands::EXTRACT_WHEEL_FILES,
     subcommands::PY_CONSOLE_SCRIPT_GEN,
@@ -79,7 +77,6 @@ where
 
     match sub_raw.as_ref() {
         // keep-sorted start case=no
-        subcommands::BUILD_DATA_WRITER => build_data_writer_lib::run_cli(iter),
         subcommands::EXE_ZIP_MAKER => exe_zip_maker_lib::run_cli(iter),
         subcommands::EXTRACT_WHEEL_FILES => extract_wheel_files_lib::run_cli(iter),
         subcommands::PY_CONSOLE_SCRIPT_GEN => py_console_script_gen_lib::run_cli(iter),
