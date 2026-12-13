@@ -6,6 +6,14 @@ unified-diff patches, stages `build_deps` and PEP 517 bootstrap wheels onto
 `PYTHONPATH`, builds the wheel in `--out-wheel-dir`, and copies it to
 `--out-wheel-file`.
 
+PEP 517 builds require a Python interpreter to import the `[build-backend]`
+module and call Python hook functions (`build_wheel`, etc.) — backends like
+`setuptools`, `hatchling`, `meson`, etc. are arbitrary third-party Python
+code. Unlike pure file-processing tools in `shrubbery` (such as
+`wheelmaker`, which just zips already-built files and metadata into a `.whl`
+without compiling anything), a Rust wrapper here would still have to spawn
+the exec Python interpreter to run the build backend anyway.
+
 Usage:
     python3 -B sdist_wheel_builder.py --sdist path/to/pkg-1.0.tar.gz \\
         --out-wheel-dir path/to/pkg.whldir \\
