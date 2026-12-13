@@ -21,6 +21,14 @@ load(
 )
 load("//python:py_test.bzl", "py_test")
 
+# Bazel 9 ignores WORKSPACE files and accepts `--enable_workspace` as a no-op,
+# so a WORKSPACE test on Bazel 9 or later repeats its bzlmod counterpart.
+# Matches the versions that internal_dev_setup.bzl sets up for WORKSPACE.
+WORKSPACE_BAZEL_VERSIONS = [
+    "7.7.0",
+    "8.5.1",
+]
+
 def _test_runner(*, name, bazel_version, py_main, bzlmod, py_deps, py_data):
     if py_main:
         test_runner = "{}_bazel_{}_py_runner".format(name, bazel_version)
@@ -68,8 +76,9 @@ def rules_python_integration_test(
             entry point and responsible for executing tests.
         py_deps: Optional test runner deps to use for setup.
         py_data: Optional test runner data files to use for setup.
-        bazel_versions: `list[str] | None`, the bazel versions to test. I
-            not specified, defaults to all configured bazel versions.
+        bazel_versions: `list[str] | None`, the bazel versions to test. If
+            not specified, defaults to all configured bazel versions, or to
+            `WORKSPACE_BAZEL_VERSIONS` when `bzlmod` is False.
         env: `dict[str, str] | None`, additional environment variables for
             the test.
         **kwargs: Passed to the upstream `bazel_integration_tests` rule.
@@ -106,7 +115,9 @@ def rules_python_integration_test(
         ],
     )
     kwargs.setdefault("size", "enormous")
-    for bazel_version in bazel_versions or bazel_binaries.versions.all:
+    if bazel_versions == None:
+        bazel_versions = bazel_binaries.versions.all if bzlmod else WORKSPACE_BAZEL_VERSIONS
+    for bazel_version in bazel_versions:
         test_runner = _test_runner(
             name = name,
             bazel_version = bazel_version,
