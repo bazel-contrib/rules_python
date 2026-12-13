@@ -135,7 +135,10 @@ def _resolve_extras(self_name, reqs, extras):
     # Every round extends the paths by one extra, and a path does not have
     # the same extra twice, so the number of rounds is bounded by the number
     # of the extras.
-    max_rounds = len(todo) + len([x for req in self_reqs for x in req.extras]) + 1
+    max_rounds = len(todo) + 1
+    for req in self_reqs:
+        max_rounds += len(req.extras)
+
     for _ in range(max_rounds):
         if not todo:
             break
@@ -166,6 +169,15 @@ def _evaluate(req, extra):
 
     Only the `extra` is known here, so the rest of the marker (e.g.
     `python_version >= "3.10"`) is returned unevaluated.
+
+    Args:
+        req: {type}`struct` the parsed requirement.
+        extra: {type}`str` the extra to evaluate the marker for, the empty
+            string is the package without extras.
+
+    Returns:
+        {type}`bool | str` `True` or `False` if the marker could be fully
+        evaluated, otherwise the partially evaluated marker.
     """
     if not req.marker:
         return True
@@ -173,7 +185,17 @@ def _evaluate(req, extra):
     return evaluate(req.marker, env = {"extra": extra}, strict = False)
 
 def _and(marker, other):
-    """AND a marker, where `None` is always true, with an evaluated marker."""
+    """AND a marker, where `None` is always true, with an evaluated marker.
+
+    Args:
+        marker: {type}`str | None` the marker so far, `None` means always
+            true.
+        other: {type}`bool | str` the result of `_evaluate`, it must not
+            be `False`.
+
+    Returns:
+        {type}`str | None` the combined marker, `None` means always true.
+    """
     if other == True:
         return marker
     if marker == None:
