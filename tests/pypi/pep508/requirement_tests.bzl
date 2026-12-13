@@ -61,6 +61,12 @@ def _test_requirement_line_parsing(env):
             [],
             "python_version not in '2.7' and (os_name == 'a' or extra == 'b')",
         ),
+        # The dotted aliases that `packaging` accepts start a marker
+        "foo @ https://example.org/foo-1.0-py3-none-any.whl;sys.platform=='a'": (
+            "foo",
+            [],
+            "sys.platform=='a'",
+        ),
         "foo @ https://example.org/o'clock/foo-1.0-py3-none-any.whl --hash=sha256:deadbeef": (
             "foo",
             [],
