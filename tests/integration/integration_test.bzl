@@ -21,6 +21,18 @@ load(
 )
 load("//python:py_test.bzl", "py_test")
 
+# Inherited into integration test actions so `runner.py` can locate Bazelisk's
+# cache (`BAZELISK_HOME`, `LOCALAPPDATA`, `XDG_CACHE_HOME`) and fall back to
+# `USERPROFILE` on Windows when `TEST_TMPDIR` is outside `execroot`.
+_ADDITIONAL_ENV_INHERIT = [
+    # keep-sorted start
+    "BAZELISK_HOME",
+    "LOCALAPPDATA",
+    "USERPROFILE",
+    "XDG_CACHE_HOME",
+    # keep-sorted end
+]
+
 def _workspace_bazel_versions(versions):
     """Return the Bazel versions that evaluate WORKSPACE files.
 
@@ -46,8 +58,20 @@ def _workspace_bazel_versions(versions):
     return result
 
 def _test_runner(*, name, bazel_version, py_main, py_deps, py_data):
+    """Returns the test runner target for an integration test.
+
+    Args:
+        name: Base name of the integration test.
+        bazel_version: Inner Bazel version string.
+        py_main: Optional `.py` entry point for a custom runner.
+        py_deps: Extra `deps` for the custom runner `py_test`.
+        py_data: Extra `data` for the custom runner `py_test`.
+
+    Returns:
+        Label string of the runner target to pass to `bazel_integration_test`.
+    """
     if not py_main:
-        return "//tests/integration:default_test_runner"
+        return str(Label("//tests/integration:default_test_runner"))
 
     test_runner = "{}_bazel_{}_py_runner".format(name, bazel_version)
     py_test(
@@ -55,7 +79,7 @@ def _test_runner(*, name, bazel_version, py_main, py_deps, py_data):
         srcs = [py_main],
         main = py_main,
         data = py_data,
-        deps = [":runner_lib"] + py_deps,
+        deps = [str(Label("//tests/integration:runner_lib"))] + py_deps,
         # Hide from ... patterns; should only be run as part
         # of the bazel integration test
         tags = ["manual"],
@@ -72,6 +96,7 @@ def rules_python_integration_test(
         py_data = None,
         bazel_versions = None,
         env = None,
+        additional_env_inherit = None,
         **kwargs):
     """Runs a bazel-in-bazel integration test.
 
@@ -98,6 +123,9 @@ def rules_python_integration_test(
             the test. Set `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE` to `"0"`
             to not share the inner Bazel's repository caches with other
             tests; see `runner.shared_cache_bazelrc()`.
+        additional_env_inherit: `list[str] | None`, extra client environment
+            variable names to inherit in addition to the cache and Bazelisk
+            variables required by `runner.py`.
         **kwargs: Passed to the upstream `bazel_integration_tests` rule.
     """
     workspace_path = workspace_path or name.removesuffix("_test")
@@ -105,6 +133,11 @@ def rules_python_integration_test(
     py_data = py_data or []
     tags = tags or []
     env = dict(env or {})
+    additional_env_inherit = additional_env_inherit or []
+    env_inherit_vars = list(_ADDITIONAL_ENV_INHERIT)
+    for var in additional_env_inherit:
+        if var not in env_inherit_vars:
+            env_inherit_vars.append(var)
     env.setdefault(
         "RULES_PYTHON_INTEGRATION_TEST_BZLMOD",
         "1" if bzlmod else "0",
@@ -163,6 +196,7 @@ def rules_python_integration_test(
                 # `runner.shared_cache_bazelrc()`.
                 "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": bazel_version,
             },
+            additional_env_inherit = env_inherit_vars,
             # Override the tags so that the `manual` tag isn't applied.
             tags = tags + [
                 # These tests are very heavy weight, so much so that only a couple

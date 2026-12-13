@@ -119,6 +119,18 @@ def test_new_file_is_removed(workspace: pathlib.Path) -> None:
             id="no_execroot_userprofile",
         ),
         pytest.param(
+            pathlib.PureWindowsPath(r"D:\test_tmpdir"),
+            {"HOME": "D:/test_tmpdir", "USERPROFILE": r"C:\Users\u"},
+            pathlib.PureWindowsPath(r"C:\Users\u\.cache\rules_python_integration"),
+            id="no_execroot_home_equals_tmpdir_uses_userprofile",
+        ),
+        pytest.param(
+            pathlib.PurePosixPath("/tmp/test_tmpdir"),
+            {"HOME": "/tmp/test_tmpdir"},
+            None,
+            id="no_execroot_home_equals_tmpdir_no_userprofile",
+        ),
+        pytest.param(
             pathlib.PurePosixPath("/tmp/test_tmpdir"),
             {"HOME": ""},
             None,
@@ -138,7 +150,7 @@ def _execroot_test_tmpdir(tmp_path: pathlib.Path) -> pathlib.Path:
     return tmp_path / "user_root" / "0123abcd" / "execroot" / "_main" / "_tmp" / "f"
 
 
-@pytest.mark.parametrize("version", ["9.0.1", "9.3.1", "10.0.0rc2", "self", "8.8.0"])
+@pytest.mark.parametrize("version", ["8.9.0", "9.3.3", "10.0.0rc4", "self"])
 def test_shared_cache_bazelrc(version: str, tmp_path: pathlib.Path) -> None:
     cache = (tmp_path / "user_root" / "rpi_cache").as_posix()
     environ = {
@@ -158,42 +170,26 @@ def test_shared_cache_bazelrc(version: str, tmp_path: pathlib.Path) -> None:
     )
 
 
-@pytest.mark.parametrize("version", ["8.5.1", "8.7.9", "9.0.0"])
-def test_shared_cache_bazelrc_without_repo_contents_cache(
-    version: str, tmp_path: pathlib.Path
-) -> None:
-    cache = (tmp_path / "user_root" / "rpi_cache").as_posix()
-    environ = {
-        "TEST_TMPDIR": str(_execroot_test_tmpdir(tmp_path)),
-        "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": version,
-    }
-
-    bazelrc = runner.shared_cache_bazelrc(environ, tmp_path)
-
-    assert bazelrc is not None  # type assert
-    assert bazelrc.read_text() == (
-        f'common --repository_cache="{cache}/repos"\ncommon --repo_contents_cache=\n'
-    )
-
-
 def test_shared_cache_bazelrc_escapes_value(tmp_path: pathlib.Path) -> None:
     environ = {
         "HOME": '/home/a "b"\\c',
         "TEST_TMPDIR": "/tmp/test_tmpdir",
-        "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "8.5.1",
+        "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "8.9.0",
     }
 
     bazelrc = runner.shared_cache_bazelrc(environ, tmp_path)
 
     assert bazelrc is not None  # type assert
-    cache = pathlib.Path('/home/a "b"\\c/.cache/rules_python_integration/repos')
     if os.name == "nt":
         # Windows paths have no backslashes after `as_posix()`.
-        escaped = cache.as_posix().replace('"', '\\"')
+        escaped = '/home/a \\"b\\"/c/.cache/rules_python_integration'
     else:
-        escaped = '/home/a \\"b\\"\\\\c/.cache/rules_python_integration/repos'
+        escaped = '/home/a \\"b\\"\\\\c/.cache/rules_python_integration'
     assert bazelrc.read_text() == (
-        f'common --repository_cache="{escaped}"\ncommon --repo_contents_cache=\n'
+        f'common --repository_cache="{escaped}/repos"\n'
+        f'common --repo_contents_cache="{escaped}/contents"\n'
+        "common --repo_contents_cache_gc_idle_delay=1m\n"
+        "common --repo_contents_cache_gc_max_age=7d\n"
     )
 
 
@@ -203,14 +199,14 @@ def test_shared_cache_bazelrc_escapes_value(tmp_path: pathlib.Path) -> None:
         pytest.param(
             {
                 "TEST_TMPDIR": "/tmp/test_tmpdir",
-                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "9.3.1",
+                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "9.3.3",
             },
             id="no_cache_root",
         ),
         pytest.param(
             {
                 "HOME": "/home/user",
-                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "9.3.1",
+                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "9.3.3",
                 "RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE": "0",
             },
             id="opt_out",
@@ -218,7 +214,7 @@ def test_shared_cache_bazelrc_escapes_value(tmp_path: pathlib.Path) -> None:
         pytest.param(
             {
                 "HOME": "/home/user",
-                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "7.7.0",
+                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "7.7.3",
             },
             id="bazel_7",
         ),
