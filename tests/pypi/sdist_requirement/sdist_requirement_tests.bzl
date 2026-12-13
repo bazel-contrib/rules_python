@@ -30,6 +30,17 @@ def _test_direct_reference(env):
             "/external/foo/foo-0.0.1.tar.gz",
             "foo @ file:///external/foo/foo-0.0.1.tar.gz ; python_version >= '3.10' --hash=sha256:deadbeef",
         ),
+        # A `;` and an apostrophe in the URL do not hide the options.
+        (
+            "foo @ https://example.org/a;it's/foo-0.0.1.tar.gz --hash=sha256:deadbeef",
+            "/external/foo/foo-0.0.1.tar.gz",
+            "foo @ file:///external/foo/foo-0.0.1.tar.gz --hash=sha256:deadbeef",
+        ),
+        (
+            "foo @ https://example.org/a;it's/foo-0.0.1.tar.gz ; python_version >= '3.10' --hash=sha256:deadbeef",
+            "/external/foo/foo-0.0.1.tar.gz",
+            "foo @ file:///external/foo/foo-0.0.1.tar.gz ; python_version >= '3.10' --hash=sha256:deadbeef",
+        ),
         # The extras are kept and the `@` of the URL is not the separator.
         (
             "Foo.Bar[extra1,extra2] @ https://user@example.org/a/main.tar.gz",

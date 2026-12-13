@@ -283,21 +283,36 @@ def split_options(line):
         return line, ""
 
     # A direct URL cannot contain unencoded whitespace, so its apostrophes do
-    # not start a quoted string: the options start at the first
-    # whitespace-prefixed `-` before the marker.
+    # not start a quoted string, and a `;` in it, e.g. for the URL parameters,
+    # only starts the marker if a complete marker follows, as in `to_pep508`.
     start = 0
     name, at, url = line.partition("@")
     if at and ";" not in name and " -" not in name and "\t-" not in name:
+        offset = len(name) + len(at)
         prev = ""
         for i, c in enumerate(url.elems()):
-            if c == ";":
-                start = len(name) + len(at) + i
-                break
             if c == "-" and prev in (" ", "\t"):
-                end = len(name) + len(at) + i
-                return line[:end], line[end:]
+                return line[:offset + i], line[offset + i:]
             prev = c
+            if c != ";":
+                continue
+            marker_end = _options_start(line, offset + i + 1)
+            if _is_marker(line[offset + i + 1:marker_end]):
+                return line[:marker_end], line[marker_end:]
 
+    end = _options_start(line, start)
+    return line[:end], line[end:]
+
+def _options_start(line, start):
+    """Return where the options start, skipping the quoted marker strings.
+
+    Args:
+        line: {type}`str` the requirement line.
+        start: {type}`int` the position to start the search at.
+
+    Returns:
+        {type}`int` the position of the options, or the length of the line.
+    """
     quote = None
     prev = ""
     for i in range(start, len(line)):
@@ -308,10 +323,10 @@ def split_options(line):
         elif c in ("\"", "'"):
             quote = c
         elif c == "-" and prev in (" ", "\t"):
-            return line[:i], line[i:]
+            return i
         prev = c
 
-    return line, ""
+    return len(line)
 
 def _strip_options(line):
     """Remove the `requirements.txt` options, which are not a part of PEP 508.
