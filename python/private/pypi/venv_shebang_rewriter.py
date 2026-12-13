@@ -1,7 +1,7 @@
 """Rewrites a console_script wrapper's shebang into a batch/shell-Python polyglot.
 
 Usage:
-    venv_shebang_rewriter.py <in_path> <out_path> <target_os>
+    venv_shebang_rewriter.py venv_shebang_rewriter <in_path> <out_path> <target_os>
 
 Input file format:
     A wheel `.data/scripts/*` script whose first line starts with `#!python`
@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Sequence
+
+_SUBCOMMAND = "venv_shebang_rewriter"
 
 
 def rewrite_shebang_bytes(content: bytes, target_os: str) -> bytes:
@@ -46,8 +48,38 @@ def rewrite_shebang_bytes(content: bytes, target_os: str) -> bytes:
     return header + rest
 
 
+def _consume_subcommand(argv: Sequence[str]) -> list[str]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        argv: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Remaining arguments after the leading subcommand. Exits with code 0
+        for help flags or code 1 for a missing or unknown subcommand.
+    """
+    prog = sys.argv[0]
+    usage = f"Usage: {prog} {_SUBCOMMAND} <in_path> <out_path> <target_os>"
+    if not argv:
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    subcommand = argv[0]
+    if subcommand in ("-h", "--help", "help"):
+        print(usage)
+        sys.exit(0)
+    if subcommand != _SUBCOMMAND:
+        print(
+            f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'",
+            file=sys.stderr,
+        )
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    return list(argv[1:])
+
+
 def main(argv: Sequence[str] | None = None) -> None:
-    args = sys.argv[1:] if argv is None else argv
+    raw_args = sys.argv[1:] if argv is None else argv
+    args = _consume_subcommand(raw_args)
     in_path, out_path, target_os = args[:3]
 
     with open(in_path, "rb") as in_file:
