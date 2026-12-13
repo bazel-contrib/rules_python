@@ -26,8 +26,11 @@ def _test_requirement_line_parsing(env):
         "foo @ https://example.org/a;param/foo-1.0-py3-none-any.whl": ("foo", [], ""),
         "foo @ https://example.org/a;param/foo-1.0-py3-none-any.whl ; os_name == 'a'": ("foo", [], "os_name == 'a'"),
         "foo @ https://example.org/a;param/foo-1.0-py3-none-any.whl;os_name=='a'": ("foo", [], "os_name=='a'"),
+        "foo @ https://example.org/foo-1.0-py3-none-any.whl ; platform_release == 'a;b'": ("foo", [], "platform_release == 'a;b'"),
         # No whitespace between the URL and the marker
         "foo @ https://example.org/foo-1.0-py3-none-any.whl; os_name == 'a'": ("foo", [], "os_name == 'a'"),
+        "foo @ https://example.org/foo-1.0-py3-none-any.whl;os_name==sys_platform": ("foo", [], "os_name==sys_platform"),
+        "foo @ https://example.org/foo-1.0-py3-none-any.whl;python_version not in '2.7' and (os_name == 'a' or extra == 'b')": ("foo", [], "python_version not in '2.7' and (os_name == 'a' or extra == 'b')"),
         "name [fred,bar] @ http://foo.com ; python_version=='2.7'": ("name", ["bar", "fred"], "python_version=='2.7'"),
         "name; (os_name=='a' or os_name=='b') and os_name=='c'": ("name", [], "(os_name=='a' or os_name=='b') and os_name=='c'"),
         "name@http://foo.com": ("name", [], ""),

@@ -152,11 +152,13 @@ Requires-Dist: baz; "Rev.Ersed" == extra
 Requires-Dist: dep @ https://x/dep.whl; extra == "url"
 Requires-Dist: dep2 @ https://x/a;param/dep2.whl ; extra == 'param'
 Requires-Dist: dep3 @ https://x/a;param/dep3.whl
+Requires-Dist: dep4 @ https://x/dep4.whl;os_name==sys_platform or extra=="unquoted"
+Requires-Dist: dep5 @ https://x/dep5.whl ; platform_release == 'a;b' and extra == 'quoted'
 """,
     )
 
     # The extras are from the markers, because there is no `Provides-Extra`.
-    got.provides_extra().contains_exactly(["param", "rev_ersed", "toml", "url"]).in_order()
+    got.provides_extra().contains_exactly(["param", "quoted", "rev_ersed", "toml", "unquoted", "url"]).in_order()
 
     # The requirements are kept as they are written.
     got.requires_dist().contains_exactly([
@@ -165,6 +167,8 @@ Requires-Dist: dep3 @ https://x/a;param/dep3.whl
         "dep @ https://x/dep.whl; extra == \"url\"",
         "dep2 @ https://x/a;param/dep2.whl ; extra == 'param'",
         "dep3 @ https://x/a;param/dep3.whl",
+        "dep4 @ https://x/dep4.whl;os_name==sys_platform or extra==\"unquoted\"",
+        "dep5 @ https://x/dep5.whl ; platform_release == 'a;b' and extra == 'quoted'",
     ]).in_order()
 
 _tests.append(_test_parse_metadata_without_provides_extra)
