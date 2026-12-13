@@ -452,7 +452,8 @@ def _rctx_execute(
         custom_reporter,
     )  # @unused
     self.execute_calls.append(arguments)
-    return struct(return_code = 0, stdout = "", stderr = "")
+    return_code = self.mock_execute_return_code(arguments) if self.mock_execute_return_code else 0
+    return struct(return_code = return_code, stdout = "", stderr = "")
 
 def _rctx_symlink(self, target, link_name):
     self.mock_files[str(link_name)] = {"target": str(target), "type": "symlink"}
@@ -464,6 +465,7 @@ def _rctx_new(
         mock_which = None,
         mock_downloads = None,
         mock_extracts = None,
+        mock_execute_return_code = None,
         os_name = "linux",
         arch_name = "x86_64"):
     """Create a mock repository_ctx object.
@@ -479,6 +481,8 @@ def _rctx_new(
             url to string or callable.
         mock_extracts: {type}`dict[string, dict[string, string]]` Dict mapping
             downloaded filename to a dict of extracted filename to content.
+        mock_execute_return_code: {type}`callable | None` Called with the
+            `execute` arguments to get the return code; 0 if unset.
         os_name: {type}`string` The OS name.
         arch_name: {type}`string` The architecture name.
 
@@ -498,6 +502,7 @@ def _rctx_new(
         mock_which = mock_which,
         mock_downloads = mock_downloads,
         mock_extracts = mock_extracts,
+        mock_execute_return_code = mock_execute_return_code,
         execute_calls = [],
         report_progress_calls = [],
         attr = struct(**attr),

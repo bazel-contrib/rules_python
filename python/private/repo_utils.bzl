@@ -388,9 +388,9 @@ def _mkdirs(mrctx, paths):
     if not mkdir_bin:
         return
     for i in range(0, len(outside), _MKDIR_BATCH_SIZE):
-        res = mrctx.execute([mkdir_bin, "-p"] + outside[i:i + _MKDIR_BATCH_SIZE])
-        if res.return_code != 0:
-            return
+        # A failed batch must not stop the later ones: failures are ignored,
+        # and each batch holds unrelated directories.
+        mrctx.execute([mkdir_bin, "-p"] + outside[i:i + _MKDIR_BATCH_SIZE])
 
 def _norm_path(mrctx, p):
     p = str(p)

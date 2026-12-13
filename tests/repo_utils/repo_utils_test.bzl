@@ -156,6 +156,23 @@ def _test_mkdirs_skips_existing_directories(env):
 
 _tests.append(_test_mkdirs_skips_existing_directories)
 
+def _test_mkdirs_continues_after_a_failed_batch(env):
+    # The first batch fails, e.g. because a parent is not a directory.
+    mock_rctx = mocks.rctx(
+        os_name = "linux",
+        mock_which = {"mkdir": "/bin/mkdir"},
+        mock_execute_return_code = lambda args: 1 if "/cache/d0" in args else 0,
+    )
+    dirs = ["/cache/d{}".format(i) for i in range(51)]
+
+    repo_utils.mkdirs(mock_rctx, dirs)
+
+    calls = mock_rctx.execute_calls
+    env.expect.that_int(len(calls)).equals(2)
+    env.expect.that_collection(calls[1][1:]).contains_exactly(["-p", "/cache/d50"]).in_order()
+
+_tests.append(_test_mkdirs_continues_after_a_failed_batch)
+
 def repo_utils_test_suite(name):
     """Create the test suite.
 
