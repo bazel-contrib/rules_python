@@ -49,7 +49,8 @@ def test_symlink_is_copied_and_restored(
 
     restore()
     assert path.is_symlink()
-    assert pathlib.Path(os.readlink(path)) == source
+    # Windows returns the target with a `\\?\` prefix, so compare the files.
+    assert os.path.samefile(os.readlink(path), source)
     assert path.read_text() == "original"
 
 
