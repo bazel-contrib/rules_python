@@ -257,6 +257,7 @@ def whl_library_deps_targets(
     # The targets of the extras use the same requirements, so the markers are
     # evaluated and the included packages are normalized once.
     cache = deps_cache(include)
+
     def _pkg_label(dep):
         # The dependencies without extras are returned as `foo[]`, if they
         # need to use the package without extras.
