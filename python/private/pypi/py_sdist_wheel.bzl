@@ -15,7 +15,6 @@ load(
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
     "TARGET_TOOLCHAIN_TYPE",
 )
-load("//python/private:version.bzl", "version")
 load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
 
 BOOTSTRAP_BUILD_PACKAGES = {
@@ -248,7 +247,7 @@ def _py_sdist_wheel_impl(ctx):
     else:
         parsed_dist, parsed_ver = "", ""
     dist = normalize_name(ctx.attr.distribution) if ctx.attr.distribution else parsed_dist
-    ver = version.normalize(ctx.attr.version) if ctx.attr.version else parsed_ver
+    ver = pypackaging.version.to_string(pypackaging.version.parse(ctx.attr.version)) if ctx.attr.version else parsed_ver
 
     whldir_name, whl_file_name = _resolve_sdist_output_names(ctx.attr.name)
     out_wheel_dir = ctx.actions.declare_directory(whldir_name)

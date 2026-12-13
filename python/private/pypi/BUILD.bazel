@@ -758,7 +758,6 @@ bzl_library(
         "//python/private:reexports",
         "//python/private:rule_builders",
         "//python/private:toolchain_types",
-        "//python/private:version",
         "@pypackaging.bzl//:pypackaging",
     ],
 )
