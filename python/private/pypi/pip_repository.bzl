@@ -222,14 +222,14 @@ def _pip_repository_impl(rctx):
     # platform-conditional requirements. Otherwise we'll blindly generate a
     # label referencing a package which may not be installed on the current
     # platform.
-    requirement_cycles = {
-        normalize_name(name): sorted([
-            member
-            for member in group_members(group)
-            if group_nodes([member]).keys()[0] in bzl_packages
-        ])
-        for name, group in requirement_cycles.items()
-    }
+    locked_cycles = {}
+    for name, group in requirement_cycles.items():
+        members = []
+        for member in group_members(group):
+            if group_nodes([member]).keys()[0] in bzl_packages:
+                members.append(member)
+        locked_cycles[normalize_name(name)] = sorted(members)
+    requirement_cycles = locked_cycles
 
     imports = [
         # NOTE: Maintain the order consistent with `buildifier`

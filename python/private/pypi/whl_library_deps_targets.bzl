@@ -380,14 +380,12 @@ def whl_library_deps_targets(
     dep_extras = hub_extras
     if group_label:
         # The extras that are members have public targets with the group.
-        dep_extras = dict(hub_extras or {}) | {
-            name: [
-                e
-                for e in member_extras
-                if e and (hub_extras == None or e in (hub_extras.get(name) or []))
-            ]
-            for name, member_extras in nodes.items()
-        }
+        dep_extras = dict(hub_extras or {})
+        for name, member_extras in nodes.items():
+            dep_extras[name] = []
+            for e in member_extras:
+                if e and (hub_extras == None or e in (hub_extras.get(name) or [])):
+                    dep_extras[name].append(e)
 
     # The targets of the extras use the same requirements, so the markers are
     # evaluated and the included packages are normalized once.
