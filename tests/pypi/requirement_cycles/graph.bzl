@@ -21,7 +21,6 @@ load(
     "PY_LIBRARY_PUBLIC_LABEL",
     "PY_SRCS_LABEL",
     "WHEEL_FILE",
-    "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
     "group_members",
     "group_name_by_package",
