@@ -120,8 +120,15 @@ def _resolve_extras(self_name, reqs, extras):
     The conditions of each extra are computed with a fixed point. The
     conditions are simplified (see `_condition`), a chain whose markers
     contradict each other is dropped and an extra keeps only the conditions
-    that are not implied by another one of its conditions, so that the
-    number of the conditions stays small.
+    that are not implied by another one of its conditions. Two conditions
+    that differ in a single variable are merged into one, e.g.
+    `python_version != "3.10"` or `python_version != "3.11"` is always
+    true, so that the number of the conditions stays small. The
+    alternatives in different variables, e.g. `python_version != "3.10"` or
+    `sys_platform != "win32"`, may still give a condition per chain, so an
+    extra that gets more than `_MAX_CONDITIONS` conditions is wanted
+    unconditionally, which selects more dependencies than needed but bounds
+    the work.
 
     Args:
         self_name: {type}`str` the normalized name of the package.
@@ -141,18 +148,22 @@ def _resolve_extras(self_name, reqs, extras):
     # the extra in the previous round and is not propagated yet.
     todo = []
     for x in extras or [""]:
-        if _add_condition(wanted, x, _ALWAYS):
+        if _add_condition(wanted, x, _ALWAYS) != None:
             todo.append((x, _ALWAYS))
 
-    # Every condition that is not implied by another one comes from a chain
-    # of extras without a cycle, and the n-th round adds the conditions of
-    # the chains of length n, so the number of rounds is bounded by the
-    # number of the extras.
-    max_rounds = len(todo) + 1
-    for req in self_reqs:
-        max_rounds += len(req.extras)
+    # The number of the conditions added to each extra, including the ones
+    # that were replaced by weaker or merged conditions later.
+    num_added = {}
 
-    for _ in range(max_rounds):
+    # Every round adds a condition to an extra, and an extra gets at most
+    # `_MAX_CONDITIONS` conditions before it is wanted unconditionally,
+    # after which no condition is added to it, so the number of rounds is
+    # bounded by the number of the extras times `_MAX_CONDITIONS + 2`.
+    max_extras = len(todo)
+    for req in self_reqs:
+        max_extras += len(req.extras)
+
+    for _ in range(max_extras * (_MAX_CONDITIONS + 2) + 1):
         if not todo:
             break
 
@@ -169,22 +180,35 @@ def _resolve_extras(self_name, reqs, extras):
                         continue
 
                     for x in req.extras:
-                        if _add_condition(wanted, x, combined):
-                            next_todo.append((x, combined))
+                        added = _add_condition(wanted, x, combined)
+                        if added == None:
+                            continue
+
+                        num_added[x] = num_added.get(x, 0) + 1
+                        if num_added[x] > _MAX_CONDITIONS:
+                            added = _ALWAYS
+                            wanted[x] = [_ALWAYS]
+                        next_todo.append((x, added))
 
         todo = next_todo
 
     return wanted
 
+# The maximum number of the conditions of an extra or a dependency, beyond
+# which it is wanted unconditionally. Real packages have a few conditions,
+# but the alternatives in different variables could give one per chain of
+# the extras, which is exponential in the length of the chains.
+_MAX_CONDITIONS = 64
+
 # The variables that are compared as versions and are simplified to a single
-# interval.
+# interval without some versions.
 _VERSION_VARIABLES = [
     "implementation_version",
     "python_full_version",
     "python_version",
 ]
 
-_VERSION_OPERATORS = ["<", "<=", "==", ">", ">="]
+_VERSION_OPERATORS = ["!=", "<", "<=", "==", ">", ">="]
 
 # The variables that are compared as strings and are simplified to a set of
 # the allowed or the excluded values. The `platform_machine` is not here,
@@ -203,9 +227,7 @@ def _condition(*, intervals = {}, values = {}, opaque = (), text = None):
 
     Args:
         intervals: {type}`dict[str, struct]` the interval of each version
-            variable, a struct with the `lower` and the `upper` bounds, each
-            is `None` or a struct with the `key` (the version sort key), the
-            `text` (the version as written) and `inclusive` fields.
+            variable, see `_interval`.
         values: {type}`dict[str, struct]` the values of each string
             variable, a struct with `allowed` ({type}`bool`) and `values`
             ({type}`tuple[str, ...]`, sorted), so that the variable either
@@ -230,6 +252,8 @@ def _condition(*, intervals = {}, values = {}, opaque = (), text = None):
             terms.append(_render_term(var, ">=" if lower.inclusive else ">", lower.text))
         if upper:
             terms.append(_render_term(var, "<=" if upper.inclusive else "<", upper.text))
+        for bound in interval.excluded:
+            terms.append(_render_term(var, "!=", bound.text))
 
     for var, value in values.items():
         op = "==" if value.allowed else "!="
@@ -247,6 +271,22 @@ def _condition(*, intervals = {}, values = {}, opaque = (), text = None):
     )
 
 _ALWAYS = _condition()
+
+def _interval(lower = None, upper = None, excluded = ()):
+    """Create the interval of a version variable.
+
+    Args:
+        lower: {type}`struct | None` the lower bound, a struct with the
+            `key` (the version sort key), the `text` (the version as
+            written) and `inclusive` fields.
+        upper: {type}`struct | None` the upper bound.
+        excluded: {type}`tuple[struct, ...]` the versions within the bounds
+            that are not allowed, sorted by the `key`.
+
+    Returns:
+        {type}`struct` the interval.
+    """
+    return struct(lower = lower, upper = upper, excluded = excluded)
 
 def _render_term(var, op, value):
     if "\"" in value:
@@ -350,14 +390,17 @@ def _item_condition(item):
         if var in _VERSION_VARIABLES and op in _VERSION_OPERATORS and "*" not in value:
             version = pypackaging.version.try_parse(value)
             if version != None:
-                bound = struct(key = version.key, text = value, inclusive = op in ["<=", "==", ">="])
+                bound = struct(key = version.key, text = value, inclusive = op in ["!=", "<=", "==", ">="])
+                if op == "!=":
+                    return _condition(intervals = {var: _interval(excluded = (bound,))})
+
                 lower = None
                 upper = None
                 if op in [">", ">=", "=="]:
                     lower = bound
                 if op in ["<", "<=", "=="]:
                     upper = bound
-                return _condition(intervals = {var: struct(lower = lower, upper = upper)})
+                return _condition(intervals = {var: _interval(lower, upper)})
 
         if var in _VALUE_VARIABLES and op in ["==", "!="]:
             return _condition(values = {var: struct(allowed = op == "==", values = (value,))})
@@ -424,13 +467,99 @@ def _intersect_intervals(interval, other):
     if upper == None or (other.upper != None and _is_tighter(other.upper, upper, -1)):
         upper = other.upper
 
+    return _normalize_interval(lower, upper, interval.excluded + other.excluded)
+
+def _normalize_interval(lower, upper, excluded):
+    """Create an interval with only the excluded versions within the bounds.
+
+    Args:
+        lower: {type}`struct | None` the lower bound, see `_interval`.
+        upper: {type}`struct | None` the upper bound.
+        excluded: {type}`list[struct]` the excluded versions, in any order
+            and possibly outside of the bounds.
+
+    Returns:
+        {type}`struct | None` the interval or `None` if it is empty.
+    """
+    for bound in excluded:
+        if lower != None and lower.inclusive and bound.key == lower.key:
+            lower = struct(key = lower.key, text = lower.text, inclusive = False)
+        if upper != None and upper.inclusive and bound.key == upper.key:
+            upper = struct(key = upper.key, text = upper.text, inclusive = False)
+
     if lower != None and upper != None:
         if lower.key > upper.key:
             return None
         if lower.key == upper.key and not (lower.inclusive and upper.inclusive):
             return None
 
-    return struct(lower = lower, upper = upper)
+    bounds = _interval(lower, upper)
+    kept = []
+    for bound in sorted(excluded, key = lambda b: b.key):
+        if kept and kept[-1].key == bound.key:
+            continue
+        if _contains(bounds, bound.key):
+            kept.append(bound)
+
+    return _interval(lower, upper, tuple(kept))
+
+def _contains(interval, key):
+    """Check if an interval contains a version.
+
+    Args:
+        interval: {type}`struct` the interval, see `_interval`.
+        key: the version sort key.
+
+    Returns:
+        {type}`bool` `True` if the version is allowed.
+    """
+    lower = interval.lower
+    if lower != None and (key < lower.key or (key == lower.key and not lower.inclusive)):
+        return False
+
+    upper = interval.upper
+    if upper != None and (key > upper.key or (key == upper.key and not upper.inclusive)):
+        return False
+
+    for bound in interval.excluded:
+        if bound.key == key:
+            return False
+    return True
+
+def _union_intervals(interval, other):
+    """Unite two version intervals.
+
+    Args:
+        interval: {type}`struct` the interval, see `_interval`.
+        other: {type}`struct` the other interval.
+
+    Returns:
+        {type}`struct | None` the union or `None` if it is not a single
+        interval, e.g. `< 3.9` or `> 3.10`.
+    """
+    if other.lower == None or (interval.lower != None and _is_tighter(interval.lower, other.lower, 1)):
+        interval, other = other, interval
+
+    # Now `interval` starts first.
+    excluded = list(interval.excluded) + list(other.excluded)
+    first_upper = interval.upper
+    if first_upper != None and other.lower != None:
+        if first_upper.key < other.lower.key:
+            return None
+        if first_upper.key == other.lower.key and not (first_upper.inclusive or other.lower.inclusive):
+            # The intervals meet at a version that neither of them allows.
+            excluded.append(first_upper)
+
+    upper = first_upper
+    if upper != None and (other.upper == None or _is_tighter(upper, other.upper, -1)):
+        upper = other.upper
+
+    kept = []
+    for bound in excluded:
+        if not _contains(interval, bound.key) and not _contains(other, bound.key):
+            kept.append(bound)
+
+    return _normalize_interval(interval.lower, upper, kept)
 
 def _is_tighter(bound, other, direction):
     """Check if a bound is tighter than another one.
@@ -500,6 +629,9 @@ def _implies(condition, other):
         if interval.upper != None:
             if inner.upper == None or _is_tighter(interval.upper, inner.upper, -1):
                 return False
+        for bound in interval.excluded:
+            if _contains(inner, bound.key):
+                return False
 
     for var, value in other.values.items():
         if var not in condition.values:
@@ -541,7 +673,88 @@ def _implies_values(value, other):
             return False
     return True
 
-def _add_condition(wanted, key, condition):
+def _union_values(value, other):
+    """Unite the values of a string variable.
+
+    Args:
+        value: {type}`struct` the values, see `_condition`.
+        other: {type}`struct` the other values.
+
+    Returns:
+        {type}`struct | None` the union or `None` if every value is allowed.
+    """
+    if value.allowed and other.allowed:
+        allowed = {v: None for v in value.values}
+        for v in other.values:
+            allowed[v] = None
+        return struct(allowed = True, values = tuple(sorted(allowed)))
+
+    if value.allowed:
+        value, other = other, value
+
+    # Now `value` excludes some values.
+    excluded = []
+    for v in value.values:
+        if (v in other.values) != other.allowed:
+            excluded.append(v)
+
+    if not excluded:
+        return None
+    return struct(allowed = False, values = tuple(excluded))
+
+def _merge(condition, other):
+    """Merge two conditions that differ in a single variable into one.
+
+    Args:
+        condition: {type}`struct` the condition, see `_condition`.
+        other: {type}`struct` the other condition.
+
+    Returns:
+        {type}`struct | None` the condition under which either of them
+        holds, or `None` if it is not a single condition.
+    """
+    if condition.opaque != other.opaque:
+        return None
+    if sorted(condition.intervals) != sorted(other.intervals):
+        return None
+    if sorted(condition.values) != sorted(other.values):
+        return None
+
+    intervals = dict(condition.intervals)
+    values = dict(condition.values)
+    differing = 0
+    for var, interval in other.intervals.items():
+        if intervals[var] == interval:
+            continue
+        differing += 1
+        union = _union_intervals(intervals[var], interval)
+        if union == None:
+            return None
+        if union == _interval():
+            intervals.pop(var)
+        else:
+            intervals[var] = union
+
+    for var, value in other.values.items():
+        if values[var] == value:
+            continue
+        differing += 1
+        union = _union_values(values[var], value)
+        if union == None:
+            values.pop(var)
+        else:
+            values[var] = union
+
+    if differing != 1:
+        return None
+
+    return _condition(
+        intervals = intervals,
+        values = values,
+        opaque = condition.opaque,
+    )
+
+def _add_condition(wanted, key, condition, merge = True):
     """Add a condition under which a key is wanted.
 
     Args:
@@ -549,19 +762,40 @@ def _add_condition(wanted, key, condition):
             it is modified in place.
         key: {type}`str` the key, e.g. an extra.
         condition: {type}`struct` the condition, see `_condition`.
+        merge: {type}`bool` whether to merge the condition with the existing
+            ones, see `_merge`. The markers of the dependencies are kept as
+            they are written.
 
     Returns:
-        {type}`bool` `True` if the condition was added, `False` if one of
-        the existing conditions of the key already covers it.
+        {type}`struct | None` the condition that was added, which is weaker
+        than `condition` if it was merged with an existing one, `_ALWAYS` if
+        there would be more than `_MAX_CONDITIONS` conditions, or `None` if
+        one of the existing conditions of the key already covers it.
     """
     conditions = wanted.get(key, [])
     for existing in conditions:
         if _implies(condition, existing):
-            return False
+            return None
+
+    # Each merge removes one of the conditions.
+    for _ in range(len(conditions) if merge else 0):
+        merged = None
+        for existing in conditions:
+            merged = _merge(existing, condition)
+            if merged != None:
+                conditions = [c for c in conditions if c != existing]
+                condition = merged
+                break
+        if merged == None:
+            break
 
     kept = [c for c in conditions if not _implies(c, condition)]
+    if len(kept) >= _MAX_CONDITIONS:
+        condition = _ALWAYS
+        kept = []
+
     wanted[key] = kept + [condition]
-    return True
+    return condition
 
 def _render(condition):
     """Render a condition as a marker.
@@ -592,7 +826,9 @@ def _add_reqs(deps, deps_select, dep, reqs, *, extras):
                         _add(deps, deps_select, dep)
                         return
 
-                    _add_condition(wanted, dep, combined)
+                    if _add_condition(wanted, dep, combined, merge = False) == _ALWAYS:
+                        _add(deps, deps_select, dep)
+                        return
 
     markers = {}
     for condition in wanted.get(dep, []):

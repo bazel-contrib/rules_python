@@ -347,6 +347,99 @@ def test_self_extras_alternative_paths_with_distinct_markers(env):
 
 _tests.append(test_self_extras_alternative_paths_with_distinct_markers)
 
+def test_self_extras_alternative_paths_with_excluded_versions(env):
+    """The alternative chains with excluded versions are merged.
+
+    Every extra requires the next one under two different `!=` markers, so
+    there are 2^21 chains from 'e0' to 'e21'. One of the two markers holds
+    for every version, so the conditions of each extra merge into one.
+
+    Args:
+        env: the test environment.
+    """
+    num_stages = 21
+    requires_dist = ["last_dep; extra == 'e{}'".format(num_stages)]
+    for i in range(num_stages):
+        for minor in [2 * i, 2 * i + 1]:
+            requires_dist.append(
+                "foo[e{j}]; extra == 'e{i}' and python_version != '3.{minor}'".format(
+                    i = i,
+                    j = i + 1,
+                    minor = minor,
+                ),
+            )
+
+    got = deps(
+        "foo",
+        requires_dist = requires_dist,
+        extras = ["e0"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["last_dep"])
+    env.expect.that_dict(got.deps_select).contains_exactly({})
+
+_tests.append(test_self_extras_alternative_paths_with_excluded_versions)
+
+def test_self_extras_excluded_versions(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'a' and python_version != '3.10'",
+            "foo[b]; extra == 'a' and python_version >= '3.12'",
+            "foo[c]; extra == 'b' and python_version >= '3.9'",
+            "foo[d]; extra == 'a' and python_version == '3.10'",
+            "foo[d]; extra == 'a' and python_version < '3.10'",
+            "foo[d]; extra == 'a' and python_version > '3.10' and python_version != '3.11'",
+            "foo[e]; extra == 'a' and python_version == '3.10' and python_version != '3.10'",
+            "b_dep; extra == 'b'",
+            "c_dep; extra == 'c' and python_version <= '3.10'",
+            "d_dep; extra == 'd'",
+            "e_dep; extra == 'e' and python_version < '3.11'",
+        ],
+        extras = ["a"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "b_dep": "python_version != \"3.10\"",
+        "c_dep": "(python_version < \"3.10\") and (python_version >= \"3.9\")",
+        "d_dep": "python_version != \"3.11\"",
+    })
+
+_tests.append(test_self_extras_excluded_versions)
+
+def test_self_extras_alternative_paths_in_different_variables(env):
+    """The conditions of the alternative chains are bounded.
+
+    Every extra requires the next one under a `python_version` or a
+    `sys_platform` marker, so there are 2^21 chains from 'e0' to 'e21' with
+    conditions that cannot be merged. An extra with too many conditions is
+    wanted unconditionally.
+
+    Args:
+        env: the test environment.
+    """
+    num_stages = 21
+    requires_dist = ["last_dep; extra == 'e{}'".format(num_stages)]
+    for i in range(num_stages):
+        requires_dist.append(
+            "foo[e{j}]; extra == 'e{i}' and python_version != '3.{i}'".format(i = i, j = i + 1),
+        )
+        requires_dist.append(
+            "foo[e{j}]; extra == 'e{i}' and sys_platform != 'p{i}'".format(i = i, j = i + 1),
+        )
+
+    got = deps(
+        "foo",
+        requires_dist = requires_dist,
+        extras = ["e0"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["last_dep"])
+    env.expect.that_dict(got.deps_select).contains_exactly({})
+
+_tests.append(test_self_extras_alternative_paths_in_different_variables)
+
 def test_self_extras_contradicting_chain_is_dropped(env):
     got = deps(
         "foo",
