@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import ast
+import tempfile
 import textwrap
 import unittest
+from pathlib import Path
 
-from python.private.py_test_main_validator import module_runs_tests
+from python.private.py_test_main_validator import main, module_runs_tests
 
 
 def _runs_tests(source: str) -> bool:
@@ -255,6 +257,30 @@ class ModuleRunsTestsTest(unittest.TestCase):
                 """
             )
         )
+
+
+class SubcommandValidationTest(unittest.TestCase):
+    def test_subcommand_validation(self):
+        self.assertEqual(main([]), 1)
+        self.assertEqual(main(["wrong_subcommand"]), 1)
+        for help_arg in ("-h", "--help", "help"):
+            self.assertEqual(main([help_arg]), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "sample_test.py"
+            src.write_text("import unittest\nunittest.main()\n")
+            out = Path(tmp) / "marker.txt"
+            self.assertEqual(
+                main(
+                    [
+                        "py_test_main_validator",
+                        f"--src={src}",
+                        f"--output={out}",
+                    ]
+                ),
+                0,
+            )
+            self.assertTrue(out.is_file())
 
 
 if __name__ == "__main__":
