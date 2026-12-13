@@ -55,7 +55,20 @@ def requirement(spec):
         marker = req.marker_str or "",
         # list[str]: sorted normalized extra names using `_` separators.
         extras = [e.replace("-", "_") for e in req.extras],
+        # str: the version of a `name==<version>` requirement, or `""` if the
+        # version is not pinned to a single version.
+        version = _pinned_version(req),
     )
+
+def _pinned_version(req):
+    if req.url or not req.specifier:
+        return ""
+
+    specs = req.specifier.specs
+    if len(specs) != 1 or specs[0].operator not in ("==", "===") or specs[0].version.endswith(".*"):
+        return ""
+
+    return specs[0].version
 
 def _strip_options(line):
     """Remove the `requirements.txt` options, which are not a part of PEP 508.
