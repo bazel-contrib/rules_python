@@ -72,6 +72,12 @@ Additional build-time Python package dependencies (PEP 517 `build-system.require
 evaluated in the `exec` configuration. To satisfy version constraints that conflict
 with the default bootstrap packages (e.g. `setuptools<70`), add the pinned package
 to `build_deps`; it takes precedence.
+
+The bootstrap packages (`pip`, `setuptools`, `wheel`, `packaging`, etc.) are
+pinned in `_RULE_DEPS` in `python/private/pypi/deps.bzl`. Installed wheels
+(e.g. from a pip hub) and `site-packages` import roots in `build_deps` come
+before them on `PYTHONPATH`; other import roots (e.g. a first-party
+`py_library`) come after them and cannot shadow a bootstrap package.
 """,
     ),
     "builder": lambda: attrb.Label(
@@ -389,6 +395,14 @@ Produces both:
 :::{note}
 The default builder uses the host system toolchain (`use_default_shell_env`)
 and only supports building wheels compatible with the host platform.
+:::
+
+:::{warning}
+C extensions are built with the host compiler, not the C/C++ toolchain. The
+host compiler, libc and environment are not part of the action key, so a
+remote cache may share outputs between hosts with different toolchains. Use a
+host-specific cache (e.g. via `--host_platform`) or do not rely on the remote
+cache for sdists with C extensions.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE

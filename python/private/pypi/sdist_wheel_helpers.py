@@ -56,6 +56,33 @@ def single_wheel_in(wheel_dir: Path, *, check_stray: bool = False) -> Path:
     return whls[0]
 
 
+_BACKEND_UNAVAILABLE_RE = re.compile(r"BackendUnavailable: Cannot import '([^']+)'")
+_MODULE_NOT_FOUND_RE = re.compile(r"ModuleNotFoundError: No module named '([^']+)'")
+
+
+def missing_build_backend_hint(output: str) -> str:
+    """Return a hint for a build backend or module missing from `build_deps`.
+
+    Builds run with `--no-index --no-build-isolation`, so a missing backend or
+    backend plugin only shows up as an import error in pip's output. Returns an
+    empty string when `output` has no such error.
+    """
+    match = _BACKEND_UNAVAILABLE_RE.search(output)
+    if match:
+        missing = f"build backend '{match.group(1)}'"
+    else:
+        match = _MODULE_NOT_FOUND_RE.search(output)
+        if not match:
+            return ""
+        missing = f"module '{match.group(1)}'"
+    return (
+        f"\nHint: The {missing} could not be imported. Builds run with "
+        "'--no-index --no-build-isolation', so the build backend, its plugins "
+        "and the sdist's pyproject.toml '[build-system] requires' must be "
+        "added to 'py_sdist_wheel.build_deps'."
+    )
+
+
 _HUNK_HEADER_RE = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 _UNSUPPORTED_PATCH_PREFIXES = (
     b"Binary files ",
