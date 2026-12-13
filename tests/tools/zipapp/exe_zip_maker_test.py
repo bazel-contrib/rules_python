@@ -1,6 +1,8 @@
 import hashlib
 import stat
 
+import pytest
+
 from tools.zipapp import exe_zip_maker
 
 
@@ -44,3 +46,41 @@ def test_create_exe_zip(tmp_path):
         "Output content should end with the zip content"
     )
     assert len(content) == len(expected_preamble) + len(zip_content)
+
+
+def test_subcommand_validation(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        exe_zip_maker.main([])
+    assert exc.value.code == 1
+
+    with pytest.raises(SystemExit) as exc:
+        exe_zip_maker.main(["wrong_subcommand"])
+    assert exc.value.code == 1
+
+    for help_arg in ("-h", "--help", "help"):
+        with pytest.raises(SystemExit) as exc:
+            exe_zip_maker.main([help_arg])
+        assert exc.value.code == 0
+
+    for help_arg in ("-h", "--help"):
+        with pytest.raises(SystemExit) as exc:
+            exe_zip_maker.main(["exe_zip_maker", help_arg])
+        assert exc.value.code == 0
+
+    with pytest.raises(SystemExit) as exc:
+        exe_zip_maker.main(["exe_zip_maker", "--help", "extra"])
+    assert exc.value.code == 1
+
+    with pytest.raises(SystemExit) as exc:
+        exe_zip_maker.main(["exe_zip_maker", "only", "two"])
+    assert exc.value.code == 1
+
+    preamble_path = tmp_path / "preamble.txt"
+    zip_path = tmp_path / "data.zip"
+    output_path = tmp_path / "output.exe"
+    preamble_path.write_bytes(b"#!/bin/bash\n%ZIP_HASH%\n")
+    zip_path.write_bytes(b"PK\x03\x04")
+    exe_zip_maker.main(
+        ["exe_zip_maker", str(preamble_path), str(zip_path), str(output_path)]
+    )
+    assert output_path.exists()

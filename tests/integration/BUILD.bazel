@@ -150,12 +150,6 @@ rules_python_integration_test(
 
 rules_python_integration_test(
     name = "uv_lock_workspace_test",
-    # Bazel 9 ignores WORKSPACE files, so only test versions that evaluate
-    # them.
-    bazel_versions = [
-        "7.7.0",
-        "8.5.1",
-    ],
     bzlmod = False,
     py_deps = [
         "@pypiserver//pypiserver",
@@ -181,6 +175,13 @@ pytest_test(
     size = "small",
     srcs = ["bzlmod_lockfile_runner_test.py"],
     deps = [":bzlmod_lockfile_test_lib"],
+)
+
+pytest_test(
+    name = "runner_test",
+    size = "small",
+    srcs = ["runner_test.py"],
+    deps = [":runner_lib"],
 )
 
 py_library(

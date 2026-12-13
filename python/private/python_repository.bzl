@@ -17,11 +17,64 @@
 
 load("//python:versions.bzl", "FREETHREADED", "INSTALL_ONLY")
 load(":auth.bzl", "get_auth")
+load(":envvars.bzl", "envvars")
 load(":pbs_manifest.bzl", "is_astral_static_libpython_build")
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":repo_utils.bzl", "repo_utils")
 load(":text_util.bzl", "render")
 
 STANDALONE_INTERPRETER_FILENAME = "STANDALONE_INTERPRETER"
+
+# First python-build-standalone release that ships `libpython*.dylib` with the
+# `@rpath/<dylib>` LC_ID_DYLIB already set, see
+# https://github.com/astral-sh/python-build-standalone/pull/914
+_DYLIB_ID_FIXED_RELEASE = 20251209
+
+def release_from_urls(urls):
+    """Returns the python-build-standalone release of the download.
+
+    Args:
+        urls: {type}`list[str]` The interpreter download URLs.
+
+    Returns:
+        {type}`int | None` The release date, e.g. `20251209`, taken from the
+        `.../<release>/<file>` part of the first URL, or `None` if it is not a
+        python-build-standalone style URL (for example a custom toolchain).
+    """
+    head_and_release, _, _ = urls[0].rpartition("/")
+    _, _, release = head_and_release.rpartition("/")
+    return int(release) if release.isdigit() else None
+
+def fix_up_dylib_id(rctx, dylib, *, release, logger):
+    """Sets the LC_ID_DYLIB of `lib/<dylib>` to `@rpath/<dylib>`.
+
+    python-build-standalone releases from `20251209` on already have that id, so
+    nothing is done for them. For older or unknown releases, if
+    `install_name_tool` is not on PATH, for example with a hermetic
+    `--repo_env=PATH=...`, the id is left as it is and a warning is logged
+    instead of failing the fetch.
+
+    Args:
+        rctx: {type}`repository_ctx` The repository context.
+        dylib: {type}`str` The dylib's file name, e.g. `libpython3.13.dylib`.
+        release: {type}`int | None` The python-build-standalone release, see
+            {obj}`release_from_urls`.
+        logger: The logger to use.
+    """
+    if release and release >= _DYLIB_ID_FIXED_RELEASE:
+        return
+    install_name_tool = repo_utils.which_unchecked(rctx, "install_name_tool").binary
+    if not install_name_tool:
+        logger.warn(lambda: (
+            "install_name_tool not found on PATH; leaving the LC_ID_DYLIB " +
+            "of lib/{} unchanged"
+        ).format(dylib))
+        return
+    repo_utils.execute_checked(
+        rctx,
+        op = "python_repository.FixUpDyldIdPath",
+        arguments = [install_name_tool, "-id", "@rpath/{}".format(dylib), "lib/{}".format(dylib)],
+        logger = logger,
+    )
 
 def is_standalone_interpreter(rctx, python_interpreter_path, *, logger = None):
     """Query a python interpreter target for whether or not it's a rules_rust provided toolchain
@@ -60,7 +113,7 @@ def _get_pycache_root(rctx):
         {type}`path | None` The path to the pycache root, or None if it couldn't
         be created.
     """
-    res = rctx.getenv("RULES_PYTHON_PYCACHE_DIR")
+    res = rctx.getenv(envvars.PYCACHE_DIR)
     if res and res.lower() in ("/dev/null", "nul"):
         return None
 
@@ -231,36 +284,25 @@ def _python_repository_impl(rctx):
             python_short_version,
             "d" if debug else "",
         )
-        repo_utils.execute_checked(
-            rctx,
-            op = "python_repository.FixUpDyldIdPath",
-            arguments = [repo_utils.which_checked(rctx, "install_name_tool"), "-id", "@rpath/{}".format(dylib), "lib/{}".format(dylib)],
-            logger = logger,
-        )
+        fix_up_dylib_id(rctx, dylib, release = release_from_urls(urls), logger = logger)
 
     _create_pycache_symlinks(rctx, logger)
     python_bin = "python.exe" if ("windows" in platform) else "bin/python3"
 
     if "linux" in platform:
         # Workaround around https://github.com/astral-sh/python-build-standalone/issues/231
-        for url in urls:
-            head_and_release, _, _ = url.rpartition("/")
-            _, _, release = head_and_release.rpartition("/")
-            if not release.isdigit():
-                # Maybe this is some custom toolchain, so skip this
-                break
-
-            if int(release) >= 20240224:
-                # Starting with this release the Linux toolchains have infinite symlink loop
-                # on host platforms that are not Linux. Delete the files no
-                # matter the host platform so that the cross-built artifacts
-                # are the same irrespective of the host platform we are
-                # building on.
-                #
-                # Link to the first affected release:
-                # https://github.com/astral-sh/python-build-standalone/releases/tag/20240224
-                rctx.delete("share/terminfo")
-                break
+        # A release of None is some custom toolchain, so skip this.
+        release = release_from_urls(urls)
+        if release and release >= 20240224:
+            # Starting with this release the Linux toolchains have infinite symlink loop
+            # on host platforms that are not Linux. Delete the files no
+            # matter the host platform so that the cross-built artifacts
+            # are the same irrespective of the host platform we are
+            # building on.
+            #
+            # Link to the first affected release:
+            # https://github.com/astral-sh/python-build-standalone/releases/tag/20240224
+            rctx.delete("share/terminfo")
 
     glob_include = []
     glob_exclude = [
@@ -446,5 +488,5 @@ function defaults (e.g. `single_version_override` for `MODULE.bazel` files.
         ),
         "_rule_name": attr.string(default = "python_repository"),
     },
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )

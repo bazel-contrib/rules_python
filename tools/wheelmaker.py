@@ -12,6 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Builds a Python wheel archive from rule inputs and metadata.
+
+Usage:
+    wheelmaker.py wheelmaker --name <name> --version <ver> --metadata_file <file>
+        --name_file <file> --input_file_list <file> [options]
+
+Input file format:
+    `--input_file_list` lists `package_path;real_path` entries one per line;
+    `--metadata_file` contains UTF-8 PEP 566 core metadata headers.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -28,6 +39,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 _ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
+_SUBCOMMAND = "wheelmaker"
 
 
 def commonpath(path1, path2):
@@ -398,14 +410,17 @@ def get_new_requirement_line(reqs_text: str, extra: str) -> str:
         req_spec = str(req.specifier)
 
     base = f"Requires-Dist: {req.name}{req_extra_deps}{req_spec}"
+    # PEP 508 requires whitespace before `;` after a URL, because `;` is a
+    # valid URL character.
+    sep = " ; " if req.url else "; "
 
     if req.marker:
         if extra:
-            return f"{base}; ({req.marker}) and {extra}"
+            return f"{base}{sep}({req.marker}) and {extra}"
         else:
-            return f"{base}; {req.marker}"
+            return f"{base}{sep}{req.marker}"
     elif extra:
-        return f"{base}; {extra}"
+        return f"{base}{sep}{extra}"
     else:
         return base
 
@@ -437,8 +452,40 @@ def resolve_argument_stamp(
     return argument
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Builds a python wheel")
+def _consume_subcommand(argv: Sequence[str]) -> list[str]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        argv: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Remaining arguments after the leading subcommand. Exits with code 0
+        for help flags or code 1 for a missing or unknown subcommand.
+    """
+    prog = sys.argv[0]
+    usage = f"Usage: {prog} {_SUBCOMMAND} [args...]"
+    if not argv:
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    subcommand = argv[0]
+    if subcommand in ("-h", "--help", "help"):
+        print(usage)
+        sys.exit(0)
+    if subcommand != _SUBCOMMAND:
+        print(
+            f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'",
+            file=sys.stderr,
+        )
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    return list(argv[1:])
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog=f"{sys.argv[0]} {_SUBCOMMAND}",
+        description="Builds a python wheel",
+    )
     metadata_group = parser.add_argument_group("Wheel name, version and platform")
     metadata_group.add_argument(
         "--name", required=True, type=str, help="Name of the distribution"
@@ -552,7 +599,7 @@ def parse_args() -> argparse.Namespace:
         help="Pass in the stamp info file for stamping",
     )
 
-    return parser.parse_args(sys.argv[1:])
+    return parser.parse_args(argv)
 
 
 def _parse_file_pairs(content: list[str]) -> list[list[str]]:
@@ -562,8 +609,9 @@ def _parse_file_pairs(content: list[str]) -> list[list[str]]:
     return [i.split(";", maxsplit=1) for i in content or []]
 
 
-def main() -> None:
-    arguments = parse_args()
+def main(argv: Sequence[str] | None = None) -> None:
+    raw_args = sys.argv[1:] if argv is None else argv
+    arguments = parse_args(_consume_subcommand(raw_args))
 
     input_files = _parse_file_pairs(arguments.input_file)
     extra_distinfo_file = _parse_file_pairs(arguments.extra_distinfo_file)

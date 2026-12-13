@@ -4,5 +4,5 @@ version = "0.0.0"
 requires-python = ">=3.14"
 dependencies = [
     "requests",
-    "certifi>=2026.10.19", # https://security.snyk.io/vuln/SNYK-PYTHON-CERTIFI-5805047
+    "certifi>=2026.11.20", # https://security.snyk.io/vuln/SNYK-PYTHON-CERTIFI-5805047
 ]
