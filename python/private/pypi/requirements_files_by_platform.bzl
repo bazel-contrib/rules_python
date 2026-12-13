@@ -67,7 +67,7 @@ def _platform(platform_string, python_version = None):
     # `cp313.0_linux_x86_64` for `3.13.0rc1`.
     release = ".".join([
         str(part)
-        for part in pypackaging.version.try_parse(python_version).release[:3]
+        for part in pypackaging.version.parse(python_version).release[:3]
     ])
     major, _, tail = release.partition(".")
 
