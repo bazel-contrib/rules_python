@@ -1,16 +1,45 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("//python:py_binary.bzl", "py_binary")
+load("//python:py_library.bzl", "py_library")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 load("//python/uv:lock.bzl", "lock")
+load(":coverage_python_versions.bzl", "COVERAGE_PYTHON_VERSIONS")
+load(":gen_coverage_wheels.bzl", "gen_coverage_wheels")
 
 package(default_visibility = ["//:__subpackages__"])
 
-exports_files(["uv.lock"])
+_MAIN_MODULE = "python.private.coverage.gen_coverage_wheels"
+
+# The `gen_coverage_wheels.py` tool needs `tomllib`, i.e. Python 3.11 or newer.
+_PYTHON_VERSION = "3.14"
+
+exports_files([
+    "coverage_wheels.bzl",
+    "uv.lock",
+])
 
 distribution_filegroup(
     name = "distribution",
 )
 
-# Run `bazel run //python/private/coverage:requirements.update` to update the
-# `uv.lock` file.
+bzl_library(
+    name = "coverage_workspace",
+    srcs = ["coverage_workspace.bzl"],
+    deps = [
+        ":coverage_wheels",
+        "//python/private:bazel_tools",
+        "//python/private:repo_utils",
+        "//python/private:text_util",
+        "//python/private/pypi:default_platforms",
+        "//python/private/pypi:platform",
+        "//python/private/pypi:select_whl",
+        "//python/private/pypi:whl_repo_name",
+    ],
+)
+
+# Updates the `uv.lock` file only. Run
+# `bazel run //python/private/coverage:coverage_wheels.update` instead, which
+# also updates the `coverage_wheels.bzl` file that is generated from it.
 lock(
     name = "requirements",
     srcs = ["pyproject.toml"],
@@ -18,4 +47,62 @@ lock(
     args = [
         "--upgrade",  # always upgrade
     ],
+)
+
+py_library(
+    name = "gen_coverage_wheels_lib",
+    srcs = ["gen_coverage_wheels.py"],
+    deps = [
+        "//python/runfiles",
+        "@pypi__packaging//:lib",
+    ],
+)
+
+py_binary(
+    name = "gen_coverage_wheels_bin",
+    main_module = _MAIN_MODULE,
+    python_version = _PYTHON_VERSION,
+    deps = [":gen_coverage_wheels_lib"],
+)
+
+# The WORKSPACE toolchains cannot read the `uv.lock` file, so the `coverage`
+# wheels that it selects for each Python version are checked in as the
+# `coverage_wheels.bzl` file. `//tests/coverage:coverage_wheels_test` checks
+# that it is up to date.
+gen_coverage_wheels(
+    name = "coverage_wheels_gen",
+    lock = "uv.lock",
+    python_versions = COVERAGE_PYTHON_VERSIONS,
+)
+
+# Run `bazel run //python/private/coverage:coverage_wheels.update` to update
+# the `uv.lock` file and then the `coverage_wheels.bzl` file.
+py_binary(
+    name = "coverage_wheels.update",
+    args = [
+        "--lock=python/private/coverage/uv.lock",
+        "--out=python/private/coverage/coverage_wheels.bzl",
+        "--python_versions=" + ",".join(COVERAGE_PYTHON_VERSIONS),
+        "--lock_runner=$(rlocationpath :requirements.update)",
+    ],
+    data = [":requirements.update"],
+    main_module = _MAIN_MODULE,
+    python_version = _PYTHON_VERSION,
+    tags = ["manual"],
+    deps = [":gen_coverage_wheels_lib"],
+)
+
+bzl_library(
+    name = "coverage_python_versions",
+    srcs = ["coverage_python_versions.bzl"],
+)
+
+bzl_library(
+    name = "coverage_wheels",
+    srcs = ["coverage_wheels.bzl"],
+)
+
+bzl_library(
+    name = "gen_coverage_wheels",
+    srcs = ["gen_coverage_wheels.bzl"],
 )

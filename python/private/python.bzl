@@ -17,6 +17,10 @@
 load("@bazel_features//:features.bzl", "bazel_features")
 load("@pypackaging.bzl", "pypackaging")
 load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "PLATFORMS")
+load(
+    "//python/private/coverage:coverage_python_versions.bzl",
+    "COVERAGE_PYTHON_VERSIONS",
+)
 load(":auth.bzl", "AUTH_ATTRS")
 load(":envvars.bzl", "envvars")
 load(":full_version.bzl", "full_version")
@@ -40,22 +44,6 @@ load(
     "sorted_host_platform_names",
     "sorted_host_platforms",
 )
-
-# The `X.Y` Python versions that the `rules_python_coverage` pip hub is created
-# for in `MODULE.bazel`.
-# LINT.IfChange(coverage_python_versions)
-_COVERAGE_PYTHON_VERSIONS = [
-    # keep-sorted start numeric=yes
-    "3.9",
-    "3.10",
-    "3.11",
-    "3.12",
-    "3.13",
-    "3.14",
-    "3.15",
-    # keep-sorted end
-]
-# LINT.ThenChange(//MODULE.bazel:coverage_python_versions)
 
 def parse_modules(
         *,
@@ -330,7 +318,7 @@ def _python_impl(module_ctx):
         major_minor, _, _ = full_python_version.rpartition(".")
         if (
             kwargs["register_coverage_tool"] and
-            major_minor in _COVERAGE_PYTHON_VERSIONS
+            major_minor in COVERAGE_PYTHON_VERSIONS
         ):
             coverage_python_versions.append(full_python_version)
 

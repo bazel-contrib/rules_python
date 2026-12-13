@@ -101,11 +101,10 @@ integration test.
    ```
    bazel run //dev:all_requirements.update
    ```
-1. Bump the coverage dependencies using the script using:
+1. Bump the coverage dependencies and the `coverage_wheels.bzl` file that
+   the WORKSPACE toolchains use:
    ```
-   bazel run //dev/update_deps:update_coverage_deps -- <VERSION>[@<MIN_PYTHON>]...
-   # for example, to use 7.17.0 with Python 3.15 and newer and 7.10.7 otherwise:
-   # bazel run //dev/update_deps:update_coverage_deps -- 7.10.7 7.17.0@3.15
+   bazel run //python/private/coverage:coverage_wheels.update
    ```
 
 ## Updating tool dependencies
