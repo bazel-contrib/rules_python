@@ -55,21 +55,37 @@ def to_pep508(line):
     """
     spec = _strip_options(line)
 
-    head, semicolon, marker = spec.partition(";")
-    name, at, url = head.partition("@")
-    if at:
-        # PEP 508 does not allow a version for the direct URL requirements,
-        # but `name==version @ url` has always been accepted here, so that
-        # the version of the distribution is known.
-        name, _, _ = name.partition("==")
+    # The `@` of a direct URL is before the first `;`, which is either in the
+    # URL or the start of the marker, so an `@` in a marker is not matched.
+    if "@" not in spec.partition(";")[0]:
+        return spec
 
-        # PEP 508 needs a whitespace between the URL and the marker, but
-        # `name @ url; marker` is accepted by `pip` in the requirements files.
-        spec = name + at + url.rstrip()
-        if semicolon:
-            spec += " ;" + marker
+    name, at, url = spec.partition("@")
 
-    return spec
+    # PEP 508 does not allow a version for the direct URL requirements, but
+    # `name==version @ url` has always been accepted here, so that the version
+    # of the distribution is known.
+    name, _, _ = name.partition("==")
+
+    # The URL may have a `;`, e.g. for the URL parameters, so only the last
+    # `;` may start the marker. It does so only if the text after it cannot be
+    # a part of the URL, i.e. it has a whitespace or a quote, which the markers
+    # need for the values.
+    head, semicolon, marker = url.rpartition(";")
+    if not semicolon or not _is_marker(marker):
+        return name + at + url.rstrip()
+
+    # PEP 508 needs a whitespace between the URL and the marker, but
+    # `name @ url; marker` is accepted by `pip` in the requirements files.
+    return name + at + head.rstrip() + " ;" + marker
+
+def _is_marker(text):
+    """Check if the text after a `;` of a direct URL is a marker."""
+    text = text.strip()
+    for c in (" ", "\t", "\"", "'"):
+        if c in text:
+            return True
+    return False
 
 def _strip_options(line):
     """Remove the `requirements.txt` options, which are not a part of PEP 508.

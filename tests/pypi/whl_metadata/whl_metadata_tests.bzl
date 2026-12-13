@@ -150,17 +150,21 @@ Version: 0.0.1
 Requires-Dist: bar; python_version < "3.11" and extra == 'toml'
 Requires-Dist: baz; "Rev.Ersed" == extra
 Requires-Dist: dep @ https://x/dep.whl; extra == "url"
+Requires-Dist: dep2 @ https://x/a;param/dep2.whl ; extra == 'param'
+Requires-Dist: dep3 @ https://x/a;param/dep3.whl
 """,
     )
 
     # The extras are from the markers, because there is no `Provides-Extra`.
-    got.provides_extra().contains_exactly(["rev_ersed", "toml", "url"]).in_order()
+    got.provides_extra().contains_exactly(["param", "rev_ersed", "toml", "url"]).in_order()
 
     # The requirements are kept as they are written.
     got.requires_dist().contains_exactly([
         "bar; python_version < \"3.11\" and extra == 'toml'",
         "baz; \"Rev.Ersed\" == extra",
         "dep @ https://x/dep.whl; extra == \"url\"",
+        "dep2 @ https://x/a;param/dep2.whl ; extra == 'param'",
+        "dep3 @ https://x/a;param/dep3.whl",
     ]).in_order()
 
 _tests.append(_test_parse_metadata_without_provides_extra)

@@ -22,6 +22,10 @@ def _test_requirement_line_parsing(env):
     want = {
         " name1[ foo ] ": ("name1", ["foo"], ""),
         "Name[foo]": ("name", ["foo"], ""),
+        # The `;` of the URL parameters is not the start of the marker
+        "foo @ https://example.org/a;param/foo-1.0-py3-none-any.whl": ("foo", [], ""),
+        "foo @ https://example.org/a;param/foo-1.0-py3-none-any.whl ; os_name == 'a'": ("foo", [], "os_name == 'a'"),
+        "foo @ https://example.org/a;param/foo-1.0-py3-none-any.whl;os_name=='a'": ("foo", [], "os_name=='a'"),
         # No whitespace between the URL and the marker
         "foo @ https://example.org/foo-1.0-py3-none-any.whl; os_name == 'a'": ("foo", [], "os_name == 'a'"),
         "name [fred,bar] @ http://foo.com ; python_version=='2.7'": ("name", ["bar", "fred"], "python_version=='2.7'"),
