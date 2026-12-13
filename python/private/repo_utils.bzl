@@ -17,8 +17,7 @@
 This code should only be loaded and used during the repository phase.
 """
 
-REPO_DEBUG_ENV_VAR = "RULES_PYTHON_REPO_DEBUG"
-REPO_VERBOSITY_ENV_VAR = "RULES_PYTHON_REPO_DEBUG_VERBOSITY"
+load(":envvars.bzl", "envvars")
 
 def _is_repo_debug_enabled(mrctx):
     """Tells if debbugging output is requested during repo operatiosn.
@@ -29,7 +28,7 @@ def _is_repo_debug_enabled(mrctx):
     Returns:
         True if enabled, False if not.
     """
-    return mrctx.getenv(REPO_DEBUG_ENV_VAR) == "1"
+    return mrctx.getenv(envvars.REPO_DEBUG) == "1"
 
 def _logger(mrctx = None, name = None, verbosity_level = None, printer = None, mod = None):
     """Creates a logger instance for printing messages.
@@ -65,7 +64,7 @@ def _logger(mrctx = None, name = None, verbosity_level = None, printer = None, m
         if _is_repo_debug_enabled(mrctx):
             default_verbosity_level = "DEBUG"
 
-        env_var_verbosity = mrctx.getenv(REPO_VERBOSITY_ENV_VAR)
+        env_var_verbosity = mrctx.getenv(envvars.REPO_DEBUG_VERBOSITY)
         verbosity_level = env_var_verbosity or default_verbosity_level
 
     verbosity = {
