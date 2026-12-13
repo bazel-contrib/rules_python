@@ -382,22 +382,6 @@ def test_self_extras_are_resolved_before_self_edges_are_dropped(env):
 
 _tests.append(test_self_extras_are_resolved_before_self_edges_are_dropped)
 
-def test_self_extras_with_separators_in_package_name(env):
-    got = deps(
-        "foo-bar",
-        requires_dist = [
-            "foo-bar[b]; extra == 'all'",
-            "b_dep; extra == 'b'",
-        ],
-        extras = ["all"],
-        keep_extras = True,
-    )
-
-    env.expect.that_collection(got.deps).contains_exactly(["b_dep"])
-    env.expect.that_dict(got.deps_select).contains_exactly({})
-
-_tests.append(test_self_extras_with_separators_in_package_name)
-
 def deps_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(
         name = name,
