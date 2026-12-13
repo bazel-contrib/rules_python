@@ -21,6 +21,7 @@ import re
 import shlex
 import subprocess
 import unittest
+from collections.abc import Callable
 
 _logger = logging.getLogger(__name__)
 
@@ -40,6 +41,39 @@ def _windows_short_base_dir(outer_test_tmpdir: pathlib.Path) -> pathlib.Path | N
             digest = hashlib.sha256(str(outer_test_tmpdir).encode()).hexdigest()[:8]
             return parent.parent / digest
     return None
+
+
+def make_writable(path: pathlib.Path) -> Callable[[], None]:
+    """Makes a workspace file safe to change and returns how to undo it.
+
+    The workspace files are runfiles symlinks into the source tree, so
+    writing through them changes the sources. Bazel then doesn't upload the
+    test result to the cache (`--guard_against_concurrent_changes`), and a
+    local run leaves edits in the checkout. A symlink is replaced by a copy
+    of its target; undoing restores the symlink. A regular file gets its
+    content back, and a file that doesn't exist yet is removed.
+
+    Args:
+        path: The workspace file the test will write, replace, or remove.
+
+    Returns:
+        A function that undoes the test's changes to `path`.
+    """
+    if path.is_symlink():
+        target = os.readlink(path)
+        content = path.read_bytes()
+        path.unlink()
+        path.write_bytes(content)
+
+        def restore_symlink() -> None:
+            path.unlink(missing_ok=True)
+            os.symlink(target, path)
+
+        return restore_symlink
+    if path.exists():
+        content = path.read_bytes()
+        return lambda: path.write_bytes(content)
+    return lambda: path.unlink(missing_ok=True)
 
 
 class ExecuteError(Exception):
@@ -135,6 +169,16 @@ class TestCase(unittest.TestCase):
         self.bazel_flags = (
             [] if self.bzlmod else ["--noenable_bzlmod", "--enable_workspace"]
         )
+
+    def make_workspace_files_writable(self, *paths: str) -> None:
+        """Lets the test change workspace files without changing the sources.
+
+        Args:
+            *paths: Paths relative to the workspace root; see
+                `make_writable()`. The changes are undone when the test ends.
+        """
+        for path in paths:
+            self.addCleanup(make_writable(self.repo_root / path))
 
     def run_bazel(self, *args: str, check: bool = True) -> ExecuteResult:
         """Run a bazel invocation.

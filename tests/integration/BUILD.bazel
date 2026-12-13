@@ -183,6 +183,13 @@ pytest_test(
     deps = [":bzlmod_lockfile_test_lib"],
 )
 
+pytest_test(
+    name = "runner_test",
+    size = "small",
+    srcs = ["runner_test.py"],
+    deps = [":runner_lib"],
+)
+
 py_library(
     name = "runner_lib",
     srcs = ["runner.py"],
