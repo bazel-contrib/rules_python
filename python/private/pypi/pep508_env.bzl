@@ -270,7 +270,7 @@ platform_machine_conditions = {
 }
 
 platform_machine_select_map = {
-    "//python/config_settings/platform_machine:" + value: value
+    str(Label("//python/config_settings/platform_machine:" + value)): value
     for value in platform_machine_conditions
 } | {
     # The value is empty string if it cannot be determined:
@@ -297,7 +297,7 @@ platform_system_values = {
 }
 
 platform_system_select_map = {
-    "//python/config_settings/platform_system:" + py_system: py_system
+    str(Label("//python/config_settings/platform_system:" + py_system)): py_system
     for py_system in platform_system_values.values()
 } | {
     # The value is empty string if it cannot be determined:

@@ -11,7 +11,7 @@ _DEFAULT = "//conditions:default"
 _PUBLIC = ["//visibility:public"]
 
 # No platform has this constraint value, so it never matches.
-_NEVER = "@platforms//:incompatible"  # buildifier: disable=unnamed-macro
+_NEVER = "@platforms//:incompatible"
 
 # buildifier: disable=unnamed-macro
 def platform_machine_config_settings():
@@ -52,18 +52,16 @@ def platform_machine_config_settings():
             name = value,
             actual = select(actual),
             visibility = _PUBLIC,
-        )  # buildifier: disable=unnamed-macro
+        )
 
 # buildifier: disable=unnamed-macro
 def platform_system_config_settings():
-    """Define a target for each value of the `platform_system` marker.
-    """
-    _os_config_settings(platform_system_values)  # buildifier: disable=unnamed-macro
+    """Define a target for each value of the `platform_system` marker."""
+    _os_config_settings(platform_system_values)
 
 # buildifier: disable=unnamed-macro
 def sys_platform_config_settings():
-    """Define a target for each value of the `sys_platform` marker.
-    """
+    """Define a target for each value of the `sys_platform` marker."""
     _os_config_settings(sys_platform_values)
 
 def _os_config_settings(values):
