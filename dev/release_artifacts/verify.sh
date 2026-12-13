@@ -2,7 +2,9 @@
 # Checks the files built by build.sh for the platform with the Rust target
 # triple TRIPLE: that Linux files are statically linked, that Linux and Windows
 # files are for the right CPU, and that macOS files don't require a newer macOS
-# than users may have.
+# than users may have. TRIPLE "linux" checks the Linux files of
+# cross_compiled_artifacts, and "cross" the files of cross_built_artifacts;
+# see upload_cross_built.sh.
 #
 # Usage: dev/release_artifacts/verify.sh TRIPLE
 set -euo pipefail
@@ -14,15 +16,18 @@ cd "$(dirname "$0")/../.."
 
 if [[ "$triple_arg" == "linux" ]]; then
   manifest="bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt"
+elif [[ "$triple_arg" == "cross" ]]; then
+  manifest="bazel-bin/dev/release_artifacts/cross_built_artifacts.txt"
 else
   manifest="bazel-bin/dev/release_artifacts/artifacts_for_release.txt"
 fi
 
 # The target lists the paths of its files in a manifest; see release_files.bzl.
 while IFS= read -r bin; do
-  if [[ "$triple_arg" == "linux" ]]; then
+  if [[ "$triple_arg" == "linux" || "$triple_arg" == "cross" ]]; then
     name="${bin##*/}"
-    if [[ "$name" =~ ^.+-(aarch64|armv7|i686|powerpc64le|riscv64gc|x86_64)-(.+)$ ]]; then
+    # Drops the .exe extension of Windows files.
+    if [[ "${name%.exe}" =~ ^.+-(aarch64|armv7|i686|powerpc64le|riscv64gc|x86_64)-(.+)$ ]]; then
       triple="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
     else
       echo "::error::$bin: cannot parse triple from $name"
@@ -61,11 +66,31 @@ while IFS= read -r bin; do
       fi
       ;;
     *-apple-darwin)
-      minos="$(otool -l "$bin" | awk '
-        $2 == "LC_BUILD_VERSION" || $2 == "LC_VERSION_MIN_MACOSX" { found = 1 }
-        found && minos == "" && ($1 == "minos" || $1 == "version") { minos = $2 }
-        END { print minos }
-      ')"
+      if command -v otool > /dev/null; then
+        minos="$(otool -l "$bin" | awk '
+          $2 == "LC_BUILD_VERSION" || $2 == "LC_VERSION_MIN_MACOSX" { found = 1 }
+          found && minos == "" && ($1 == "minos" || $1 == "version") { minos = $2 }
+          END { print minos }
+        ')"
+      else
+        # E.g. on Linux, which cross-builds the macOS files.
+        minos="$(python3 dev/release_artifacts/macho_minos.py "$bin")"
+      fi
+      # The files may be cross-compiled, so check that they're for the right
+      # CPU.
+      case "$triple" in
+        aarch64-*) cpu="arm64" ;;
+        x86_64-*) cpu="x86_64" ;;
+        *)
+          echo "::error::$bin: no CPU check for $triple"
+          exit 1
+          ;;
+      esac
+      info="$(file -L -b "$bin")"
+      if [[ "$info" != "Mach-O 64-bit $cpu executable"* ]]; then
+        echo "::error::$bin isn't a $cpu Mach-O executable: $info"
+        exit 1
+      fi
       if [[ -z "$minos" || "${minos%%.*}" -gt 11 ]]; then
         echo "::error::$bin requires macOS ${minos:-<unknown>}; expected 11 or lower"
         exit 1

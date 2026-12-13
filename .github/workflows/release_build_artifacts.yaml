@@ -4,6 +4,10 @@
 #   see dev/release_artifacts/build.sh. Linux x86_64 runners cross-compile the
 #   files for other Linux CPUs. macOS and Windows files need those OSes' SDKs,
 #   so they're built on those OSes.
+#   With `artifacts_source: buildkite`, the files that BazelCI cross-built
+#   from Linux for the commit are downloaded instead; see
+#   dev/release_artifacts/download_from_buildkite.py. Only
+#   i686-pc-windows-msvc, which isn't cross-built, is still built here.
 # - `SHA256SUMS`, `artifacts_manifest.json`, and `artifacts_manifest.bzl` for
 #   the built platform binaries.
 # - The release source archive (`rules_python-<ref>.tar.gz`) and
@@ -18,6 +22,14 @@ on:
         description: "The git ref (e.g. release tag) to build. Defaults to the selected ref."
         required: false
         type: string
+      artifacts_source:
+        description: >-
+          Where the platform files come from: "build" builds them on GitHub
+          runners, "buildkite" downloads the files that BazelCI cross-built for
+          the ref's commit. "buildkite" needs the BUILDKITE_API_TOKEN secret.
+        required: false
+        type: string
+        default: build
 
 permissions:
   contents: read
@@ -40,6 +52,11 @@ jobs:
       # failure.
       fail-fast: false
       matrix:
+        # BazelCI cross-builds these; see the download job.
+        exclude: >-
+          ${{ inputs.artifacts_source == 'buildkite'
+          && fromJSON('[{"triple":"aarch64-apple-darwin"},{"triple":"aarch64-pc-windows-msvc"},{"triple":"x86_64-apple-darwin"},{"triple":"x86_64-pc-windows-msvc"},{"triple":"linux"}]')
+          || fromJSON('[]') }}
         include:
           - triple: aarch64-apple-darwin
             runner: macos-15
@@ -99,6 +116,38 @@ jobs:
           path: ${{ steps.build.outputs.files }}
           if-no-files-found: error
 
+  download:
+    name: Download cross-built artifacts
+    if: inputs.artifacts_source == 'buildkite'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # The download waits for BazelCI to finish building the commit.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Download artifacts
+        env:
+          # A maintainer creates this repository secret: a Buildkite API token
+          # with the read_builds and read_artifacts scopes.
+          BUILDKITE_API_TOKEN: ${{ secrets.BUILDKITE_API_TOKEN }}
+        run: >-
+          dev/release_artifacts/download_from_buildkite.py
+          --commit "$(git rev-parse HEAD)"
+          --out-dir release-artifacts
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-artifacts-buildkite
+          path: release-artifacts/*
+          if-no-files-found: error
+
   build_wheel:
     name: Build wheel
     runs-on: ubuntu-latest
@@ -145,7 +194,9 @@ jobs:
 
   package:
     name: Package release
-    needs: build
+    needs: [build, download]
+    # download is skipped unless artifacts_source is buildkite.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

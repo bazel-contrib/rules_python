@@ -53,6 +53,8 @@ def _triple(ctx):
     if os == "macos":
         return "{}-apple-darwin".format(cpu)
     if os == "windows":
+        if ctx.attr.target_libc == "gnullvm":
+            return "{}-pc-windows-gnullvm".format(cpu)
         return "{}-pc-windows-msvc".format(cpu)
     if os == "linux":
         if cpu == "armv7":
@@ -145,6 +147,8 @@ def release_files(name, srcs, **kwargs):
             Label("@platforms//cpu:x86_64"): "x86_64",
         }),
         target_libc = select({
+            # Only cross_built_artifacts builds for these platforms.
+            "//dev/platforms/cross:is_windows_gnullvm": "gnullvm",
             "//dev/platforms:musl": "musl",
             "//conditions:default": "",
         }),

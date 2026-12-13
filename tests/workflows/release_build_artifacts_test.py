@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import subprocess
 import tarfile
@@ -46,6 +47,37 @@ def test_matrix_matches_dev_platforms():
     assert set(triples) == expected, "Matrix (left) vs. dev/platforms (right)"
     duplicates = sorted({triple for triple in triples if triples.count(triple) > 1})
     assert not duplicates, f"Triples with more than one job: {duplicates}"
+
+
+def test_buildkite_source_skips_cross_built_platforms():
+    """With artifacts_source: buildkite, only the platforms that BazelCI
+    doesn't cross-build are built; see cross_built_artifacts in
+    dev/release_artifacts/BUILD.bazel.
+    """
+    root = runfiles.CreateOrRaise().root() / "rules_python"
+    workflow = _load_workflow()
+    matrix = workflow["jobs"]["build"]["strategy"]["matrix"]
+    triples = {entry["triple"] for entry in matrix["include"]}
+    match = re.search(r"fromJSON\('(\[\{.*?\}\])'\)", matrix["exclude"])
+    assert match, f"Can't parse the excluded triples: {matrix['exclude']}"
+    excluded = {entry["triple"] for entry in json.loads(match.group(1))}
+
+    build_file = (root / "dev/release_artifacts/BUILD.bazel").read_text(
+        encoding="utf-8"
+    )
+    cross_built = set()
+    for platform in re.findall(r'"//dev/platforms/cross:([^"]+)"', build_file):
+        # BazelCI builds the Windows files for gnullvm instead of MSVC.
+        cross_built.add(platform.replace("-gnullvm", "-msvc"))
+    assert cross_built, "No cross platforms in dev/release_artifacts/BUILD.bazel"
+    # The Linux matrix job builds all the Linux platforms, which
+    # cross_built_artifacts also builds.
+    assert excluded == cross_built | {"linux"}
+    assert triples - excluded == {"i686-pc-windows-msvc"}
+
+    download = workflow["jobs"]["download"]
+    assert download["if"] == "inputs.artifacts_source == 'buildkite'"
+    assert set(workflow["jobs"]["package"]["needs"]) == {"build", "download"}
 
 
 def test_workflow_is_safe_for_presubmit():

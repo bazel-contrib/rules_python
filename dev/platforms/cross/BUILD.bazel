@@ -1,0 +1,46 @@
+# Target platforms to cross-build the macOS and Windows release artifacts from
+# Linux x86_64 with the hermetic LLVM toolchain in MODULE.bazel; see
+# //dev/release_artifacts:cross_built_artifacts and --config=release_cross in
+# .bazelrc. They're named after their Rust target triples, like dev/platforms.
+# The Linux artifacts use the dev/platforms ones, since they link with rust-lld.
+#
+# The Windows ones target gnullvm, Rust's MinGW ABI with LLVM's tools, instead
+# of MSVC; see rust_release_cross in MODULE.bazel. They're tagged "manual"
+# because @llvm is a bzlmod dev dependency, which WORKSPACE builds don't have.
+
+package(default_visibility = ["//:__subpackages__"])
+
+platform(
+    name = "aarch64-apple-darwin",
+    parents = ["@llvm//platforms:macos_aarch64"],
+    tags = ["manual"],
+)
+
+platform(
+    name = "aarch64-pc-windows-gnullvm",
+    constraint_values = ["@llvm//constraints/windows/abi:gnullvm"],
+    parents = ["@llvm//platforms:windows_aarch64"],
+    tags = ["manual"],
+)
+
+platform(
+    name = "x86_64-apple-darwin",
+    parents = ["@llvm//platforms:macos_x86_64"],
+    tags = ["manual"],
+)
+
+platform(
+    name = "x86_64-pc-windows-gnullvm",
+    constraint_values = ["@llvm//constraints/windows/abi:gnullvm"],
+    parents = ["@llvm//platforms:windows_x86_64"],
+    tags = ["manual"],
+)
+
+# For release_files to name the files after the gnullvm triples.
+config_setting(
+    name = "is_windows_gnullvm",
+    constraint_values = [
+        "@platforms//os:windows",
+        "@llvm//constraints/windows/abi:gnullvm",
+    ],
+)
