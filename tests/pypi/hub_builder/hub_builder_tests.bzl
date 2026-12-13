@@ -28,6 +28,14 @@ load("//tests/support/mocks:mocks.bzl", "mocks")
 
 _tests = []
 
+_CONFLICT_CAUSE = (
+    "This usually happens with the uv `[tool.uv] conflicts` setting, which " +
+    "is not supported yet (see " +
+    "https://github.com/bazel-contrib/rules_python/issues/4644); until then " +
+    "use a separate lock file (project) and hub for each of the conflicting " +
+    "groups."
+)
+
 def _mock_mctx(os_name = "unittest", arch_name = "exotic", environ = {}, mock_files = None):
     return mocks.mctx(
         os_name = os_name,
@@ -181,17 +189,30 @@ def _test_uv_lock_only(env):
 
 _tests.append(_test_uv_lock_only)
 
-def _conflicting_uv_lock_failures(env, uv_lock):
+def _conflicting_uv_lock_failures(env, packages):
+    """Run `hub_builder` on conflicting uv.lock packages and verify empty build.
+
+    Args:
+        env: {type}`struct` `rules_testing` test environment.
+        packages: {type}`list[dict]` package entries for the mock `uv.lock`.
+
+    Returns:
+        {type}`list[str]` failure messages emitted through the builder logger.
+    """
     logs = {}
+
+    def _record_log(key, message):
+        logs.setdefault(key.strip(), []).append(message)
+
     builder = hub_builder(
         env,
-        log_printer = lambda key, message: logs.setdefault(key.strip(), []).append(message),
+        log_printer = _record_log,
     )
     builder.pip_parse(
         _mock_mctx(
             os_name = "osx",
             arch_name = "aarch64",
-            mock_files = {"uv.lock": uv_lock},
+            mock_files = {"uv.lock": json.encode({"package": packages})},
         ),
         _parse(
             hub_name = "pypi",
@@ -209,20 +230,35 @@ def _conflicting_uv_lock_failures(env, uv_lock):
 
     return logs.get("rules_python:unit-test FAIL:", [])
 
-_CONFLICT_CAUSE = (
-    "This usually happens with the uv `[tool.uv] conflicts` setting, which is not supported yet " +
-    "(see https://github.com/bazel-contrib/rules_python/issues/4644); until then use a separate lock file " +
-    "(project) and hub for each of the conflicting groups."
-)
-
 def _test_uv_lock_conflicting_versions(env):
     failures = _conflicting_uv_lock_failures(
         env,
-        """{"package":[{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.1","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl"}]},{"name":"foo","source":{"registry":"https://pypi.org/simple"},"version":"0.0.2","wheels":[{"hash":"sha256:deadb11f","url":"https://files.pythonhosted.org/packages/foo-0.0.2-py3-none-any.whl"}]}]}""",
+        [
+            {
+                "name": "foo",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "0.0.1",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl",
+                }],
+            },
+            {
+                "name": "foo",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "0.0.2",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://files.pythonhosted.org/packages/foo-0.0.2-py3-none-any.whl",
+                }],
+            },
+        ],
     )
     env.expect.that_collection(failures).contains_exactly([
-        "The lock file has more than one entry of 'foo' for Python 3.15 on the same platforms (cp315_osx_aarch64): " +
-        "'foo-0.0.1-py3-none-any.whl' and 'foo-0.0.2-py3-none-any.whl'.\n" + _CONFLICT_CAUSE,
+        "The lock file has more than one entry of 'foo' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'foo-0.0.1-py3-none-any.whl' and 'foo-0.0.2-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
     ])
 
 _tests.append(_test_uv_lock_conflicting_versions)
@@ -231,14 +267,75 @@ def _test_uv_lock_conflicting_sources(env):
     # The same version from two indexes, e.g. a CPU-only build of a package.
     failures = _conflicting_uv_lock_failures(
         env,
-        """{"package":[{"name":"torch","source":{"registry":"https://pypi.org/simple"},"version":"2.10.0","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl"}]},{"name":"torch","source":{"registry":"https://download.pytorch.org/whl/cpu"},"version":"2.10.0","wheels":[{"hash":"sha256:deadb11f","url":"https://download.pytorch.org/whl/cpu/torch-2.10.0-py3-none-any.whl"}]}]}""",
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://files.pythonhosted.org/packages/torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl",
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://download.pytorch.org/whl/cpu/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+        ],
     )
     env.expect.that_collection(failures).contains_exactly([
-        "The lock file has more than one entry of 'torch' for Python 3.15 on the same platforms (cp315_osx_aarch64): " +
-        "'torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl' and 'torch-2.10.0-py3-none-any.whl'.\n" + _CONFLICT_CAUSE,
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl' and " +
+        "'torch-2.10.0-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
     ])
 
 _tests.append(_test_uv_lock_conflicting_sources)
+
+def _test_uv_lock_conflicting_same_filename(env):
+    # Identical wheel filenames from two indexes fall back to their URLs.
+    first_url = "https://files.pythonhosted.org/packages/torch-2.10.0-py3-none-any.whl"
+    second_url = "https://download.pytorch.org/whl/cpu/torch-2.10.0-py3-none-any.whl"
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": first_url,
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": second_url,
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): '" +
+        first_url +
+        "' and '" +
+        second_url +
+        "'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+
+_tests.append(_test_uv_lock_conflicting_same_filename)
 
 def _test_target_platforms_all(env):
     builder = hub_builder(env)

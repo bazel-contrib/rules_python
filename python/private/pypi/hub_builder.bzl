@@ -344,6 +344,36 @@ def _describe_whl_library(args, repo_name):
 
     return repo_name
 
+def _describe_conflicting_whl_libraries(
+        first_args,
+        first_repo,
+        second_args,
+        second_repo):
+    """Describe two conflicting `whl_library` entries distinctly.
+
+    Args:
+        first_args: {type}`dict[str, object]` kwargs of the existing entry.
+        first_repo: {type}`str` repository name of the existing entry.
+        second_args: {type}`dict[str, object]` kwargs of the incoming entry.
+        second_repo: {type}`str` repository name of the incoming entry.
+
+    Returns:
+        {type}`tuple[str, str]` two distinct descriptions, preferring
+        filenames, then download URLs, then repository names.
+    """
+    first = _describe_whl_library(first_args, first_repo)
+    second = _describe_whl_library(second_args, second_repo)
+    if first != second:
+        return first, second
+
+    first_urls = first_args.get("urls")
+    second_urls = second_args.get("urls")
+    if first_urls and second_urls:
+        if first_urls[0] != second_urls[0]:
+            return first_urls[0], second_urls[0]
+
+    return first_repo, second_repo
+
 def _add_whl_library(self, *, python_version, whl, repo):
     """Add a whl_library and kwargs to call it with for the hub.
 
@@ -384,22 +414,30 @@ def _add_whl_library(self, *, python_version, whl, repo):
     self._whl_libraries[repo_name] = repo.args
 
     mapping = self._whl_map.setdefault(whl.name, {})
-    if repo.config_setting in mapping and mapping[repo.config_setting] != repo_name:
-        existing = mapping[repo.config_setting]
+    existing = mapping.get(repo.config_setting)
+    if existing and existing != repo_name:
+        platforms = repo.config_setting.target_platforms or ["all"]
+        first, second = _describe_conflicting_whl_libraries(
+            self._whl_libraries[existing],
+            existing,
+            repo.args,
+            repo_name,
+        )
         self._logger.fail(lambda: (
-            "The lock file has more than one entry of '{name}' for Python {version} " +
-            "on the same platforms ({platforms}): '{first}' and '{second}'.\n" +
-            "This usually happens with the uv `[tool.uv] conflicts` setting, " +
-            "which is not supported yet " +
-            "(see https://github.com/bazel-contrib/rules_python/issues/4644); " +
-            "until then use a separate lock file (project) and hub for each of " +
-            "the conflicting groups."
+            "The lock file has more than one entry of '{name}' for Python " +
+            "{version} on the same platforms ({platforms}): '{first}' and " +
+            "'{second}'.\n" +
+            "This usually happens with the uv `[tool.uv] conflicts` " +
+            "setting, which is not supported yet (see " +
+            "https://github.com/bazel-contrib/rules_python/issues/4644); " +
+            "until then use a separate lock file (project) and hub for each " +
+            "of the conflicting groups."
         ).format(
             name = whl.name,
             version = python_version,
-            platforms = ", ".join(repo.config_setting.target_platforms or ["all"]),
-            first = _describe_whl_library(self._whl_libraries[existing], existing),
-            second = _describe_whl_library(repo.args, repo_name),
+            platforms = ", ".join(platforms),
+            first = first,
+            second = second,
         ))
         return
 
