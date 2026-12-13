@@ -34,3 +34,8 @@ common:fast-tests --test_tag_filters=-large,-enormous,-integration-test
 build --config=pyrefly
 build:pyrefly --aspects=//tests/support/pyrefly:pyrefly.bzl%pyrefly_aspect
 build:pyrefly --output_groups=+pyrefly
+
+# Fail instead of printing rules_python deprecation warnings, so that CI
+# catches the use of deprecated functionality, e.g. implicit __init__.py
+# creation.
+common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1

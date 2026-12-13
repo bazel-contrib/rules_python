@@ -1,5 +1,11 @@
 common --deleted_packages=examples/bzlmod_build_file_generation
 common --deleted_packages=examples/bzlmod_build_file_generation/runfiles
+
+# Fail instead of printing rules_python deprecation warnings, so that CI
+# catches the use of deprecated functionality, e.g. implicit __init__.py
+# creation.
+common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1
+
 import %workspace%/downloader_cfg.bazelrc
 common --experimental_downloader_config=downloader_config.cfg
 

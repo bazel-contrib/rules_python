@@ -76,6 +76,25 @@ exit.
 :::
 ::::
 
+::::{envvar} RULES_PYTHON_FAIL_ON_DEPRECATION
+
+When `1`, `rules_python` fails the build instead of printing a deprecation
+warning, e.g. about implicit `__init__.py` creation, `--build_python_zip` or
+the reserved `pypi` hub name.
+Use it in CI to keep a workspace free of deprecated functionality. A target
+that sets `legacy_create_init = 1` still only gets a warning. Defaults to `0`
+if unset.
+
+Set it with `--repo_env`, e.g. in `.bazelrc`:
+
+```
+common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1
+```
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+::::
+
 :::{envvar} RULES_PYTHON_GAZELLE_VERBOSE
 
 When `1`, debug information from Gazelle is printed to stderr.

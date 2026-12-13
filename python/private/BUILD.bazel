@@ -408,7 +408,10 @@ bzl_library(
 bzl_library(
     name = "deprecation",
     srcs = ["deprecation.bzl"],
-    deps = ["@rules_python_internal//:rules_python_config"],
+    deps = [
+        ":envvars",
+        "@rules_python_internal//:rules_python_config",
+    ],
 )
 
 bzl_library(
@@ -585,6 +588,7 @@ bzl_library(
         ":cc_helper",
         ":common",
         ":common_labels",
+        ":deprecation",
         ":flags",
         ":precompile",
         ":py_cc_link_params_info",

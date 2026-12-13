@@ -33,6 +33,10 @@ local_path_override(
 # latest version.
 bazel_dep(name = "gazelle", version = "0.47.0", repo_name = "bazel_gazelle")
 
+# Adopt migration away from legacy __init__.py generation.
+rules_python_config = use_extension("@rules_python//python/extensions:config.bzl", "config")
+rules_python_config.explicit_init_py(default = True)
+
 # The following stanze returns a proxy object representing a module extension;
 # its methods can be invoked to create module extension tags.
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")

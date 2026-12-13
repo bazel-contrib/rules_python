@@ -7,6 +7,10 @@ local_path_override(
     path = "../..",
 )
 
+# Adopt migration away from legacy __init__.py generation.
+rules_python_config = use_extension("@rules_python//python/extensions:config.bzl", "config")
+rules_python_config.explicit_init_py(default = True)
+
 uv = use_extension(
     "@rules_python//python/uv:uv.bzl",
     "uv",
@@ -40,9 +44,11 @@ pip.parse(
             "sphinxcontrib-applehelp",
         ],
     },
-    hub_name = "pypi",
+    hub_name = "pypi_deps",
     # We need to use the same version here as in the `python.toolchain` call.
     python_version = "3.14.0",
     uv_lock = "//:uv.lock",
 )
+
+# The unified `@pypi` hub routes the packages to the `pypi_deps` hub.
 use_repo(pip, "pypi")

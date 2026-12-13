@@ -10,6 +10,10 @@ local_path_override(
     path = "../..",
 )
 
+# Adopt migration away from legacy __init__.py generation.
+rules_python_config = use_extension("@rules_python//python/extensions:config.bzl", "config")
+rules_python_config.explicit_init_py(default = True)
+
 uv = use_extension(
     "@rules_python//python/uv:uv.bzl",
     "uv",
@@ -50,30 +54,34 @@ use_repo(
 )
 
 pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+
+# The unified `@pypi` hub routes the packages to the `pypi_deps` hub. Its
+# `requirements.bzl` keeps the `requirement()` calls in BUILD files working.
+pip.default(unified_hub_requirements_bzl = True)
 use_repo(pip, "pypi")
 
 pip.parse(
-    hub_name = "pypi",
+    hub_name = "pypi_deps",
     python_version = "3.10",
     uv_lock = "//requirements:uv.lock",
 )
 pip.parse(
-    hub_name = "pypi",
+    hub_name = "pypi_deps",
     python_version = "3.11",
     uv_lock = "//requirements:uv.lock",
 )
 pip.parse(
-    hub_name = "pypi",
+    hub_name = "pypi_deps",
     python_version = "3.12",
     uv_lock = "//requirements:uv.lock",
 )
 pip.parse(
-    hub_name = "pypi",
+    hub_name = "pypi_deps",
     python_version = "3.13",
     uv_lock = "//requirements:uv.lock",
 )
 pip.parse(
-    hub_name = "pypi",
+    hub_name = "pypi_deps",
     python_version = "3.14",
     uv_lock = "//requirements:uv.lock",
 )

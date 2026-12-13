@@ -165,6 +165,7 @@ bzl_library(
         ":unified_hub_repo",
         ":whl_library",
         "//python/private:auth",
+        "//python/private:deprecation",
         "//python/private:envvars",
         "//python/private:normalize_name",
         "//python/private:pyproject_utils",

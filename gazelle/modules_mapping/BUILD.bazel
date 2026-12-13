@@ -7,12 +7,20 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 py_binary(
     name = "generator",
     srcs = ["generator.py"],
+    # Set on the target, because `explicit_init_py` needs a newer
+    # rules_python than the minimum this module supports.
+    # See https://github.com/bazel-contrib/rules_python/issues/4208
+    legacy_create_init = 0,
     visibility = ["//visibility:public"],
 )
 
 py_binary(
     name = "merger",
     srcs = ["merger.py"],
+    # Set on the target, because `explicit_init_py` needs a newer
+    # rules_python than the minimum this module supports.
+    # See https://github.com/bazel-contrib/rules_python/issues/4208
+    legacy_create_init = 0,
     visibility = ["//visibility:public"],
 )
 
