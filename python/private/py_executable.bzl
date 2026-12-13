@@ -439,6 +439,7 @@ WARNING: Target: {}
   https://github.com/bazel-contrib/rules_python/issues/3567
 ======================================================================
                """.rstrip().format(ctx.label),
+                is_root = not ctx.label.repo_name,
             )
 
         extra_default_outputs.append(zip_file)
@@ -1776,6 +1777,7 @@ WARNING: Target {} is using implicit __init__.py creation.
             fail_on_deprecation = (
                 False if ctx.attr.legacy_create_init == 1 else None
             ),
+            is_root = not ctx.label.repo_name,
         )
         app_runfiles = _py_builtins.merge_runfiles_with_generated_inits_empty_files_supplier(
             ctx = ctx,

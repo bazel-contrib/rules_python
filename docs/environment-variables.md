@@ -80,10 +80,14 @@ exit.
 
 When `1`, `rules_python` fails the build instead of printing the deprecation
 warnings about implicit `__init__.py` creation, `--build_python_zip` and the
-reserved `pypi` hub name.
-Use it in CI to keep a workspace free of deprecated functionality. A target
-that sets `legacy_create_init = 1` still only gets a warning. Defaults to `0`
-if unset.
+reserved `pypi` hub name. Use it in CI to keep a workspace free of deprecated
+functionality. Defaults to `0` if unset.
+
+Only the warnings about the root module fail: the targets of the main
+repository, and the `pip.parse` calls of the root module. The dependencies
+still only print the warnings, because they cannot be changed in the
+workspace. A target that sets `legacy_create_init = 1` also only prints the
+warning, because it opted in deliberately.
 
 Set it with `--repo_env`, e.g. in `.bazelrc`:
 

@@ -302,6 +302,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
                             mod.name,
                             renamed_name,
                         ),
+                        is_root = mod.is_root,
                     )
                     hub_name = renamed_name
                     if not renamed_default_hub:
@@ -316,6 +317,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
                             mod.name,
                             mod.name,
                         ),
+                        is_root = mod.is_root,
                     )
 
             if hub_name not in pip_hub_map:

@@ -1,0 +1,18 @@
+module(name = "module_under_test")
+
+bazel_dep(name = "rules_python", version = "0.0.0")
+local_path_override(
+    module_name = "rules_python",
+    path = "../../..",
+)
+
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.11")
+
+# A dependency with the same deprecated usage, to check that strict mode only
+# fails for the root module.
+bazel_dep(name = "dep", version = "0.0.0")
+local_path_override(
+    module_name = "dep",
+    path = "dep",
+)
