@@ -13,6 +13,16 @@ can be compared with what an installer would install.
 load("@bazel_skylib//lib:types.bzl", "types")
 load("//python/private:normalize_name.bzl", "normalize_name")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:generate_group_library_build_bazel.bzl", "group_library")  # buildifier: disable=bzl-visibility
+load(
+    "//python/private/pypi:labels.bzl",
+    "DATA_LABEL",
+    "DIST_INFO_LABEL",
+    "EXTRACTED_WHEEL_FILES",
+    "PY_LIBRARY_PUBLIC_LABEL",
+    "PY_SRCS_LABEL",
+    "WHEEL_FILE",
+    "WHEEL_FILE_PUBLIC_LABEL",
+)  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_requirement.bzl", "requirement")  # buildifier: disable=bzl-visibility
@@ -27,20 +37,56 @@ _DEFAULT = "//conditions:default"
 NO_MATCH = "<no match>"
 
 # The targets of the whl repositories that are not created by the macros.
-_LEAVES = ["srcs", "whl_file", "data", "dist_info", "extracted_whl_files"]
+_LEAVES = [
+    # keep-sorted start
+    DATA_LABEL,
+    DIST_INFO_LABEL,
+    EXTRACTED_WHEEL_FILES,
+    PY_SRCS_LABEL,
+    WHEEL_FILE,
+    # keep-sorted end
+]
+
+# The hub, the whl repositories with a hub and the ones without it.
+_MODEL_REPO_PREFIXES = [
+    # keep-sorted start
+    "@pip_",
+    "@pypi//",
+    "@repo_",
+    # keep-sorted end
+]
 
 def _platform(python_version, os, arch):
+    """Build a platform descriptor for marker evaluation and config settings.
+
+    Args:
+        python_version: {type}`str` major.minor Python version.
+        os: {type}`str` target operating system name.
+        arch: {type}`str` target CPU architecture name.
+
+    Returns:
+        {type}`struct` platform descriptor with config suffix and PEP 508 env.
+    """
     return struct(
+        # str: major.minor Python version for this platform.
         python_version = python_version,
+        # str: platform config suffix (for example, `cp312_linux_x86_64`).
         config = "cp{}_{}_{}".format(python_version.replace(".", ""), os, arch),
-        env = pep508_env(os = os, arch = arch, python_version = python_version + ".0"),
+        # dict[str, str]: PEP 508 environment markers for this platform.
+        env = pep508_env(
+            os = os,
+            arch = arch,
+            python_version = python_version + ".0",
+        ),
     )
 
 PLATFORMS = {
+    # keep-sorted start
     "linux": _platform("3.12", "linux", "x86_64"),
     "linux_py311": _platform("3.11", "linux", "x86_64"),
     "osx": _platform("3.12", "osx", "aarch64"),
     "windows": _platform("3.12", "windows", "x86_64"),
+    # keep-sorted end
 }
 
 def pkg(requires_dist = [], provides_extra = []):
@@ -54,11 +100,15 @@ def pkg(requires_dist = [], provides_extra = []):
         A struct with the `versions` of the package, which is version `1.0`.
     """
     return struct(
-        # dict[str, struct]: the versions of the package.
-        versions = {"1.0": struct(
-            requires_dist = requires_dist,
-            provides_extra = provides_extra,
-        )},
+        # dict[str, struct]: version string mapped to package metadata struct.
+        versions = {
+            "1.0": struct(
+                # list[str]: `Requires-Dist` entries for this version.
+                requires_dist = requires_dist,
+                # list[str]: `Provides-Extra` names for this version.
+                provides_extra = provides_extra,
+            ),
+        },
     )
 
 def pkg_versions(versions):
@@ -72,11 +122,24 @@ def pkg_versions(versions):
         A struct like `pkg` returns.
     """
     return struct(
-        versions = {version: value.versions["1.0"] for version, value in versions.items()},
+        # dict[str, struct]: version string mapped to package metadata struct.
+        versions = {
+            version: value.versions["1.0"]
+            for version, value in versions.items()
+        },
     )
 
 def _versions(packages):
-    """Return the packages by name and version."""
+    """Return the packages indexed by normalized name and version.
+
+    Args:
+        packages: {type}`dict[str, struct]` package definitions from `pkg` or
+            `pkg_versions`.
+
+    Returns:
+        {type}`dict[str, dict[str, struct]]` normalized package name to version
+        metadata map.
+    """
     return {
         normalize_name(name): value.versions
         for name, value in packages.items()
@@ -105,56 +168,95 @@ def _locked(versions, lock):
         ret[platform] = {}
         for name, spec in packages.items():
             version, _, extras = spec.partition("[")
-            extras = [normalize_name(e.strip()) for e in extras.rstrip("]").split(",") if e.strip()]
+            raw_extras = extras.rstrip("]").split(",")
+            extras = [
+                normalize_name(e.strip())
+                for e in raw_extras
+                if e.strip()
+            ]
             ret[platform][normalize_name(name)] = struct(
+                # str: locked version string for this package.
                 version = version or versions[normalize_name(name)].keys()[0],
+                # tuple[str, ...]: sorted normalized extras locked for package.
                 extras = tuple(sorted(extras)),
             )
     return ret
 
-def _abs(package, label):
-    """Return the absolute label of the label used in the package."""
-    label = str(label)
-    if label.startswith(":"):
-        return package + label
-    elif label.startswith("//"):
-        return package.partition("//")[0] + label
-    elif label.startswith("@"):
-        return label
+def _abs_label(package, raw_label):
+    """Return the absolute label string for a label used inside `package`.
+
+    Args:
+        package: {type}`str` package label prefix without target name.
+        raw_label: {type}`str | Label` target label to resolve.
+
+    Returns:
+        {type}`str` resolved absolute label string.
+    """
+    raw_label = str(raw_label)
+    if raw_label.startswith(":"):
+        return package + raw_label
+    elif raw_label.startswith("//"):
+        return package.partition("//")[0] + raw_label
+    elif raw_label.startswith("@"):
+        return raw_label
     else:
-        return package + ":" + label
+        return package + ":" + raw_label
 
-# The hub, the whl repositories with a hub and the ones without it.
-_MODEL_REPO_PREFIXES = ["@pypi//", "@repo_", "@pip_"]
-
-def _is_modelled(label):
+def _is_modelled(target_label):
     """Tell if the label is in the hub or in a whl repository of the model.
 
     The other labels, e.g. the ones of `rules_python`, are left out of the
     graph. Their string form depends on bzlmod being enabled, so the
     repositories of the model are matched instead.
+
+    Args:
+        target_label: {type}`str` absolute label to check.
+
+    Returns:
+        {type}`bool` true if the label belongs to a modelled repository.
     """
     for prefix in _MODEL_REPO_PREFIXES:
-        if label.startswith(prefix):
+        if target_label.startswith(prefix):
             return True
     return False
 
 def _select(values, **_):
-    """Return the values of all of the branches with their conditions."""
+    """Return the values of all of the branches with their conditions.
+
+    Args:
+        values: {type}`dict[str | tuple[str, ...], str | list[str]]` select
+            mapping passed by the real macros.
+        **_: ignored kwargs such as `no_match_error`.
+
+    Returns:
+        {type}`list[struct]` flattened branch structs with conditions.
+    """
     conditions = [k for k in values if k != _DEFAULT]
     ret = []
     for condition, value in values.items():
-        for label in value if types.is_list(value) else [value]:
+        for target_label in value if types.is_list(value) else [value]:
             ret.append(struct(
+                # str | tuple[str, ...]: condition key for this branch.
                 condition = condition,
+                # list[str | tuple[str, ...]]: all non-default branch keys.
                 conditions = conditions,
-                label = label,
+                # str: target label referenced by this branch.
+                label = target_label,
             ))
     return ret
 
 def _conditions(package, condition):
+    """Resolve a single condition or tuple of OR-ed conditions.
+
+    Args:
+        package: {type}`str` package label prefix without target name.
+        condition: {type}`str | tuple[str, ...]` select condition key.
+
+    Returns:
+        {type}`list[str]` resolved absolute condition labels.
+    """
     return [
-        _abs(package, c)
+        _abs_label(package, c)
         for c in (condition if types.is_tuple(condition) else [condition])
     ]
 
@@ -172,20 +274,30 @@ def _add(graph, package, name, deps):
     for dep in deps if types.is_list(deps) else [deps]:
         if not types.is_string(dep):
             # A branch of a `select`, see `_select`.
-            label = dep.label
-            condition = _DEFAULT if dep.condition == _DEFAULT else _conditions(package, dep.condition)
+            target_label = dep.label
+            if dep.condition == _DEFAULT:
+                condition = _DEFAULT
+            else:
+                condition = _conditions(package, dep.condition)
             others = []
             for other in dep.conditions:
                 others.extend(_conditions(package, other))
         else:
-            label = dep
+            target_label = dep
             condition = None
             others = []
 
-        label = _abs(package, label)
-        if not _is_modelled(label):
+        target_label = _abs_label(package, target_label)
+        if not _is_modelled(target_label):
             continue
-        edges.append(struct(label = label, condition = condition, others = others))
+        edges.append(struct(
+            # str: resolved dependency target label.
+            label = target_label,
+            # str | list[str] | None: select condition, `_DEFAULT`, or None.
+            condition = condition,
+            # list[str]: non-default branch condition labels for `_DEFAULT`.
+            others = others,
+        ))
 
     key = "{}:{}".format(package, name)
     if key in graph.edges:
@@ -193,22 +305,68 @@ def _add(graph, package, name, deps):
     graph.edges[key] = edges
 
 def _mocks(graph, package):
-    native = struct(
-        alias = lambda *, name, actual, **_: _add(graph, package, name, actual),
-        filegroup = lambda *, name, srcs = [], data = [], **_: _add(graph, package, name, srcs + data),
-    )
+    """Build mocked `native` and `rules` structs that record target edges.
+
+    Args:
+        graph: {type}`struct` mutable graph state returned by `build_graph`.
+        package: {type}`str` package label prefix without target name.
+
+    Returns:
+        {type}`tuple[struct, struct]` mocked `(native, rules)` structs.
+    """
+
+    def _alias(*, name, actual, **_):
+        _add(graph, package, name, actual)
+
+    def _filegroup(*, name, srcs = [], data = [], **_):
+        _add(graph, package, name, srcs + data)
+
+    def _py_library(*, name, srcs = [], deps = [], **_):
+        _add(graph, package, name, srcs + deps)
 
     def _env_marker_setting(*, name, expression, **_):
         graph.settings["{}:is_{}_true".format(package, name)] = expression
 
+    native = struct(
+        # function: mock `native.alias` recording edges into `graph`.
+        alias = _alias,
+        # function: mock `native.filegroup` recording edges into `graph`.
+        filegroup = _filegroup,
+    )
     rules = struct(
-        py_library = lambda *, name, srcs = [], deps = [], **_: _add(graph, package, name, srcs + deps),
+        # function: mock `py_library` recording edges into `graph`.
+        py_library = _py_library,
+        # function: mock `env_marker_setting` recording marker expressions.
         env_marker_setting = _env_marker_setting,
+        # function: mock `select` preserving all branch conditions.
         select = _select,
     )
     return native, rules
 
-def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, group_name, groups):
+def _whl_library(
+        graph,
+        *,
+        package,
+        name,
+        version,
+        pkg,
+        extras,
+        dep_template,
+        group_name,
+        groups):
+    """Instantiate mocked wheel library targets for a package version.
+
+    Args:
+        graph: {type}`struct` mutable graph state.
+        package: {type}`str` wheel repository package prefix.
+        name: {type}`str` normalized package name.
+        version: {type}`str` locked package version.
+        pkg: {type}`struct` package version metadata.
+        extras: {type}`tuple[str, ...] | list[str]` locked extras for package.
+        dep_template: {type}`str` label template for wheel dependencies.
+        group_name: {type}`str | None` cycle group name, if any.
+        groups: {type}`dict[str, list[str]]` cycle group definitions.
+    """
     native, rules = _mocks(graph, package)
 
     # The packages of the hub are the ones that are locked on any platform.
@@ -232,6 +390,14 @@ def _whl_library(graph, *, package, name, version, pkg, extras, dep_template, gr
     )
 
 def _hub_package(graph, *, name, repos, group_name):
+    """Instantiate mocked hub package alias targets for a package.
+
+    Args:
+        graph: {type}`struct` mutable graph state.
+        name: {type}`str` normalized package name.
+        repos: {type}`dict[str, str]` platform name to wheel repo name map.
+        group_name: {type}`str | None` cycle group name, if any.
+    """
     native, rules = _mocks(graph, "@pypi//" + name)
     pkg_aliases(
         name = name,
@@ -249,19 +415,37 @@ def _hub_package(graph, *, name, repos, group_name):
     )
 
 def _group_libraries(graph, *, package, repo_prefix, groups):
+    """Record group `py_library` and wheel `filegroup` dependencies.
+
+    Args:
+        graph: {type}`struct` mutable graph state.
+        package: {type}`str` groups package label prefix.
+        repo_prefix: {type}`str` legacy repo prefix or empty string for hub.
+        groups: {type}`dict[str, list[str]]` cycle group definitions.
+    """
     for group_name, members in groups.items():
         lib = group_library(repo_prefix, group_name, members)
-        _add(graph, package, lib.name + "_pkg", lib.lib_deps)
-        _add(graph, package, lib.name + "_whl", lib.whl_deps)
+        _add(
+            graph,
+            package,
+            "{}_{}".format(lib.name, PY_LIBRARY_PUBLIC_LABEL),
+            lib.lib_deps,
+        )
+        _add(
+            graph,
+            package,
+            "{}_{}".format(lib.name, WHEEL_FILE_PUBLIC_LABEL),
+            lib.whl_deps,
+        )
 
 # buildifier: disable=unnamed-macro
 def build_graph(*, packages, lock = None, groups = {}, legacy = False):
     """Create the targets of the packages and return their dependencies.
 
     Args:
-        packages: {type}`dict[str, struct | dict[str, struct]]` the packages
-            by name, see `pkg`. A package with more than one version is a
-            dict with the versions as keys.
+        packages: {type}`dict[str, struct]` the packages by name, created via
+            `pkg` for single-version packages or `pkg_versions` for
+            multi-version packages.
         lock: {type}`dict[str, dict[str, str]] | None` the packages that are
             locked for each platform in `PLATFORMS`, where the value is the
             version, the extras or both, e.g. `1.0`, `[a,b]` or `1.0[a,b]`.
@@ -281,15 +465,20 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
     versions = _versions(packages)
     locked = _locked(versions, lock)
     graph = struct(
-        # The labels of the targets to the list of structs with the `label`
-        # of the dependency and its `condition`.
+        # dict[str, list[struct]]: target labels mapped to dependency edge
+        # structs with `label`, `condition`, and `others`.
         edges = {},
-        # The labels of the config settings to the marker expressions.
+        # dict[str, str]: config setting labels mapped to marker expressions.
         settings = {},
-        # The whl repositories to the package names.
+        # dict[str, str]: whl repository labels mapped to package names.
         repos = {},
+        # dict[str, dict[str, struct]]: normalized package names mapped to
+        # version metadata structs.
         versions = versions,
+        # dict[str, dict[str, struct]]: platform names mapped to locked package
+        # version and extras structs.
         locked = locked,
+        # bool: whether the graph models legacy vendored repos without a hub.
         legacy = legacy,
     )
 
@@ -299,7 +488,11 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
     for packages in locked.values():
         all_locked.update({name: None for name in packages})
     groups = {
-        group_name: [m for m in members if normalize_name(m.partition("[")[0]) in all_locked]
+        group_name: [
+            m
+            for m in members
+            if normalize_name(m.partition("[")[0]) in all_locked
+        ]
         for group_name, members in groups.items()
     }
     group_names = {
@@ -345,7 +538,8 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
                 continue
 
             locked_pkg = packages[name]
-            repo = "repo_{}_{}".format(name, locked_pkg.version.replace(".", "_"))
+            ver_slug = locked_pkg.version.replace(".", "_")
+            repo = "repo_{}_{}".format(name, ver_slug)
             if locked_pkg.extras:
                 repo += "_" + "_".join(locked_pkg.extras)
             repos[platform] = repo
@@ -366,12 +560,22 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False):
                 groups = groups,
             )
 
-        _hub_package(graph, name = name, repos = repos, group_name = group_names.get(name))
+        _hub_package(
+            graph,
+            name = name,
+            repos = repos,
+            group_name = group_names.get(name),
+        )
 
-    _group_libraries(graph, package = "@pypi//_groups", repo_prefix = "", groups = groups)
+    _group_libraries(
+        graph,
+        package = "@pypi//_groups",
+        repo_prefix = "",
+        groups = groups,
+    )
     return graph
 
-def label(graph, name, target = "pkg"):
+def label(graph, name, target = PY_LIBRARY_PUBLIC_LABEL):
     """Return the label of the target of the package that the users depend on.
 
     Args:
@@ -429,7 +633,11 @@ def find_cycle(graph):
                 path.append(dep)
 
         if path:
-            fail("The cycle search did not finish, the bound of {} steps is too low".format(steps))
+            fail(
+                "The cycle search did not finish, the bound of {} steps is too low".format(
+                    steps,
+                ),
+            )
 
     return []
 
@@ -447,12 +655,23 @@ def dangling_labels(graph):
         for edge in edges:
             if edge.label in graph.edges:
                 continue
-            if edge.label.partition(":")[2] in _LEAVES and edge.label.partition(":")[0] in graph.repos:
+            repo, _, leaf = edge.label.partition(":")
+            if leaf in _LEAVES and repo in graph.repos:
                 continue
             ret["{} -> {}".format(target, edge.label)] = None
     return sorted(ret)
 
 def _holds(graph, condition, platform):
+    """Evaluate whether a single select condition holds on `platform`.
+
+    Args:
+        graph: {type}`struct` value returned by `build_graph`.
+        condition: {type}`str` resolved config setting label.
+        platform: {type}`struct` platform descriptor from `PLATFORMS`.
+
+    Returns:
+        {type}`bool` true if the condition matches `platform`.
+    """
     if condition in graph.settings:
         return evaluate(graph.settings[condition], env = platform.env)
 
@@ -465,6 +684,16 @@ def _holds(graph, condition, platform):
     fail("Unknown select condition: {}".format(condition))
 
 def _is_active(graph, edge, platform):
+    """Return whether a dependency edge is active on `platform`.
+
+    Args:
+        graph: {type}`struct` value returned by `build_graph`.
+        edge: {type}`struct` dependency edge from `graph.edges`.
+        platform: {type}`struct` platform descriptor from `PLATFORMS`.
+
+    Returns:
+        {type}`bool` true if `edge` applies on `platform`.
+    """
     if edge.condition == None:
         return True
     if edge.condition == _DEFAULT:
@@ -553,7 +782,12 @@ def installed(graph, name, platform):
     return sorted(seen)
 
 def expect_no_cycle(env, graph):
-    """Expect that there are no cycles and that all of the targets exist."""
+    """Expect that there are no cycles and that all of the targets exist.
+
+    Args:
+        env: the test env.
+        graph: the value returned by `build_graph`.
+    """
     cycle = find_cycle(graph)
     env.expect.where(
         cycle = " -> ".join(cycle),
@@ -561,10 +795,15 @@ def expect_no_cycle(env, graph):
     env.expect.that_collection(dangling_labels(graph)).contains_exactly([])
 
 def expect_cycle(env, graph):
-    """Expect that there is a cycle, e.g. if the packages are not in a group."""
+    """Expect that there is a cycle, e.g. if the packages are not in a group.
+
+    Args:
+        env: the test env.
+        graph: the value returned by `build_graph`.
+    """
     env.expect.that_bool(bool(find_cycle(graph))).equals(True)
 
-def expect_closure(env, graph, name, want, target = "pkg"):
+def expect_closure(env, graph, name, want, target = PY_LIBRARY_PUBLIC_LABEL):
     """Expect the packages that a target brings.
 
     Args:
@@ -587,10 +826,11 @@ def expect_closure(env, graph, name, want, target = "pkg"):
 
     root = label(graph, name, target)
     for platform, packages in want_by_platform.items():
+        got = closure(graph, root, platform)
         env.expect.where(
             target = root,
             platform = platform,
-        ).that_collection(closure(graph, root, platform)).contains_exactly(packages)
+        ).that_collection(got).contains_exactly(packages)
 
 def expect_installed(env, graph, name):
     """Expect that the `pkg` target brings what an installer would install.

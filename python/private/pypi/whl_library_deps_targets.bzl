@@ -149,7 +149,12 @@ def whl_library_deps_targets(
         visibility = ["//visibility:private"],
     )
 
-    select_fn = rules.select if hasattr(rules, "select") else select
+    # Default `rules` structs and existing test mocks omit `select` when they
+    # do not inspect conditional dependencies.
+    if hasattr(rules, "select"):
+        select_fn = rules.select
+    else:
+        select_fn = select
 
     if hasattr(native, "filegroup"):
         # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
