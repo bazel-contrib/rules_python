@@ -30,7 +30,9 @@ class RewritersTest(unittest.TestCase):
             in_file = Path(tmp) / "in_script"
             out_file = Path(tmp) / "out_script"
             in_file.write_bytes(b"#!python\nprint('hi')\n")
-            venv_shebang_rewriter.main([str(in_file), str(out_file), "linux"])
+            venv_shebang_rewriter.main(
+                ["venv_shebang_rewriter", str(in_file), str(out_file), "linux"]
+            )
             self.assertIn(b"#!/bin/sh\n", out_file.read_bytes())
 
     def test_rewrite_record_lines_posix_and_windows(self) -> None:
@@ -81,7 +83,14 @@ class RewritersTest(unittest.TestCase):
             out_file = Path(tmp) / "RECORD"
             in_file.write_bytes(b"pkg-1.0.data/scripts/tool,sha256=a,1\r\n")
             wheel_record_rewriter.main(
-                [str(in_file), str(out_file), "windows", "pkg-1.0.data", "tool"]
+                [
+                    "wheel_record_rewriter",
+                    str(in_file),
+                    str(out_file),
+                    "windows",
+                    "pkg-1.0.data",
+                    "tool",
+                ]
             )
             self.assertEqual(
                 out_file.read_bytes(),
@@ -96,6 +105,21 @@ class RewritersTest(unittest.TestCase):
                 "pkg-1.0.data",
                 set(),
             )
+
+    def test_subcommand_validation(self) -> None:
+        for mod in (venv_shebang_rewriter, wheel_record_rewriter):
+            with self.assertRaises(SystemExit) as cm:
+                mod.main([])
+            self.assertEqual(cm.exception.code, 1)
+
+            with self.assertRaises(SystemExit) as cm:
+                mod.main(["wrong_subcommand"])
+            self.assertEqual(cm.exception.code, 1)
+
+            for help_arg in ("-h", "--help", "help"):
+                with self.assertRaises(SystemExit) as cm:
+                    mod.main([help_arg])
+                self.assertEqual(cm.exception.code, 0)
 
 
 if __name__ == "__main__":
