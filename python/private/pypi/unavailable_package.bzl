@@ -41,6 +41,7 @@ def _unavailable_package_impl(ctx):
             _MESSAGE.format(
                 package = ctx.attr.package,
                 config_settings = "\n    ".join(ctx.attr.config_settings),
+                # The target platform label, i.e. the `--platforms` value.
                 platform = ctx.fragments.platform.platform,
                 python_version = python_version,
                 flag = ctx.attr._unavailable_package_mode.label,

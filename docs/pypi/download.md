@@ -328,8 +328,9 @@ A package may have no wheel for the configuration that is being built:
    e.g. a Linux-only package when building for Windows. The targets of the
    package and their dependents are then
    [incompatible](https://bazel.build/extending/platforms#skipping-incompatible-targets):
-   `bazel build //...` and `bazel test //...` skip them, and an explicitly
-   requested target fails with a dependency chain that names the reason:
+   wildcard patterns, such as `bazel build //...` and `bazel test //...`, skip
+   them, and an explicitly requested target fails with a dependency chain that
+   names the reason:
 
    ```
    ERROR: Target //foo:foo_test is incompatible and cannot be built, but was explicitly requested.
@@ -340,6 +341,11 @@ A package may have no wheel for the configuration that is being built:
    ```
 2. The hub is not configured for the platform or Python version at all. This
    is a configuration mistake and the analysis fails as before.
+
+:::{caution}
+Skipping is silent, so a missing wheel can cause tests to be skipped by
+accident. Use the `fail_at_execution` mode below to make it an error.
+:::
 
 To keep the targets of the first case analysable, e.g. for an aspect, set the
 {flag}`--unavailable_package_mode` flag to `fail_at_execution`. Then building

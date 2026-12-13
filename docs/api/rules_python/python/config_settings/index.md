@@ -348,14 +348,21 @@ platform and Python version that its hub is configured for, see
 
 Values:
 * `incompatible`: The targets are incompatible with the target platform, so
-  `bazel build //...` skips the targets that depend on them and building them
-  explicitly is an error. This is the default.
+  wildcard patterns, such as `bazel build //...` and `bazel test //...`, skip
+  the targets that depend on them and building them explicitly is an error.
+  This is the default.
 * `fail_at_execution`: The targets are analysed, so `bazel cquery` and the
   aspects work, and building anything that needs the files of the package,
   e.g. a binary or a test, fails with an error that explains why.
 
 A platform or a Python version that the hub is not configured for at all is
 an analysis error with both of the values.
+
+:::{caution}
+With `incompatible`, wildcard patterns silently skip building and running the
+affected tests. To catch this, use `fail_at_execution` or request the tests
+explicitly, without `--skip_incompatible_explicit_targets`.
+:::
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
