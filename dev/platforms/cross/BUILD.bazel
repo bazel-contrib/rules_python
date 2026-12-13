@@ -5,7 +5,9 @@
 # The Linux artifacts use the dev/platforms ones, since they link with rust-lld.
 #
 # The Windows ones target gnullvm, Rust's MinGW ABI with LLVM's tools, instead
-# of MSVC; see rust_release_cross in MODULE.bazel. They're tagged "manual"
+# of MSVC; see rust_release_cross in MODULE.bazel. They use msvcrt.dll as the C
+# runtime: Rust's standard library links -lmsvcrt, which hermetic-llvm's UCRT
+# setup resolves to msvcrt.dll, so with UCRT the files would import both. They're tagged "manual"
 # because @llvm is a bzlmod dev dependency, which WORKSPACE builds don't have.
 
 package(default_visibility = ["//:__subpackages__"])
@@ -18,7 +20,10 @@ platform(
 
 platform(
     name = "aarch64-pc-windows-gnullvm",
-    constraint_values = ["@llvm//constraints/windows/abi:gnullvm"],
+    constraint_values = [
+        "@llvm//constraints/windows/abi:gnullvm",
+        "@llvm//constraints/windows/crt:msvcrt",
+    ],
     parents = ["@llvm//platforms:windows_aarch64"],
     tags = ["manual"],
 )
@@ -31,7 +36,10 @@ platform(
 
 platform(
     name = "x86_64-pc-windows-gnullvm",
-    constraint_values = ["@llvm//constraints/windows/abi:gnullvm"],
+    constraint_values = [
+        "@llvm//constraints/windows/abi:gnullvm",
+        "@llvm//constraints/windows/crt:msvcrt",
+    ],
     parents = ["@llvm//platforms:windows_x86_64"],
     tags = ["manual"],
 )
