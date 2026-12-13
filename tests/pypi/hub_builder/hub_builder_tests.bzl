@@ -16,7 +16,8 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "subjects")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "REPO_VERBOSITY_ENV_VAR", "repo_utils")  # buildifier: disable=bzl-visibility
+load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visibility
+load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:hub_builder.bzl", _hub_builder = "hub_builder")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:parse_simpleapi_html.bzl", "parse_simpleapi_html")  # buildifier: disable=bzl-visibility
@@ -27,6 +28,14 @@ load("//tests/pypi/extension:pip_parse.bzl", _parse = "pip_parse")
 load("//tests/support/mocks:mocks.bzl", "mocks")
 
 _tests = []
+
+_CONFLICT_CAUSE = (
+    "This usually happens with the uv `[tool.uv] conflicts` setting, which " +
+    "is not supported yet (see " +
+    "https://github.com/bazel-contrib/rules_python/issues/4644); until then " +
+    "use a separate lock file (project) and hub for each of the conflicting " +
+    "groups."
+)
 
 def _mock_mctx(os_name = "unittest", arch_name = "exotic", environ = {}, mock_files = None):
     return mocks.mctx(
@@ -95,8 +104,8 @@ def hub_builder(
         logger = repo_utils.logger(
             struct(
                 getenv = {
-                    REPO_DEBUG_ENV_VAR: "1",
-                    REPO_VERBOSITY_ENV_VAR: "TRACE" if debug else "FAIL",
+                    envvars.REPO_DEBUG: "1",
+                    envvars.REPO_DEBUG_VERBOSITY: "TRACE" if debug else "FAIL",
                 }.get,
             ),
             "unit-test",
@@ -114,6 +123,7 @@ def hub_builder(
                 whl_map = subjects.dict,
                 whl_libraries = subjects.dict,
                 extra_aliases = subjects.dict,
+                target_platforms = subjects.dict,
             ),
         ),
         pip_parse = builder.pip_parse,
@@ -160,7 +170,35 @@ def _test_simple(env):
     })
     pypi.extra_aliases().contains_exactly({})
 
+    # The hub is only configured for the host platform by default.
+    pypi.target_platforms().contains_exactly({
+        "3.15": ["osx_aarch64"],
+    })
+
 _tests.append(_test_simple)
+
+def _test_no_target_platforms(env):
+    builder = hub_builder(env)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            # No platform of the config matches.
+            target_platforms = ["linux_s390x"],
+        ),
+    )
+    pypi = builder.build()
+
+    # A Python version without platforms is omitted, because an empty list
+    # would match all of the platforms of the Python version.
+    pypi.target_platforms().contains_exactly({})
+
+_tests.append(_test_no_target_platforms)
 
 def _test_uv_lock_only(env):
     builder = hub_builder(env)
@@ -273,6 +311,192 @@ def _test_uv_lock_extras(env):
     })
 
 _tests.append(_test_uv_lock_extras)
+
+def _conflicting_uv_lock_failures(env, packages):
+    """Run `hub_builder` on conflicting uv.lock packages and verify empty build.
+
+    Args:
+        env: {type}`struct` `rules_testing` test environment.
+        packages: {type}`list[dict]` package entries for the mock `uv.lock`.
+
+    Returns:
+        {type}`list[str]` failure messages emitted through the builder logger.
+    """
+    logs = {}
+
+    def _record_log(key, message):
+        logs.setdefault(key.strip(), []).append(message)
+
+    builder = hub_builder(
+        env,
+        log_printer = _record_log,
+    )
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+            mock_files = {"uv.lock": json.encode({"package": packages})},
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = None,
+            uv_lock = "uv.lock",
+        ),
+    )
+
+    # A hub that failed does not create any repositories.
+    pypi = builder.build()
+    pypi.exposed_packages().contains_exactly([])
+    pypi.whl_map().contains_exactly({})
+    pypi.whl_libraries().contains_exactly({})
+
+    return logs.get("rules_python:unit-test FAIL:", [])
+
+def _test_uv_lock_conflicting_versions(env):
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "foo",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "0.0.1",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl",
+                }],
+            },
+            {
+                "name": "foo",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "0.0.2",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://files.pythonhosted.org/packages/foo-0.0.2-py3-none-any.whl",
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'foo' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'foo-0.0.1-py3-none-any.whl' and 'foo-0.0.2-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+
+_tests.append(_test_uv_lock_conflicting_versions)
+
+def _test_uv_lock_conflicting_sources(env):
+    # The same version from two indexes, e.g. a CPU-only build of a package.
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://files.pythonhosted.org/packages/torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl",
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://download.pytorch.org/whl/cpu/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl' and " +
+        "'torch-2.10.0-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+
+_tests.append(_test_uv_lock_conflicting_sources)
+
+def _test_uv_lock_conflicting_same_filename(env):
+    # Identical wheel filenames from two indexes fall back to their URLs.
+    first_url = "https://files.pythonhosted.org/packages/torch-2.10.0-py3-none-any.whl"
+    second_url = "https://download.pytorch.org/whl/cpu/torch-2.10.0-py3-none-any.whl"
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": first_url,
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": second_url,
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): '" +
+        first_url +
+        "' and '" +
+        second_url +
+        "'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+
+_tests.append(_test_uv_lock_conflicting_same_filename)
+
+def _test_uv_lock_conflicting_same_filename_with_credentials(env):
+    # The URLs in the error must not leak the credentials.
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://user:secret@pypi.example.org/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://token@download.example.org/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'https://***@pypi.example.org/torch-2.10.0-py3-none-any.whl' and " +
+        "'https://***@download.example.org/torch-2.10.0-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+    for failure in failures:
+        env.expect.that_bool("secret" in failure).equals(False)
+        env.expect.that_bool("token@" in failure).equals(False)
+
+_tests.append(_test_uv_lock_conflicting_same_filename_with_credentials)
 
 def _test_target_platforms_all(env):
     builder = hub_builder(env)

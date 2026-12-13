@@ -27,7 +27,6 @@ def _venv_rewrite_shebang_impl(ctx):
         inputs = depset([in_file])
         action_exe = tool.executable[DefaultInfo].files_to_run
         action_toolchain = tool.toolchain
-        action_args.add_all(tool.prefix_args)
     else:
         rewriter_file = ctx.files._venv_shebang_rewriter[0]
         inputs = depset([in_file, rewriter_file])
@@ -44,6 +43,7 @@ def _venv_rewrite_shebang_impl(ctx):
         else:
             action_exe = tool.executable[DefaultInfo].files_to_run
 
+    action_args.add_all(tool.prefix_args)
     action_args.add(in_file)
     action_args.add(out_file)
     action_args.add("windows" if is_windows else "unix")

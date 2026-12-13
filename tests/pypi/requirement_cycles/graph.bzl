@@ -18,6 +18,7 @@ load(
     "DATA_LABEL",
     "DIST_INFO_LABEL",
     "EXTRACTED_WHEEL_FILES",
+    "NO_MATCH_ERROR_LABEL",
     "PY_LIBRARY_PUBLIC_LABEL",
     "PY_SRCS_LABEL",
     "WHEEL_FILE",
@@ -817,7 +818,7 @@ def closure(graph, root, platform):
                 repo, _, target = dep.partition(":")
                 if repo in graph.repos and target in _LEAVES:
                     packages[graph.repos[repo]] = None
-                elif target == "_no_matching_repository":
+                elif target == NO_MATCH_ERROR_LABEL:
                     packages[NO_MATCH] = None
                 elif dep not in seen:
                     seen[dep] = None

@@ -87,9 +87,37 @@ def _strip_empty_path_segments(url):
     else:
         return "{}{}{}".format(scheme, sep, stripped)
 
+def _redact_userinfo(text):
+    """Redact the user info, e.g. credentials, of the URLs in a string.
+
+    Args:
+        text: {type}`str` a URL or a string containing URLs, e.g. a
+            requirement line.
+
+    Returns:
+        {type}`str` the text with `user:password@` and `user@` in the
+        authority of each URL replaced with `***@`.
+    """
+    parts = text.split("://")
+    redacted = [parts[0]]
+    for part in parts[1:]:
+        end = len(part)
+        for sep in ["/", "?", "#", " "]:
+            idx = part.find(sep)
+            if idx != -1 and idx < end:
+                end = idx
+        _, at, host = part[:end].rpartition("@")
+        if at:
+            redacted.append("***@" + host + part[end:])
+        else:
+            redacted.append(part)
+
+    return "://".join(redacted)
+
 urllib = struct(
     is_absolute = _is_downloadable,
     # Ensure that we strip empty path segments when making an absolute URL
     absolute_url = lambda index_url, candidate, *, envsubst = None, getenv = None: _strip_empty_path_segments(_with_envsubst(_absolute_url(index_url, candidate), envsubst, getenv)),
+    redact_userinfo = _redact_userinfo,
     strip_empty_path_segments = _strip_empty_path_segments,
 )
