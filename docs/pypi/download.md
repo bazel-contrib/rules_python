@@ -349,7 +349,8 @@ that lists the configurations that the package is available for.
 To see that list, build the error target of the package:
 
 ```shell
-bazel build @my_hub//numpy:_no_wheel_for_current_config_error --platforms=//:my_platform
+bazel build @my_hub//numpy:_no_wheel_for_current_config_error \
+    --platforms=//:my_platform
 ```
 
 In `WORKSPACE`, only the Python versions of a `multi_pip_parse` hub that do not

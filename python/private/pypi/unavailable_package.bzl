@@ -28,6 +28,10 @@ def _unavailable_package_impl(ctx):
     # package itself or a binary or a test that depends on it is built.
     # Building only a `py_library` that depends on it does not run the action,
     # which is the same as in rules_pycross.
+    python_version = (
+        ctx.attr._python_version[config_common.FeatureFlagInfo].value or
+        "default"
+    )
     out = ctx.actions.declare_file(ctx.label.name + ".error")
     ctx.actions.run_shell(
         outputs = [out],
@@ -38,7 +42,7 @@ def _unavailable_package_impl(ctx):
                 package = ctx.attr.package,
                 config_settings = "\n    ".join(ctx.attr.config_settings),
                 platform = ctx.fragments.platform.platform,
-                python_version = ctx.attr._python_version[config_common.FeatureFlagInfo].value or "default",
+                python_version = python_version,
                 flag = ctx.attr._unavailable_package_mode.label,
             ),
         ],
@@ -46,7 +50,10 @@ def _unavailable_package_impl(ctx):
         progress_message = "No wheel of %s for the current configuration" % ctx.attr.package,
     )
 
-    maybe_builtin = [BuiltinPyInfo(transitive_sources = depset([out]))] if BuiltinPyInfo != None else []
+    if BuiltinPyInfo != None:
+        maybe_builtin = [BuiltinPyInfo(transitive_sources = depset([out]))]
+    else:
+        maybe_builtin = []
     return [
         DefaultInfo(
             files = depset([out]),

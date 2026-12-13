@@ -95,7 +95,16 @@ def _test_config_setting_aliases(env):
 
     # The hub is not configured for anything else, so all of the targets fail
     # the analysis if there is no match and nothing is incompatible.
-    for name in ["pkg", "whl", "data", "dist_info", "extracted_whl_files", "srcs", "whl_file", "my_special"]:
+    for name in [
+        "pkg",
+        "whl",
+        "data",
+        "dist_info",
+        "extracted_whl_files",
+        "srcs",
+        "whl_file",
+        "my_special",
+    ]:
         env.expect.that_dict(got[name]).contains_exactly({
             "//:my_config_setting": "@bar_baz_repo//:" + name,
             "//conditions:default": "_no_wheel_for_current_config_error",
@@ -123,6 +132,10 @@ def _test_unavailable_platforms(env):
             actual_no_match_error.append(no_match_error)
         return value
 
+    def mock_alias(*, name, actual, visibility = None, tags = None):
+        _ = visibility, tags  # @unused
+        got.update({name: actual})
+
     pkg_aliases(
         name = "bar_baz",
         actual = {
@@ -140,7 +153,7 @@ def _test_unavailable_platforms(env):
             "3.13": ["linux_x86_64_freethreaded"],
         },
         native = struct(
-            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            alias = mock_alias,
         ),
         rules = struct(
             unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
@@ -151,7 +164,16 @@ def _test_unavailable_platforms(env):
     # The hub is configured for the platforms that the package has no wheel
     # for, so all of the targets are incompatible with them and the targets
     # depending on them are skipped. Anything else is an error.
-    for name in ["pkg", "whl", "data", "dist_info", "extracted_whl_files", "srcs", "whl_file", "my_special"]:
+    for name in [
+        "pkg",
+        "whl",
+        "data",
+        "dist_info",
+        "extracted_whl_files",
+        "srcs",
+        "whl_file",
+        "my_special",
+    ]:
         env.expect.that_dict(got[name]).contains_exactly({
             "//_config:is_cp311_linux_x86_64": "@repo_311//:" + name,
             "//_config:is_cp311_windows_x86_64": "_no_wheel_for_current_config",
@@ -382,6 +404,10 @@ _tests.append(_test_group_aliases)
 def _test_group_aliases_no_match(env):
     got = {}
 
+    def mock_alias(*, name, actual, visibility = None, tags = None):
+        _ = visibility, tags  # @unused
+        got.update({name: actual})
+
     pkg_aliases(
         name = "foo",
         actual = {
@@ -392,7 +418,7 @@ def _test_group_aliases_no_match(env):
             "3.11": ["linux_x86_64", "windows_x86_64"],
         },
         native = struct(
-            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
+            alias = mock_alias,
         ),
         rules = struct(
             unavailable_package = lambda **_: None,

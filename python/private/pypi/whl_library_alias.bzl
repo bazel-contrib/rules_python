@@ -87,7 +87,10 @@ def render_whl_library_alias_build(
 
     # If the package is available for the default version, then it is used
     # for everything that does not match and nothing is unavailable.
-    default_repo_prefix = version_map.get(default_version) if default_version else None
+    if default_version:
+        default_repo_prefix = version_map.get(default_version)
+    else:
+        default_repo_prefix = None
 
     # The Python versions that the hub is configured for, but the package is
     # not in the requirements for them. Different versions can have the same
@@ -141,6 +144,17 @@ def render_whl_library_alias_build(
     return "\n".join(build_content)
 
 def _is_python(python_version, minor_mapping, rules_python):
+    """Format the `is_python_<version>` config setting label for a version.
+
+    Args:
+        python_version: {type}`str` Python version string (e.g. `"3.11"`).
+        minor_mapping: {type}`dict[str, str]` Mapping of `X.Y` to `X.Y.Z`
+            Python versions.
+        rules_python: {type}`str` Name of the `rules_python` repository.
+
+    Returns:
+        {type}`str` Label string for the Python version config setting.
+    """
     return "@{rules_python}//python/config_settings:is_python_{full_python_version}".format(
         full_python_version = full_version(version = python_version, minor_mapping = minor_mapping),
         rules_python = rules_python,
@@ -209,11 +223,12 @@ whl_library_alias = repository_rule(
         ),
         "minor_mapping": attr.string_dict(mandatory = True),
         "python_versions": attr.string_list(
-            doc = "The Python versions in major.minor format that the hub " +
-                  "is configured for. If the package is not available for " +
-                  "one of them or for the default version, then its targets " +
-                  "are incompatible instead of failing the analysis, see " +
-                  "the `unavailable_package_mode` flag.",
+            doc = """
+The Python versions in major.minor format that the hub is configured for. If the
+package is not available for one of them or for the default version, then its
+targets are incompatible instead of failing the analysis, see the
+{flag}`--unavailable_package_mode` flag.
+""",
         ),
         "version_map": attr.string_dict(mandatory = True),
         "wheel_name": attr.string(mandatory = True),

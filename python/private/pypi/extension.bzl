@@ -1018,13 +1018,10 @@ any custom platforms configured with {obj}`pip.default`.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-Added support for `"*"` to select all of the configured platforms.
-:::
-
-:::{versionchanged} VERSION_NEXT_FEATURE
-The targets of the packages that have no wheel for a platform that is listed
-here are incompatible with it instead of failing the analysis, see
-{ref}`unavailable-packages`.
+* Added support for `"*"` to select all of the configured platforms.
+* The targets of the packages that have no wheel for a platform that is listed
+  here are incompatible with it instead of failing the analysis, see
+  {ref}`unavailable-packages`.
 :::
 """,
         ),

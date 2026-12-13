@@ -281,6 +281,17 @@ def pkg_aliases(
         )
 
 def _config_settings(actual):
+    """Flatten and sort the config setting labels from `actual`.
+
+    Args:
+        actual: {type}`dict[Label | str | tuple, str]` Mapping of config
+            setting labels (or tuples of labels for `selects.with_or`) to
+            repository names.
+
+    Returns:
+        {type}`list[str]` Sorted config setting label strings.
+    """
+
     # The keys are passed to `selects.with_or`, so they can be tuples.
     config_settings = []
     for key in actual:

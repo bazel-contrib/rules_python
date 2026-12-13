@@ -65,7 +65,13 @@ def _repr_actual(aliases):
     else:
         return render.dict(aliases, key_repr = _repr_config_setting)
 
-def _render_common_aliases(*, name, aliases, visibility, has_target_platforms = False, **kwargs):
+def _render_common_aliases(
+        *,
+        name,
+        aliases,
+        visibility,
+        has_target_platforms = False,
+        **kwargs):
     kwargs = _repr_dict(**kwargs)
     if has_target_platforms and type(aliases) != type(""):
         # All of the packages use the same value, so it is defined once.
@@ -215,7 +221,12 @@ def _major_minor_versions(python_versions):
     # Use a dict as a simple set
     return sorted({_major_minor(v): None for v in python_versions})
 
-def render_multiplatform_pkg_aliases(*, aliases, platform_config_settings = {}, target_platforms = {}, **kwargs):
+def render_multiplatform_pkg_aliases(
+        *,
+        aliases,
+        platform_config_settings = {},
+        target_platforms = {},
+        **kwargs):
     """Render the multi-platform pkg aliases.
 
     Args:
@@ -260,6 +271,15 @@ def render_multiplatform_pkg_aliases(*, aliases, platform_config_settings = {}, 
     return contents
 
 def _render_target_platforms(target_platforms):
+    """Render `_config/target_platforms.bzl` with the hub's platforms.
+
+    Args:
+        target_platforms: {type}`dict[str, list[str]]` The platforms that the
+            hub is configured for by Python version.
+
+    Returns:
+        {type}`str` The contents of `_config/target_platforms.bzl`.
+    """
     return """\
 \"\"\"The platforms that the hub is configured for by the Python version.\"\"\"
 
