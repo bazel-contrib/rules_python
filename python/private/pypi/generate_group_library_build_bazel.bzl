@@ -95,9 +95,13 @@ def group_library(repo_prefix, group_name, group_members):
         visibility = ["//:__subpackages__"]
 
     return struct(
+        # str: normalized group name used as target prefix.
         name = normalize_name(group_name),
+        # list[str]: implementation library labels for group members.
         lib_deps = lib_dependencies,
+        # list[str]: implementation wheel filegroup labels for group members.
         whl_deps = whl_file_deps,
+        # list[str]: visibility labels for the generated group targets.
         visibility = visibility,
     )
 

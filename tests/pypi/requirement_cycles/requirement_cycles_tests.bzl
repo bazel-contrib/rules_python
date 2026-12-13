@@ -60,7 +60,9 @@ _tests.append(_test_three_packages)
 
 def _test_dependencies_outside_of_the_group(env):
     packages = {
-        "a": pkg(requires_dist = ["b", "leaf", "mac; sys_platform == 'darwin'"]),
+        "a": pkg(
+            requires_dist = ["b", "leaf", "mac; sys_platform == 'darwin'"],
+        ),
         "b": pkg(requires_dist = ["a"]),
         "leaf": pkg(),
         "mac": pkg(),
@@ -180,7 +182,11 @@ def _test_member_not_locked_on_a_platform(env):
         "osx": {"a": ""},
     }
 
-    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    graph = build_graph(
+        packages = packages,
+        lock = lock,
+        groups = {"g": ["a", "b"]},
+    )
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {
         "linux": ["a", "b"],
@@ -200,7 +206,10 @@ def _test_two_groups(env):
         "e": pkg(requires_dist = ["a", "c"]),
     }
 
-    graph = build_graph(packages = packages, groups = {"g1": ["a", "b"], "g2": ["c", "d"]})
+    graph = build_graph(
+        packages = packages,
+        groups = {"g1": ["a", "b"], "g2": ["c", "d"]},
+    )
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"*": ["a", "b"]})
     expect_closure(env, graph, "d", {"*": ["c", "d"]})
@@ -218,7 +227,10 @@ def _test_group_that_depends_on_a_group(env):
         "f": pkg(requires_dist = ["e"]),
     }
 
-    graph = build_graph(packages = packages, groups = {"g1": ["b", "c", "d"], "g2": ["e", "f"]})
+    graph = build_graph(
+        packages = packages,
+        groups = {"g1": ["b", "c", "d"], "g2": ["e", "f"]},
+    )
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"*": ["a", "b", "c", "d", "e", "f"]})
     expect_closure(env, graph, "c", {"*": ["b", "c", "d", "e", "f"]})
@@ -237,8 +249,20 @@ def _test_cycle_that_spans_two_groups(env):
     }
 
     # All of the packages of a cycle have to be in a single group.
-    expect_cycle(env, build_graph(packages = packages, groups = {"g1": ["a", "b"], "g2": ["c", "d"]}))
-    expect_no_cycle(env, build_graph(packages = packages, groups = {"g": ["a", "b", "c", "d"]}))
+    expect_cycle(
+        env,
+        build_graph(
+            packages = packages,
+            groups = {"g1": ["a", "b"], "g2": ["c", "d"]},
+        ),
+    )
+    expect_no_cycle(
+        env,
+        build_graph(
+            packages = packages,
+            groups = {"g": ["a", "b", "c", "d"]},
+        ),
+    )
 
 _tests.append(_test_cycle_that_spans_two_groups)
 
@@ -249,7 +273,10 @@ def _test_package_missing_from_the_group(env):
         "c": pkg(requires_dist = ["a"]),
     }
 
-    expect_cycle(env, build_graph(packages = packages, groups = {"g": ["a", "b"]}))
+    expect_cycle(
+        env,
+        build_graph(packages = packages, groups = {"g": ["a", "b"]}),
+    )
 
 _tests.append(_test_package_missing_from_the_group)
 
@@ -261,7 +288,10 @@ def _test_group_with_unrelated_packages(env):
     }
 
     # The members that are not in the lock file are ignored.
-    graph = build_graph(packages = packages, groups = {"g": ["a", "b", "c", "not-locked"]})
+    graph = build_graph(
+        packages = packages,
+        groups = {"g": ["a", "b", "c", "not-locked"]},
+    )
     expect_no_cycle(env, graph)
 
     # All of the members bring the whole group.
@@ -285,7 +315,11 @@ def _test_versions_for_each_python(env):
     expect_cycle(env, build_graph(packages = packages, lock = lock))
 
     # The group is used for all of the versions of the package.
-    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    graph = build_graph(
+        packages = packages,
+        lock = lock,
+        groups = {"g": ["a", "b"]},
+    )
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"linux linux_py311": ["a", "b"]})
 
@@ -313,7 +347,11 @@ def _test_legacy(env):
 
     expect_cycle(env, build_graph(packages = packages, legacy = True))
 
-    graph = build_graph(packages = packages, groups = {"g": ["a", "b"]}, legacy = True)
+    graph = build_graph(
+        packages = packages,
+        groups = {"g": ["a", "b"]},
+        legacy = True,
+    )
     expect_no_cycle(env, graph)
     for target in ["pkg", "whl"]:
         expect_closure(env, graph, "b", {
