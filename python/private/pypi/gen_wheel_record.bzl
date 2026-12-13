@@ -38,7 +38,6 @@ def _gen_wheel_record_impl(ctx):
             inputs = depset([in_file])
             action_exe = tool.executable[DefaultInfo].files_to_run
             action_toolchain = tool.toolchain
-            action_args.add_all(tool.prefix_args)
         else:
             inputs = depset([in_file, rewriter_file])
             action_toolchain = None
@@ -54,6 +53,7 @@ def _gen_wheel_record_impl(ctx):
             else:
                 action_exe = tool.executable[DefaultInfo].files_to_run
 
+        action_args.add_all(tool.prefix_args)
         action_args.add(in_file)
         action_args.add(out_file)
         action_args.add("windows" if is_windows else "unix")

@@ -17,8 +17,9 @@
 
 load("//python:versions.bzl", "FREETHREADED", "INSTALL_ONLY")
 load(":auth.bzl", "get_auth")
+load(":envvars.bzl", "envvars")
 load(":pbs_manifest.bzl", "is_astral_static_libpython_build")
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":repo_utils.bzl", "repo_utils")
 load(":text_util.bzl", "render")
 
 STANDALONE_INTERPRETER_FILENAME = "STANDALONE_INTERPRETER"
@@ -112,7 +113,7 @@ def _get_pycache_root(rctx):
         {type}`path | None` The path to the pycache root, or None if it couldn't
         be created.
     """
-    res = rctx.getenv("RULES_PYTHON_PYCACHE_DIR")
+    res = rctx.getenv(envvars.PYCACHE_DIR)
     if res and res.lower() in ("/dev/null", "nul"):
         return None
 
@@ -487,5 +488,5 @@ function defaults (e.g. `single_version_override` for `MODULE.bazel` files.
         ),
         "_rule_name": attr.string(default = "python_repository"),
     },
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )
