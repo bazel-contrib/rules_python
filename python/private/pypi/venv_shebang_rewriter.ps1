@@ -1,16 +1,30 @@
-[CmdletBinding()]
-param(
-    [Parameter(Position=0, Mandatory=$true)]
-    [string]$InFile,
-
-    [Parameter(Position=1, Mandatory=$true)]
-    [string]$OutFile,
-
-    [Parameter(Position=2, Mandatory=$true)]
-    [string]$TargetOs
-)
-
 $ErrorActionPreference = "Stop"
+
+$usage = (
+    "Usage: venv_shebang_rewriter.ps1 venv_shebang_rewriter " +
+    "<in_path> <out_path> <target_os>"
+)
+if ($args.Count -eq 0) {
+    [Console]::Error.WriteLine($usage)
+    exit 1
+}
+$Subcommand = [string]$args[0]
+if ($Subcommand -ceq "-h" -or $Subcommand -ceq "--help" -or $Subcommand -ceq "help") {
+    Write-Output $usage
+    exit 0
+}
+if ($Subcommand -cne "venv_shebang_rewriter") {
+    [Console]::Error.WriteLine("venv_shebang_rewriter: error: unknown subcommand '$Subcommand'")
+    [Console]::Error.WriteLine($usage)
+    exit 1
+}
+if ($args.Count -lt 4) {
+    [Console]::Error.WriteLine($usage)
+    exit 1
+}
+$InFile = [string]$args[1]
+$OutFile = [string]$args[2]
+$TargetOs = [string]$args[3]
 
 $firstLine = Get-Content -Path $InFile -TotalCount 1 -ErrorAction SilentlyContinue
 $content = Get-Content -Path $InFile | Select-Object -Skip 1
