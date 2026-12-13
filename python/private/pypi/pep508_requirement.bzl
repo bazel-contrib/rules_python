@@ -68,16 +68,11 @@ def to_pep508(line):
     name, _, _ = name.partition("==")
 
     # The URL may have a `;`, e.g. for the URL parameters, so the marker
-    # starts at the first `;` outside of the quotes that is followed by a
-    # complete marker.
-    quote = None
+    # starts at the first `;` that is followed by a complete marker. The quotes
+    # are not tracked here, because a URL may have them, and a `;` in a quoted
+    # marker value is not followed by a complete marker.
     for i, c in enumerate(url.elems()):
-        if quote:
-            if c == quote:
-                quote = None
-        elif c in ("\"", "'"):
-            quote = c
-        elif c == ";" and _is_marker(url[i + 1:]):
+        if c == ";" and _is_marker(url[i + 1:]):
             # PEP 508 needs a whitespace between the URL and the marker, but
             # `name @ url; marker` is accepted by `pip` in the requirements
             # files.

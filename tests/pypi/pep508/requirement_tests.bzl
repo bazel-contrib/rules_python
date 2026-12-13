@@ -31,6 +31,7 @@ def _test_requirement_line_parsing(env):
         "foo @ https://example.org/foo-1.0-py3-none-any.whl; os_name == 'a'": ("foo", [], "os_name == 'a'"),
         "foo @ https://example.org/foo-1.0-py3-none-any.whl;os_name==sys_platform": ("foo", [], "os_name==sys_platform"),
         "foo @ https://example.org/foo-1.0-py3-none-any.whl;python_version not in '2.7' and (os_name == 'a' or extra == 'b')": ("foo", [], "python_version not in '2.7' and (os_name == 'a' or extra == 'b')"),
+        "foo @ https://example.org/o'clock/foo-1.0-py3-none-any.whl;extra==\"url\"": ("foo", [], "extra==\"url\""),
         "name [fred,bar] @ http://foo.com ; python_version=='2.7'": ("name", ["bar", "fred"], "python_version=='2.7'"),
         "name; (os_name=='a' or os_name=='b') and os_name=='c'": ("name", [], "(os_name=='a' or os_name=='b') and os_name=='c'"),
         "name@http://foo.com": ("name", [], ""),
