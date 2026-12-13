@@ -1,5 +1,11 @@
 """Static check that a py_test main module actually runs something.
 
+Usage:
+    py_test_main_validator.py py_test_main_validator --src <py> --output <file> [options]
+
+Input file format:
+    `--src` points to a Python source file parsed with :mod:`ast`.
+
 A common ``py_test`` pitfall is to define test classes or functions but forget
 to add any code that actually executes them (for example, assuming that
 ``py_test`` automatically invokes ``unittest`` or ``pytest``). When that
@@ -20,9 +26,14 @@ example, one that only imports other modules) is always allowed: it isn't the
 may legitimately rely on import side effects.
 """
 
+from __future__ import annotations
+
 import argparse
 import ast
 import sys
+from collections.abc import Sequence
+
+_SUBCOMMAND = "py_test_main_validator"
 
 # LINT.IfChange(active_expr_nodes)
 # Expression node types whose evaluation runs code (and thus may run tests).
@@ -178,8 +189,39 @@ def _format_error(label: str, src_name: str) -> str:
 # LINT.ThenChange(//crates/py_test_main_validator/src/lib.rs:error_message)
 
 
-def main(args) -> int:
-    parser = argparse.ArgumentParser()
+def _consume_subcommand(args: Sequence[str]) -> tuple[list[str] | None, int]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        args: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Tuple of `(remaining_args, exit_code)`. When `remaining_args` is `None`,
+        the caller should return `exit_code` immediately.
+    """
+    prog = sys.argv[0]
+    usage = f"Usage: {prog} {_SUBCOMMAND} [args...]"
+    if not args:
+        sys.stderr.write(usage + "\n")
+        return None, 1
+    subcommand = args[0]
+    if subcommand in ("-h", "--help", "help"):
+        sys.stdout.write(usage + "\n")
+        return None, 0
+    if subcommand != _SUBCOMMAND:
+        sys.stderr.write(f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'\n")
+        sys.stderr.write(usage + "\n")
+        return None, 1
+    return list(args[1:]), 0
+
+
+def main(args: Sequence[str]) -> int:
+    sub_args, exit_code = _consume_subcommand(args)
+    if sub_args is None:
+        return exit_code
+
+    prog = sys.argv[0]
+    parser = argparse.ArgumentParser(prog=f"{prog} {_SUBCOMMAND}")
     # LINT.IfChange(cli_flags)
     parser.add_argument(
         "--src",
@@ -202,7 +244,7 @@ def main(args) -> int:
         help="Path to the validation marker file to write on success.",
     )
     # LINT.ThenChange(//crates/py_test_main_validator/src/lib.rs:cli_flags)
-    options = parser.parse_args(args)
+    options = parser.parse_args(sub_args)
 
     src_name = options.src_name or options.src
 

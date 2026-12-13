@@ -145,6 +145,10 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   callers and test fixtures.
 * **Non-Info Provider Naming**: Add `# buildifier: disable=name-conventions`
   above `provider()` declarations that do not end in `Info` (e.g. `*Fileset`).
+* **Enum Object Naming**: Define `enum(...)` and `FlagEnum(...)` objects
+  (`//python/private:enum.bzl`) using `UpperCamelCase` names
+  (`NamesLikeThis`, e.g., `PrecompileFlag`, `PrecompileAttr`) with
+  `# buildifier: disable=name-conventions` above the declaration.
 * **`config_setting` Naming**: Prefix `config_setting` names with `is_` (e.g.
   `is_linux_x86_64`), so that `select()` keys read as conditions.
 * **Injectable `_fail = fail` Callbacks**: When a Starlark function accepts an
