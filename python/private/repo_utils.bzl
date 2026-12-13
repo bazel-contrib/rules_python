@@ -336,6 +336,9 @@ def _which_describe_failure(binary_name, path):
         path_str = "\n".join(path_parts),
     )
 
+# Keeps the command line well below OS limits (notably on Windows).
+_MKDIR_BATCH_SIZE = 50
+
 def _mkdir(mrctx, path):
     path = mrctx.path(path)
     if path.exists:
@@ -357,6 +360,37 @@ def _mkdir(mrctx, path):
         mrctx.file(placeholder)
         mrctx.delete(placeholder)
         return path
+
+def _mkdirs(mrctx, paths):
+    """Like `mkdir` for many paths, but spawns far fewer processes.
+
+    Directories outside the repository root are created with batched
+    `mkdir -p` invocations, so that e.g. a hundred directories do not take a
+    hundred process spawns. Failures are ignored, like with `mkdir`.
+
+    Args:
+        mrctx: module_ctx or repository_ctx.
+        paths: {type}`list[path | str]` The directories to create.
+    """
+    repo_root = str(mrctx.path("."))
+    outside = []
+    for p in paths:
+        if mrctx.path(p).exists:
+            continue
+        if _is_relative_to(mrctx, str(p), repo_root):
+            _mkdir(mrctx, p)
+        else:
+            outside.append(str(p))
+
+    if not outside:
+        return
+    mkdir_bin = mrctx.which("mkdir")
+    if not mkdir_bin:
+        return
+    for i in range(0, len(outside), _MKDIR_BATCH_SIZE):
+        res = mrctx.execute([mkdir_bin, "-p"] + outside[i:i + _MKDIR_BATCH_SIZE])
+        if res.return_code != 0:
+            return
 
 def _norm_path(mrctx, p):
     p = str(p)
@@ -596,6 +630,7 @@ repo_utils = struct(
     logger = _logger,
     maybe_fix_permissions = _maybe_fix_permissions,
     mkdir = _mkdir,
+    mkdirs = _mkdirs,
     norm_path = _norm_path,
     relative_to = _relative_to,
     is_relative_to = _is_relative_to,

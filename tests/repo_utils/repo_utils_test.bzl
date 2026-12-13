@@ -123,6 +123,39 @@ def _test_maybe_fix_permissions_skips_on_windows(env):
 
 _tests.append(_test_maybe_fix_permissions_skips_on_windows)
 
+def _test_mkdirs_batches_directories_outside_the_repo(env):
+    mock_rctx = mocks.rctx(
+        os_name = "linux",
+        mock_which = {"mkdir": "/bin/mkdir"},
+    )
+    dirs = ["/cache/d{}".format(i) for i in range(120)]
+
+    repo_utils.mkdirs(mock_rctx, dirs)
+
+    calls = mock_rctx.execute_calls
+    env.expect.that_int(len(calls)).equals(3)
+    env.expect.that_str(calls[0][0].basename).equals("mkdir")
+    env.expect.that_str(calls[0][1]).equals("-p")
+    env.expect.that_collection(calls[0][2:]).contains_exactly(dirs[:50]).in_order()
+    env.expect.that_collection(calls[2][2:]).contains_exactly(dirs[100:]).in_order()
+
+_tests.append(_test_mkdirs_batches_directories_outside_the_repo)
+
+def _test_mkdirs_skips_existing_directories(env):
+    mock_rctx = mocks.rctx(
+        os_name = "linux",
+        mock_which = {"mkdir": "/bin/mkdir"},
+        mock_files = {"/cache/a": ""},
+    )
+
+    repo_utils.mkdirs(mock_rctx, ["/cache/a", "/cache/b"])
+
+    calls = mock_rctx.execute_calls
+    env.expect.that_int(len(calls)).equals(1)
+    env.expect.that_collection(calls[0][1:]).contains_exactly(["-p", "/cache/b"]).in_order()
+
+_tests.append(_test_mkdirs_skips_existing_directories)
+
 def repo_utils_test_suite(name):
     """Create the test suite.
 
