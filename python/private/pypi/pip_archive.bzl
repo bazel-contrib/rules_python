@@ -2,8 +2,9 @@
 
 load("//python/private:auth.bzl", "get_auth")
 load("//python/private:envsubst.bzl", "envsubst")
+load("//python/private:envvars.bzl", "envvars")
 load("//python/private:is_standalone_interpreter.bzl", "is_standalone_interpreter")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load(":attrs.bzl", "ATTRS", "use_isolated")
 load(":deps.bzl", "all_repo_names", "record_files")
 load(":patch_and_extract_whl.bzl", "patch_and_extract_whl")
@@ -405,7 +406,7 @@ previously named {obj}`whl_library` repository became renamed to `pip_archive`.
 """,
     implementation = _pip_archive_impl,
     environ = [
-        "RULES_PYTHON_PIP_ISOLATED",
-        REPO_DEBUG_ENV_VAR,
+        envvars.PIP_ISOLATED,
+        envvars.REPO_DEBUG,
     ],
 )

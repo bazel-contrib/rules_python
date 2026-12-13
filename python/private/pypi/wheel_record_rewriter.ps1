@@ -1,22 +1,35 @@
-[CmdletBinding()]
-param(
-    [Parameter(Position=0, Mandatory=$true)]
-    [string]$InFile,
-
-    [Parameter(Position=1, Mandatory=$true)]
-    [string]$OutFile,
-
-    [Parameter(Position=2, Mandatory=$true)]
-    [string]$TargetOs,
-
-    [Parameter(Position=3, Mandatory=$true)]
-    [string]$DataDirBasename,
-
-    [Parameter(Position=4, ValueFromRemainingArguments=$true)]
-    [string[]]$RewrittenScripts
-)
-
 $ErrorActionPreference = "Stop"
+
+$usage = (
+    "Usage: wheel_record_rewriter.ps1 wheel_record_rewriter " +
+    "<in_path> <out_path> <target_os> <data_dir_basename> [<rewritten_script> ...]"
+)
+if ($args.Count -eq 0) {
+    [Console]::Error.WriteLine($usage)
+    exit 1
+}
+$Subcommand = [string]$args[0]
+if ($Subcommand -ceq "-h" -or $Subcommand -ceq "--help" -or $Subcommand -ceq "help") {
+    Write-Output $usage
+    exit 0
+}
+if ($Subcommand -cne "wheel_record_rewriter") {
+    [Console]::Error.WriteLine("wheel_record_rewriter: error: unknown subcommand '$Subcommand'")
+    [Console]::Error.WriteLine($usage)
+    exit 1
+}
+if ($args.Count -lt 5) {
+    [Console]::Error.WriteLine($usage)
+    exit 1
+}
+$InFile = [string]$args[1]
+$OutFile = [string]$args[2]
+$TargetOs = [string]$args[3]
+$DataDirBasename = [string]$args[4]
+$RewrittenScripts = @()
+if ($args.Count -gt 5) {
+    $RewrittenScripts = [string[]]$args[5..($args.Count - 1)]
+}
 
 $dataPrefix = "$DataDirBasename/"
 $quotedDataPrefix = "`"$DataDirBasename/"

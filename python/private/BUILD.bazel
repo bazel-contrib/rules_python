@@ -210,6 +210,15 @@ py_binary(
 )
 
 py_library(
+    name = "py_wheel_dist_lib",
+    srcs = ["py_wheel_dist.py"],
+    imports = ["../.."],
+    visibility = [
+        "//tests/py_wheel_dist:__pkg__",
+    ],
+)
+
+py_library(
     name = "py_console_script_gen_lib",
     srcs = ["py_console_script_gen.py"],
     imports = ["../.."],
@@ -430,6 +439,7 @@ bzl_library(
     name = "internal_config_repo",
     srcs = ["internal_config_repo.bzl"],
     deps = [
+        ":envvars",
         ":repo_utils",
         ":text_util",
     ],
@@ -458,6 +468,7 @@ bzl_library(
     srcs = ["local_runtime_repo.bzl"],
     deps = [
         ":enum",
+        ":envvars",
         ":repo_utils",
     ],
 )
@@ -479,6 +490,7 @@ bzl_library(
     name = "local_runtime_toolchains_repo",
     srcs = ["local_runtime_toolchains_repo.bzl"],
     deps = [
+        ":envvars",
         ":repo_utils",
         ":text_util",
     ],
@@ -770,6 +782,7 @@ bzl_library(
     srcs = ["python.bzl"],
     deps = [
         ":auth",
+        ":envvars",
         ":full_version",
         ":pbs_manifest",
         ":platform_info",
@@ -813,6 +826,7 @@ bzl_library(
     srcs = ["python_repository.bzl"],
     deps = [
         ":auth",
+        ":envvars",
         ":pbs_manifest",
         ":repo_utils",
         ":text_util",
@@ -914,6 +928,7 @@ bzl_library(
     name = "toolchains_repo",
     srcs = ["toolchains_repo.bzl"],
     deps = [
+        ":envvars",
         ":pbs_manifest",
         ":repo_utils",
         ":text_util",
@@ -979,6 +994,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "repo_utils",
+    srcs = ["repo_utils.bzl"],
+    deps = [":envvars"],
+)
+
+bzl_library(
     name = "artifacts_manifest",
     srcs = ["artifacts_manifest.bzl"],
 )
@@ -1006,6 +1027,11 @@ bzl_library(
 bzl_library(
     name = "envsubst",
     srcs = ["envsubst.bzl"],
+)
+
+bzl_library(
+    name = "envvars",
+    srcs = ["envvars.bzl"],
 )
 
 bzl_library(
@@ -1046,11 +1072,6 @@ bzl_library(
 bzl_library(
     name = "py_runtime_info",
     srcs = ["py_runtime_info.bzl"],
-)
-
-bzl_library(
-    name = "repo_utils",
-    srcs = ["repo_utils.bzl"],
 )
 
 bzl_library(

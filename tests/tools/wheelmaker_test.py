@@ -235,5 +235,43 @@ class StampedVersionTest(unittest.TestCase):
         )
 
 
+class SubcommandValidationTest(unittest.TestCase):
+    def test_subcommand_validation(self) -> None:
+        with self.assertRaises(SystemExit) as cm:
+            wheelmaker.main([])
+        self.assertEqual(cm.exception.code, 1)
+
+        with self.assertRaises(SystemExit) as cm:
+            wheelmaker.main(["wrong_subcommand"])
+        self.assertEqual(cm.exception.code, 1)
+
+        for help_arg in ("-h", "--help", "help"):
+            with self.assertRaises(SystemExit) as cm:
+                wheelmaker.main([help_arg])
+            self.assertEqual(cm.exception.code, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            metadata = tmp_dir / "METADATA"
+            metadata.write_text("Metadata-Version: 2.1\nName: mydist\nVersion: 1.0.0\n")
+            input_list = tmp_dir / "inputs.txt"
+            input_list.write_text("")
+            name_file = tmp_dir / "name.txt"
+            out_whl = tmp_dir / "out.whl"
+            wheelmaker.main(
+                [
+                    "wheelmaker",
+                    "--name=mydist",
+                    "--version=1.0.0",
+                    f"--out={out_whl}",
+                    f"--name_file={name_file}",
+                    f"--metadata_file={metadata}",
+                    f"--input_file_list={input_list}",
+                ]
+            )
+            self.assertTrue(out_whl.is_file())
+            self.assertEqual(name_file.read_text(), "mydist-1.0.0-py3-none-any.whl")
+
+
 if __name__ == "__main__":
     unittest.main()
