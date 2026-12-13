@@ -313,6 +313,103 @@ def test_self_extras_many_paths_with_platform_markers(env):
 
 _tests.append(test_self_extras_many_paths_with_platform_markers)
 
+def test_self_extras_alternative_paths_with_distinct_markers(env):
+    """The conditions of the alternative chains are simplified.
+
+    Every extra requires the next one under two different markers, so there
+    are 2^12 chains from 'e0' to 'e12', each with different markers.
+
+    Args:
+        env: the test environment.
+    """
+    num_stages = 12
+    requires_dist = ["last_dep; extra == 'e{}'".format(num_stages)]
+    for i in range(num_stages):
+        for minor in [2 * i, 2 * i + 1]:
+            requires_dist.append(
+                "foo[e{j}]; extra == 'e{i}' and python_version >= '3.{minor}'".format(
+                    i = i,
+                    j = i + 1,
+                    minor = minor,
+                ),
+            )
+
+    got = deps(
+        "foo",
+        requires_dist = requires_dist,
+        extras = ["e0"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "last_dep": "python_version >= \"3.{}\"".format(2 * num_stages - 2),
+    })
+
+_tests.append(test_self_extras_alternative_paths_with_distinct_markers)
+
+def test_self_extras_contradicting_chain_is_dropped(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'a' and python_version < '3.10'",
+            "foo[c]; extra == 'a' and sys_platform == 'linux'",
+            "b_dep; extra == 'b' and python_version >= '3.11'",
+            "c_dep; extra == 'c' and sys_platform == 'win32'",
+            "c_other_dep; extra == 'c' and sys_platform != 'linux'",
+        ],
+        extras = ["a"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({})
+
+_tests.append(test_self_extras_contradicting_chain_is_dropped)
+
+def test_self_extras_implied_conditions_are_dropped(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'a' and python_version >= '3.10'",
+            "foo[b]; extra == 'a' and python_version >= '3.12' and os_name == 'nt'",
+            "foo[c]; extra == 'b' and python_version > '3.11'",
+            "b_dep; extra == 'b'",
+            "c_dep; extra == 'c'",
+        ],
+        extras = ["a"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "b_dep": "python_version >= \"3.10\"",
+        "c_dep": "python_version > \"3.11\"",
+    })
+
+_tests.append(test_self_extras_implied_conditions_are_dropped)
+
+def test_self_extras_with_mixed_markers(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'a' and python_version >= '3.9' and sys_platform != 'win32'",
+            "foo[c]; extra == 'b' and python_version < '3.13' and sys_platform != 'darwin' and platform_release >= '5'",
+            "c_dep; extra == 'c' and python_version >= '3.10'",
+        ],
+        extras = ["a"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "c_dep": " and ".join([
+            "(platform_release >= \"5\")",
+            "(python_version < \"3.13\")",
+            "(python_version >= \"3.10\")",
+            "(sys_platform != \"darwin\")",
+            "(sys_platform != \"win32\")",
+        ]),
+    })
+
+_tests.append(test_self_extras_with_mixed_markers)
+
 def _test_can_get_deps_based_on_specific_python_version(env):
     requires_dist = [
         "bar",
