@@ -362,7 +362,10 @@ pip_archive_attrs = {
 } | {
     "requirement": attr.string(
         mandatory = True,
-        doc = "Python requirement string describing the package to download or build with `pip`.",
+        doc = """
+Python requirement string describing the package to download or build with
+`pip`.
+""",
     ),
 }
 
