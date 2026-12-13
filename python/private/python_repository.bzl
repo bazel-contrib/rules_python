@@ -206,7 +206,7 @@ def _create_pycache_symlinks(rctx, logger):
                 # generation, so use that.
                 rctx.file(pycache_dir, content = "", executable = False)
 
-    repo_utils.mkdirs(rctx, [target_dir for _, target_dir in links])
+    repo_utils.mkdirs(rctx, [str(target_dir) for _, target_dir in links])
     for pycache_dir, target_dir in links:
         rctx.delete(pycache_dir)
         rctx.symlink(target_dir, pycache_dir)

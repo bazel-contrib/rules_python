@@ -19,6 +19,11 @@ This code should only be loaded and used during the repository phase.
 
 load(":envvars.bzl", "envvars")
 
+# The most characters of path arguments for one `mkdir` call. Windows has the
+# smallest limit for a command line, 32767 characters including the program
+# and the quotes, so stay well below it. Other platforms allow much more.
+_MKDIR_MAX_ARGS_LEN = 24000
+
 def _is_repo_debug_enabled(mrctx):
     """Tells if debbugging output is requested during repo operatiosn.
 
@@ -336,20 +341,14 @@ def _which_describe_failure(binary_name, path):
         path_str = "\n".join(path_parts),
     )
 
-# The most characters of path arguments for one `mkdir` call. Windows has the
-# smallest limit for a command line, 32767 characters including the program
-# and the quotes, so stay well below it. Other platforms allow much more.
-_MKDIR_MAX_ARGS_LEN = 24000
-
-def _batch_by_length(args, max_len):
+def _batch_by_length(args):
     """Splits `args` into consecutive batches that fit a command line.
 
     Each argument counts with its quotes and a separator. An argument that is
-    longer than `max_len` gets a batch of its own.
+    longer than `_MKDIR_MAX_ARGS_LEN` gets a batch of its own.
 
     Args:
         args: {type}`list[str]` The arguments, in order.
-        max_len: {type}`int` The most characters of one batch.
 
     Returns:
         {type}`list[list[str]]` The batches.
@@ -359,7 +358,7 @@ def _batch_by_length(args, max_len):
     batch_len = 0
     for arg in args:
         arg_len = len(arg) + 3
-        if batch and batch_len + arg_len > max_len:
+        if batch and batch_len + arg_len > _MKDIR_MAX_ARGS_LEN:
             batches.append(batch)
             batch = []
             batch_len = 0
@@ -401,27 +400,27 @@ def _mkdirs(mrctx, paths):
 
     Args:
         mrctx: module_ctx or repository_ctx.
-        paths: {type}`list[path | str]` The absolute directories to create.
+        paths: {type}`list[str]` The absolute directories to create.
     """
     repo_root = str(mrctx.path("."))
     outside = []
     for p in paths:
         if mrctx.path(p).exists:
             continue
-        if _is_relative_to(mrctx, str(p), repo_root):
+        if _is_relative_to(mrctx, p, repo_root):
             _mkdir(mrctx, p)
         else:
-            outside.append(str(p))
+            outside.append(p)
 
     if not outside:
         return
     mkdir_bin = mrctx.which("mkdir")
     if not mkdir_bin:
         return
-    for batch in _batch_by_length(outside, _MKDIR_MAX_ARGS_LEN):
+    for batch in _batch_by_length(outside):
         # A failed batch must not stop the later ones: failures are ignored,
         # and each batch holds unrelated directories.
-        mrctx.execute([mkdir_bin, "-p"] + batch)
+        mrctx.execute([mkdir_bin, "-p", "--"] + batch)
 
 def _norm_path(mrctx, p):
     p = str(p)
