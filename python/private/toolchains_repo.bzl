@@ -30,8 +30,9 @@ load(
     "PLATFORMS",
     "WINDOWS_NAME",
 )
+load(":envvars.bzl", "envvars")
 load(":pbs_manifest.bzl", "split_pbs_distribution")
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":repo_utils.bzl", "repo_utils")
 load(":text_util.bzl", "render")
 
 _SUITE_TEMPLATE = """
@@ -331,7 +332,7 @@ actions.""",
         ),
         "_rules_python_workspace": attr.label(default = Label("//:WORKSPACE")),
     },
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )
 
 def _host_compatible_python_repo_impl(rctx):

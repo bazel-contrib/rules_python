@@ -17,8 +17,9 @@
 load("@bazel_skylib//lib:sets.bzl", "sets")
 load("@pypackaging.bzl", "pypackaging")
 load("@toml.bzl", "toml")
+load("//python/private:envvars.bzl", "envvars")
 load("//python/private:normalize_name.bzl", "normalize_name")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load("//python/private:text_util.bzl", "render")
 load(":default_platforms.bzl", "default_platforms")
 load(":hash.bzl", "hash")
@@ -85,7 +86,7 @@ def use_isolated(ctx, attr):
     use_isolated = attr.isolated
 
     # The environment variable will take precedence over the attribute
-    isolated_env = ctx.getenv("RULES_PYTHON_PIP_ISOLATED", None)
+    isolated_env = ctx.getenv(envvars.PIP_ISOLATED, None)
     if isolated_env != None:
         if isolated_env.lower() in ("0", "false"):
             use_isolated = False
@@ -438,7 +439,7 @@ See the example in rules_python/examples/pip_parse_vendored.
 """,
     implementation = _pip_repository_impl,
     environ = [
-        "RULES_PYTHON_PIP_ISOLATED",
-        REPO_DEBUG_ENV_VAR,
+        envvars.PIP_ISOLATED,
+        envvars.REPO_DEBUG,
     ],
 )
