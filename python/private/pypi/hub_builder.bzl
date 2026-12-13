@@ -14,6 +14,7 @@ load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":python_tag.bzl", "python_tag")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
+load(":urllib.bzl", "urllib")
 load(":whl_config_setting.bzl", "whl_config_setting")
 load(":whl_repo_name.bzl", "pypi_repo_name", "whl_repo_name")
 
@@ -340,7 +341,7 @@ def _describe_whl_library(args, repo_name):
     requirement = args.get("requirement") or ""
     requirement = requirement.partition(" --hash")[0].strip()
     if requirement:
-        return requirement
+        return urllib.redact_userinfo(requirement)
 
     return repo_name
 
@@ -359,7 +360,8 @@ def _describe_conflicting_whl_libraries(
 
     Returns:
         {type}`tuple[str, str]` two distinct descriptions, preferring
-        filenames, then download URLs, then repository names.
+        filenames, then download URLs without credentials, then repository
+        names.
     """
     first = _describe_whl_library(first_args, first_repo)
     second = _describe_whl_library(second_args, second_repo)
@@ -369,8 +371,10 @@ def _describe_conflicting_whl_libraries(
     first_urls = first_args.get("urls")
     second_urls = second_args.get("urls")
     if first_urls and second_urls:
-        if first_urls[0] != second_urls[0]:
-            return first_urls[0], second_urls[0]
+        first_url = urllib.redact_userinfo(first_urls[0])
+        second_url = urllib.redact_userinfo(second_urls[0])
+        if first_url != second_url:
+            return first_url, second_url
 
     return first_repo, second_repo
 

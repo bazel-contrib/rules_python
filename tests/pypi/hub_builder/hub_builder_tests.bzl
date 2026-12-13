@@ -337,6 +337,44 @@ def _test_uv_lock_conflicting_same_filename(env):
 
 _tests.append(_test_uv_lock_conflicting_same_filename)
 
+def _test_uv_lock_conflicting_same_filename_with_credentials(env):
+    # The URLs in the error must not leak the credentials.
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://user:secret@pypi.example.org/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://token@download.example.org/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'https://***@pypi.example.org/torch-2.10.0-py3-none-any.whl' and " +
+        "'https://***@download.example.org/torch-2.10.0-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+    for failure in failures:
+        env.expect.that_bool("secret" in failure).equals(False)
+        env.expect.that_bool("token@" in failure).equals(False)
+
+_tests.append(_test_uv_lock_conflicting_same_filename_with_credentials)
+
 def _test_target_platforms_all(env):
     builder = hub_builder(env)
     builder.pip_parse(
