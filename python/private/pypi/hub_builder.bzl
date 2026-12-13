@@ -333,11 +333,16 @@ def _describe_whl_library(args, repo_name):
         {type}`str` the file name if it is known, otherwise the requirement
         without the hashes, otherwise the name of the repository.
     """
-    return (
-        args.get("filename") or
-        (args.get("requirement") or "").partition(" --hash")[0].strip() or
-        repo_name
-    )
+    filename = args.get("filename")
+    if filename:
+        return filename
+
+    requirement = args.get("requirement") or ""
+    requirement = requirement.partition(" --hash")[0].strip()
+    if requirement:
+        return requirement
+
+    return repo_name
 
 def _add_whl_library(self, *, python_version, whl, repo):
     """Add a whl_library and kwargs to call it with for the hub.
@@ -382,11 +387,13 @@ def _add_whl_library(self, *, python_version, whl, repo):
     if repo.config_setting in mapping and mapping[repo.config_setting] != repo_name:
         existing = mapping[repo.config_setting]
         self._logger.fail(lambda: (
-            "The lock file has more than one entry of '{name}' for Python {version} on the same platforms ({platforms}): " +
-            "'{first}' and '{second}'.\n" +
-            "This usually happens with the uv `[tool.uv] conflicts` setting, which is not supported yet " +
-            "(see https://github.com/bazel-contrib/rules_python/issues/4644); until then use a separate lock file " +
-            "(project) and hub for each of the conflicting groups."
+            "The lock file has more than one entry of '{name}' for Python {version} " +
+            "on the same platforms ({platforms}): '{first}' and '{second}'.\n" +
+            "This usually happens with the uv `[tool.uv] conflicts` setting, " +
+            "which is not supported yet " +
+            "(see https://github.com/bazel-contrib/rules_python/issues/4644); " +
+            "until then use a separate lock file (project) and hub for each of " +
+            "the conflicting groups."
         ).format(
             name = whl.name,
             version = python_version,
