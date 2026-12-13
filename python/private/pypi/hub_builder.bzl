@@ -181,27 +181,33 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         return
 
     if (pip_attr.python_interpreter_target == None and
-        not pip_attr.python_interpreter and
-        not _find_host_interpreter_name(
+        not pip_attr.python_interpreter):
+        host_interpreter = _find_host_interpreter(
             python_version = python_version,
             full_python_version = full_python_version,
             available_interpreters = self._available_interpreters,
-        )):
-        # The version has a toolchain, but none of its interpreters runs on
-        # this host, e.g. there is no CPython build for this os and cpu. Treat
-        # it like a version missing from minor_mapping instead of failing the
-        # extension, which would also take down every other version and hub,
-        # including ones this host can use.
-        self._logger.info(lambda: (
-            "Ignoring pip python version '{version}' for hub " +
-            "'{hub}' in module '{module}' because there is no " +
-            "interpreter for it that runs on this host."
-        ).format(
-            hub = self.name,
-            module = self.module_name,
-            version = python_version,
-        ))
-        return
+        )
+        if not host_interpreter:
+            # The version has a toolchain, but none of its interpreters runs
+            # on this host, e.g. there is no CPython build for this os and
+            # cpu. Treat it like a version missing from minor_mapping instead
+            # of failing the extension, which would also take down every
+            # other version and hub, including ones this host can use.
+            self._logger.info(lambda: (
+                "Ignoring pip python version '{version}' for hub " +
+                "'{hub}' in module '{module}' because there is no " +
+                "interpreter for it that runs on this host."
+            ).format(
+                hub = self.name,
+                module = self.module_name,
+                version = python_version,
+            ))
+            return
+
+        # The interpreter may be of a pinned `X.Y.Z` toolchain that is not
+        # the default one for the `X.Y` version, so evaluate the markers for
+        # its version.
+        full_python_version = host_interpreter.full_python_version
 
     _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
     self._platforms[python_version] = _platforms(
@@ -511,11 +517,24 @@ def _select_default_index(index, default):
 def _host_interpreter_name(python_version):
     return "python_{}_host".format(python_version.replace(".", "_"))
 
-def _find_host_interpreter_name(
+def _find_host_interpreter(
         *,
         python_version,
         full_python_version,
         available_interpreters):
+    """Find the host interpreter for a Python version.
+
+    Args:
+        python_version: {type}`str` the `X.Y` or `X.Y.Z` Python version.
+        full_python_version: {type}`str` the `X.Y.Z` version that
+            `python_version` maps to.
+        available_interpreters: {type}`dict[str, Label]` the host
+            interpreters by their repository names.
+
+    Returns:
+        {type}`struct | None` with the `name` of the interpreter and the
+        `full_python_version` of it, or `None` if there is none.
+    """
     for version_str in [
         python_version,
         full_python_version,
@@ -523,7 +542,10 @@ def _find_host_interpreter_name(
     ]:
         name = _host_interpreter_name(version_str)
         if name in available_interpreters:
-            return name
+            return struct(
+                name = name,
+                full_python_version = full_python_version,
+            )
 
     if python_version != _major_minor_version(python_version):
         return None
@@ -539,17 +561,23 @@ def _find_host_interpreter_name(
         patch = name[len(prefix):-len(suffix)]
         if patch.isdigit() and int(patch) > found_patch:
             found, found_patch = name, int(patch)
-    return found
+    if not found:
+        return None
+
+    return struct(
+        name = found,
+        full_python_version = "{}.{}".format(python_version, found_patch),
+    )
 
 def _detect_interpreter(self, pip_attr, python_version, full_python_version):
     python_interpreter_target = pip_attr.python_interpreter_target
     if python_interpreter_target == None and not pip_attr.python_interpreter:
-        python_name = _find_host_interpreter_name(
+        host_interpreter = _find_host_interpreter(
             python_version = python_version,
             full_python_version = full_python_version,
             available_interpreters = self._available_interpreters,
         )
-        if not python_name:
+        if not host_interpreter:
             fail((
                 "Unable to find interpreter for pip hub '{hub_name}' for " +
                 "python_version={version}: Make sure a corresponding " +
@@ -561,7 +589,8 @@ def _detect_interpreter(self, pip_attr, python_version, full_python_version):
                 python_name = _host_interpreter_name(python_version),
                 labels = "  \n".join(self._available_interpreters),
             ))
-        python_interpreter_target = self._available_interpreters[python_name]
+        name = host_interpreter.name
+        python_interpreter_target = self._available_interpreters[name]
 
     return struct(
         target = python_interpreter_target,
