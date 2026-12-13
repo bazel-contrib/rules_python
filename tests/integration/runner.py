@@ -72,8 +72,16 @@ def make_writable(path: pathlib.Path) -> Callable[[], None]:
         return restore_symlink
     if path.exists():
         content = path.read_bytes()
-        return lambda: path.write_bytes(content)
-    return lambda: path.unlink(missing_ok=True)
+
+        def restore_content() -> None:
+            path.write_bytes(content)
+
+        return restore_content
+
+    def remove() -> None:
+        path.unlink(missing_ok=True)
+
+    return remove
 
 
 class ExecuteError(Exception):
