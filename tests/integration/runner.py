@@ -96,7 +96,7 @@ def shared_cache_bazelrc(
         return None
     if not _shares_cache(environ.get(_BAZEL_VERSION_ENV, "")):
         return None
-    home = environ.get("HOME")
+    home = environ.get("HOME", "")
     if not home:
         return None
     cache_dir = pathlib.Path(home) / ".cache" / "rules_python_integration"
