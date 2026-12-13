@@ -29,7 +29,7 @@ py_binary(
 
 rules_python_integration_test(
     name = "bzlmod_lockfile_test",
-    bazel_versions = ["9.3.1"],
+    bazel_versions = ["9.3.3"],
     py_main = "bzlmod_lockfile_test.py",
 )
 
@@ -37,7 +37,7 @@ test_suite(
     name = "subset",
     tags = ["manual"],
     tests = [
-        "bzlmod_lockfile_test_bazel_9.3.1",
+        "bzlmod_lockfile_test_bazel_9.3.3",
         "local_toolchains_test_bazel_self",
         "uv_lock_test_bazel_self",
         "validate_test_main_test_bazel_self",
