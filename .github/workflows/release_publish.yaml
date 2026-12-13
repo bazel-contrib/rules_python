@@ -38,13 +38,6 @@ on:
         description: 'Commit author email for the BCR entry (optional)'
         required: false
         type: string
-      build_artifacts_on_github:
-        description: >-
-          Build the platform files on GitHub runners instead of downloading the
-          ones that BazelCI cross-built
-        required: false
-        type: boolean
-        default: false
     secrets:
       publish_token:
         required: false
@@ -67,13 +60,6 @@ on:
         description: 'Commit author email for the BCR entry (optional)'
         required: false
         type: string
-      build_artifacts_on_github:
-        description: >-
-          Build the platform files on GitHub runners instead of downloading the
-          ones that BazelCI cross-built
-        required: false
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -89,7 +75,6 @@ jobs:
     uses: ./.github/workflows/release_build_artifacts.yaml
     with:
       ref: ${{ inputs.tag_name || github.ref_name }}
-      artifacts_source: ${{ inputs.build_artifacts_on_github && 'build' || 'buildkite' }}
     permissions:
       contents: read
     secrets: inherit

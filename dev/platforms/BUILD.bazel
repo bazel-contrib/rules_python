@@ -2,20 +2,21 @@
 # their Rust target triples; see dev/release_artifacts/build.sh. They cover the
 # platforms that python-build-standalone supports: the Linux files are static,
 # so they also run on Linux platforms with other libcs, and arm64e Macs run the
-# aarch64 macOS file. s390x isn't covered yet: Rust ships no musl std for it,
-# and a static glibc build needs a C cross toolchain.
+# aarch64 macOS file. s390x isn't covered here: Rust ships no musl std for it,
+# and a static glibc build needs a C cross toolchain. dev/platforms/cross builds
+# it with glibc instead, with --config=release_cross.
 #
 # Linux x86_64 hosts can cross-compile for the musl ones, Windows x86_64 hosts
 # for the other Windows ones (Arm needs Visual Studio's ARM64 build tools), and
 # macOS arm64 hosts for x86_64-apple-darwin, with the Rust toolchains in
 # MODULE.bazel and rules_rust's defaults.
-# //dev/release_artifacts:cross_compiled_artifacts cross-compiles them all; the
-# release workflow builds aarch64-pc-windows-msvc and x86_64-apple-darwin on
-# hosts that match them instead.
+# //dev/release_artifacts:cross_compiled_artifacts cross-compiles them all, so
+# that CI builds of //... cover them. The released files are cross-built from
+# Linux instead; see //dev/release_artifacts:cross_built_artifacts.
 
 package(default_visibility = ["//:__subpackages__"])
 
-# For the test that the release workflow's matrix matches these platforms.
+# For the test that the release workflow builds each of these platforms.
 exports_files(
     ["BUILD.bazel"],
     visibility = ["//tests/workflows:__pkg__"],

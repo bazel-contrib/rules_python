@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import subprocess
 import tarfile
@@ -20,11 +19,13 @@ def _load_workflow(filename: str = "release_build_artifacts.yaml") -> dict:
     return yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
 
 
-def test_matrix_matches_dev_platforms():
-    """Each platform in dev/platforms has one matrix job, and vice versa.
+def test_every_dev_platform_is_built_once():
+    """Each platform in dev/platforms is either cross-built by BazelCI or built
+    by one matrix job, and not both.
 
-    Otherwise, a platform isn't built or is built twice, or a job fails because
-    its platform is missing.
+    Otherwise, a platform isn't released or is released twice. BazelCI builds
+    cross_built_artifacts in dev/release_artifacts/BUILD.bazel, with gnullvm
+    instead of MSVC for Windows.
     """
     root = runfiles.CreateOrRaise().root() / "rules_python"
     workflow = _load_workflow()
@@ -32,51 +33,37 @@ def test_matrix_matches_dev_platforms():
         entry["triple"]
         for entry in workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
     ]
+    duplicates = sorted({triple for triple in triples if triples.count(triple) > 1})
+    assert not duplicates, f"Triples with more than one job: {duplicates}"
+
     build_file = (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
     platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', build_file, re.MULTILINE)
-
     assert platforms, "No platforms found in dev/platforms/BUILD.bazel"
     # Fail instead of missing a platform whose call doesn't start with its name,
     # e.g. because of a comment.
     calls = re.findall(r"^platform\(", build_file, re.MULTILINE)
     assert len(platforms) == len(calls), "Couldn't parse every platform's name"
-    expected = {
-        "linux" if "-linux-" in platform else platform for platform in platforms
-    }
-    # Sets, so that failures list the triples that differ.
-    assert set(triples) == expected, "Matrix (left) vs. dev/platforms (right)"
-    duplicates = sorted({triple for triple in triples if triples.count(triple) > 1})
-    assert not duplicates, f"Triples with more than one job: {duplicates}"
 
-
-def test_buildkite_source_skips_cross_built_platforms():
-    """With artifacts_source: buildkite, only the platforms that BazelCI
-    doesn't cross-build are built; see cross_built_artifacts in
-    dev/release_artifacts/BUILD.bazel.
-    """
-    root = runfiles.CreateOrRaise().root() / "rules_python"
-    workflow = _load_workflow()
-    matrix = workflow["jobs"]["build"]["strategy"]["matrix"]
-    triples = {entry["triple"] for entry in matrix["include"]}
-    match = re.search(r"fromJSON\('(\[\{.*?\}\])'\)", matrix["exclude"])
-    assert match, f"Can't parse the excluded triples: {matrix['exclude']}"
-    excluded = {entry["triple"] for entry in json.loads(match.group(1))}
-
-    build_file = (root / "dev/release_artifacts/BUILD.bazel").read_text(
+    release_build_file = (root / "dev/release_artifacts/BUILD.bazel").read_text(
         encoding="utf-8"
     )
+    cross_target = release_build_file[
+        release_build_file.index('name = "cross_built_artifacts"') :
+    ]
+    cross_target = cross_target[: cross_target.index("\n)\n")]
     cross_built = set()
-    for platform in re.findall(r'"//dev/platforms/cross:([^"]+)"', build_file):
-        # BazelCI builds the Windows files for gnullvm instead of MSVC.
+    for platform in re.findall(r'"//dev/platforms(?:/cross)?:([^"]+)"', cross_target):
         cross_built.add(platform.replace("-gnullvm", "-msvc"))
-    assert cross_built, "No cross platforms in dev/release_artifacts/BUILD.bazel"
-    # The Linux matrix job builds all the Linux platforms, which
-    # cross_built_artifacts also builds.
-    assert excluded == cross_built | {"linux"}
-    assert triples - excluded == {"i686-pc-windows-msvc"}
+
+    # Sets, so that failures list the triples that differ.
+    assert not cross_built & set(triples), "Built by both BazelCI and the matrix"
+    # cross_built_artifacts also builds platforms beyond dev/platforms, e.g.
+    # s390x glibc.
+    assert set(platforms) <= cross_built | set(triples)
+    assert set(triples) == {"i686-pc-windows-msvc"}
 
     download = workflow["jobs"]["download"]
-    assert download["if"] == "inputs.artifacts_source == 'buildkite'"
+    assert download["if"] == "inputs.ref != ''"
     assert set(workflow["jobs"]["package"]["needs"]) == {"build", "download"}
 
 

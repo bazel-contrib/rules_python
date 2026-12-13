@@ -29,11 +29,14 @@ while IFS= read -r file; do
 done < "$manifest"
 (
   cd release-artifacts
-  sha256sum * > SHA256SUMS
+  sha256sum -- * > SHA256SUMS
   cat SHA256SUMS
 )
 
 if [[ -n "${BUILDKITE:-}" ]]; then
   echo "--- :buildkite: Upload release artifacts"
   buildkite-agent artifact upload "release-artifacts/*"
+  # The release workflow downloads them through Buildkite's public build
+  # data, which redirects to this publicly readable location.
+  echo "Uploaded to ${BUILDKITE_ARTIFACT_UPLOAD_DESTINATION:-<unset>}"
 fi

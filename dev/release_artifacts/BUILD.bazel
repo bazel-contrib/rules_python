@@ -9,8 +9,8 @@ load(":release_files.bzl", "cross_compiled_files", "release_files")
 
 package(default_visibility = ["//:__subpackages__"])
 
-# Files that the release workflow builds for each platform in dev/platforms;
-# see build.sh.
+# Files that are released for each platform in dev/platforms; see
+# cross_built_artifacts and build.sh.
 release_files(
     name = "artifacts_for_release",
     srcs = [
@@ -59,7 +59,8 @@ cross_compiled_files(
 
 # artifacts_for_release for every platform in dev/platforms except
 # i686-pc-windows-msvc, cross-built from Linux x86_64 in one build, with gnullvm
-# instead of MSVC for Windows; see dev/platforms/cross. Needs
+# instead of MSVC for Windows, and also for s390x glibc; see
+# dev/platforms/cross. Needs
 # --config=release_cross. BazelCI's "release artifacts" task builds it and runs
 # upload_cross_built.sh. hermetic-llvm has no 32-bit Windows target, so the
 # release workflow still builds i686-pc-windows-msvc on Windows.
@@ -75,6 +76,7 @@ cross_compiled_files(
         "//dev/platforms:x86_64-unknown-linux-musl",
         "//dev/platforms/cross:aarch64-apple-darwin",
         "//dev/platforms/cross:aarch64-pc-windows-gnullvm",
+        "//dev/platforms/cross:s390x-unknown-linux-gnu",
         "//dev/platforms/cross:x86_64-apple-darwin",
         "//dev/platforms/cross:x86_64-pc-windows-gnullvm",
     ],
@@ -147,7 +149,7 @@ exports_files([
     "generate_artifacts_manifest.py",
 ])
 
-# For the test that the release workflow skips the cross-built platforms.
+# For the test that the release workflow builds each platform once.
 exports_files(
     ["BUILD.bazel"],
     visibility = ["//tests/workflows:__pkg__"],

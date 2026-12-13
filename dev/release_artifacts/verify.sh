@@ -2,9 +2,8 @@
 # Checks the files built by build.sh for the platform with the Rust target
 # triple TRIPLE: that Linux files are statically linked, that Linux and Windows
 # files are for the right CPU, and that macOS files don't require a newer macOS
-# than users may have. TRIPLE "linux" checks the Linux files of
-# cross_compiled_artifacts, and "cross" the files of cross_built_artifacts;
-# see upload_cross_built.sh.
+# than users may have. TRIPLE "cross" checks the files of
+# cross_built_artifacts instead; see upload_cross_built.sh.
 #
 # Usage: dev/release_artifacts/verify.sh TRIPLE
 set -euo pipefail
@@ -14,9 +13,7 @@ triple_arg="$1"
 # The paths below are relative to the workspace root.
 cd "$(dirname "$0")/../.."
 
-if [[ "$triple_arg" == "linux" ]]; then
-  manifest="bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt"
-elif [[ "$triple_arg" == "cross" ]]; then
+if [[ "$triple_arg" == "cross" ]]; then
   manifest="bazel-bin/dev/release_artifacts/cross_built_artifacts.txt"
 else
   manifest="bazel-bin/dev/release_artifacts/artifacts_for_release.txt"
@@ -24,10 +21,10 @@ fi
 
 # The target lists the paths of its files in a manifest; see release_files.bzl.
 while IFS= read -r bin; do
-  if [[ "$triple_arg" == "linux" || "$triple_arg" == "cross" ]]; then
+  if [[ "$triple_arg" == "cross" ]]; then
     name="${bin##*/}"
     # Drops the .exe extension of Windows files.
-    if [[ "${name%.exe}" =~ ^.+-(aarch64|armv7|i686|powerpc64le|riscv64gc|x86_64)-(.+)$ ]]; then
+    if [[ "${name%.exe}" =~ ^.+-(aarch64|armv7|i686|powerpc64le|riscv64gc|s390x|x86_64)-(.+)$ ]]; then
       triple="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
     else
       echo "::error::$bin: cannot parse triple from $name"
@@ -39,7 +36,16 @@ while IFS= read -r bin; do
   case "$triple" in
     *-linux-*)
       info="$(file -L -b "$bin")"
-      if [[ "$info" != *"statically linked"* && "$info" != *"static-pie linked"* ]]; then
+      if [[ "$triple" == *-linux-gnu ]]; then
+        # Linked dynamically against an old glibc; see dev/platforms/cross.
+        # Check that it doesn't need a newer glibc than
+        # python-build-standalone's builds.
+        glibc="$(strings -a "$bin" | sed -n 's/^GLIBC_\([0-9.]*\)$/\1/p' | sort -V | tail -n1)"
+        if [[ -z "$glibc" || "$(printf '%s\n' "$glibc" 2.17 | sort -V | tail -n1)" != 2.17 ]]; then
+          echo "::error::$bin requires glibc ${glibc:-<unknown>}; expected 2.17 or lower"
+          exit 1
+        fi
+      elif [[ "$info" != *"statically linked"* && "$info" != *"static-pie linked"* ]]; then
         echo "::error::$bin isn't statically linked: $info"
         exit 1
       fi
@@ -52,6 +58,7 @@ while IFS= read -r bin; do
         i686-*) cpu="Intel *386" ;;
         powerpc64le-*) cpu="64-bit PowerPC or cisco 7500" ;;
         riscv64gc-*) cpu="UCB RISC-V" ;;
+        s390x-*) cpu="IBM S/390" ;;
         x86_64-*) cpu="x86-64" ;;
         *)
           echo "::error::$bin: no CPU check for $triple"

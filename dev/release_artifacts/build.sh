@@ -14,21 +14,17 @@ triple="$2"
 # The paths below are relative to the workspace root.
 cd "$(dirname "$0")/../.."
 
-if [[ "$triple" == "linux" ]]; then
-  build_args=(//dev/release_artifacts:cross_compiled_artifacts)
-  manifest="bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt"
-elif ! grep -qF "name = \"$triple\"," dev/platforms/BUILD.bazel; then
+if ! grep -qF "name = \"$triple\"," dev/platforms/BUILD.bazel; then
   # Fail for a triple without a platform: it's the caller's mistake, unlike a
   # failed build, which only warns.
   echo "::error::dev/platforms has no $triple platform"
   exit 1
-else
-  build_args=(
-    --platforms="//dev/platforms:$triple"
-    //dev/release_artifacts:artifacts_for_release
-  )
-  manifest="bazel-bin/dev/release_artifacts/artifacts_for_release.txt"
 fi
+build_args=(
+  --platforms="//dev/platforms:$triple"
+  //dev/release_artifacts:artifacts_for_release
+)
+manifest="bazel-bin/dev/release_artifacts/artifacts_for_release.txt"
 
 # Keep Git Bash on Windows from rewriting `//foo` labels into paths.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"
