@@ -47,22 +47,41 @@ def _windows_short_base_dir(outer_test_tmpdir: pathlib.Path) -> pathlib.Path | N
 # the inner Bazel caches private to the test, e.g. to test a cold fetch.
 _SHARED_CACHE_ENV = "RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE"
 
-# Caps the shared disk cache; Bazel removes the oldest entries beyond it.
-_DISK_CACHE_MAX_SIZE = "5G"
+# The inner Bazel version, e.g. "8.5.1" or "self"; set by
+# `rules_python_integration_test()`.
+_BAZEL_VERSION_ENV = "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION"
+
+# The inner Bazel servers are short-lived, so start the repo contents cache
+# garbage collection soon after they go idle, and drop entries the tests
+# haven't used for a week.
+_REPO_CONTENTS_CACHE_GC_IDLE_DELAY = "1m"
+_REPO_CONTENTS_CACHE_GC_MAX_AGE = "7d"
+
+
+def _shares_cache(bazel_version: str) -> bool:
+    """Whether the inner Bazel has the repo contents cache (Bazel 8+).
+
+    `self` is the Bazel of `.bazelversion`, which is 8 or later.
+    """
+    if bazel_version == "self":
+        return True
+    major, _, _ = bazel_version.partition(".")
+    return major.isdigit() and int(major) >= 8
 
 
 def shared_cache_bazelrc(
     environ: Mapping[str, str], test_tmp_dir: pathlib.Path
 ) -> pathlib.Path | None:
-    """Writes a bazelrc that shares the inner Bazel caches across tests.
+    """Writes a bazelrc that shares the inner Bazel repository caches.
 
     The inner Bazel keeps its `output_user_root`, and with it the default
-    repository cache, under the test's `TEST_TMPDIR`, so every test fetches
-    and builds everything again. Pointing all tests at one repository cache
-    and one disk cache under `$HOME/.cache` lets them reuse downloads and
-    action outputs. The flags go into an rc file because `--disk_cache` is
-    only valid for build-like commands; the workspace `.bazelrc` is still
-    read.
+    repository cache, under the test's `TEST_TMPDIR`, so every test downloads
+    and fetches all external repositories again. Pointing all tests at one
+    repository cache and one repo contents cache under `$HOME/.cache` lets
+    them reuse downloads and fetched repositories. Bazel 8 disables the repo
+    contents cache unless `--repo_contents_cache` is set, so it is set
+    explicitly. Bazel 7 has no repo contents cache and keeps its per-test
+    caches. The workspace `.bazelrc` is still read.
 
     Args:
         environ: The environment of the test.
@@ -70,10 +89,12 @@ def shared_cache_bazelrc(
 
     Returns:
         The rc file to pass with `--bazelrc`, or None when `HOME` is unset,
-        on Windows, or when the test opts out with
-        `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE=0`.
+        on Windows, for Bazel 7 or an unknown Bazel version, or when the test
+        opts out with `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE=0`.
     """
     if os.name == "nt" or environ.get(_SHARED_CACHE_ENV) == "0":
+        return None
+    if not _shares_cache(environ.get(_BAZEL_VERSION_ENV, "")):
         return None
     home = environ.get("HOME")
     if not home:
@@ -82,8 +103,11 @@ def shared_cache_bazelrc(
     bazelrc = test_tmp_dir / "shared_cache.bazelrc"
     bazelrc.write_text(
         f"common --repository_cache={cache_dir / 'repos'}\n"
-        f"build --disk_cache={cache_dir / 'disk'}\n"
-        f"build --experimental_disk_cache_gc_max_size={_DISK_CACHE_MAX_SIZE}\n"
+        f"common --repo_contents_cache={cache_dir / 'contents'}\n"
+        "common --repo_contents_cache_gc_idle_delay="
+        f"{_REPO_CONTENTS_CACHE_GC_IDLE_DELAY}\n"
+        "common --repo_contents_cache_gc_max_age="
+        f"{_REPO_CONTENTS_CACHE_GC_MAX_AGE}\n"
     )
     return bazelrc
 

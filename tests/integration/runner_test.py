@@ -89,31 +89,54 @@ def test_new_file_is_removed(workspace: pathlib.Path) -> None:
     assert not path.exists()
 
 
-def test_shared_cache_bazelrc(tmp_path: pathlib.Path) -> None:
+@pytest.mark.parametrize("version", ["8.5.1", "9.3.1", "10.0.0rc2", "self"])
+def test_shared_cache_bazelrc(version: str, tmp_path: pathlib.Path) -> None:
     if os.name == "nt":
         pytest.skip("the shared cache is disabled on Windows")
     cache = tmp_path / "home" / ".cache" / "rules_python_integration"
+    environ = {
+        "HOME": str(tmp_path / "home"),
+        "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": version,
+    }
 
-    bazelrc = runner.shared_cache_bazelrc({"HOME": str(tmp_path / "home")}, tmp_path)
+    bazelrc = runner.shared_cache_bazelrc(environ, tmp_path)
 
     assert bazelrc is not None  # type assert
     assert bazelrc == tmp_path / "shared_cache.bazelrc"
     assert bazelrc.read_text() == (
         f"common --repository_cache={cache / 'repos'}\n"
-        f"build --disk_cache={cache / 'disk'}\n"
-        "build --experimental_disk_cache_gc_max_size=5G\n"
+        f"common --repo_contents_cache={cache / 'contents'}\n"
+        "common --repo_contents_cache_gc_idle_delay=1m\n"
+        "common --repo_contents_cache_gc_max_age=7d\n"
     )
 
 
 @pytest.mark.parametrize(
     "environ",
     [
-        pytest.param({}, id="no_home"),
-        pytest.param({"HOME": ""}, id="empty_home"),
         pytest.param(
-            {"HOME": "/home/user", "RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE": "0"},
+            {"RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "9.3.1"}, id="no_home"
+        ),
+        pytest.param(
+            {"HOME": "", "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "9.3.1"},
+            id="empty_home",
+        ),
+        pytest.param(
+            {
+                "HOME": "/home/user",
+                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "9.3.1",
+                "RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE": "0",
+            },
             id="opt_out",
         ),
+        pytest.param(
+            {
+                "HOME": "/home/user",
+                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": "7.7.0",
+            },
+            id="bazel_7",
+        ),
+        pytest.param({"HOME": "/home/user"}, id="no_bazel_version"),
     ],
 )
 def test_shared_cache_bazelrc_disabled(

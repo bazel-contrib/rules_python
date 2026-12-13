@@ -96,8 +96,8 @@ def rules_python_integration_test(
             WORKSPACE.
         env: `dict[str, str] | None`, additional environment variables for
             the test. Set `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE` to `"0"`
-            to not share the inner Bazel's repository and disk caches with
-            other tests; see `runner.shared_cache_bazelrc()`.
+            to not share the inner Bazel's repository caches with other
+            tests; see `runner.shared_cache_bazelrc()`.
         **kwargs: Passed to the upstream `bazel_integration_tests` rule.
     """
     workspace_path = workspace_path or name.removesuffix("_test")
@@ -158,7 +158,11 @@ def rules_python_integration_test(
             test_runner = test_runner,
             bazel_version = bazel_version,
             workspace_files = [name + "_workspace_files"],
-            env = env,
+            env = env | {
+                # Tells the runner which Bazel it runs; see
+                # `runner.shared_cache_bazelrc()`.
+                "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION": bazel_version,
+            },
             # Override the tags so that the `manual` tag isn't applied.
             tags = tags + [
                 # These tests are very heavy weight, so much so that only a couple
