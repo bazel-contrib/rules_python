@@ -368,7 +368,7 @@ def _item_condition(item):
         value = rhs.value
         if var in _VERSION_VARIABLES and op in _VERSION_OPERATORS and "*" not in value:
             version = pypackaging.version.try_parse(value)
-            if version != None:
+            if _is_release(version):
                 bound = struct(key = version.key, text = value, inclusive = op in ["!=", "<=", "==", ">="])
                 if op == "!=":
                     return _condition(intervals = {var: _interval(excluded = (bound,))})
@@ -382,6 +382,30 @@ def _item_condition(item):
                 return _condition(intervals = {var: _interval(lower, upper)})
 
     return _condition(opaque = (pypackaging.markers.to_string([item]),))
+
+def _is_release(version):
+    """Check if a version is a final release without an epoch or a local label.
+
+    The comparisons with the other versions are kept as they are written,
+    because PEP 440 compares them in ways that the intervals do not model,
+    e.g. `< "3.13.0"` does not hold for `3.13.0rc1`, `== "3.13.0"` holds
+    for `3.13.0+local` and `>= "3.10+local"` is compared as a string.
+
+    Args:
+        version: {type}`struct | None` the parsed version.
+
+    Returns:
+        {type}`bool` `True` if the version is a final release.
+    """
+    if version == None:
+        return False
+    return (
+        version.epoch == 0 and
+        version.pre == None and
+        version.post == None and
+        version.dev == None and
+        version.local == None
+    )
 
 def _and(condition, other):
     """AND two conditions.

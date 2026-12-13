@@ -615,6 +615,92 @@ def test_contradiction_in_one_alternative_is_kept(env):
 
 _tests.append(test_contradiction_in_one_alternative_is_kept)
 
+def test_invalid_ordered_specifier_is_not_simplified(env):
+    """A local version is not a valid ordered specifier.
+
+    `python_version >= "3.10+local"` is compared as a string, so it does not
+    cover `python_version >= "3.11"`.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "dep; python_version >= '3.10+local'",
+            "dep; python_version >= '3.11'",
+        ],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "dep": "(python_version >= \"3.10+local\") or (python_version >= \"3.11\")",
+    })
+    env.expect.that_bool(evaluate(
+        got.deps_select["dep"],
+        env = {"python_version": "3.11"},
+    )).equals(True)
+
+_tests.append(test_invalid_ordered_specifier_is_not_simplified)
+
+def test_local_version_equality_is_not_simplified(env):
+    """`== "3.13.0"` also holds for the local versions of `3.13.0`.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "dep; python_full_version == '3.13.0' and python_full_version == '3.13.0+local'",
+        ],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "dep": "python_full_version == \"3.13.0\" and python_full_version == \"3.13.0+local\"",
+    })
+    for python_full_version, want in {
+        "3.13.0": False,
+        "3.13.0+local": True,
+    }.items():
+        env.expect.where(python_full_version = python_full_version).that_bool(evaluate(
+            got.deps_select["dep"],
+            env = {"python_full_version": python_full_version},
+        )).equals(want)
+
+_tests.append(test_local_version_equality_is_not_simplified)
+
+def test_pre_release_bound_is_not_simplified(env):
+    """`< "3.13.0"` does not hold for the pre-releases of `3.13.0`.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "dep; python_full_version < '3.13.0'",
+            "dep; python_full_version < '3.13.0rc2'",
+        ],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "dep": "(python_full_version < \"3.13.0\") or (python_full_version < \"3.13.0rc2\")",
+    })
+    for python_full_version, want in {
+        "3.12.0": True,
+        "3.13.0": False,
+        "3.13.0rc1": True,
+    }.items():
+        env.expect.where(python_full_version = python_full_version).that_bool(evaluate(
+            got.deps_select["dep"],
+            env = {"python_full_version": python_full_version},
+        )).equals(want)
+
+_tests.append(test_pre_release_bound_is_not_simplified)
+
 def _test_can_get_deps_based_on_specific_python_version(env):
     requires_dist = [
         "bar",
