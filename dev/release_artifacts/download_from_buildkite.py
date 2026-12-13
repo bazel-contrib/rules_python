@@ -3,12 +3,18 @@
 
 BazelCI's "release artifacts: Ubuntu" task cross-builds them for every commit
 of main and the release branches and uploads them as artifacts of its job;
-see upload_cross_built.sh. This finds a passed build of the commit that wasn't
-started by a pull request, waits for it if it's still running, checks the
-files against the job's SHA256SUMS, and saves them to OUT_DIR.
+see upload_cross_built.sh. The rules-python-python pipeline is public, so its
+build data and artifacts can be read without a Buildkite token.
 
-The Buildkite REST API needs a token with the read_builds and read_artifacts
-scopes in the BUILDKITE_API_TOKEN environment variable.
+This finds the commit's Buildkite builds through the commit's GitHub statuses,
+keeps those that Buildkite says ran for the commit on main or a release branch
+(not for a pull request), waits for the release artifacts job, and downloads
+its files. It checks each file against the SHA-256 that Buildkite recorded
+when the job uploaded it, so a file changed later in the storage bucket, which
+untrusted jobs can also write to, is rejected, and checks that the files match
+the job's SHA256SUMS.
+
+The GitHub API calls use the GITHUB_TOKEN environment variable if it's set.
 
 Usage: download_from_buildkite.py --commit SHA --out-dir OUT_DIR
 """
@@ -17,87 +23,116 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
-import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
-_API = "https://api.buildkite.com/v2/organizations/bazel/pipelines/rules-python-python"
+_BUILDKITE = "https://buildkite.com"
+_PIPELINE = "bazel/rules-python-python"
+_GITHUB_STATUSES = (
+    "https://api.github.com/repos/bazel-contrib/rules_python/commits/{}/statuses"
+)
+_BUILD_URL = re.compile(rf"^{_BUILDKITE}/{_PIPELINE}/builds/(\d+)$")
 # BazelCI appends the platform to the task's name, e.g. "... on :ubuntu: ...".
 _JOB_NAME_PREFIX = "release artifacts: Ubuntu on "
-_FINISHED_STATES = ("passed", "failed", "canceled", "skipped", "not_run")
+_RELEASE_BRANCH = re.compile(r"^(main|release/\d+\.\d+)$")
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    # The artifact download URLs redirect to presigned storage URLs, which
-    # reject requests that also carry the Buildkite token, so redirects are
-    # followed by hand, without it.
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+def _get(url: str, headers: dict[str, str] | None = None) -> bytes:
+    request = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return response.read()
+
+
+def _get_json(url: str, headers: dict[str, str] | None = None):
+    return json.loads(_get(url, {"Accept": "application/json", **(headers or {})}))
+
+
+def _build_numbers(commit: str) -> list[int]:
+    """Returns the Buildkite builds that the commit's statuses link to."""
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    statuses = _get_json(_GITHUB_STATUSES.format(commit) + "?per_page=100", headers)
+    numbers = set()
+    for status in statuses:
+        match = _BUILD_URL.match(status.get("target_url") or "")
+        if match:
+            numbers.add(int(match.group(1)))
+    return sorted(numbers, reverse=True)
+
+
+def _trusted_build(number: int, commit: str, allow_pull_requests: bool) -> dict | None:
+    """Returns the build's data if it built the commit outside a pull request."""
+    build = _get_json(f"{_BUILDKITE}/{_PIPELINE}/builds/{number}.json")
+    if build.get("commit_id") != commit:
         return None
+    if allow_pull_requests:
+        return build
+    # Pull request builds run untrusted code.
+    if build.get("pull_request"):
+        return None
+    if not _RELEASE_BRANCH.match(build.get("branch_name") or ""):
+        return None
+    return build
 
 
-def _request(url: str, token: str):
-    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    opener = urllib.request.build_opener(_NoRedirect)
-    try:
-        return opener.open(request, timeout=60)
-    except urllib.error.HTTPError as e:
-        if e.code in (301, 302, 303, 307, 308):
-            return urllib.request.urlopen(e.headers["Location"], timeout=300)
-        raise
-
-
-def _get_json(url: str, token: str):
-    with _request(url, token) as response:
-        return json.load(response)
-
-
-def _find_job(build: dict) -> dict | None:
-    for job in build.get("jobs", []):
+def _release_job(number: int) -> dict | None:
+    jobs = _get_json(f"{_BUILDKITE}/{_PIPELINE}/builds/{number}/data/jobs.json")
+    for job in jobs["records"]:
         if (job.get("name") or "").startswith(_JOB_NAME_PREFIX):
             return job
     return None
 
 
-def _find_build(commit: str, token: str) -> dict | None:
-    query = urllib.parse.urlencode({"commit": commit, "per_page": 100})
-    builds = _get_json(f"{_API}/builds?{query}", token)
-    for build in builds:
-        # Builds of pull requests run untrusted code on untrusted agents; only
-        # use builds of pushes, e.g. to main or a release branch.
-        if build.get("pull_request"):
-            continue
-        return build
-    return None
-
-
-def _wait_for_job(commit: str, token: str, timeout_s: int) -> tuple[dict, dict]:
+def _wait_for_job(
+    commit: str,
+    build_number: int | None,
+    allow_pull_requests: bool,
+    timeout_s: int,
+) -> dict:
     deadline = time.monotonic() + timeout_s
     while True:
-        build = _find_build(commit, token)
-        job = _find_job(build) if build else None
-        if build and job and job.get("state") in _FINISHED_STATES:
-            if job["state"] != "passed":
-                raise SystemExit(
-                    f"::error::{job['name']} {job['state']} in {build['web_url']}"
-                )
-            return build, job
+        numbers = [build_number] if build_number else _build_numbers(commit)
+        waiting = []
+        for number in numbers:
+            if not _trusted_build(number, commit, allow_pull_requests):
+                continue
+            job = _release_job(number)
+            if not job:
+                continue
+            if job["state"] == "finished":
+                if job.get("passed"):
+                    return job
+                print(f"::warning::{_BUILDKITE}{job['path']} failed")
+                continue
+            waiting.append(f"{_BUILDKITE}{job['path']} ({job['state']})")
         if time.monotonic() > deadline:
-            where = build["web_url"] if build else f"any build of {commit}"
             raise SystemExit(
-                f"::error::No passed release artifacts job in {where} after {timeout_s}s"
+                f"::error::No passed release artifacts job for {commit} after"
+                f" {timeout_s}s; checked builds {numbers}"
             )
-        state = job["state"] if job else "not started"
-        print(f"Waiting for the release artifacts job ({state})", flush=True)
+        print(f"Waiting for {', '.join(waiting) or f'a build of {commit}'}", flush=True)
         time.sleep(60)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--commit", required=True, help="The commit SHA.")
+    parser.add_argument("--commit", required=True, help="The full commit SHA.")
     parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument(
+        "--build",
+        type=int,
+        help="The Buildkite build number, instead of finding it from the statuses.",
+    )
+    parser.add_argument(
+        "--allow-pull-request-builds",
+        action="store_true",
+        help="Accept pull request builds too. Only for testing the script.",
+    )
     parser.add_argument(
         "--timeout",
         type=int,
@@ -106,27 +141,24 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    token = os.environ.get("BUILDKITE_API_TOKEN")
-    if not token:
-        print("::error::BUILDKITE_API_TOKEN is not set", file=sys.stderr)
-        return 1
-
-    build, job = _wait_for_job(args.commit, token, args.timeout)
-    print(f"Downloading the artifacts of {job['web_url']}")
-    artifacts = _get_json(
-        f"{_API}/builds/{build['number']}/jobs/{job['id']}/artifacts?per_page=100",
-        token,
+    job = _wait_for_job(
+        args.commit, args.build, args.allow_pull_request_builds, args.timeout
     )
+    print(f"Downloading the artifacts of {_BUILDKITE}{job['path']}")
+    artifacts = _get_json(f"{_BUILDKITE}{job['base_path']}/artifacts")
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
     files = {}
     for artifact in artifacts:
         # upload_cross_built.sh uploads release-artifacts/<file>.
         name = Path(artifact["path"]).name
-        with _request(artifact["download_url"], token) as response:
-            files[name] = response.read()
+        # The URL redirects to the file in the storage bucket.
+        data = _get(f"{_BUILDKITE}{artifact['url']}")
+        if hashlib.sha256(data).hexdigest() != artifact["sha256sum"]:
+            print(f"::error::{name} doesn't match the SHA-256 that Buildkite recorded")
+            return 1
+        files[name] = data
     if "SHA256SUMS" not in files:
-        print(f"::error::{job['web_url']} has no SHA256SUMS artifact")
+        print(f"::error::{_BUILDKITE}{job['path']} has no SHA256SUMS artifact")
         return 1
 
     expected = {}
@@ -135,9 +167,12 @@ def main() -> int:
         expected[name.lstrip("*")] = digest
     if set(expected) != set(files):
         print(
-            f"::error::Artifacts {sorted(files)} don't match SHA256SUMS {sorted(expected)}"
+            f"::error::Artifacts {sorted(files)} don't match SHA256SUMS"
+            f" {sorted(expected)}"
         )
         return 1
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
     for name, data in sorted(files.items()):
         if hashlib.sha256(data).hexdigest() != expected[name]:
             print(f"::error::{name} doesn't match its SHA256SUMS entry")

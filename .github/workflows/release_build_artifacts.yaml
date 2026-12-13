@@ -26,7 +26,7 @@ on:
         description: >-
           Where the platform files come from: "build" builds them on GitHub
           runners, "buildkite" downloads the files that BazelCI cross-built for
-          the ref's commit. "buildkite" needs the BUILDKITE_API_TOKEN secret.
+          the ref's commit from its public pipeline.
         required: false
         type: string
         default: build
@@ -131,11 +131,12 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
+      # The pipeline is public, so no Buildkite token is needed. The token
+      # only raises the rate limit of the GitHub API calls that find the
+      # commit's builds.
       - name: Download artifacts
         env:
-          # A maintainer creates this repository secret: a Buildkite API token
-          # with the read_builds and read_artifacts scopes.
-          BUILDKITE_API_TOKEN: ${{ secrets.BUILDKITE_API_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: >-
           dev/release_artifacts/download_from_buildkite.py
           --commit "$(git rev-parse HEAD)"
