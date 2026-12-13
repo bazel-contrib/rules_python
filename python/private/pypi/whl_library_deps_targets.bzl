@@ -241,6 +241,7 @@ def whl_library_deps_targets(
     cache = deps_cache(include)
     pkg_label = lambda dep: dep_template.format(name = dep, target = PY_LIBRARY_PUBLIC_LABEL)
     whl_label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL)
+
     # Default `rules` structs and existing test mocks omit `select` when they
     # do not inspect conditional dependencies.
     if hasattr(rules, "select"):
