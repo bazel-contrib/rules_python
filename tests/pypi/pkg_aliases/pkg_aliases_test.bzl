@@ -182,8 +182,7 @@ def _test_unavailable_platforms(env):
             "//conditions:default": "_no_wheel_for_current_config_error",
         })
 
-    # The target is incompatible by default and it is compatible, but fails
-    # to build with the `unavailable_package_mode=fail_at_execution` flag.
+    # The target lists the config settings that the package has a wheel for.
     env.expect.that_dict(unavailable).contains_exactly({
         "_no_wheel_for_current_config": {
             "config_settings": [
@@ -191,11 +190,6 @@ def _test_unavailable_platforms(env):
                 "//_config:is_cp312",
             ],
             "package": "bar_baz",
-            "tags": ["manual"],
-            "target_compatible_with": {
-                Label("//python/config_settings:_is_unavailable_package_mode_fail_at_execution"): [],
-                "//conditions:default": [Label("//python/private/pypi:wheel_available_for_current_config")],
-            },
             "visibility": ["//visibility:private"],
         },
     })
@@ -237,6 +231,46 @@ def _test_available_on_all_platforms(env):
     env.expect.that_dict(unavailable).contains_exactly({})
 
 _tests.append(_test_available_on_all_platforms)
+
+def _test_no_platforms_for_python_version(env):
+    got = {}
+    unavailable = {}
+
+    def mock_alias(*, name, actual, visibility = None, tags = None):
+        _ = visibility, tags  # @unused
+        got.update({name: actual})
+
+    pkg_aliases(
+        name = "bar_baz",
+        actual = {
+            whl_config_setting(
+                version = "3.11",
+                target_platforms = ("cp311_linux_x86_64",),
+            ): "repo_311",
+        },
+        target_platforms = {
+            # The markers of the hub exclude all of the platforms, so the hub
+            # is not configured for any platform of this Python version.
+            "3.12": [],
+        },
+        native = struct(
+            alias = mock_alias,
+        ),
+        rules = struct(
+            unavailable_package = lambda *, name, **kwargs: unavailable.update({name: kwargs}),
+        ),
+        select = lambda value, no_match_error = None: value,
+    )
+
+    # The wildcard config setting of the Python version is not incompatible,
+    # so the analysis fails for it.
+    env.expect.that_dict(got["pkg"]).contains_exactly({
+        "//_config:is_cp311_linux_x86_64": "@repo_311//:pkg",
+        "//conditions:default": "_no_wheel_for_current_config_error",
+    })
+    env.expect.that_dict(unavailable).contains_exactly({})
+
+_tests.append(_test_no_platforms_for_python_version)
 
 def _test_config_setting_aliases_many(env):
     # Use this function as it is used in pip_repository

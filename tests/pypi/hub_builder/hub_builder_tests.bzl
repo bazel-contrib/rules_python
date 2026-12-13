@@ -163,6 +163,29 @@ def _test_simple(env):
 
 _tests.append(_test_simple)
 
+def _test_no_target_platforms(env):
+    builder = hub_builder(env)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            # No platform of the config matches.
+            target_platforms = ["linux_s390x"],
+        ),
+    )
+    pypi = builder.build()
+
+    # A Python version without platforms is omitted, because an empty list
+    # would match all of the platforms of the Python version.
+    pypi.target_platforms().contains_exactly({})
+
+_tests.append(_test_no_target_platforms)
+
 def _test_uv_lock_only(env):
     builder = hub_builder(env)
     builder.pip_parse(

@@ -378,6 +378,7 @@ bzl_library(
         "//python/private:common_labels",
         "//python/private:text_util",
         "@bazel_skylib//lib:selects",
+        "@bazel_skylib//lib:types",
     ],
 )
 
@@ -403,6 +404,7 @@ bzl_library(
         ":generate_group_library_build_bazel",
         "//python/private:normalize_name",
         "//python/private:text_util",
+        "@bazel_skylib//lib:types",
     ],
 )
 
@@ -440,6 +442,7 @@ bzl_library(
     name = "unavailable_package",
     srcs = ["unavailable_package.bzl"],
     deps = [
+        "//python/private:common_labels",
         "//python/private:py_info",
         "//python/private:reexports",
     ],
@@ -519,8 +522,10 @@ bzl_library(
     name = "whl_library_alias",
     srcs = ["whl_library_alias.bzl"],
     deps = [
+        ":labels",
         ":render_pkg_aliases",
         "//python/private:full_version",
+        "//python/private:text_util",
     ],
 )
 

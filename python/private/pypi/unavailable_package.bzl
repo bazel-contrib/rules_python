@@ -1,7 +1,11 @@
 """A rule for a PyPI package that has no wheel for the current configuration."""
 
+load("//python/private:common_labels.bzl", "labels")
 load("//python/private:py_info.bzl", "PyInfo")
 load("//python/private:reexports.bzl", "BuiltinPyInfo")
+
+_LABEL_FAIL_AT_EXECUTION = Label("//python/config_settings:_is_unavailable_package_mode_fail_at_execution")
+_LABEL_WHEEL_AVAILABLE = Label("//python/private/pypi:wheel_available_for_current_config")
 
 _MESSAGE = """\
 No matching wheel for current configuration's Python version and platform.
@@ -65,7 +69,7 @@ def _unavailable_package_impl(ctx):
         ),
     ] + maybe_builtin
 
-unavailable_package = rule(
+_unavailable_package = rule(
     implementation = _unavailable_package_impl,
     attrs = {
         "config_settings": attr.string_list(
@@ -76,10 +80,10 @@ unavailable_package = rule(
             doc = "The name of the package.",
         ),
         "_python_version": attr.label(
-            default = "//python/config_settings:python_version_major_minor",
+            default = labels.PYTHON_VERSION_MAJOR_MINOR,
         ),
         "_unavailable_package_mode": attr.label(
-            default = "//python/config_settings:unavailable_package_mode",
+            default = labels.UNAVAILABLE_PACKAGE_MODE,
         ),
     },
     fragments = ["platform"],
@@ -93,3 +97,32 @@ output is in the sources of `PyInfo`, so the binaries and tests that depend on
 it fail to build.
 """,
 )
+
+def unavailable_package(*, name, package, config_settings, **kwargs):
+    """Define the target of a package that has no wheel for the configuration.
+
+    The target is incompatible, unless {flag}`--unavailable_package_mode` is
+    `fail_at_execution`, see {ref}`unavailable-packages`.
+
+    Args:
+        name: {type}`str` The name of the target.
+        package: {type}`str` The name of the package.
+        config_settings: {type}`list[str]` The config settings that the
+            package has a wheel for.
+        **kwargs: Common attributes, e.g. `visibility`.
+    """
+    _unavailable_package(
+        name = name,
+        package = package,
+        config_settings = config_settings,
+        # No platform has the constraint value, so the target is incompatible
+        # and the targets that depend on it are skipped, unless they are
+        # requested explicitly. In the `fail_at_execution` mode the target is
+        # compatible and building it fails.
+        target_compatible_with = select({
+            _LABEL_FAIL_AT_EXECUTION: [],
+            "//conditions:default": [_LABEL_WHEEL_AVAILABLE],
+        }),
+        tags = ["manual"],
+        **kwargs
+    )

@@ -103,16 +103,11 @@ alias(
 load("@rules_python//python/private/pypi:unavailable_package.bzl", "unavailable_package")
 
 # The package is not in the requirements of some of the Python versions, so
-# the targets are incompatible with them. No platform has the constraint value.
+# the targets are incompatible with them.
 unavailable_package(
     name = "_no_wheel_for_current_config",
     package = "foo",
     config_settings = ["@rules_python//python/config_settings:is_python_3.11.2"],
-    target_compatible_with = select({
-        "@rules_python//python/config_settings:_is_unavailable_package_mode_fail_at_execution": [],
-        "//conditions:default": ["@rules_python//python/private/pypi:wheel_available_for_current_config"],
-    }),
-    tags = ["manual"],
 )
 """)
     env.expect.that_str(got).contains("""\

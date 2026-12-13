@@ -16,6 +16,7 @@
 
 This is used in bzlmod and non-bzlmod setups."""
 
+load("@bazel_skylib//lib:types.bzl", "types")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:text_util.bzl", "render")
 load(
@@ -40,6 +41,12 @@ and look for
 
 If the value is missing, then the "default" Python version is being used,
 which has a "null" version value and will not match version constraints.
+"""
+
+_TARGET_PLATFORMS_TEMPLATE = """\
+\"\"\"The platforms that the hub is configured for by the Python version.\"\"\"
+
+TARGET_PLATFORMS = {}
 """
 
 def _repr_dict(*, value_repr = repr, **kwargs):
@@ -73,7 +80,7 @@ def _render_common_aliases(
         has_target_platforms = False,
         **kwargs):
     kwargs = _repr_dict(**kwargs)
-    if has_target_platforms and type(aliases) != type(""):
+    if has_target_platforms and not types.is_string(aliases):
         # All of the packages use the same value, so it is defined once.
         kwargs["target_platforms"] = "TARGET_PLATFORMS"
 
@@ -280,16 +287,12 @@ def _render_target_platforms(target_platforms):
     Returns:
         {type}`str` The contents of `_config/target_platforms.bzl`.
     """
-    return """\
-\"\"\"The platforms that the hub is configured for by the Python version.\"\"\"
-
-TARGET_PLATFORMS = {}
-""".format(render.dict(
+    return _TARGET_PLATFORMS_TEMPLATE.format(json.encode_indent(
         {
             python_version: sorted(platforms)
             for python_version, platforms in sorted(target_platforms.items())
         },
-        value_repr = render.list,
+        indent = "    ",
     ))
 
 def _render_config_settings(platform_config_settings, **kwargs):

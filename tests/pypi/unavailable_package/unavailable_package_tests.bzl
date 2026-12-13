@@ -4,12 +4,12 @@ load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
 load("//python:py_info.bzl", "PyInfo")
+load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:unavailable_package.bzl", "unavailable_package")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
 def _test_fail_at_execution(name):
-    # The same definition as in the hub repositories.
     unavailable_package(
         name = name + "_subject",
         package = "foo",
@@ -17,18 +17,13 @@ def _test_fail_at_execution(name):
             "//_config:is_cp311_linux_x86_64",
             "//_config:is_cp312",
         ],
-        target_compatible_with = select({
-            "//python/config_settings:_is_unavailable_package_mode_fail_at_execution": [],
-            "//conditions:default": ["//python/private/pypi:wheel_available_for_current_config"],
-        }),
-        tags = ["manual"],
     )
     analysis_test(
         name = name,
         impl = _test_fail_at_execution_impl,
         target = name + "_subject",
         config_settings = {
-            str(Label("//python/config_settings:unavailable_package_mode")): "fail_at_execution",
+            labels.UNAVAILABLE_PACKAGE_MODE: "fail_at_execution",
         },
     )
 

@@ -221,9 +221,11 @@ def _test_bzlmod_aliases_target_platforms(env):
 TARGET_PLATFORMS = {
     "3.2": [
         "linux_x86_64",
-        "windows_x86_64",
+        "windows_x86_64"
     ],
-    "3.3": ["linux_x86_64"],
+    "3.3": [
+        "linux_x86_64"
+    ]
 }
 """)
     env.expect.that_str(actual["bar/BUILD.bazel"]).equals("""\

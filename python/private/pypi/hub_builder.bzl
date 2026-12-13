@@ -128,6 +128,11 @@ def _build(self):
     # config settings of the hub use the `X.Y` Python version.
     target_platforms = {}
     for python_version, platforms in self._platforms.items():
+        if not platforms:
+            # An empty list would match all of the platforms of the Python
+            # version in `pkg_aliases`, but the hub is configured for none.
+            continue
+
         target_platforms.setdefault(_major_minor_version(python_version), {}).update({
             key.partition("_")[2]: None
             for key in platforms

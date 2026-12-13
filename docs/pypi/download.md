@@ -360,8 +360,9 @@ bazel build @my_hub//numpy:_no_wheel_for_current_config_error \
 ```
 
 In `WORKSPACE`, only the Python versions of a `multi_pip_parse` hub that do not
-have the package make its targets incompatible; there is no per-platform
-handling.
+have the package make its targets incompatible, and only if the
+`default_version` is unset or does not have the package either; otherwise the
+package of the `default_version` is used. There is no per-platform handling.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
 The targets of a package without a wheel for a configured platform are

@@ -111,7 +111,10 @@ def install_deps(**whl_library_kwargs):
         rules_python = rules_python,
         default_version = rctx.attr.default_version,
         minor_mapping = render.indent(render.dict(rctx.attr.minor_mapping)).lstrip(),
-        python_versions = repr(sorted(rctx.attr.pip_parses)),
+        python_versions = render.list(
+            sorted(rctx.attr.pip_parses),
+            hanging_indent = " " * 12,
+        ),
     )
     rctx.file("requirements.bzl", requirements_bzl)
     rctx.file("BUILD.bazel", "exports_files(['requirements.bzl'])")

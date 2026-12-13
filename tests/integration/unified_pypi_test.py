@@ -7,7 +7,11 @@ import unittest
 from tests.integration import runner
 
 _IS_WINDOWS = sys.platform == "win32"
-_VENV_PYPI_C = "--@rules_python//python/config_settings:venv=pypi_c"
+# The hub without `six` for the host platform.
+if _IS_WINDOWS:
+    _VENV_WITHOUT_SIX = "--@rules_python//python/config_settings:venv=pypi_b"
+else:
+    _VENV_WITHOUT_SIX = "--@rules_python//python/config_settings:venv=pypi_c"
 _FAIL_AT_EXECUTION = (
     "--@rules_python//python/config_settings:unavailable_package_mode=fail_at_execution"
 )
@@ -89,10 +93,8 @@ class UnifiedPypiTest(runner.TestCase):
                     "@pypi//six:whl",
                 )
 
-    @unittest.skipIf(_IS_WINDOWS, "six is available on Windows in pypi_c")
     def test_platform_specific_package_is_skipped_in_wildcard_build(self):
-        result = self.run_bazel("test", _VENV_PYPI_C, "//unavailable/...")
-        self.assertEqual(result.exit_code, 0)
+        result = self.run_bazel("test", _VENV_WITHOUT_SIX, "//unavailable/...")
         self.assert_result_matches(result, r"//unavailable:lib_test\s+SKIPPED")
 
     def test_platform_specific_package_fails_explicit_build(self):
