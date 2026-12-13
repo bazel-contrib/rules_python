@@ -67,28 +67,36 @@ def get_whl_patches(whl_patches, filename):
             level (`patch_strip`) and the wheel file names (`whls`) or the
             package versions (`versions`, `*` for all versions) that the patch
             applies to. The versions are compared with the PEP 440 `==`
-            semantics, so `1.2` matches `1.2.0` and `1.2.0+local`.
+            semantics, so `1.2` matches `1.2.0` and `1.2.0+local`. The
+            `order` is the position of a patch among the package overrides.
         filename: The wheel filename to match.
 
     Returns:
-        A dictionary of matching patch labels mapped to strip levels.
+        A dictionary of matching patch labels mapped to strip levels, in the
+        order that they are applied in: the file overrides first and then
+        the package overrides, where a patch is applied once.
     """
     patches = {}
     whl_version = None
+    by_version = []
     for patch_file, json_args in whl_patches.items():
         patch_dst = json.decode(json_args)
         if filename in patch_dst.get("whls", []):
             patches[patch_file] = patch_dst["patch_strip"]
-            continue
 
         versions = patch_dst.get("versions", [])
-        if not versions:
+        if not versions or patch_file in patches:
             continue
 
         if whl_version == None:
             whl_version = parse_whl_name(filename).version
         if "*" in versions or [v for v in versions if version_eq(whl_version, v)]:
-            patches[patch_file] = patch_dst["patch_strip"]
+            by_version.append((patch_dst.get("order", 0), patch_file, patch_dst["patch_strip"]))
+
+    # The file overrides go first, in the order of the dict, then the package
+    # overrides in their own order.
+    for _, patch_file, patch_strip in sorted(by_version):
+        patches[patch_file] = patch_strip
     return patches
 
 def patch_whl(rctx, *, whl_path, patches):

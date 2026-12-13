@@ -1,6 +1,7 @@
 """Tests for parsing the `pip.override` tags."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
+load("//python/private/pypi:patch_whl.bzl", "get_whl_patches")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_overrides.bzl", "encode_whl_patches", "parse_whl_overrides", "unmatched_whl_overrides", "whl_overrides_for_hub")  # buildifier: disable=bzl-visibility
 
 _tests = []
@@ -33,9 +34,10 @@ def _parse(*modules, infos = None):
     )
     return got, failures
 
-def _hub(packages, *, files = {}, declared_name = "", is_partial = False):
+def _hub(packages, *, files = {}, built_versions = {}, declared_names = [], is_partial = False):
     return struct(
-        declared_name = declared_name,
+        built_versions = built_versions,
+        declared_names = declared_names,
         files = files,
         is_partial = is_partial,
         packages = packages,
@@ -78,17 +80,17 @@ def _test_file_and_package(env):
 
     env.expect.that_dict(_encode(whl_overrides_for_hub(got, ["pypi"]))).contains_exactly({
         "foo": {
-            "//:all.patch": {"patch_strip": 0, "versions": ["*", "2.0"]},
+            "//:all.patch": {"order": 0, "patch_strip": 0, "versions": ["*", "2.0"]},
             "//:file.patch": {"patch_strip": 1, "whls": ["foo-1.0-py3-none-any.whl"]},
-            "//:v2.patch": {"patch_strip": 0, "versions": ["2.0"]},
+            "//:v2.patch": {"order": 1, "patch_strip": 0, "versions": ["2.0"]},
         },
     })
     env.expect.that_dict(_encode(whl_overrides_for_hub(got, ["other"]))).contains_exactly({
         "bar": {
-            "//:bar.patch": {"patch_strip": 0, "versions": ["*"]},
+            "//:bar.patch": {"order": 0, "patch_strip": 0, "versions": ["*"]},
         },
         "foo": {
-            "//:all.patch": {"patch_strip": 0, "versions": ["*"]},
+            "//:all.patch": {"order": 0, "patch_strip": 0, "versions": ["*"]},
             "//:file.patch": {"patch_strip": 1, "whls": ["foo-1.0-py3-none-any.whl"]},
         },
     })
@@ -115,8 +117,8 @@ def _test_unmatched(env):
 
     # The package can be in any of the hubs that the override applies to.
     env.expect.that_collection(_unmatched(got, {
-        "a_pypi": _hub({"foo": ["1.2.0+cpu"]}, declared_name = "pypi"),
-        "b_pypi": _hub({"bar": ["1!2"]}, declared_name = "pypi"),
+        "a_pypi": _hub({"foo": ["1.2.0+cpu"]}, declared_names = ["pypi"]),
+        "b_pypi": _hub({"bar": ["1!2"]}, declared_names = ["pypi"]),
     })).contains_exactly([])
 
     env.expect.that_collection(_unmatched(got, {
@@ -165,18 +167,18 @@ def _test_renamed_hub(env):
     env.expect.that_collection(failures).contains_exactly([])
 
     hubs = {
-        "a_pypi": _hub({"bar": ["1.0"], "foo": ["1.0"]}, declared_name = "pypi"),
-        "b_pypi": _hub({"baz": ["1.0"]}, declared_name = "pypi"),
+        "a_pypi": _hub({"bar": ["1.0"], "foo": ["1.0"]}, declared_names = ["pypi"]),
+        "b_pypi": _hub({"baz": ["1.0"]}, declared_names = ["pypi"]),
     }
     env.expect.that_collection(_unmatched(got, hubs)).contains_exactly([])
 
     # The hub can be referred to by both names.
     env.expect.that_dict(_encode(whl_overrides_for_hub(got, ["a_pypi", "pypi"]))).contains_exactly({
-        "bar": {"//:b.patch": {"patch_strip": 0, "versions": ["*"]}},
-        "foo": {"//:a.patch": {"patch_strip": 0, "versions": ["*"]}},
+        "bar": {"//:b.patch": {"order": 0, "patch_strip": 0, "versions": ["*"]}},
+        "foo": {"//:a.patch": {"order": 0, "patch_strip": 0, "versions": ["*"]}},
     })
     env.expect.that_dict(_encode(whl_overrides_for_hub(got, ["b_pypi", "pypi"]))).contains_exactly({
-        "bar": {"//:b.patch": {"patch_strip": 0, "versions": ["*"]}},
+        "bar": {"//:b.patch": {"order": 0, "patch_strip": 0, "versions": ["*"]}},
     })
 
     got, failures = _parse(_mod(
@@ -262,7 +264,7 @@ def _test_file_in_hub(env):
     env.expect.that_dict(_encode(whl_overrides_for_hub(got, ["pypi"]))).contains_exactly({
         "foo": {
             "//:all.patch": {"patch_strip": 0, "whls": ["foo-1.0-py3-none-any.whl"]},
-            "//:pkg.patch": {"patch_strip": 0, "versions": ["*"]},
+            "//:pkg.patch": {"order": 0, "patch_strip": 0, "versions": ["*"]},
             "//:pypi.patch": {"patch_strip": 0, "whls": ["foo-1.0-py3-none-any.whl"]},
         },
     })
@@ -275,20 +277,105 @@ def _test_file_in_hub(env):
         },
     })
 
-    # The file has to be in the hubs, unless the file names are not known.
-    for files, want in [
-        ({"foo": ["foo-1.0-py3-none-any.whl"]}, []),
-        ({"foo": [""]}, []),
-        ({"foo": ["foo-1.1-py3-none-any.whl"]}, [
-            "pip.override(file = 'foo-1.0-py3-none-any.whl') does not match any wheel; remove the override or update the file name",
-            "pip.override(file = 'foo-1.0-py3-none-any.whl') does not match any wheel in hub 'pypi'; remove the override or update the file name",
-        ]),
+    # The file has to be in the hubs, or its version has to be built from an
+    # sdist, e.g. `docopt==0.6.2` only has an sdist.
+    stale = [
+        "pip.override(file = 'foo-1.0-py3-none-any.whl') does not match any wheel; remove the override or update the file name",
+        "pip.override(file = 'foo-1.0-py3-none-any.whl') does not match any wheel in hub 'pypi'; remove the override or update the file name",
+    ]
+    for files, built_versions, want in [
+        ({"foo": ["foo-1.0-py3-none-any.whl"]}, {}, []),
+        ({}, {"foo": ["1.0"]}, []),
+        ({}, {"foo": ["1.1"]}, stale),
+        ({"foo": ["foo-1.1-py3-none-any.whl"]}, {}, stale),
     ]:
-        env.expect.where(files = files).that_collection(_unmatched(got, {
-            "pypi": _hub({"foo": ["1.0"]}, files = files),
+        env.expect.where(files = files, built_versions = built_versions).that_collection(_unmatched(got, {
+            "pypi": _hub({"foo": ["1.0"]}, files = files, built_versions = built_versions),
         })).contains_exactly(want)
 
 _tests.append(_test_file_in_hub)
+
+def _test_sdist_version(env):
+    got, failures = _parse(_mod(
+        _override(file = "docopt-0.6.1-py2.py3-none-any.whl", patches = ["//:docopt.patch"]),
+    ))
+    env.expect.that_collection(failures).contains_exactly([])
+
+    # The lock has the sdist of `docopt==0.6.2`.
+    env.expect.that_collection(_unmatched(got, {
+        "pypi": _hub({"docopt": ["0.6.2"]}, built_versions = {"docopt": ["0.6.2"]}),
+    })).contains_exactly([
+        "pip.override(file = 'docopt-0.6.1-py2.py3-none-any.whl') does not match any wheel; remove the override or update the file name",
+    ])
+
+_tests.append(_test_sdist_version)
+
+def _test_other_platforms(env):
+    # The pinned wheels and packages of the platforms that the hub is not
+    # configured for match too, see `hub_builder`.
+    got, failures = _parse(_mod(
+        _override(file = "MarkupSafe-3.0.2-cp312-cp312-macosx_11_0_arm64.whl", patches = ["//:markupsafe.patch"]),
+        _override(package = "pywin32", patches = ["//:pywin32.patch"]),
+        _override(package = "pywin33", patches = ["//:typo.patch"]),
+    ))
+    env.expect.that_collection(failures).contains_exactly([])
+    env.expect.that_collection(_unmatched(got, {
+        "pypi": _hub(
+            {"markupsafe": ["3.0.2"], "pywin32": ["308"]},
+            files = {
+                "markupsafe": [
+                    "MarkupSafe-3.0.2-cp312-cp312-macosx_11_0_arm64.whl",
+                    "MarkupSafe-3.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+                ],
+                "pywin32": ["pywin32-308-cp312-cp312-win_amd64.whl"],
+            },
+        ),
+    })).contains_exactly([
+        "pip.override(package = 'pywin33') does not match any package; remove the override or update the package name",
+    ])
+
+_tests.append(_test_other_platforms)
+
+def _test_declared_names(env):
+    # The reserved `pypi` hub of the module is renamed to `root_pypi` and the
+    # module also declares `root_pypi` for another Python version.
+    got, failures = _parse(_mod(
+        _override(package = "foo", hub_name = "pypi", patches = ["//:a.patch"]),
+        _override(package = "foo", hub_name = "root_pypi", patches = ["//:b.patch"]),
+    ))
+    env.expect.that_collection(failures).contains_exactly([])
+
+    env.expect.that_dict(_encode(whl_overrides_for_hub(got, ["root_pypi", "pypi", "root_pypi"]))).contains_exactly({
+        "foo": {
+            "//:a.patch": {"order": 1, "patch_strip": 0, "versions": ["*"]},
+            "//:b.patch": {"order": 0, "patch_strip": 0, "versions": ["*"]},
+        },
+    })
+    env.expect.that_collection(_unmatched(got, {
+        "root_pypi": _hub({"foo": ["1.0"]}, declared_names = ["pypi", "root_pypi"]),
+    })).contains_exactly([])
+
+_tests.append(_test_declared_names)
+
+def _test_patch_order(env):
+    got, failures = _parse(_mod(
+        _override(file = "foo-1.0-py3-none-any.whl", patches = ["//:a.patch"]),
+        _override(file = "foo-2.0-py3-none-any.whl", patches = ["//:b.patch"]),
+        _override(package = "foo==2.0", patches = ["//:c.patch", "//:a.patch"]),
+    ))
+    env.expect.that_collection(failures).contains_exactly([])
+
+    # The file overrides go first and a patch is applied once.
+    whl_patches = encode_whl_patches(whl_overrides_for_hub(got, ["pypi"])["foo"])
+    for filename, want in {
+        "foo-1.0-py3-none-any.whl": ["//:a.patch"],
+        "foo-2.0-py3-none-any.whl": ["//:b.patch", "//:c.patch", "//:a.patch"],
+    }.items():
+        env.expect.where(filename = filename).that_collection(
+            get_whl_patches(whl_patches, filename).keys(),
+        ).contains_exactly(want).in_order()
+
+_tests.append(_test_patch_order)
 
 def whl_overrides_test_suite(name):
     """Create the test suite.

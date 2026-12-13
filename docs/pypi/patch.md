@@ -43,10 +43,11 @@ pip.override(
 )
 ```
 
-An override of a package, a version or a wheel file that is not in the hubs is
-an error, so that the patch does not silently stop applying after a version
-bump. This also applies to packages that are filtered out by
-{attr}`pip.parse.target_platforms`.
+An override of a package, a version or a wheel file that is not pinned in the
+lock files of the hubs is an error, so that the patch does not silently stop
+applying after a version bump. The lock files are checked for all platforms,
+not only for {attr}`pip.parse.target_platforms`. A wheel that is built from an
+sdist matches if its version is the pinned version.
 
 If the patches depend on each other, note the order that they are applied in:
 the {attr}`pip.override.file` overrides for all hubs, the `file` overrides for

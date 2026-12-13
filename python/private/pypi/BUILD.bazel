@@ -194,6 +194,7 @@ bzl_library(
         ":attrs",
         ":hash",
         ":parse_requirements",
+        ":parse_requirements_txt",
         ":parse_whl_name",
         ":pep508_env",
         ":pep508_evaluate",

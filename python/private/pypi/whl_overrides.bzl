@@ -13,6 +13,9 @@ def _patch_args(patch_strip):
         versions = [],
         # list[str]: the wheel file names to patch.
         whls = [],
+        # list[int]: the position of the patch among the package overrides
+        # of the package, empty if it is only used by the file overrides.
+        order = [],
     )
 
 def parse_whl_overrides(modules, *, logger = None, _fail = fail):
@@ -160,21 +163,24 @@ def _add_package_override(packages, seen_packages, attr, *, _fail):
 def whl_overrides_for_hub(overrides, hub_names, *, _fail = fail):
     """Get the patches of the packages in a hub.
 
-    The patches are in the order that they are applied in: the wheel file
+    The patches of a wheel are applied in this order: the wheel file
     overrides for all hubs, the wheel file overrides for the hub, the package
-    overrides for all hubs and then the package overrides for the hub.
+    overrides for all hubs and then the package overrides for the hub. The
+    dict has the order of the file overrides and `order` has the position of
+    the patch among the package overrides, see {obj}`get_whl_patches`.
 
     Args:
         overrides: {type}`struct` the result of {obj}`parse_whl_overrides`.
         hub_names: {type}`list[str]` the names that `pip.override.hub_name`
-            can use for the hub: the name of the hub and the name declared in
-            `pip.parse` if the hub was renamed.
+            can use for the hub: the name of the hub and the names declared
+            in `pip.parse` if the hub was renamed.
         _fail: {type}`callable` the function to call on errors, for tests.
 
     Returns:
         {type}`dict[str, dict[Label, struct]]` the patches for each package
-        name with the `patch_strip` and the wheel file names (`whls`) and the
-        versions (`versions`, `*` for all) that they apply to.
+        name with the `patch_strip`, the wheel file names (`whls`) and the
+        versions (`versions`, `*` for all) that they apply to and the
+        position among the package overrides (`order`).
     """
     keys = [""]
     for hub_name in hub_names:
@@ -182,26 +188,34 @@ def whl_overrides_for_hub(overrides, hub_names, *, _fail = fail):
             keys.append(hub_name)
 
     ret = {}
-    for overrides_by_hub in [overrides.files, overrides.packages]:
+    for is_package, overrides_by_hub in [(False, overrides.files), (True, overrides.packages)]:
         for key in keys:
             for whl_name, patches in overrides_by_hub.get(key, {}).items():
                 whl_patches = ret.setdefault(whl_name, {})
                 for patch, args in patches.items():
-                    existing = whl_patches.get(patch)
-                    if not existing:
-                        whl_patches[patch] = args
-                        continue
-
-                    if existing.patch_strip != args.patch_strip:
-                        _fail("The patch '{}' for package '{}' is used with different 'patch_strip' values, use a copy of the patch file".format(patch, whl_name))
-                        continue
-
-                    merged = _patch_args(existing.patch_strip)
-                    merged.whls.extend(existing.whls + args.whls)
-                    merged.versions.extend(existing.versions + args.versions)
-                    whl_patches[patch] = merged
+                    _add_hub_patch(whl_patches, whl_name, patch, args, is_package = is_package, _fail = _fail)
 
     return ret
+
+def _add_hub_patch(whl_patches, whl_name, patch, args, *, is_package, _fail):
+    existing = whl_patches.get(patch)
+    if existing and existing.patch_strip != args.patch_strip:
+        _fail("The patch '{}' for package '{}' is used with different 'patch_strip' values, use a copy of the patch file".format(patch, whl_name))
+        return
+
+    merged = _patch_args(args.patch_strip)
+    if existing:
+        merged.whls.extend(existing.whls)
+        merged.versions.extend(existing.versions)
+        merged.order.extend(existing.order)
+    merged.whls.extend(args.whls)
+    merged.versions.extend(args.versions)
+    if is_package and not merged.order:
+        merged.order.append(len([p for p in whl_patches.values() if p.order]))
+
+    # The key keeps its position in the dict, which is the order of the file
+    # overrides.
+    whl_patches[patch] = merged
 
 def encode_whl_patches(patches):
     """Encode the patches of a package for the `whl_patches` attribute.
@@ -220,6 +234,7 @@ def encode_whl_patches(patches):
         encoded = {"patch_strip": args.patch_strip}
         if args.versions:
             encoded["versions"] = args.versions
+            encoded["order"] = args.order[0]
         if args.whls:
             encoded["whls"] = args.whls
         ret[patch] = json.encode(encoded)
@@ -235,14 +250,19 @@ def unmatched_whl_overrides(overrides, hubs, *, logger = None):
     Args:
         overrides: {type}`struct` the result of {obj}`parse_whl_overrides`.
         hubs: {type}`dict[str, struct]` the hubs by name with:
-            * `declared_name`: {type}`str` the name declared in `pip.parse`,
-              which differs from the name of the hub if the hub was renamed.
+            * `declared_names`: {type}`list[str]` the names declared in
+              `pip.parse`, which differ from the name of the hub if the hub
+              was renamed.
             * `packages`: {type}`dict[str, list[str]]` the versions of each
               package by the normalized name, with an empty string for a
               version that is not known.
-            * `files`: {type}`dict[str, list[str]]` the wheel file names of
-              each package by the normalized name, with an empty string for a
-              file name that is not known, e.g. of a wheel built from an sdist.
+            * `files`: {type}`dict[str, list[str]]` the known wheel file names
+              of each package by the normalized name.
+            * `built_versions`: {type}`dict[str, list[str]]` the versions of
+              each package by the normalized name that have no known wheel
+              file name, e.g. of a wheel built from an sdist, with an empty
+              string for a version that is not known, e.g. of a VCS
+              requirement.
             * `is_partial`: {type}`bool` whether a part of the hub was
               skipped, e.g. a Python version without a host interpreter. Such
               a hub may have more packages and versions than `packages`.
@@ -252,16 +272,15 @@ def unmatched_whl_overrides(overrides, hubs, *, logger = None):
         {type}`list[str]` the error messages, empty if all overrides match.
     """
     errors = []
-    hub_names = sorted({
-        hub_name: None
-        for overrides_by_hub in [overrides.files, overrides.packages]
-        for hub_name in overrides_by_hub
-    })
+    hub_names = {}
+    for overrides_by_hub in [overrides.files, overrides.packages]:
+        hub_names.update({hub_name: None for hub_name in overrides_by_hub})
+    hub_names = sorted(hub_names)
     for hub_name in hub_names:
         selected = [
             hub
             for name, hub in sorted(hubs.items())
-            if not hub_name or hub_name in (name, hub.declared_name)
+            if not hub_name or hub_name == name or hub_name in hub.declared_names
         ]
         if hub_name and not selected:
             errors.append("pip.override(hub_name = '{}') refers to a hub that does not exist".format(hub_name))
@@ -279,15 +298,17 @@ def unmatched_whl_overrides(overrides, hubs, *, logger = None):
 
         for whl_name, patches in sorted(overrides.files.get(hub_name, {}).items()):
             files = {}
+            built_versions = {}
             for hub in selected:
                 files.update({f: None for f in hub.files.get(whl_name, [])})
+                built_versions.update({v: None for v in hub.built_versions.get(whl_name, [])})
 
             for args in patches.values():
                 for whl in args.whls:
                     _check(
                         check,
                         "file = '{}'".format(whl),
-                        whl in files or "" in files,
+                        whl in files or _is_built(whl, built_versions),
                         ("does not match any wheel", "remove the override or update the file name"),
                     )
 
@@ -324,6 +345,24 @@ def unmatched_whl_overrides(overrides, hubs, *, logger = None):
                 )
 
     return errors
+
+def _is_built(whl, built_versions):
+    """Tell if a wheel file can be built from a pinned version.
+
+    Args:
+        whl: {type}`str` the wheel file name of a `file` override.
+        built_versions: {type}`dict[str, None]` the pinned versions of the
+            package without a known wheel file name.
+
+    Returns:
+        {type}`bool` whether the version of the wheel is one of them, or one
+        of them is not known, e.g. of a VCS requirement.
+    """
+    if "" in built_versions:
+        return True
+
+    version = parse_whl_name(whl).version
+    return bool([v for v in built_versions if version_eq(v, version)])
 
 def _check(check, override, is_matched, error):
     """Report an override that does not match.

@@ -35,6 +35,21 @@ load(":unified_hub_repo.bzl", "unified_hub_repo")
 load(":whl_library.bzl", "whl_library")
 load(":whl_overrides.bzl", "parse_whl_overrides", "unmatched_whl_overrides", "whl_overrides_for_hub")
 
+def _hub_name(mod, hub_name, *, is_pypi_hub_reserved):
+    """Return the name of the hub that a `pip.parse` tag is for.
+
+    Args:
+        mod: {type}`module` the module of the tag.
+        hub_name: {type}`str` the declared `pip.parse.hub_name`.
+        is_pypi_hub_reserved: {type}`bool` whether the `pypi` hub is renamed.
+
+    Returns:
+        {type}`str` the name of the hub.
+    """
+    if hub_name == "pypi" and is_pypi_hub_reserved:
+        return mod.name + "_pypi"
+    return hub_name
+
 def _whl_mods_impl(whl_mods_dict):
     """Implementation of the pip.whl_mods tag class.
 
@@ -249,9 +264,15 @@ You cannot use both the additive_build_content and additive_build_content_file a
     is_pypi_hub_reserved = module_ctx.getenv("RULES_PYTHON_PYPI_HUB_RESERVED", "0") == "1"
     renamed_default_hub = None
 
-    # The hub names as declared by the users, before the reserved `pypi` hub is
-    # renamed.
+    # The hub names as declared by the users by the name of the hub, before
+    # the reserved `pypi` hub is renamed. A hub may be declared with more than
+    # one name, e.g. `pypi` and `<module>_pypi`.
+    # dict[str hub, dict[str declared, None]]
     declared_hub_names = {}
+    for mod in module_ctx.modules:
+        for pip_attr in mod.tags.parse:
+            hub_name = _hub_name(mod, pip_attr.hub_name, is_pypi_hub_reserved = is_pypi_hub_reserved)
+            declared_hub_names.setdefault(hub_name, {})[pip_attr.hub_name] = None
 
     for mod in module_ctx.modules:
         for pip_attr in mod.tags.parse:
@@ -267,7 +288,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
             hub_name = pip_attr.hub_name
             if hub_name == "pypi":
                 if is_pypi_hub_reserved:
-                    renamed_name = mod.name + "_pypi"
+                    renamed_name = _hub_name(mod, hub_name, is_pypi_hub_reserved = is_pypi_hub_reserved)
                     print(
                         (
                             "WARNING: The PyPI hub name 'pypi' is reserved " +
@@ -293,7 +314,6 @@ You cannot use both the additive_build_content and additive_build_content_file a
                         ),
                     )  # buildifier: disable=print
 
-            declared_hub_names[hub_name] = pip_attr.hub_name
             if hub_name not in pip_hub_map:
                 builder = hub_builder(
                     name = hub_name,
@@ -301,8 +321,8 @@ You cannot use both the additive_build_content and additive_build_content_file a
                     config = config,
                     whl_overrides = whl_overrides_for_hub(
                         whl_overrides,
-                        # A renamed hub can be referred to by both names.
-                        [hub_name, pip_attr.hub_name],
+                        # A renamed hub can be referred to by all of its names.
+                        [hub_name] + declared_hub_names[hub_name].keys(),
                         _fail = _fail,
                     ),
                     simpleapi_download_fn = simpleapi_download,
@@ -383,9 +403,10 @@ You cannot use both the additive_build_content and additive_build_content_file a
             packages = out.whl_map.keys(),
         )
         hub_overrides_info[hub.name] = struct(
-            declared_name = declared_hub_names[hub.name],
+            declared_names = declared_hub_names[hub.name].keys(),
             packages = out.whl_versions,
             files = out.whl_files,
+            built_versions = out.whl_built_versions,
             is_partial = out.is_partial,
         )
 
@@ -1140,11 +1161,12 @@ markers are not supported. The patches
 apply to all of the wheels of the package, including the wheels that are built
 from an sdist, so that a single override works on all of the platforms.
 
-It is an error if the package, or the version of it, is not in any of the hubs
-that the override applies to, e.g. after a version bump or if the package is
-filtered out by {attr}`pip.parse.target_platforms`. The same applies to the
-wheels of {attr}`pip.override.file`. The Python versions and platforms of a hub
-are checked together. If nothing matches and a part of a hub is not evaluated,
+It is an error if the package, or the version of it, is not pinned in the lock
+files of any of the hubs that the override applies to, e.g. after a version
+bump. The lock files are checked for all platforms, not only for
+{attr}`pip.parse.target_platforms`. The same applies to the wheels of
+{attr}`pip.override.file`, where a wheel that is built from an sdist matches if
+its version is the pinned version. If nothing matches and a part of a hub is not evaluated,
 e.g. if there is no host interpreter for a Python version, the check is skipped.
 
 The patches of a wheel are applied in this order: the {attr}`pip.override.file`

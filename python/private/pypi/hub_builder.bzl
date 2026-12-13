@@ -10,6 +10,7 @@ load("//python/private:version_label.bzl", "version_label")
 load(":attrs.bzl", "use_isolated")
 load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "parse_requirements")
+load(":parse_requirements_txt.bzl", "parse_requirements_txt")
 load(":parse_whl_name.bzl", "parse_whl_name")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
@@ -79,15 +80,21 @@ def hub_builder(
         # setting originated from.
         # dict[str whl_name, dict[str config_setting, str repo_name]]
         _whl_map = {},  # modified by _add_whl_library
-        # The versions of each package, an empty string for a version that
-        # is not known. The nested dict is a dict acting as a set.
-        # dict[str whl_name, dict[str version, None]]
-        _whl_versions = {},  # modified by _add_whl_library
-        # The wheel file names of each package, an empty string for a file
-        # name that is not known, e.g. of a wheel built from an sdist. The
+        # The versions of each package that are pinned in the lock files of
+        # all platforms, an empty string for a version that is not known. The
         # nested dict is a dict acting as a set.
+        # dict[str whl_name, dict[str version, None]]
+        _whl_versions = {},  # modified by _add_whl_library and _add_pinned
+        # The known wheel file names of each package that are pinned in the
+        # lock files of all platforms. The nested dict is a dict acting as a
+        # set.
         # dict[str whl_name, dict[str filename, None]]
-        _whl_files = {},  # modified by _add_whl_library
+        _whl_files = {},  # modified by _add_whl_library and _add_pinned
+        # The versions of each package that have no known wheel file name,
+        # e.g. of a wheel built from an sdist, an empty string for a version
+        # that is not known. The nested dict is a dict acting as a set.
+        # dict[str whl_name, dict[str version, None]]
+        _whl_built_versions = {},  # modified by _add_whl_library and _add_pinned
         # The Python versions that are ignored, e.g. because there is no
         # host interpreter for them.
         # list[str]
@@ -132,6 +139,7 @@ def _build(self):
         whl_libraries = {},
         whl_versions = {},
         whl_files = {},
+        whl_built_versions = {},
         is_partial = True,
     )
     if self._logger.failed():
@@ -162,19 +170,25 @@ def _build(self):
         # Mapping of whl_library repo names and their kwargs.
         # dict[str repo_name, dict[str, object] kwargs]
         whl_libraries = self._whl_libraries,
-        # The versions of each package, an empty string for a version that
-        # is not known.
+        # The pinned versions of each package, an empty string for a version
+        # that is not known.
         # dict[str whl_name, list[str]]
         whl_versions = {
             whl: sorted(versions)
             for whl, versions in self._whl_versions.items()
         },
-        # The wheel file names of each package, an empty string for a file
-        # name that is not known.
+        # The pinned wheel file names of each package.
         # dict[str whl_name, list[str]]
         whl_files = {
             whl: sorted(files)
             for whl, files in self._whl_files.items()
+        },
+        # The pinned versions of each package without a known wheel file
+        # name, an empty string for a version that is not known.
+        # dict[str whl_name, list[str]]
+        whl_built_versions = {
+            whl: sorted(versions)
+            for whl, versions in self._whl_built_versions.items()
         },
         # Whether a part of the hub was skipped, e.g. a Python version without
         # a host interpreter, so that the hub may have more packages.
@@ -411,9 +425,72 @@ def _add_whl_library(self, *, python_version, whl, repo):
         )
     else:
         mapping[repo.config_setting] = repo_name
-        self._whl_versions.setdefault(whl.name, {})[_whl_version(repo.args)] = None
         filename = repo.args.get("filename", "")
-        self._whl_files.setdefault(whl.name, {})[filename if filename.endswith(".whl") else ""] = None
+        _add_pinned(
+            self,
+            whl.name,
+            version = _whl_version(repo.args),
+            filename = filename if filename.endswith(".whl") else "",
+        )
+
+def _add_pinned(self, whl_name, *, version, filename = ""):
+    """Record a pinned version and wheel file of a package.
+
+    Args:
+        self: the builder.
+        whl_name: {type}`str` the normalized name of the package.
+        version: {type}`str` the version, empty if it is not known.
+        filename: {type}`str` the wheel file name, empty if it is not known,
+            e.g. for a wheel that is built from an sdist.
+    """
+    self._whl_versions.setdefault(whl_name, {})[version] = None
+    if filename:
+        self._whl_files.setdefault(whl_name, {})[filename] = None
+    else:
+        self._whl_built_versions.setdefault(whl_name, {})[version] = None
+
+def _add_pinned_from_lock_files(self, module_ctx, pip_attr):
+    """Record the pinned packages of all platforms, for checking the overrides.
+
+    The requirements of the hub are only for its target platforms, but the
+    `pip.override` tags may be for the packages and the wheels of the other
+    platforms that are pinned in the same lock files.
+
+    Args:
+        self: the builder.
+        module_ctx: {type}`module_ctx`.
+        pip_attr: {type}`struct` the `pip.parse` tag.
+    """
+    if pip_attr.uv_lock and getattr(self._config, "toml_decode", None):
+        uv_lock = self._config.toml_decode(module_ctx.read(pip_attr.uv_lock))
+        for pkg in uv_lock.get("package", []):
+            source = pkg.get("source") or {}
+            if "version" not in pkg and ("editable" in source or "virtual" in source):
+                # A local workspace member.
+                continue
+
+            whl_name = normalize_name(pkg["name"])
+            version = pkg.get("version", "")
+            wheels = pkg.get("wheels", [])
+            for wheel in wheels:
+                url = wheel.get("url") or wheel.get("path") or wheel.get("filename") or ""
+                _add_pinned(self, whl_name, version = version, filename = url.rpartition("/")[2])
+            if pkg.get("sdist") or not wheels:
+                _add_pinned(self, whl_name, version = version)
+
+    files = [
+        pip_attr.requirements_lock,
+        pip_attr.requirements_linux,
+        pip_attr.requirements_darwin,
+        pip_attr.requirements_windows,
+    ] + (pip_attr.requirements_by_platform or {}).keys()
+    for file in files:
+        if not file:
+            continue
+
+        for _, line in parse_requirements_txt(module_ctx.read(file)).requirements:
+            req = requirement(line)
+            _add_pinned(self, req.name_, version = req.version)
 
 def _whl_version(args):
     """Get the version of a package from the `whl_library` args.
@@ -617,6 +694,7 @@ def _create_whl_repos(
     """
     logger = self._logger
     platforms = self._platforms[python_version]
+    _add_pinned_from_lock_files(self, module_ctx, pip_attr)
     requirements_by_platform = parse_requirements(
         module_ctx,
         requirements_by_platform = requirements_files_by_platform(

@@ -330,7 +330,7 @@ def _test_override_package(env):
             "python_interpreter_target": "unit_test_interpreter_target",
             "requirement": "simple==0.0.1 --hash=sha256:deadbeef --hash=sha256:deadbaaf",
             "whl_patches": {
-                "//:simple.patch": "{\"patch_strip\":1,\"versions\":[\"*\"]}",
+                "//:simple.patch": "{\"order\":0,\"patch_strip\":1,\"versions\":[\"*\"]}",
             },
         },
     })
@@ -343,7 +343,7 @@ def _test_override_package_version(env):
         package = "simple@0.0.1.0",
     )).contains_exactly({
         "dep_pypi_315_other": None,
-        "pypi_315_simple": {"patch_strip": 1, "versions": ["0.0.1.0"]},
+        "pypi_315_simple": {"order": 0, "patch_strip": 1, "versions": ["0.0.1.0"]},
     })
 
     _parse_override_package_modules(
@@ -363,7 +363,7 @@ def _test_override_package_all_hubs(env):
         package = "other",
         hub_name = "",
     )).contains_exactly({
-        "dep_pypi_315_other": {"patch_strip": 1, "versions": ["*"]},
+        "dep_pypi_315_other": {"order": 0, "patch_strip": 1, "versions": ["*"]},
         "pypi_315_simple": None,
     })
 
@@ -382,7 +382,7 @@ def _test_override_package_renamed_hub(env):
             environ = environ,
         )).contains_exactly({
             "dep_pypi_315_other": None,
-            "rules_python_pypi_315_simple": {"patch_strip": 1, "versions": ["*"]},
+            "rules_python_pypi_315_simple": {"order": 0, "patch_strip": 1, "versions": ["*"]},
         })
 
     _parse_override_package_modules(
@@ -396,6 +396,61 @@ def _test_override_package_renamed_hub(env):
     )
 
 _tests.append(_test_override_package_renamed_hub)
+
+def _test_override_package_declared_names(env):
+    # The root module declares the reserved `pypi` hub, which is renamed to
+    # `rules_python_pypi`, and `rules_python_pypi` itself, so the hub can be
+    # referred to by both names in any order of the declarations.
+    for names in [["pypi", "rules_python_pypi"], ["rules_python_pypi", "pypi"]]:
+        for hub_name in ["pypi", "rules_python_pypi"]:
+            failures = []
+            got = parse_modules(
+                module_ctx = _pypi_mock_mctx(
+                    _mod(
+                        name = "rules_python",
+                        parse = [
+                            _parse(
+                                hub_name = names[0],
+                                python_version = "3.15",
+                                simpleapi_skip = ["simple"],
+                                requirements_lock = "requirements.txt",
+                            ),
+                            # There is no host interpreter for this version.
+                            _parse(
+                                hub_name = names[1],
+                                python_version = "3.16",
+                                simpleapi_skip = ["simple"],
+                                requirements_lock = "requirements.txt",
+                            ),
+                        ],
+                        override = [
+                            _override(
+                                package = "simple",
+                                hub_name = hub_name,
+                                patches = ["//:simple.patch"],
+                                patch_strip = 1,
+                            ),
+                        ],
+                    ),
+                    os_name = "linux",
+                    arch_name = "x86_64",
+                    environ = {"RULES_PYTHON_PYPI_HUB_RESERVED": "1"},
+                ),
+                available_interpreters = {
+                    "python_3_15_host": "unit_test_interpreter_target",
+                },
+                minor_mapping = {"3.15": "3.15.19", "3.16": "3.16.9"},
+                _fail = failures.append,
+            )
+            env.expect.where(names = names, hub_name = hub_name).that_collection(failures).contains_exactly([])
+            env.expect.where(names = names, hub_name = hub_name).that_dict({
+                name: json.decode(args.get("whl_patches", {}).get("//:simple.patch", "null"))
+                for name, args in got.whl_libraries.items()
+            }).contains_exactly({
+                "rules_python_pypi_315_simple": {"order": 0, "patch_strip": 1, "versions": ["*"]},
+            })
+
+_tests.append(_test_override_package_declared_names)
 
 def _test_override_package_skipped_hub(env):
     # The hub has no host interpreter, so its packages are not known and the

@@ -113,6 +113,9 @@ def hub_builder(
                 whl_map = subjects.dict,
                 whl_libraries = subjects.dict,
                 extra_aliases = subjects.dict,
+                whl_versions = subjects.dict,
+                whl_files = subjects.dict,
+                whl_built_versions = subjects.dict,
             ),
         ),
         pip_parse = builder.pip_parse,
@@ -156,6 +159,45 @@ def _test_simple(env):
     pypi.extra_aliases().contains_exactly({})
 
 _tests.append(_test_simple)
+
+def _test_pinned_for_all_platforms(env):
+    # The overrides are checked against the packages and the wheels of all
+    # platforms in the lock file, not only of the target platforms.
+    builder = hub_builder(env)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "uv.lock": """{"package":[{"name":"markupsafe","source":{"registry":"https://pypi.org/simple"},"version":"3.0.2","wheels":[{"hash":"sha256:deadbeef","url":"https://files.pythonhosted.org/packages/MarkupSafe-3.0.2-cp315-cp315-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"},{"hash":"sha256:deadb00f","url":"https://files.pythonhosted.org/packages/MarkupSafe-3.0.2-cp315-cp315-macosx_11_0_arm64.whl"}]},{"name":"pywin32","source":{"registry":"https://pypi.org/simple"},"version":"308","wheels":[{"hash":"sha256:deadb11f","url":"https://files.pythonhosted.org/packages/pywin32-308-cp315-cp315-win_amd64.whl"}]},{"name":"docopt","source":{"registry":"https://pypi.org/simple"},"version":"0.6.2","sdist":{"hash":"sha256:deadbaaf","url":"https://files.pythonhosted.org/packages/docopt-0.6.2.tar.gz"}}]}""",
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = None,
+            uv_lock = "uv.lock",
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.whl_versions().contains_exactly({
+        "docopt": ["0.6.2"],
+        "markupsafe": ["3.0.2"],
+        "pywin32": ["308"],
+    })
+    pypi.whl_files().contains_exactly({
+        "markupsafe": [
+            "MarkupSafe-3.0.2-cp315-cp315-macosx_11_0_arm64.whl",
+            "MarkupSafe-3.0.2-cp315-cp315-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        ],
+        "pywin32": ["pywin32-308-cp315-cp315-win_amd64.whl"],
+    })
+    pypi.whl_built_versions().contains_exactly({
+        "docopt": ["0.6.2"],
+    })
+
+_tests.append(_test_pinned_for_all_platforms)
 
 def _test_uv_lock_only(env):
     builder = hub_builder(env)
