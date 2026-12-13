@@ -17,6 +17,7 @@ load(
     "expect_cycle",
     "expect_installed",
     "expect_no_cycle",
+    "find_cycle",
     "pkg",
     "pkg_versions",
 )
@@ -287,17 +288,33 @@ def _test_group_with_unrelated_packages(env):
         "c": pkg(),
     }
 
-    # The members that are not in the lock file are ignored.
-    graph = build_graph(
-        packages = packages,
-        groups = {"g": ["a", "b", "c", "not-locked"]},
-    )
+    graph = build_graph(packages = packages, groups = {"g": ["a", "b", "c"]})
     expect_no_cycle(env, graph)
 
     # All of the members bring the whole group.
     expect_closure(env, graph, "c", {"*": ["a", "b", "c"]})
 
+    # Without a hub the members that are not in the lock file are ignored.
+    graph = build_graph(
+        packages = packages,
+        groups = {"g": ["a", "b", "c", "not-locked"]},
+        legacy = True,
+    )
+    expect_no_cycle(env, graph)
+    expect_closure(env, graph, "c", {"*": ["a", "b", "c"]})
+
 _tests.append(_test_group_with_unrelated_packages)
+
+def _test_find_cycle_with_leaves(env):
+    # The leaves are not targets of the graph, so they do not count towards
+    # the bound of the search.
+    edge = lambda target_label: struct(label = target_label, any_of = [], none_of = [])
+    graph = struct(edges = {
+        "@pypi//a:pkg": [edge("@repo_a//:{}".format(leaf)) for leaf in ["data", "dist_info", "srcs", "whl_file"]],
+    })
+    env.expect.that_collection(find_cycle(graph)).contains_exactly([])
+
+_tests.append(_test_find_cycle_with_leaves)
 
 def _test_versions_for_each_python(env):
     packages = {
@@ -321,7 +338,10 @@ def _test_versions_for_each_python(env):
         groups = {"g": ["a", "b"]},
     )
     expect_no_cycle(env, graph)
-    expect_closure(env, graph, "a", {"linux linux_py311": ["a", "b"]})
+    expect_closure(env, graph, "a", {
+        "linux": ["a", "b"],
+        "linux_py311": ["a", "b"],
+    })
 
 _tests.append(_test_versions_for_each_python)
 
@@ -395,14 +415,16 @@ def _test_extras(env):
 
     # The targets of the extras are the package without extras on the
     # platforms that the extra is not locked for.
-    expect_closure(env, graph, "a", {"linux osx windows": ["a"]}, target = "[]")
+    expect_closure(env, graph, "a", {"linux": ["a"], "osx": ["a"], "windows": ["a"]}, target = "[]")
     expect_closure(env, graph, "a", {
-        "linux osx": ["a", "b"],
+        "linux": ["a", "b"],
+        "osx": ["a", "b"],
         "windows": ["a"],
     }, target = "[x]")
     expect_closure(env, graph, "a", {
-        "linux windows": ["a"],
+        "linux": ["a"],
         "osx": ["a", "c"],
+        "windows": ["a"],
     }, target = "[y]")
 
 _tests.append(_test_extras)
@@ -476,7 +498,7 @@ def _test_members_with_extras(env):
 
     # The members of the group are the packages without extras, so a
     # package only brings its own locked extras.
-    expect_closure(env, graph, "a", {"linux osx": ["a", "b", "c"]})
+    expect_closure(env, graph, "a", {"linux": ["a", "b", "c"], "osx": ["a", "b", "c"]})
     expect_closure(env, graph, "b", {
         "linux": ["a", "b", "d"],
         "osx": ["a", "b"],
@@ -505,14 +527,14 @@ def _test_member_with_extra_on_one_platform(env):
     })
 
     # The members of the group are the packages without extras.
-    expect_closure(env, graph, "b", {"linux osx": ["a", "b"]})
+    expect_closure(env, graph, "b", {"linux": ["a", "b"], "osx": ["a", "b"]})
 
     # All of the targets of a member bring the group.
     expect_closure(env, graph, "a", {
         "linux": ["a", "b", "c"],
         "osx": ["a", "b"],
     }, target = "[x]")
-    expect_closure(env, graph, "a", {"linux osx": ["a", "b"]}, target = "[]")
+    expect_closure(env, graph, "a", {"linux": ["a", "b"], "osx": ["a", "b"]}, target = "[]")
 
 _tests.append(_test_member_with_extra_on_one_platform)
 
@@ -533,7 +555,7 @@ def _test_cycle_through_an_extra_on_one_platform(env):
 
     graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
     expect_no_cycle(env, graph)
-    expect_closure(env, graph, "a", {"linux osx": ["a", "b"]})
+    expect_closure(env, graph, "a", {"linux": ["a", "b"], "osx": ["a", "b"]})
 
 _tests.append(_test_cycle_through_an_extra_on_one_platform)
 
