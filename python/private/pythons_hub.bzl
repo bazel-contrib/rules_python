@@ -72,7 +72,12 @@ filegroup(name = "_has_coverage")
 {toolchains}
 """
 
-def coverage_select(*, coverage_python_versions, minor_mapping, actual, rules_python):
+def coverage_select(
+        *,
+        coverage_python_versions,
+        minor_mapping,
+        actual,
+        rules_python):
     """Render a select that is `actual` if the Python version has `coverage`.
 
     The `rules_python_coverage` hub only has an entry per `X.Y` version, so

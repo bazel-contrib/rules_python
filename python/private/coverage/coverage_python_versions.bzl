@@ -6,6 +6,7 @@
 # toolchains use, is generated for them.
 # LINT.IfChange(coverage_python_versions)
 COVERAGE_PYTHON_VERSIONS = [
+    # keep-sorted start numeric=yes
     "3.9",
     "3.10",
     "3.11",
@@ -13,5 +14,6 @@ COVERAGE_PYTHON_VERSIONS = [
     "3.13",
     "3.14",
     "3.15",
+    # keep-sorted end
 ]
 # LINT.ThenChange(//MODULE.bazel:coverage_python_versions)

@@ -110,6 +110,7 @@ pip.dep(name = "pytest-bazel")
     )
     # LINT.IfChange(coverage_python_versions)
     for python_version in [
+        # keep-sorted start numeric=yes
         "3.9",
         "3.10",
         "3.11",
@@ -117,6 +118,7 @@ pip.dep(name = "pytest-bazel")
         "3.13",
         "3.14",
         "3.15",
+        # keep-sorted end
     ]
     # LINT.ThenChange(//python/private/coverage/coverage_python_versions.bzl:coverage_python_versions)
 ]
