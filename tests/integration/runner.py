@@ -73,8 +73,10 @@ def shared_cache_bazelrc(
         on Windows, or when the test opts out with
         `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE=0`.
     """
+    if os.name == "nt" or environ.get(_SHARED_CACHE_ENV) == "0":
+        return None
     home = environ.get("HOME")
-    if not home or os.name == "nt" or environ.get(_SHARED_CACHE_ENV) == "0":
+    if not home:
         return None
     cache_dir = pathlib.Path(home) / ".cache" / "rules_python_integration"
     bazelrc = test_tmp_dir / "shared_cache.bazelrc"
