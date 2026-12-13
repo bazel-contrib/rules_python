@@ -31,14 +31,14 @@ _tests = []
 #
 # NOTE: This checks the `deps` of the `bzl_library` targets, so a `load()`
 # statement that is added without updating the `deps` is not seen.
-def _test_only_loads_from_repos_available_before_py_repositories(name):
+def _test_loads_from_preexisting_repos(name):
     analysis_test(
         name = name,
-        impl = _test_only_loads_from_repos_available_before_py_repositories_impl,
+        impl = _test_loads_from_preexisting_repos_impl,
         target = "//python:repositories",
     )
 
-def _test_only_loads_from_repos_available_before_py_repositories_impl(env, target):
+def _test_loads_from_preexisting_repos_impl(env, target):
     got = []
     for src in target[StarlarkLibraryInfo].transitive_srcs.to_list():
         repo = src.owner.workspace_name
@@ -52,12 +52,19 @@ def _test_only_loads_from_repos_available_before_py_repositories_impl(env, targe
 
     env.expect.that_collection(
         got,
-        expr = "files loaded by {} from repos created by py_repositories".format(target.label),
+        expr = "files loaded by {} from repos created by py_repositories".format(
+            target.label,
+        ),
     ).contains_exactly([])
 
-_tests.append(_test_only_loads_from_repos_available_before_py_repositories)
+_tests.append(_test_loads_from_preexisting_repos)
 
 def repositories_test_suite(name):
+    """Create the test suite.
+
+    Args:
+        name: the name of the test suite
+    """
     test_suite(
         name = name,
         tests = _tests,

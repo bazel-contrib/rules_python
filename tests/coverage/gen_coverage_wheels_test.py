@@ -97,9 +97,10 @@ def fixture_lock() -> dict:
 
 
 def _filenames(wheels: dict[str, list[dict[str, str]]]) -> dict[str, list[str]]:
-    return {
-        version: [whl["filename"] for whl in whls] for version, whls in wheels.items()
-    }
+    filenames = {}
+    for version, whls in wheels.items():
+        filenames[version] = [whl["filename"] for whl in whls]
+    return filenames
 
 
 def test_resolve_evaluates_the_markers(lock: dict):

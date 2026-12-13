@@ -22,7 +22,7 @@ import urllib.parse
 
 import tomllib
 from packaging.markers import Marker
-from packaging.utils import parse_wheel_filename
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
 from python.runfiles import runfiles
 
@@ -59,6 +59,10 @@ def _marker_env(python_version: str) -> dict[str, str]:
     }
 
 
+def _is_package(entry: dict) -> bool:
+    return canonicalize_name(entry["name"]) == _PACKAGE
+
+
 def _is_root(package: dict) -> bool:
     # The packages of the project that is locked are not from an index.
     return "virtual" in package["source"] or "editable" in package["source"]
@@ -66,14 +70,14 @@ def _is_root(package: dict) -> bool:
 
 def _locked_versions(lock: dict, env: dict[str, str]) -> set[str]:
     """Return the versions that the root packages depend on in the given env."""
-    available = [p["version"] for p in lock["package"] if p["name"] == _PACKAGE]
+    available = [p["version"] for p in lock["package"] if _is_package(p)]
     versions = set()
     for package in lock["package"]:
         if not _is_root(package):
             continue
 
         for dep in package.get("dependencies", []):
-            if dep["name"] != _PACKAGE:
+            if not _is_package(dep):
                 continue
             if "marker" in dep and not Marker(dep["marker"]).evaluate(env):
                 continue
@@ -103,7 +107,7 @@ def resolve(lock: dict, python_versions: list[str]) -> dict[str, str]:
     other = {
         package["name"]
         for package in lock["package"]
-        if package["name"] != _PACKAGE and not _is_root(package)
+        if not _is_package(package) and not _is_root(package)
     }
     if other:
         raise ValueError(
@@ -157,7 +161,7 @@ def wheels(lock: dict, resolved: dict[str, str]) -> dict[str, list[dict[str, str
     ret = {}
     for package in lock["package"]:
         version = package["version"]
-        if package["name"] != _PACKAGE or version not in interpreters:
+        if not _is_package(package) or version not in interpreters:
             continue
 
         whls = []

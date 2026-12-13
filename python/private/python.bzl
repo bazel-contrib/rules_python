@@ -17,7 +17,10 @@
 load("@bazel_features//:features.bzl", "bazel_features")
 load("@pypackaging.bzl", "pypackaging")
 load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "PLATFORMS")
-load("//python/private/coverage:coverage_python_versions.bzl", "COVERAGE_PYTHON_VERSIONS")
+load(
+    "//python/private/coverage:coverage_python_versions.bzl",
+    "COVERAGE_PYTHON_VERSIONS",
+)
 load(":auth.bzl", "AUTH_ATTRS")
 load(":envvars.bzl", "envvars")
 load(":full_version.bzl", "full_version")
@@ -313,7 +316,10 @@ def _python_impl(module_ctx):
         # `coverage` package, like the versions without the bundled wheels
         # before, instead of failing the analysis.
         major_minor, _, _ = full_python_version.rpartition(".")
-        if kwargs["register_coverage_tool"] and major_minor in COVERAGE_PYTHON_VERSIONS:
+        if (
+            kwargs["register_coverage_tool"] and
+            major_minor in COVERAGE_PYTHON_VERSIONS
+        ):
             coverage_python_versions.append(full_python_version)
 
         host_platforms = {}

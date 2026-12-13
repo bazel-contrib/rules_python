@@ -23,7 +23,10 @@ load(
     "TOOL_VERSIONS",
     "get_release_info",
 )
-load("//python/private/coverage:coverage_workspace.bzl", workspace_coverage_tool = "coverage_tool")
+load(
+    "//python/private/coverage:coverage_workspace.bzl",
+    workspace_coverage_tool = "coverage_tool",
+)
 load(":full_version.bzl", "full_version")
 load(":pbs_manifest.bzl", "split_pbs_distribution")
 load(":python_repository.bzl", "python_repository")

@@ -158,12 +158,16 @@ def _test_locked_default_tools(env):
 
     # The toolchains of the platforms that are not in the default platforms
     # use the pure Python wheel.
-    env.expect.that_collection(got.default_tools.keys()).contains_exactly(COVERAGE_PYTHON_VERSIONS)
+    env.expect.that_collection(got.default_tools.keys()).contains_exactly(
+        COVERAGE_PYTHON_VERSIONS,
+    )
     for python_version, repo in got.default_tools.items():
         env.expect.where(
             python_version = python_version,
         ).that_str(got.wheels[repo].filename).equals(
-            "coverage-{}-py3-none-any.whl".format(COVERAGE_VERSIONS[python_version]),
+            "coverage-{}-py3-none-any.whl".format(
+                COVERAGE_VERSIONS[python_version],
+            ),
         )
 
 _tests.append(_test_locked_default_tools)
@@ -177,7 +181,8 @@ def _test_locked_wheels_are_usable(env):
                 python_tags["cp" + python_version.replace(".", "")] = None
 
         for whl in whls:
-            _, _, tail = whl["filename"].partition("-{}-".format(coverage_version))
+            prefix = "-{}-".format(coverage_version)
+            _, _, tail = whl["filename"].partition(prefix)
             python_tag, _, tail = tail.partition("-")
             _, _, platform_tag = tail.partition("-")
             expect = env.expect.where(filename = whl["filename"])
@@ -187,7 +192,9 @@ def _test_locked_wheels_are_usable(env):
 _tests.append(_test_locked_wheels_are_usable)
 
 def _test_locked_versions(env):
-    env.expect.that_collection(COVERAGE_VERSIONS.keys()).contains_exactly(COVERAGE_PYTHON_VERSIONS)
+    env.expect.that_collection(COVERAGE_VERSIONS.keys()).contains_exactly(
+        COVERAGE_PYTHON_VERSIONS,
+    )
 
     # The last coverage version that supports Python 3.9.
     env.expect.that_str(COVERAGE_VERSIONS["3.9"]).equals("7.10.7")
@@ -195,7 +202,9 @@ def _test_locked_versions(env):
     # The newest Python version uses the newest coverage version.
     newest_python = sorted(COVERAGE_PYTHON_VERSIONS, key = _version_key)[-1]
     newest_coverage = sorted(COVERAGE_WHEELS, key = _version_key)[-1]
-    env.expect.that_str(COVERAGE_VERSIONS[newest_python]).equals(newest_coverage)
+    env.expect.that_str(COVERAGE_VERSIONS[newest_python]).equals(
+        newest_coverage,
+    )
 
 _tests.append(_test_locked_versions)
 
@@ -207,18 +216,20 @@ def _test_locked_wheels_for_all_platforms(env):
         for name in default_platforms()
         if not name.startswith("windows_")
     ]
-    env.expect.that_collection(got.keys()).contains_exactly(COVERAGE_PYTHON_VERSIONS)
+    env.expect.that_collection(got.keys()).contains_exactly(
+        COVERAGE_PYTHON_VERSIONS,
+    )
     for python_version, by_platform in got.items():
         env.expect.where(
             python_version = python_version,
         ).that_collection(by_platform.keys()).contains_exactly(want_platforms)
 
-        coverage_version = COVERAGE_VERSIONS[python_version]
+        prefix = "coverage-{}-".format(COVERAGE_VERSIONS[python_version])
         for platform, filename in by_platform.items():
             env.expect.where(
                 python_version = python_version,
                 platform = platform,
-            ).that_str(filename).contains("coverage-{}-".format(coverage_version))
+            ).that_str(filename).contains(prefix)
 
 _tests.append(_test_locked_wheels_for_all_platforms)
 

@@ -52,7 +52,7 @@ def _coverage_hub_repo_impl(rctx):
     config_settings = [
         render.call(
             "selects.config_setting_group",
-            name = repr("is_" + p),
+            name = render.str("is_" + p),
             match_all = render.list(rctx.attr.platforms[p]),
         ) + "\n"
         for p in sorted(used_platforms)
@@ -81,7 +81,7 @@ def _coverage_hub_repo_impl(rctx):
                 rctx.attr.default_tools[python_version],
             )
         else:
-            no_match_error = repr((
+            no_match_error = render.str((
                 "There is no coverage wheel for Python {} on the target " +
                 "platform. See the `python/private/coverage/uv.lock` file " +
                 "in rules_python for the supported platforms."
