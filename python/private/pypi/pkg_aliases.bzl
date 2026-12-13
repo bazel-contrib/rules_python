@@ -43,19 +43,26 @@ load(
     "DATA_LABEL",
     "DIST_INFO_LABEL",
     "EXTRACTED_WHEEL_FILES",
+    "NO_MATCH_ERROR_LABEL",
     "PY_LIBRARY_IMPL_LABEL",
     "PY_LIBRARY_PUBLIC_LABEL",
     "PY_SRCS_LABEL",
+    "UNAVAILABLE_PACKAGE_LABEL",
     "WHEEL_FILE",
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
     "whl_extra_label",
 )
+load(":unavailable_package.bzl", "unavailable_package")
 load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
 
 _NO_MATCH_ERROR_TEMPLATE = """\
 No matching wheel for current configuration's Python version and platform.
+
+If the hub is configured for the current Python version and platform, then
+the targets of this distribution are incompatible with it (see
+`target_compatible_with`) and this target explains why.
 
 The current build configuration's Python version doesn't match any of the Python
 wheels available for this distribution. This distribution supports the following Python
@@ -80,7 +87,6 @@ However, the command above will hide the `bazel config <config id>` message.
 _LABEL_NONE = labels.NONE
 _LABEL_CURRENT_CONFIG = Label("//python/config_settings:current_config")
 _LABEL_CURRENT_CONFIG_NO_MATCH = Label("//python/config_settings:is_not_matching_current_config")
-_INCOMPATIBLE = "_no_matching_repository"
 _DEFAULT = "//conditions:default"
 
 # The `pkg` and `whl` targets are the targets without extras if the
@@ -101,6 +107,9 @@ def _default_extras_alias(*, kind, locked, native, select):
         }),
     )
 
+# The targets that `pkg_aliases` defines in the package itself.
+_LOCAL_TARGETS = (UNAVAILABLE_PACKAGE_LABEL, NO_MATCH_ERROR_LABEL)
+
 def pkg_aliases(
         *,
         name,
@@ -113,10 +122,15 @@ def pkg_aliases(
         provides_extra = None,
         extras = [],
         include = [],
+        target_platforms = {},
         **kwargs):
     """Create aliases for an actual package.
 
     Exposed only to be used from the hub repositories created by `rules_python`.
+
+    If the hub is configured for a platform that the package has no wheel
+    for, then the targets of the package are incompatible with it, see
+    {ref}`unavailable-packages` and {flag}`--unavailable_package_mode`.
 
     Args:
         name: {type}`str` The name of the package.
@@ -143,6 +157,10 @@ def pkg_aliases(
             requested extras come from the {obj}`whl_config_setting` keys.
         include: {type}`list[str]` The subset of packages to include.
             Comes from `//:config.bzl#packages`
+        target_platforms: {type}`dict[str, list[str]]` The platforms that
+            the hub is configured for by the Python version in the `X.Y`
+            format. If empty, then the hub is treated as not configured for
+            any configuration that has no repo in `actual`.
         **kwargs: extra kwargs to pass to {bzl:obj}`get_config_settings`.
     """
     if not group_name:
@@ -159,6 +177,7 @@ def pkg_aliases(
         py_library = py_library,
         # buildifier: disable=print
         warn = print,
+        unavailable_package = unavailable_package,
         whl_library_deps_targets = whl_library_deps_targets,
     ))
     select = kwargs.pop("select", selects.with_or)
@@ -215,18 +234,19 @@ def pkg_aliases(
     }
 
     actual = multiplatform_whl_aliases(aliases = actual, **kwargs)
-    if type(actual) == type({}) and "//conditions:default" not in actual:
+    if type(actual) == type({}) and _DEFAULT not in actual:
+        config_settings = _config_settings(actual)
+
+        # Building this target prints the values of the flags in the current
+        # configuration and fails with the list of the supported config
+        # settings.
         _native.alias(
-            name = _INCOMPATIBLE,
+            name = NO_MATCH_ERROR_LABEL,
             actual = select(
                 {_LABEL_CURRENT_CONFIG_NO_MATCH: _LABEL_NONE},
                 no_match_error = _NO_MATCH_ERROR_TEMPLATE.format(
                     config_settings = render.indent(
-                        "\n".join(sorted([
-                            value
-                            for key in actual
-                            for value in (key if type(key) == "tuple" else [key])
-                        ])),
+                        "\n".join(config_settings),
                     ).lstrip(),
                     current_flags = str(_LABEL_CURRENT_CONFIG),
                 ),
@@ -234,7 +254,29 @@ def pkg_aliases(
             visibility = ["//visibility:private"],
             tags = ["manual"],
         )
-        actual["//conditions:default"] = _INCOMPATIBLE
+
+        unavailable = _unavailable_config_settings(
+            config_settings,
+            target_platforms,
+        )
+        if unavailable:
+            # The hub is configured for these config settings, but the package
+            # is not available for them, so the targets are incompatible and
+            # the targets that depend on them are skipped, unless they are
+            # requested explicitly.
+            rules.unavailable_package(
+                name = UNAVAILABLE_PACKAGE_LABEL,
+                package = name,
+                config_settings = config_settings,
+                visibility = ["//visibility:private"],
+            )
+            actual = actual | {
+                setting: UNAVAILABLE_PACKAGE_LABEL
+                for setting in unavailable
+            }
+
+        # The hub is not configured for anything else, which is an error.
+        actual[_DEFAULT] = NO_MATCH_ERROR_LABEL
 
     for name, target_name in target_names.items():
         if type(actual) == type(""):
@@ -248,7 +290,7 @@ def pkg_aliases(
                     v: "@{repo}//:{target_name}".format(
                         repo = repo,
                         target_name = name,
-                    ) if repo != _INCOMPATIBLE else repo
+                    ) if repo not in _LOCAL_TARGETS else repo
                     for v, repo in actual.items()
                 },
             )
@@ -426,7 +468,7 @@ def _extras_targets(
         return values[_DEFAULT] if values.keys() == [_DEFAULT] else select(values)
 
     def _target(repo, name):
-        return repo if repo == _INCOMPATIBLE else "@{}//:{}".format(repo, name)
+        return repo if repo in _LOCAL_TARGETS else "@{}//:{}".format(repo, name)
 
     all_extras = {}
     for extras in list(extras_by_setting.values()) + [group_extras]:
@@ -529,9 +571,11 @@ def _group_targets(
     `bazel query` uses. The other packages of the group come from the group
     library, which depends on the `_pkg` target of each of its packages. That
     target has the members of the group in this package: the targets of the
-    whl repositories for the listed extras on the platforms where the
-    package is locked and where the marker of the member matches, and nothing
-    on the other platforms.
+    whl repositories for the listed extras on the platforms where the marker
+    of the member matches. On the platforms of the hub that the package has
+    no wheel for, the member is the incompatible unavailable package target,
+    so the whole group is incompatible there, see
+    {ref}`unavailable-packages`.
 
     All of the public targets are the target of the whl repository for the
     platform together with the group library.
@@ -561,15 +605,13 @@ def _group_targets(
     member_deps = []
     for extra in sorted(group_extras):
         member_label = kind.member_label(extra)
+
+        # The platforms that the package has no wheel for are the unavailable
+        # package or the no match error targets, see `pkg_aliases`.
         targets = {
             setting: [extra_target(setting, repo, extra)]
             for setting, repo in actual.items()
-            if repo != _INCOMPATIBLE
         }
-
-        # The package is not a part of the group on the platforms that it is
-        # not locked for.
-        targets.setdefault(_DEFAULT, [])
         kind.library(
             member_label,
             select_or_default(targets),
@@ -618,6 +660,66 @@ def _group_targets(
     for name, deps in targets.items():
         kind.combine(name, select_or_default(deps))
 
+def _config_settings(actual):
+    """Flatten and sort the config setting labels from `actual`.
+
+    Args:
+        actual: {type}`dict[Label | str | tuple, str]` Mapping of config
+            setting labels (or tuples of labels for `selects.with_or`) to
+            repository names.
+
+    Returns:
+        {type}`list[str]` Sorted config setting label strings.
+    """
+
+    # The keys are passed to `selects.with_or`, so they can be tuples.
+    config_settings = []
+    for key in actual:
+        if types.is_tuple(key):
+            config_settings.extend([str(setting) for setting in key])
+        else:
+            config_settings.append(str(key))
+
+    return sorted(config_settings)
+
+def _unavailable_config_settings(config_settings, target_platforms):
+    """Get the config settings of the hub that the package has no repo for.
+
+    Args:
+        config_settings: {type}`list[str]` The config settings that the
+            package has a repo for.
+        target_platforms: {type}`dict[str, list[str]]` The platforms that the
+            hub is configured for by the Python version.
+
+    Returns:
+        {type}`list[str]` The config settings in a deterministic order.
+    """
+    available = {setting: None for setting in config_settings}
+
+    unavailable = []
+    for python_version, platforms in target_platforms.items():
+        if not platforms:
+            # An empty list would match all of the platforms of the Python
+            # version in `get_config_settings`, but the hub is configured for
+            # none of them.
+            continue
+
+        if _config_setting_labels(
+            target_platforms = [],
+            python_version = python_version,
+        )[0] in available:
+            # The repo is used for all of the platforms of the Python version.
+            continue
+
+        for setting in _config_setting_labels(
+            target_platforms = platforms,
+            python_version = python_version,
+        ):
+            if setting not in available:
+                unavailable.append(setting)
+
+    return unavailable
+
 def multiplatform_whl_aliases(
         *,
         aliases = []):
@@ -646,15 +748,31 @@ def multiplatform_whl_aliases(
             continue
 
         # This is if we are using `whl_config_setting` struct
-        config_settings = get_config_settings(
+        for setting in _config_setting_labels(
             target_platforms = alias.target_platforms,
             python_version = alias.version,
-        )
-
-        for setting in config_settings:
-            ret["//_config" + setting] = repo
+        ):
+            ret[setting] = repo
 
     return ret
+
+def _config_setting_labels(*, target_platforms, python_version):
+    """Get the labels of the config settings in the `//_config` package.
+
+    Args:
+        target_platforms: {type}`list[str] | None` the target platforms.
+        python_version: {type}`str` the Python version.
+
+    Returns:
+        {type}`list[str]` the labels, see {obj}`get_config_settings`.
+    """
+    return [
+        "//_config" + setting
+        for setting in get_config_settings(
+            target_platforms = target_platforms,
+            python_version = python_version,
+        )
+    ]
 
 def get_config_settings(
         *,

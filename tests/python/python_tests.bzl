@@ -18,6 +18,7 @@ load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python:versions.bzl", "TOOL_VERSIONS")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
+load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visibility
 load("//python/private:python.bzl", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:python_ext.bzl", "python_ext")
@@ -344,7 +345,7 @@ def _test_first_occurance_of_the_toolchain_wins(env):
                 _rules_python_module(),
             ],
             environ = {
-                "RULES_PYTHON_BZLMOD_DEBUG": "1",
+                envvars.BZLMOD_DEBUG: "1",
             },
         ),
         logger = repo_utils.logger(verbosity_level = 0, name = "python"),
@@ -896,6 +897,64 @@ def _test_fail_two_overrides(env):
     ])
 
 _tests.append(_test_fail_two_overrides)
+
+def _test_minor_mapping_errors(env):
+    for minor_mapping, want_error in [
+        (
+            {"3.13.1": "3.13.1"},
+            "Expected the `minor_mapping` key to be of `X.Y` format " +
+            "but got `3.13.1`",
+        ),
+        (
+            {"foo": "3.13.1"},
+            "Expected the `minor_mapping` key to be of `X.Y` format " +
+            "but got `foo`",
+        ),
+        (
+            {"3.13a1": "3.13.1"},
+            "Expected the `minor_mapping` key to be of `X.Y` format " +
+            "but got `3.13a1`",
+        ),
+        (
+            {"3.13.post1": "3.13.1"},
+            "Expected the `minor_mapping` key to be of `X.Y` format " +
+            "but got `3.13.post1`",
+        ),
+        (
+            {"3.13.dev0": "3.13.1"},
+            "Expected the `minor_mapping` key to be of `X.Y` format " +
+            "but got `3.13.dev0`",
+        ),
+        (
+            {"3.13+local": "3.13.1"},
+            "Expected the `minor_mapping` key to be of `X.Y` format " +
+            "but got `3.13+local`",
+        ),
+        (
+            {"3.13": "foo"},
+            "Expected the `minor_mapping` value to be a valid PEP 440 " +
+            "version but got `foo`",
+        ),
+    ]:
+        errors = []
+        parse_modules(
+            module_ctx = python_ext.mctx(
+                python_ext.module(
+                    name = "my_module",
+                    is_root = True,
+                    override = [
+                        python_ext.override(minor_mapping = minor_mapping),
+                    ],
+                    toolchain = [python_ext.toolchain(python_version = "3.13")],
+                ),
+            ),
+            _fail = errors.append,
+            logger = repo_utils.logger(verbosity_level = 0, name = "python"),
+        )
+        actual = env.expect.where(minor_mapping = minor_mapping)
+        actual.that_collection(errors).contains_exactly([want_error])
+
+_tests.append(_test_minor_mapping_errors)
 
 def _test_single_version_override_errors(env):
     for test in [

@@ -1,7 +1,8 @@
 """Rewrites a wheel's RECORD file to reflect its final installed layout.
 
 Usage:
-    wheel_record_rewriter.py <in_path> <out_path> <target_os> <data_dir_basename> [<rewritten_script> ...]
+    wheel_record_rewriter.py wheel_record_rewriter <in_path> <out_path>
+        <target_os> <data_dir_basename> [<rewritten_script> ...]
 
 Input file format:
     A UTF-8 PEP 376 `RECORD` CSV file from `<dist>-<ver>.dist-info/RECORD`.
@@ -12,6 +13,8 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Iterable, Sequence, Set
+
+_SUBCOMMAND = "wheel_record_rewriter"
 
 
 def rewrite_record_lines(
@@ -93,8 +96,41 @@ def rewrite_record_file(
         out_file.writelines(out_lines)
 
 
+def _consume_subcommand(argv: Sequence[str]) -> list[str]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        argv: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Remaining arguments after the leading subcommand. Exits with code 0
+        for help flags or code 1 for a missing or unknown subcommand.
+    """
+    prog = sys.argv[0]
+    usage = (
+        f"Usage: {prog} {_SUBCOMMAND} <in_path> <out_path> <target_os>"
+        " <data_dir_basename> [<rewritten_script> ...]"
+    )
+    if not argv:
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    subcommand = argv[0]
+    if subcommand in ("-h", "--help", "help"):
+        print(usage)
+        sys.exit(0)
+    if subcommand != _SUBCOMMAND:
+        print(
+            f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'",
+            file=sys.stderr,
+        )
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    return list(argv[1:])
+
+
 def main(argv: Sequence[str] | None = None) -> None:
-    args = sys.argv[1:] if argv is None else argv
+    raw_args = sys.argv[1:] if argv is None else argv
+    args = _consume_subcommand(raw_args)
     in_path, out_path, target_os, data_dir_basename = args[:4]
     rewritten_scripts = set(args[4:])
     rewrite_record_file(
