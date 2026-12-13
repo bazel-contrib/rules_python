@@ -17,6 +17,41 @@
 
 load("@pypackaging.bzl", "pypackaging")
 
+# The marker variables of PEP 508 and their aliases that `pypackaging` accepts.
+_MARKER_VARIABLES = [
+    # keep-sorted start
+    "dependency_groups",
+    "extra",
+    "extras",
+    "implementation_name",
+    "implementation_version",
+    "os.name",
+    "os_name",
+    "platform.machine",
+    "platform.python_implementation",
+    "platform.version",
+    "platform_machine",
+    "platform_python_implementation",
+    "platform_release",
+    "platform_system",
+    "platform_version",
+    "python_full_version",
+    "python_implementation",
+    "python_version",
+    "sys.platform",
+    "sys_platform",
+    # keep-sorted end
+]
+
+# The longer operators are first, so that they are matched before their
+# prefixes.
+_MARKER_OPERATORS = ["===", "==", "!=", "<=", ">=", "~=", "<", ">"]
+
+_NAME_START_CHARS = (
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+)
+_NAME_CHARS = _NAME_START_CHARS + "-_."
+
 def requirement(spec):
     """Parse a PEP508 requirement line
 
@@ -41,6 +76,41 @@ def requirement(spec):
         extras = [e.replace("-", "_") for e in req.extras],
     )
 
+def strip_extras(requirement_line):
+    """Remove the extras from the requirement line.
+
+    The rest of the line, e.g. the hashes and the other options, is kept
+    byte for byte as it is written.
+
+    Args:
+        requirement_line: {type}`str` the requirement line, e.g.
+            `foo[bar]==1.0 --hash=sha256:...`.
+
+    Returns:
+        The requirement line without the extras, e.g.
+        `foo==1.0 --hash=sha256:...`.
+    """
+
+    # Only the package name prefix is read, so that the rest of the line, e.g.
+    # a URL with a `;` or a `[`, is not parsed. The extras follow the name and
+    # optional whitespace.
+    rest = requirement_line.lstrip(" \t")
+    if not rest:
+        return requirement_line
+    if rest[0] not in _NAME_START_CHARS:
+        return requirement_line
+
+    rest = rest.lstrip(_NAME_CHARS).lstrip(" \t")
+    if not rest.startswith("["):
+        return requirement_line
+
+    bracket = len(requirement_line) - len(rest)
+    end = requirement_line.find("]", bracket)
+    if end < 0:
+        return requirement_line
+
+    return requirement_line[:bracket] + requirement_line[end + 1:]
+
 def to_pep508(line):
     """Make a requirement line parseable as a PEP 508 requirement.
 
@@ -53,51 +123,148 @@ def to_pep508(line):
     Returns:
         {type}`str` the PEP 508 requirement.
     """
-    spec = _strip_options(line)
 
-    head, semicolon, marker = spec.partition(";")
-    name, at, url = head.partition("@")
-    if at:
-        # PEP 508 does not allow a version for the direct URL requirements,
-        # but `name==version @ url` has always been accepted here, so that
-        # the version of the distribution is known.
-        name, _, _ = name.partition("==")
+    # The `@` of a direct URL precedes any `;` or whitespace-prefixed option,
+    # so `@` in a marker or option is not treated as a direct URL.
+    name, at, url = line.partition("@")
+    if not at or ";" in name:
+        return _strip_options(line)
+    if " -" in name or "\t-" in name:
+        return _strip_options(line)
 
-        # PEP 508 needs a whitespace between the URL and the marker, but
-        # `name @ url; marker` is accepted by `pip` in the requirements files.
-        spec = name + at + url.rstrip()
-        if semicolon:
-            spec += " ;" + marker
+    # PEP 508 does not allow a version for the direct URL requirements, but
+    # `name==version @ url` has always been accepted here, so that the version
+    # of the distribution is known.
+    name, _, _ = name.partition("==")
 
-    return spec
+    # The URL may have a `;`, e.g. for the URL parameters, so the marker
+    # starts at the first `;` that is followed by a complete marker. Quotes are
+    # not tracked across the URL because URLs may contain apostrophes and cannot
+    # contain unencoded whitespace; options start at the first whitespace-
+    # prefixed `-` before a marker.
+    prev = ""
+    for i, c in enumerate(url.elems()):
+        if c == "-" and prev in (" ", "\t"):
+            return name + at + url[:i].rstrip()
+        if c == ";":
+            marker = _strip_options(url[i + 1:])
+            if _is_marker(marker):
+                # PEP 508 needs a whitespace between the URL and the marker,
+                # but `name @ url; marker` is accepted by `pip` in the
+                # requirements files.
+                return name + at + url[:i].rstrip() + " ;" + marker
+        prev = c
 
-def strip_extras(requirement_line):
-    """Remove the extras from the requirement line.
+    return name + at + url.rstrip()
 
-    The rest of the line is kept as it is written.
+def _is_marker(text):
+    """Check if the text has the syntax of a complete PEP 508 marker.
+
+    The marker parser of `pypackaging` fails on an invalid marker and the
+    failure cannot be handled in Starlark, so this validates the marker token
+    structure to find the start of the marker without failing. String-literal
+    escape and control-character validation is deferred to
+    `pypackaging.requirements.parse`.
 
     Args:
-        requirement_line: {type}`str` the requirement line, e.g.
-            `foo[bar]==1.0 --hash=sha256:...`.
+        text: {type}`str` the text after a `;` of a direct URL.
 
     Returns:
-        The requirement line without the extras, e.g. `foo==1.0 --hash=sha256:...`.
+        {type}`bool` whether the text is a marker.
     """
-    in_name = False
-    after_name = False
-    for i, c in enumerate(requirement_line.elems()):
-        if c == "[":
-            _, _, tail = requirement_line[i:].partition("]")
-            return requirement_line[:i] + tail
-        elif c in " \t":
-            # The extras may be separated from the name with whitespace.
-            after_name = in_name
-        elif after_name or c in "=<>!~;@(":
-            break
-        else:
-            in_name = True
+    tokens = _marker_tokens(text)
+    if not tokens:
+        return False
 
-    return requirement_line
+    # The expected next token: a value or `(` on the left side, an operator,
+    # a value on the right side, or `and`, `or` or `)` after a comparison.
+    expect = "lhs"
+    depth = 0
+    for kind in tokens:
+        if expect == "lhs" and kind == "(":
+            depth += 1
+        elif expect == "lhs" and kind == "value":
+            expect = "op"
+        elif expect == "op" and kind in ("op", "in"):
+            expect = "rhs"
+        elif expect == "op" and kind == "not":
+            expect = "in"
+        elif expect == "in" and kind == "in":
+            expect = "rhs"
+        elif expect == "rhs" and kind == "value":
+            expect = "bool"
+        elif expect == "bool" and kind == "bool":
+            expect = "lhs"
+        elif expect == "bool" and kind == ")" and depth > 0:
+            depth -= 1
+        else:
+            return False
+
+    return expect == "bool" and depth == 0
+
+def _marker_tokens(text):
+    """Split the text into PEP 508 marker token kinds.
+
+    Args:
+        text: {type}`str` the text to split.
+
+    Returns:
+        {type}`list[str]` token kinds, or an empty list if the text has
+        something that a marker cannot have.
+    """
+    tokens = []
+    n = len(text)
+    pos = 0
+    for _ in range(n):
+        if pos >= n:
+            break
+        c = text[pos]
+        if c in (" ", "\t"):
+            pos += 1
+            continue
+
+        if c in ("(", ")"):
+            tokens.append(c)
+            pos += 1
+            continue
+
+        if c in ("\"", "'"):
+            end = text.find(c, pos + 1)
+            if end < 0:
+                return []
+            tokens.append("value")
+            pos = end + 1
+            continue
+
+        op = None
+        for candidate in _MARKER_OPERATORS:
+            if text.startswith(candidate, pos):
+                op = candidate
+                break
+        if op:
+            tokens.append("op")
+            pos += len(op)
+            continue
+
+        end = pos
+        for i in range(pos, n):
+            if not (text[i].isalnum() or text[i] in ("_", ".")):
+                break
+            end = i + 1
+        word = text[pos:end]
+        if word in ("and", "or"):
+            tokens.append("bool")
+        elif word == "in":
+            tokens.append("in")
+        elif word == "not":
+            tokens.append("not")
+        elif word in _MARKER_VARIABLES:
+            tokens.append("value")
+        else:
+            return []
+        pos = end
+
+    return tokens
 
 def _strip_options(line):
     """Remove the `requirements.txt` options, which are not a part of PEP 508.

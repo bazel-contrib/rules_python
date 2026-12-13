@@ -92,6 +92,25 @@ def _test_py_zipapp_uses_toolchain_shrubbery_impl(env, target):
 
 _tests.append(_test_py_zipapp_uses_toolchain_shrubbery)
 
+def _assert_exe_followed_by_subcommand(env, action, exe_suffix, subcommand):
+    argv = action.actual.argv
+    pairs = [
+        (argv[i], argv[i + 1])
+        for i in range(len(argv) - 1)
+    ]
+
+    def _matches_pair(pair):
+        exe, arg = pair
+        return (
+            exe.removesuffix(".exe").endswith(exe_suffix) and
+            arg == subcommand
+        )
+
+    desc = "<(endswith '{}[.exe]', '{}')>".format(exe_suffix, subcommand)
+    env.expect.that_collection(pairs).contains_predicate(
+        matching.custom(desc, _matches_pair),
+    )
+
 def _test_py_zipapp_flag_disabled_uses_python_fallbacks(name):
     _define_py_zipapp_subject(name)
     analysis_test(
@@ -105,17 +124,15 @@ def _test_py_zipapp_flag_disabled_uses_python_fallbacks(name):
     )
 
 def _test_py_zipapp_flag_disabled_uses_python_fallbacks_impl(env, target):
-    for mnemonic, py_suffix in [
+    for mnemonic, py_suffix, subcommand in [
         # keep-sorted start
-        ("PyZipAppCreateExecutableZip", _PYTHON_EXE_ZIP_MAKER_SUFFIX),
-        ("PyZipAppCreateMainPy", _PYTHON_ZIP_MAIN_MAKER_SUFFIX),
-        ("PyZipAppCreateZip", _PYTHON_ZIPPER_SUFFIX),
+        ("PyZipAppCreateExecutableZip", _PYTHON_EXE_ZIP_MAKER_SUFFIX, "exe_zip_maker"),
+        ("PyZipAppCreateMainPy", _PYTHON_ZIP_MAIN_MAKER_SUFFIX, "zip_main_maker"),
+        ("PyZipAppCreateZip", _PYTHON_ZIPPER_SUFFIX, "zipper"),
         # keep-sorted end
     ]:
         action = env.expect.that_target(target).action_named(mnemonic)
-        action.argv().contains_predicate(
-            matching.str_endswith(py_suffix),
-        )
+        _assert_exe_followed_by_subcommand(env, action, py_suffix, subcommand)
 
 _tests.append(_test_py_zipapp_flag_disabled_uses_python_fallbacks)
 
@@ -171,7 +188,12 @@ def _test_py_wheel_flag_disabled_uses_python_wheelmaker(name):
 
 def _test_py_wheel_flag_disabled_uses_python_wheelmaker_impl(env, target):
     action = env.expect.that_target(target).action_named("PyWheel")
-    action.argv().contains_predicate(_endswith_exe(_PYTHON_WHEELMAKER_SUFFIX))
+    _assert_exe_followed_by_subcommand(
+        env,
+        action,
+        _PYTHON_WHEELMAKER_SUFFIX,
+        "wheelmaker",
+    )
 
 _tests.append(_test_py_wheel_flag_disabled_uses_python_wheelmaker)
 

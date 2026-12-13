@@ -1,6 +1,7 @@
 ""
 
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load("//python/private:envvars.bzl", "envvars")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load(":generate_whl_library_build_bazel.bzl", "generate_whl_library_build_bazel")
 load(":pep508_requirement.bzl", "requirement")
 
@@ -44,14 +45,18 @@ For example if your whl depends on `numpy` and your Python package repo is named
     ),
     "requirement": attr.string(
         doc = """
-Python requirement string describing the package, e.g. `foo[bar]==1.0`. Only the
-extras are used: the `pkg` target includes the dependencies of the requested
-extras and the `[<extra>]` targets are created for them even if the package does
-not provide them.
+Python requirement string describing the package, e.g. `foo[bar]==1.0`. Only
+the extras are used and it is not needed if no extras are requested: the `pkg`
+target includes the dependencies of the requested extras and the `[<extra>]`
+targets are created for them even if the package does not provide them.
 
 The targets for all of the extras that the package provides are always created,
 so this is only needed if the extras are not selected by a hub repository, e.g.
 when using a vendored `requirements.bzl`.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+This attribute is now optional when no extras are requested.
+:::
 """,
     ),
 }
@@ -80,6 +85,11 @@ def _whl_deps_repo_impl(rctx):
     if hasattr(metadata, "provides_extra"):
         provides_extra = metadata.provides_extra
 
+    if rctx.attr.requirement:
+        extras = requirement(rctx.attr.requirement).extras
+    else:
+        extras = []
+
     build_file_contents = generate_whl_library_build_bazel(
         dep_template = rctx.attr.dep_template or "@{}{{name}}//:{{target}}".format(
             rctx.attr.repo_prefix,
@@ -95,7 +105,7 @@ def _whl_deps_repo_impl(rctx):
         ),
         provides_extra = provides_extra,
         # The requirement is not set if the extras are selected by the hub.
-        extras = requirement(rctx.attr.requirement).extras if rctx.attr.requirement else [],
+        extras = extras,
     )
     rctx.file("BUILD.bazel", build_file_contents)
 
@@ -124,5 +134,5 @@ so that this can be used in the repo.
 Does not depend on any python.
 """,
     implementation = _whl_deps_repo_impl,
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )
