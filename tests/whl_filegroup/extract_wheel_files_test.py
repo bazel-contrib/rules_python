@@ -66,6 +66,11 @@ class WheelRecordTest(unittest.TestCase):
                 extract_wheel_files.main([help_arg])
             self.assertEqual(cm.exception.code, 0)
 
+        for help_arg in ("-h", "--help"):
+            with self.assertRaises(SystemExit) as cm:
+                extract_wheel_files.main(["extract_wheel_files", help_arg])
+            self.assertEqual(cm.exception.code, 0)
+
         with tempfile.TemporaryDirectory() as tmpdir:
             outdir = Path(tmpdir)
             extract_wheel_files.main(

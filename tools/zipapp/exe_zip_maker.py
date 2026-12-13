@@ -77,6 +77,9 @@ def create_exe_zip(preamble_path, zip_path, output_path):
 def main(argv: Sequence[str] | None = None) -> None:
     raw_args = sys.argv[1:] if argv is None else argv
     args = _consume_subcommand(raw_args)
+    if args in (["-h"], ["--help"]):
+        print(_usage())
+        sys.exit(0)
     if len(args) != 3:
         print(_usage(), file=sys.stderr)
         sys.exit(1)

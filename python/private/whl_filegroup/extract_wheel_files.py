@@ -82,6 +82,9 @@ def extract_files(whl_path: Path, files: Iterable[str], outdir: Path) -> None:
 def main(argv: Sequence[str] | None = None) -> None:
     raw_args = sys.argv[1:] if argv is None else argv
     args = _consume_subcommand(raw_args)
+    if "-h" in args or "--help" in args:
+        print(_usage())
+        sys.exit(0)
     if len(args) not in {2, 3}:
         print(_usage(), file=sys.stderr)
         sys.exit(1)

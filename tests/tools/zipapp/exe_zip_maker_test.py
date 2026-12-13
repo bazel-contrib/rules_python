@@ -62,6 +62,19 @@ def test_subcommand_validation(tmp_path):
             exe_zip_maker.main([help_arg])
         assert exc.value.code == 0
 
+    for help_arg in ("-h", "--help"):
+        with pytest.raises(SystemExit) as exc:
+            exe_zip_maker.main(["exe_zip_maker", help_arg])
+        assert exc.value.code == 0
+
+    with pytest.raises(SystemExit) as exc:
+        exe_zip_maker.main(["exe_zip_maker", "--help", "extra"])
+    assert exc.value.code == 1
+
+    with pytest.raises(SystemExit) as exc:
+        exe_zip_maker.main(["exe_zip_maker", "only", "two"])
+    assert exc.value.code == 1
+
     preamble_path = tmp_path / "preamble.txt"
     zip_path = tmp_path / "data.zip"
     output_path = tmp_path / "output.exe"
