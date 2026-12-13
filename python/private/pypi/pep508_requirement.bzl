@@ -28,7 +28,32 @@ def requirement(spec):
         A struct with the information.
     """
 
-    spec = _strip_options(spec)
+    req = pypackaging.requirements.parse(to_pep508(spec))
+
+    return struct(
+        # str: normalized PEP 503 package name using `-` separators.
+        name = req.name,
+        # str: normalized package name using `_` separators for Bazel labels.
+        name_ = req.name.replace("-", "_"),
+        # str: PEP 508 environment marker expression, or `""` if absent.
+        marker = req.marker_str or "",
+        # list[str]: sorted normalized extra names using `_` separators.
+        extras = [e.replace("-", "_") for e in req.extras],
+    )
+
+def to_pep508(line):
+    """Make a requirement line parseable as a PEP 508 requirement.
+
+    The options of a `requirements.txt` line, e.g. `--hash`, are removed and
+    the forms that `pip` accepts, but PEP 508 does not, are rewritten.
+
+    Args:
+        line: {type}`str` the requirement line.
+
+    Returns:
+        {type}`str` the PEP 508 requirement.
+    """
+    spec = _strip_options(line)
 
     head, semicolon, marker = spec.partition(";")
     name, at, url = head.partition("@")
@@ -44,18 +69,7 @@ def requirement(spec):
         if semicolon:
             spec += " ;" + marker
 
-    req = pypackaging.requirements.parse(spec)
-
-    return struct(
-        # str: normalized PEP 503 package name using `-` separators.
-        name = req.name,
-        # str: normalized package name using `_` separators for Bazel labels.
-        name_ = req.name.replace("-", "_"),
-        # str: PEP 508 environment marker expression, or `""` if absent.
-        marker = req.marker_str or "",
-        # list[str]: sorted normalized extra names using `_` separators.
-        extras = [e.replace("-", "_") for e in req.extras],
-    )
+    return spec
 
 def _strip_options(line):
     """Remove the `requirements.txt` options, which are not a part of PEP 508.

@@ -2,6 +2,7 @@
 
 load("@pypackaging.bzl", "pypackaging")
 load("//python/private:normalize_name.bzl", "normalize_name")
+load(":pep508_requirement.bzl", "to_pep508")
 
 _NAME = "Name: "
 _PROVIDES_EXTRA = "Provides-Extra: "
@@ -99,7 +100,7 @@ def _extras_in_markers(requires_dist):
         if "extra" not in line:
             continue
 
-        marker = pypackaging.requirements.parse(line).marker
+        marker = pypackaging.requirements.parse(to_pep508(line)).marker
         nodes = [marker] if marker else []
 
         # Walk the nested groups without recursion.

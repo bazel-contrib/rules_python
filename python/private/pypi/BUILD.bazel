@@ -665,6 +665,7 @@ bzl_library(
     name = "whl_metadata",
     srcs = ["whl_metadata.bzl"],
     deps = [
+        ":pep508_requirement",
         "//python/private:normalize_name",
         "@pypackaging.bzl//:pypackaging",
     ],
