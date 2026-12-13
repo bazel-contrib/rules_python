@@ -278,6 +278,41 @@ def test_self_extras_chain_resolved_beyond_the_first_round(env):
 
 _tests.append(test_self_extras_chain_resolved_beyond_the_first_round)
 
+def test_self_extras_many_paths_with_platform_markers(env):
+    """The self extras are resolved without enumerating the chains.
+
+    Every extra requires every other extra under its own marker, so there
+    are more than 16! chains of the extras from 'e0'.
+
+    Args:
+        env: the test environment.
+    """
+    num_extras = 17
+    requires_dist = []
+    want = {}
+    for i in range(num_extras):
+        requires_dist.append("dep{i}; extra == 'e{i}'".format(i = i))
+        for j in range(1, num_extras):
+            if i == j:
+                continue
+            requires_dist.append(
+                "foo[e{j}]; extra == 'e{i}' and python_version >= '3.{j}'".format(i = i, j = j),
+            )
+
+        if i:
+            want["dep{}".format(i)] = "python_version >= \"3.{}\"".format(i)
+
+    got = deps(
+        "foo",
+        requires_dist = requires_dist,
+        extras = ["e0"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["dep0"])
+    env.expect.that_dict(got.deps_select).contains_exactly(want)
+
+_tests.append(test_self_extras_many_paths_with_platform_markers)
+
 def _test_can_get_deps_based_on_specific_python_version(env):
     requires_dist = [
         "bar",

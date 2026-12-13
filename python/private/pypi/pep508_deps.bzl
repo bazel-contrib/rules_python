@@ -115,26 +115,36 @@ def _resolve_extras(self_name, reqs, extras):
     with the markers of the requirements of the extra, so that the
     dependencies are selected only on the platforms where the marker holds.
 
+    The conditions of each extra are computed with a fixed point: an extra
+    keeps only the conditions that are not implied by another one of its
+    conditions, so a cycle or a second chain to the same extra under the
+    same markers adds nothing and the number of conditions stays small.
+
     Args:
         self_name: {type}`str` the normalized name of the package.
         reqs: {type}`list[struct]` the parsed requirements.
         extras: {type}`list[str]` the requested extras.
 
     Returns:
-        {type}`dict[str, dict[str | None, None]]` the markers under which
-        each extra is wanted, `None` means that it is always wanted. The
-        empty string is the package without extras.
+        {type}`dict[str, list[tuple[str, ...]]]` the conditions under which
+        each extra is wanted, see `_evaluate` for the format. The empty
+        string is the package without extras.
     """
     self_reqs = [req for req in reqs if req.name_ == self_name]
 
-    # The items are `(extra, marker, path)`, where the path is the chain of
-    # the extras that led to this extra, so that cycles can be skipped.
-    todo = [(x, None, [x]) for x in (extras or [""])]
     wanted = {}
 
-    # Every round extends the paths by one extra, and a path does not have
-    # the same extra twice, so the number of rounds is bounded by the number
-    # of the extras.
+    # The items are `(extra, condition)`, where the condition was added to
+    # the extra in the previous round and is not propagated yet.
+    todo = []
+    for x in extras or [""]:
+        if _add_condition(wanted, x, ()):
+            todo.append((x, ()))
+
+    # Every condition that is not implied by another one comes from a chain
+    # of extras without a cycle, and the n-th round adds the conditions of
+    # the chains of length n, so the number of rounds is bounded by the
+    # number of the extras.
     max_rounds = len(todo) + 1
     for req in self_reqs:
         max_rounds += len(req.extras)
@@ -144,21 +154,17 @@ def _resolve_extras(self_name, reqs, extras):
             break
 
         next_todo = []
-        for extra, marker, path in todo:
-            markers = wanted.setdefault(extra, {})
-            if None in markers or marker in markers:
+        for extra, condition in todo:
+            if condition not in wanted[extra]:
+                # A weaker condition has replaced it in the meantime.
                 continue
-            markers[marker] = None
 
             for req in self_reqs:
-                m = _evaluate(req, extra)
-                if m == False:
-                    continue
-
-                combined = _and(marker, m)
-                for x in req.extras:
-                    if x not in path:
-                        next_todo.append((x, combined, path + [x]))
+                for when in _evaluate(req, extra):
+                    combined = _and(condition, when)
+                    for x in req.extras:
+                        if _add_condition(wanted, x, combined):
+                            next_todo.append((x, combined))
 
         todo = next_todo
 
@@ -176,47 +182,102 @@ def _evaluate(req, extra):
             string is the package without extras.
 
     Returns:
-        {type}`bool | str` `True` or `False` if the marker could be fully
-        evaluated, otherwise the partially evaluated marker.
+        {type}`list[tuple[str, ...]]` the conditions under which the marker
+        holds: the marker holds if all markers of any of the conditions
+        hold. `[]` means never and `[()]` means always.
     """
     if not req.marker:
-        return True
+        return [()]
 
-    return evaluate(req.marker, env = {"extra": extra}, strict = False)
+    result = evaluate(req.marker, env = {"extra": extra}, strict = False)
+    if result == True:
+        return [()]
+    if result == False:
+        return []
+    return [(result,)]
 
-def _and(marker, other):
-    """AND a marker, where `None` is always true, with an evaluated marker.
+def _and(condition, other):
+    """AND two conditions.
 
     Args:
-        marker: {type}`str | None` the marker so far, `None` means always
-            true.
-        other: {type}`bool | str` the result of `_evaluate`, it must not
-            be `False`.
+        condition: {type}`tuple[str, ...]` the markers that all need to
+            hold, `()` means always.
+        other: {type}`tuple[str, ...]` the markers that all need to hold.
 
     Returns:
-        {type}`str | None` the combined marker, `None` means always true.
+        {type}`tuple[str, ...]` the markers of both conditions, without
+        duplicates.
     """
-    if other == True:
-        return marker
-    if marker == None:
-        return other
-    return "({}) and ({})".format(marker, other)
+    combined = list(condition)
+    for marker in other:
+        if marker not in combined:
+            combined.append(marker)
+    return tuple(combined)
+
+def _implies(condition, other):
+    """Check if a condition implies another one.
+
+    Args:
+        condition: {type}`tuple[str, ...]` the markers that all need to hold.
+        other: {type}`tuple[str, ...]` the markers that all need to hold.
+
+    Returns:
+        {type}`bool` `True` if the markers of `other` are a subset of the
+        markers of `condition`.
+    """
+    for marker in other:
+        if marker not in condition:
+            return False
+    return True
+
+def _add_condition(wanted, extra, condition):
+    """Add a condition under which an extra is wanted.
+
+    Args:
+        wanted: {type}`dict[str, list[tuple[str, ...]]]` the conditions of
+            each extra, it is modified in place.
+        extra: {type}`str` the extra.
+        condition: {type}`tuple[str, ...]` the markers that all need to hold.
+
+    Returns:
+        {type}`bool` `True` if the condition was added, `False` if one of
+        the existing conditions of the extra already covers it.
+    """
+    conditions = wanted.get(extra, [])
+    for existing in conditions:
+        if _implies(condition, existing):
+            return False
+
+    kept = [c for c in conditions if not _implies(c, condition)]
+    wanted[extra] = kept + [condition]
+    return True
+
+def _render(condition):
+    """Render a condition as a marker.
+
+    Args:
+        condition: {type}`tuple[str, ...]` the markers that all need to hold,
+            it must not be empty.
+
+    Returns:
+        {type}`str` the marker.
+    """
+    if len(condition) == 1:
+        return condition[0]
+    return " and ".join(["({})".format(m) for m in condition])
 
 def _add_reqs(deps, deps_select, dep, reqs, *, extras):
     markers = {}
     for req in reqs:
-        for x, wanted_if in extras.items():
-            m = _evaluate(req, x)
-            if m == False:
-                continue
+        for x, conditions in extras.items():
+            for when in _evaluate(req, x):
+                for condition in conditions:
+                    combined = _and(condition, when)
+                    if not combined:
+                        _add(deps, deps_select, dep)
+                        return
 
-            for marker in wanted_if:
-                combined = _and(marker, m)
-                if combined == None:
-                    _add(deps, deps_select, dep)
-                    return
-
-                markers[combined] = None
+                    markers[_render(combined)] = None
 
     if markers:
         _add(deps, deps_select, dep, sorted(markers))
