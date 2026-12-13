@@ -401,8 +401,8 @@ and only supports building wheels compatible with the host platform.
 C extensions are built with the host compiler, not the C/C++ toolchain. The
 host compiler, libc and environment are not part of the action key, so a
 remote cache may share outputs between hosts with different toolchains. Use a
-host-specific cache (e.g. via `--host_platform`) or do not rely on the remote
-cache for sdists with C extensions.
+separate remote cache per host toolchain (e.g. `--remote_instance_name`) or
+`--noremote_upload_local_results` for builds of sdists with C extensions.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE
