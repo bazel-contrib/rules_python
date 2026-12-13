@@ -1,7 +1,8 @@
 ""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "REPO_VERBOSITY_ENV_VAR", "repo_utils")  # buildifier: disable=bzl-visibility
+load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visibility
+load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:select_whl.bzl", "select_whl")  # buildifier: disable=bzl-visibility
 
@@ -97,8 +98,8 @@ def _select_whl(whls, debug = False, **kwargs):
         ],
         logger = repo_utils.logger(struct(
             getenv = {
-                REPO_DEBUG_ENV_VAR: "1",
-                REPO_VERBOSITY_ENV_VAR: "TRACE" if debug else "INFO",
+                envvars.REPO_DEBUG: "1",
+                envvars.REPO_DEBUG_VERBOSITY: "TRACE" if debug else "INFO",
             }.get,
         ), "unit-test"),
         **kwargs
