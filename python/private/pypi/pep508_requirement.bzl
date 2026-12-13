@@ -70,14 +70,33 @@ def strip_extras(requirement_line):
     Returns:
         The requirement line without the extras, e.g. `foo==1.0 --hash=sha256:...`.
     """
-    if not requirement(requirement_line).extras:
+
+    # Only the package name prefix is read, so that the rest of the line, e.g.
+    # a URL with a `;` or a `[`, is not parsed. The extras follow the name and
+    # an optional whitespace.
+    bracket = -1
+    seen_name = False
+    for i, c in enumerate(requirement_line.elems()):
+        if c.isalnum() or c in ("-", "_", "."):
+            if seen_name and requirement_line[i - 1] in (" ", "\t"):
+                return requirement_line
+            seen_name = True
+        elif c in (" ", "\t"):
+            continue
+        elif c == "[" and seen_name:
+            bracket = i
+            break
+        else:
+            return requirement_line
+
+    if bracket < 0:
         return requirement_line
 
-    # The extras follow the name and an optional whitespace, and the name
-    # cannot have a `[`, so the first `[` starts the extras.
-    head, _, tail = requirement_line.partition("[")
-    _, _, tail = tail.partition("]")
-    return head + tail
+    end = requirement_line.find("]", bracket)
+    if end < 0:
+        return requirement_line
+
+    return requirement_line[:bracket] + requirement_line[end + 1:]
 
 def _strip_options(line):
     """Remove the `requirements.txt` options, which are not a part of PEP 508.
