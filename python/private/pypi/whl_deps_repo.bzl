@@ -28,8 +28,14 @@ For example if your whl depends on `numpy` and your Python package repo is named
         doc = "Name of the group, if any.",
     ),
     "requirement": attr.string(
-        mandatory = True,
-        doc = "Python requirement string describing the package to make available, if 'urls' or 'whl_file' is given, then this only needs to include foo[any_extras] as a bare minimum.",
+        doc = """
+Python requirement string describing the package, e.g. `foo[bar]==1.0`. Only
+the extras are used and it is not needed if no extras are requested.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+This attribute is now optional when no extras are requested.
+:::
+""",
     ),
 }
 
@@ -50,6 +56,11 @@ def _whl_deps_repo_impl(rctx):
 
     metadata = struct(**json.decode(metadata_contents))
 
+    if rctx.attr.requirement:
+        extras = requirement(rctx.attr.requirement).extras
+    else:
+        extras = []
+
     build_file_contents = generate_whl_library_build_bazel(
         dep_template = rctx.attr.dep_template or "@{}{{name}}//:{{target}}".format(
             rctx.attr.repo_prefix,
@@ -63,7 +74,7 @@ def _whl_deps_repo_impl(rctx):
         repo = rctx.attr.repo or (
             str(rctx.attr.metadata_file) if rctx.attr.metadata_file else None
         ),
-        extras = requirement(rctx.attr.requirement).extras,
+        extras = extras,
     )
     rctx.file("BUILD.bazel", build_file_contents)
 

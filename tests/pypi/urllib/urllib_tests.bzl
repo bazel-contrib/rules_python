@@ -47,6 +47,24 @@ def _test_strip_empty_path_segments(env):
 
 _tests.append(_test_strip_empty_path_segments)
 
+def _test_redact_userinfo(env):
+    for text, want in {
+        "": "",
+        "file:///home/user/pkg.whl": "file:///home/user/pkg.whl",
+        "foo @ https://u:p@host/foo.whl --hash=sha256:x": "foo @ https://***@host/foo.whl --hash=sha256:x",
+        "https://host/a@b.whl": "https://host/a@b.whl",
+        "https://host/pkg.whl": "https://host/pkg.whl",
+        "https://token@host:8080/pkg.whl": "https://***@host:8080/pkg.whl",
+        "https://u:p@a/x https://v:q@b/y": "https://***@a/x https://***@b/y",
+        "https://u:p@host": "https://***@host",
+        "https://u:p@host?q=a@b": "https://***@host?q=a@b",
+        "https://user:pass@host/pkg.whl": "https://***@host/pkg.whl",
+        "no/scheme": "no/scheme",
+    }.items():
+        env.expect.that_str(urllib.redact_userinfo(text)).equals(want)
+
+_tests.append(_test_redact_userinfo)
+
 def urllib_test_suite(name):
     """Create the test suite.
 

@@ -106,7 +106,7 @@ whl_archive = repository_rule(
         "_rule_name": attr.string(default = "whl_archive"),
     },
     doc = """
-Download and extracts a single wheel based into a bazel repo based on the requirement string passed in.
+Download and extract a wheel into a Bazel repo from `whl_file` or `urls`.
 
 Does not depend on any python.
 """,
