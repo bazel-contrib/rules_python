@@ -20,6 +20,7 @@ import pathlib
 import re
 import shlex
 import subprocess
+import sys
 import unittest
 from collections.abc import Callable, Mapping
 
@@ -145,8 +146,9 @@ def shared_cache_bazelrc(
     contents cache, lets them reuse downloads and fetched repositories; see
     `shared_cache_root()` for the location. Bazel 8 disables the repo
     contents cache unless `--repo_contents_cache` is set, so it is set
-    explicitly. Bazel 7 keeps its per-test caches. The workspace `.bazelrc`
-    is still read.
+    explicitly, and Bazel 9 enables it by default, so it is disabled
+    where it isn't safe. Bazel 7 keeps its per-test caches. The workspace
+    `.bazelrc` is still read.
 
     Args:
         environ: The environment of the test.
@@ -176,9 +178,42 @@ def shared_cache_bazelrc(
             "common --repo_contents_cache_gc_max_age="
             + _REPO_CONTENTS_CACHE_GC_MAX_AGE,
         ]
+    else:
+        # Bazel 9 defaults it to `<repository_cache>/contents`, which would
+        # share it, so disable it.
+        lines.append("common --repo_contents_cache=")
     bazelrc = test_tmp_dir / "shared_cache.bazelrc"
     bazelrc.write_text("".join(line + "\n" for line in lines))
     return bazelrc
+
+
+def bazelisk_home(environ: Mapping[str, str], platform: str) -> str:
+    """Returns the cache directory of Bazelisk, the same as outside the test.
+
+    The `self` Bazel is the `bazel` on `PATH`, which can be Bazelisk. It
+    needs a cache directory, but the inner Bazel doesn't get `HOME`, so
+    that it doesn't read the user's `~/.bazelrc`. Pass the directory that
+    Bazelisk would use outside the test (Go's `os.UserCacheDir()`) instead,
+    which also reuses the Bazel versions it already downloaded.
+
+    Args:
+        environ: The environment of the test.
+        platform: The `sys.platform` of the test.
+
+    Returns:
+        The directory, or an empty string if it is unknown.
+    """
+    if environ.get("BAZELISK_HOME"):
+        return environ["BAZELISK_HOME"]
+    home = environ.get("HOME", "")
+    if platform == "win32":
+        cache = environ.get("LOCALAPPDATA", "")
+        return cache + "\\bazelisk" if cache else ""
+    if platform == "darwin":
+        cache = home + "/Library/Caches" if home else ""
+    else:
+        cache = environ.get("XDG_CACHE_HOME", "") or (home + "/.cache" if home else "")
+    return cache + "/bazelisk" if cache else ""
 
 
 def make_writable(path: pathlib.Path) -> Callable[[], None]:
@@ -311,6 +346,9 @@ class TestCase(unittest.TestCase):
             # If not present, it can't find some bash helpers in @bazel_tools
             "RUNFILES_DIR": os.environ["TEST_SRCDIR"],
         }
+        bazelisk_cache = bazelisk_home(os.environ, sys.platform)
+        if bazelisk_cache:
+            self.bazel_env["BAZELISK_HOME"] = bazelisk_cache
         # Always set by `rules_python_integration_test()`;
         # "0" runs the inner Bazel in WORKSPACE mode.
         self.bzlmod = os.environ["RULES_PYTHON_INTEGRATION_TEST_BZLMOD"] == "1"

@@ -171,7 +171,9 @@ def test_shared_cache_bazelrc_without_repo_contents_cache(
     bazelrc = runner.shared_cache_bazelrc(environ, tmp_path)
 
     assert bazelrc is not None  # type assert
-    assert bazelrc.read_text() == f'common --repository_cache="{cache}/repos"\n'
+    assert bazelrc.read_text() == (
+        f'common --repository_cache="{cache}/repos"\ncommon --repo_contents_cache=\n'
+    )
 
 
 def test_shared_cache_bazelrc_escapes_value(tmp_path: pathlib.Path) -> None:
@@ -190,7 +192,9 @@ def test_shared_cache_bazelrc_escapes_value(tmp_path: pathlib.Path) -> None:
         escaped = cache.as_posix().replace('"', '\\"')
     else:
         escaped = '/home/a \\"b\\"\\\\c/.cache/rules_python_integration/repos'
-    assert bazelrc.read_text() == f'common --repository_cache="{escaped}"\n'
+    assert bazelrc.read_text() == (
+        f'common --repository_cache="{escaped}"\ncommon --repo_contents_cache=\n'
+    )
 
 
 @pytest.mark.parametrize(
@@ -226,3 +230,41 @@ def test_shared_cache_bazelrc_disabled(
 ) -> None:
     assert runner.shared_cache_bazelrc(environ, tmp_path) is None
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("environ", "platform", "expected"),
+    [
+        pytest.param(
+            {"BAZELISK_HOME": "/bazelisk", "HOME": "/home/u"},
+            "linux",
+            "/bazelisk",
+            id="bazelisk_home",
+        ),
+        pytest.param(
+            {"XDG_CACHE_HOME": "/xdg", "HOME": "/home/u"},
+            "linux",
+            "/xdg/bazelisk",
+            id="xdg_cache_home",
+        ),
+        pytest.param(
+            {"HOME": "/home/u"}, "linux", "/home/u/.cache/bazelisk", id="linux"
+        ),
+        pytest.param(
+            {"HOME": "/Users/u"},
+            "darwin",
+            "/Users/u/Library/Caches/bazelisk",
+            id="darwin",
+        ),
+        pytest.param(
+            {"LOCALAPPDATA": r"C:\Users\u\AppData\Local", "HOME": "/home/u"},
+            "win32",
+            r"C:\Users\u\AppData\Local\bazelisk",
+            id="windows",
+        ),
+        pytest.param({}, "linux", "", id="unknown"),
+        pytest.param({"HOME": "/home/u"}, "win32", "", id="windows_unknown"),
+    ],
+)
+def test_bazelisk_home(environ: dict[str, str], platform: str, expected: str) -> None:
+    assert runner.bazelisk_home(environ, platform) == expected
