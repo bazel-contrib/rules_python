@@ -221,6 +221,7 @@ def _evaluate_partial_can_be_evaluated_again(env):
         "extra == 'foo' and '\\\\' not in os_name": "\"\\\\\" not in os_name",
         "extra == 'foo' and '\\d' not in os_name": "\"\\\\d\" not in os_name",
         "extra == 'foo' and '\\n' not in os_name": "\"\\n\" not in os_name",
+        "extra == 'foo' and '\\x27\"' not in os_name": "'\\x27\"' not in os_name",
     }.items():
         got = evaluate(input, env = {"extra": "foo"}, strict = False)
         env.expect.that_str(got).equals(want)

@@ -204,6 +204,11 @@ def _escaped(value):
     escaped = value.value
     for char, escape in _ESCAPES:
         escaped = escaped.replace(char, escape)
+
+    # A literal cannot be quoted when it has both quote characters, so one of
+    # them is written as an escape sequence.
+    if "\"" in escaped and "'" in escaped:
+        escaped = escaped.replace("'", "\\x27")
     if escaped == value.value:
         return value
 
