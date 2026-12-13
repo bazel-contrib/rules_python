@@ -118,17 +118,17 @@ def _resolve_extras(self_name, reqs, extras):
     dependencies are selected only on the platforms where the marker holds.
 
     The conditions of each extra are computed with a fixed point. The
-    conditions are simplified (see `_condition`), a chain whose markers
-    contradict each other is dropped and an extra keeps only the conditions
-    that are not implied by another one of its conditions. Two conditions
-    that differ in a single variable are merged into one, e.g.
-    `python_version != "3.10"` or `python_version != "3.11"` is always
-    true, so that the number of the conditions stays small. The
-    alternatives in different variables, e.g. `python_version != "3.10"` or
-    `sys_platform != "win32"`, may still give a condition per chain, so an
-    extra that gets more than `_MAX_CONDITIONS` conditions is wanted
-    unconditionally, which selects more dependencies than needed but bounds
-    the work.
+    version markers are simplified (see `_condition`), a chain whose version
+    markers contradict each other is dropped and an extra keeps only the
+    conditions that are not implied by another one of its conditions. Two
+    conditions that differ in a single version variable are merged into
+    one, e.g. `python_version != "3.10"` or `python_version != "3.11"` is
+    always true, so that the number of the conditions stays small. The
+    other markers, e.g. `sys_platform != "win32"`, are kept as they are
+    written. The alternatives in them may still give a condition per
+    chain, so an extra that gets more than `_MAX_CONDITIONS` conditions is
+    wanted unconditionally, which selects more dependencies than needed but
+    bounds the work.
 
     Args:
         self_name: {type}`str` the normalized name of the package.
@@ -210,30 +210,14 @@ _VERSION_VARIABLES = [
 
 _VERSION_OPERATORS = ["!=", "<", "<=", "==", ">", ">="]
 
-# The variables that are compared as strings and are simplified to a set of
-# the allowed or the excluded values. The `platform_machine` is not here,
-# because different values may mean the same hardware, see
-# `pep508_evaluate.bzl`.
-_VALUE_VARIABLES = [
-    "implementation_name",
-    "os_name",
-    "platform_python_implementation",
-    "platform_system",
-    "sys_platform",
-]
-
-def _condition(*, intervals = {}, values = {}, opaque = (), text = None):
+def _condition(*, intervals = {}, opaque = (), text = None):
     """Create a condition, the markers that all need to hold.
 
     Args:
         intervals: {type}`dict[str, struct]` the interval of each version
             variable, see `_interval`.
-        values: {type}`dict[str, struct]` the values of each string
-            variable, a struct with `allowed` ({type}`bool`) and `values`
-            ({type}`tuple[str, ...]`, sorted), so that the variable either
-            needs to be one of the values or none of them.
         opaque: {type}`tuple[str, ...]` the sorted markers that are not
-            simplified.
+            simplified, e.g. the comparisons of the string variables.
         text: {type}`str | None` the marker to render, if the condition is
             from a single marker as written.
 
@@ -255,15 +239,9 @@ def _condition(*, intervals = {}, values = {}, opaque = (), text = None):
         for bound in interval.excluded:
             terms.append(_render_term(var, "!=", bound.text))
 
-    for var, value in values.items():
-        op = "==" if value.allowed else "!="
-        for v in value.values:
-            terms.append(_render_term(var, op, v))
-
     terms.extend(opaque)
     return struct(
         intervals = intervals,
-        values = values,
         opaque = opaque,
         # The simplified markers, sorted.
         terms = tuple(sorted(terms)),
@@ -288,10 +266,8 @@ def _interval(lower = None, upper = None, excluded = ()):
     """
     return struct(lower = lower, upper = upper, excluded = excluded)
 
-def _render_term(var, op, value):
-    if "\"" in value:
-        return "{} {} '{}'".format(var, op, value)
-    return "{} {} \"{}\"".format(var, op, value)
+def _render_term(var, op, version):
+    return "{} {} \"{}\"".format(var, op, version)
 
 def _evaluate(req, extra):
     """Evaluate the marker of the requirement for an extra.
@@ -350,11 +326,15 @@ def _parse_condition(marker):
     if types.is_tuple(tree):
         tree = [tree]
 
+    # A marker with a top-level `or` is not a conjunction, so it is kept as
+    # it is written, even if one of its alternatives never holds.
+    for i in range(1, len(tree), 2):
+        if tree[i] != "and":
+            return opaque
+
     condition = _ALWAYS
     for i, item in enumerate(tree):
         if i % 2:
-            if item != "and":
-                return opaque
             continue
 
         if types.is_list(item):
@@ -368,7 +348,6 @@ def _parse_condition(marker):
 
     return _condition(
         intervals = condition.intervals,
-        values = condition.values,
         opaque = condition.opaque,
         text = marker,
     )
@@ -402,9 +381,6 @@ def _item_condition(item):
                     upper = bound
                 return _condition(intervals = {var: _interval(lower, upper)})
 
-        if var in _VALUE_VARIABLES and op in ["==", "!="]:
-            return _condition(values = {var: struct(allowed = op == "==", values = (value,))})
-
     return _condition(opaque = (pypackaging.markers.to_string([item]),))
 
 def _and(condition, other):
@@ -431,21 +407,12 @@ def _and(condition, other):
                 return None
         intervals[var] = interval
 
-    values = dict(condition.values)
-    for var, value in other.values.items():
-        if var in values:
-            value = _intersect_values(values[var], value)
-            if value == None:
-                return None
-        values[var] = value
-
     opaque = {m: None for m in condition.opaque}
     for m in other.opaque:
         opaque[m] = None
 
     return _condition(
         intervals = intervals,
-        values = values,
         opaque = tuple(sorted(opaque)),
     )
 
@@ -579,35 +546,6 @@ def _is_tighter(bound, other, direction):
         return bound.key > other.key
     return bound.key < other.key
 
-def _intersect_values(value, other):
-    """Intersect the values of a string variable.
-
-    Args:
-        value: {type}`struct` the values, see `_condition`.
-        other: {type}`struct` the other values.
-
-    Returns:
-        {type}`struct | None` the intersection or `None` if no value is
-        allowed.
-    """
-    if not value.allowed and not other.allowed:
-        excluded = {v: None for v in value.values}
-        for v in other.values:
-            excluded[v] = None
-        return struct(allowed = False, values = tuple(sorted(excluded)))
-
-    if not value.allowed:
-        value, other = other, value
-
-    allowed = []
-    for v in value.values:
-        if (v in other.values) == other.allowed:
-            allowed.append(v)
-
-    if not allowed:
-        return None
-    return struct(allowed = True, values = tuple(allowed))
-
 def _implies(condition, other):
     """Check if a condition implies another one.
 
@@ -633,77 +571,14 @@ def _implies(condition, other):
             if _contains(inner, bound.key):
                 return False
 
-    for var, value in other.values.items():
-        if var not in condition.values:
-            return False
-
-        inner = condition.values[var]
-        if not _implies_values(inner, value):
-            return False
-
     for m in other.opaque:
         if m not in condition.opaque:
             return False
 
     return True
 
-def _implies_values(value, other):
-    """Check if the values of a string variable imply other values.
-
-    Args:
-        value: {type}`struct` the values, see `_condition`.
-        other: {type}`struct` the other values.
-
-    Returns:
-        {type}`bool` `True` if every value that `value` allows is allowed by
-        `other`.
-    """
-    if not value.allowed:
-        if other.allowed:
-            return False
-
-        # Every value that `other` excludes needs to be excluded.
-        for v in other.values:
-            if v not in value.values:
-                return False
-        return True
-
-    for v in value.values:
-        if (v in other.values) != other.allowed:
-            return False
-    return True
-
-def _union_values(value, other):
-    """Unite the values of a string variable.
-
-    Args:
-        value: {type}`struct` the values, see `_condition`.
-        other: {type}`struct` the other values.
-
-    Returns:
-        {type}`struct | None` the union or `None` if every value is allowed.
-    """
-    if value.allowed and other.allowed:
-        allowed = {v: None for v in value.values}
-        for v in other.values:
-            allowed[v] = None
-        return struct(allowed = True, values = tuple(sorted(allowed)))
-
-    if value.allowed:
-        value, other = other, value
-
-    # Now `value` excludes some values.
-    excluded = []
-    for v in value.values:
-        if (v in other.values) != other.allowed:
-            excluded.append(v)
-
-    if not excluded:
-        return None
-    return struct(allowed = False, values = tuple(excluded))
-
 def _merge(condition, other):
-    """Merge two conditions that differ in a single variable into one.
+    """Merge two conditions that differ in a single version variable into one.
 
     Args:
         condition: {type}`struct` the condition, see `_condition`.
@@ -717,11 +592,8 @@ def _merge(condition, other):
         return None
     if sorted(condition.intervals) != sorted(other.intervals):
         return None
-    if sorted(condition.values) != sorted(other.values):
-        return None
 
     intervals = dict(condition.intervals)
-    values = dict(condition.values)
     differing = 0
     for var, interval in other.intervals.items():
         if intervals[var] == interval:
@@ -735,22 +607,11 @@ def _merge(condition, other):
         else:
             intervals[var] = union
 
-    for var, value in other.values.items():
-        if values[var] == value:
-            continue
-        differing += 1
-        union = _union_values(values[var], value)
-        if union == None:
-            values.pop(var)
-        else:
-            values[var] = union
-
     if differing != 1:
         return None
 
     return _condition(
         intervals = intervals,
-        values = values,
         opaque = condition.opaque,
     )
 
@@ -814,6 +675,11 @@ def _render(condition):
     return " and ".join(["({})".format(m) for m in condition.terms])
 
 def _add_reqs(deps, deps_select, dep, reqs, *, extras):
+    for req in reqs:
+        if not req.marker:
+            _add(deps, deps_select, dep)
+            return
+
     wanted = {}
     for req in reqs:
         for x, conditions in extras.items():

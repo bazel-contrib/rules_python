@@ -453,8 +453,13 @@ def test_self_extras_contradicting_chain_is_dropped(env):
         extras = ["a"],
     )
 
+    # Only the version markers are simplified, the string comparisons are
+    # kept as they are written and never hold together.
     env.expect.that_collection(got.deps).contains_exactly([])
-    env.expect.that_dict(got.deps_select).contains_exactly({})
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "c_dep": "(sys_platform == \"linux\") and (sys_platform == \"win32\")",
+        "c_other_dep": "(sys_platform != \"linux\") and (sys_platform == \"linux\")",
+    })
 
 _tests.append(test_self_extras_contradicting_chain_is_dropped)
 
@@ -502,6 +507,113 @@ def test_self_extras_with_mixed_markers(env):
     })
 
 _tests.append(test_self_extras_with_mixed_markers)
+
+def test_self_extras_allowed_values_are_alternatives(env):
+    """The conditions with different values of a variable are alternatives.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'all' and python_version >= '3.10' and sys_platform == 'linux'",
+            "foo[b]; extra == 'all' and python_version >= '3.10' and sys_platform == 'win32'",
+            "b_dep; extra == 'b'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "b_dep": " or ".join([
+            "(python_version >= \"3.10\" and sys_platform == \"linux\")",
+            "(python_version >= \"3.10\" and sys_platform == \"win32\")",
+        ]),
+    })
+    for sys_platform, want in {
+        "darwin": False,
+        "linux": True,
+        "win32": True,
+    }.items():
+        env.expect.where(sys_platform = sys_platform).that_bool(evaluate(
+            got.deps_select["b_dep"],
+            env = {"python_version": "3.11", "sys_platform": sys_platform},
+        )).equals(want)
+
+_tests.append(test_self_extras_allowed_values_are_alternatives)
+
+def test_self_extras_marker_with_both_quotes(env):
+    """A literal with both quote characters is escaped when it is written.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo-bar",
+        requires_dist = [
+            "foo-bar[b]; extra == 'all' and platform_release == '\\x27\"'",
+            "b_dep; extra == 'b'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "b_dep": "platform_release == '\\x27\"'",
+    })
+    for platform_release, want in {
+        "'\"": True,
+        "5": False,
+    }.items():
+        env.expect.where(platform_release = platform_release).that_bool(evaluate(
+            got.deps_select["b_dep"],
+            env = {"platform_release": platform_release},
+        )).equals(want)
+
+_tests.append(test_self_extras_marker_with_both_quotes)
+
+def test_unmarked_requirement_wins_over_a_marker_with_both_quotes(env):
+    got = deps(
+        "foo",
+        requires_dist = [
+            "dep; platform_release == '\\x27\"'",
+            "dep",
+        ],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["dep"])
+    env.expect.that_dict(got.deps_select).contains_exactly({})
+
+_tests.append(test_unmarked_requirement_wins_over_a_marker_with_both_quotes)
+
+def test_contradiction_in_one_alternative_is_kept(env):
+    """A marker with a top-level `or` is kept as it is written.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "dep; sys_platform == 'linux' and sys_platform == 'win32' or os_name == 'nt'",
+        ],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "dep": "sys_platform == \"linux\" and sys_platform == \"win32\" or os_name == \"nt\"",
+    })
+    for os_name, want in {
+        "nt": True,
+        "posix": False,
+    }.items():
+        env.expect.where(os_name = os_name).that_bool(evaluate(
+            got.deps_select["dep"],
+            env = {"os_name": os_name, "sys_platform": "win32"},
+        )).equals(want)
+
+_tests.append(test_contradiction_in_one_alternative_is_kept)
 
 def _test_can_get_deps_based_on_specific_python_version(env):
     requires_dist = [
