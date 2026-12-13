@@ -24,6 +24,15 @@ class AbsolutePathPrefixTest(unittest.TestCase):
             ),
         )
 
+    def test_nested_requirements_path(self):
+        self.assertEqual(
+            "c:/out/req.test.exe.runfiles/repo+/",
+            dependency_resolver._absolute_path_prefix(
+                "repo+/sub/dir/requirements_lock.txt",
+                "c:\\out\\req.test.exe.runfiles/repo+/sub/dir/requirements_lock.txt",
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

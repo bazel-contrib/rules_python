@@ -9,6 +9,7 @@ exports_files(["dependency_resolver.py"])
 py_library(
     name = "lib",
     srcs = ["dependency_resolver.py"],
+    # LINT.IfChange(resolver_deps)
     deps = [
         "//python/runfiles",
         "@pypi__build//:lib",
@@ -26,6 +27,7 @@ py_library(
         "@pypi__typing_extensions//:lib",
         "@pypi__zipp//:lib",
     ],
+    # LINT.ThenChange(//python/private/pypi/pip_compile.bzl:resolver_deps)
 )
 
 distribution_filegroup(

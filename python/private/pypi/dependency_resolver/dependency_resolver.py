@@ -99,10 +99,8 @@ def _absolute_path_prefix(
         The absolute path of the repository directory in the runfiles, with
         forward slashes and a trailing slash.
     """
-    repository_prefix = requirements_file[: requirements_file.index("/") + 1]
-    prefix = resolved_requirements_file[
-        : -(len(requirements_file) - len(repository_prefix))
-    ]
+    _, requirements_file_relative = requirements_file.split("/", 1)
+    prefix = resolved_requirements_file[: -len(requirements_file_relative)]
     return prefix.replace("\\", "/")
 
 
