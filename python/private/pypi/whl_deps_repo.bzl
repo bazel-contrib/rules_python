@@ -1,6 +1,7 @@
 ""
 
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load("//python/private:envvars.bzl", "envvars")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load(":generate_whl_library_build_bazel.bzl", "generate_whl_library_build_bazel")
 load(":pep508_requirement.bzl", "requirement")
 
@@ -89,5 +90,5 @@ so that this can be used in the repo.
 Does not depend on any python.
 """,
     implementation = _whl_deps_repo_impl,
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )
