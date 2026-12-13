@@ -159,7 +159,15 @@ Requires-Dist: dep6 @ https://x/o'clock/dep6.whl;extra=="apostrophe"
     )
 
     # The extras are from the markers, because there is no `Provides-Extra`.
-    got.provides_extra().contains_exactly(["apostrophe", "param", "quoted", "rev_ersed", "toml", "unquoted", "url"]).in_order()
+    got.provides_extra().contains_exactly([
+        "apostrophe",
+        "param",
+        "quoted",
+        "rev_ersed",
+        "toml",
+        "unquoted",
+        "url",
+    ]).in_order()
 
     # The requirements are kept as they are written.
     got.requires_dist().contains_exactly([

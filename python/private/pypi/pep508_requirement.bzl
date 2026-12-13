@@ -17,6 +17,36 @@
 
 load("@pypackaging.bzl", "pypackaging")
 
+# The marker variables of PEP 508 and their aliases that `pypackaging` accepts.
+_MARKER_VARIABLES = [
+    # keep-sorted start
+    "dependency_groups",
+    "extra",
+    "extras",
+    "implementation_name",
+    "implementation_version",
+    "os.name",
+    "os_name",
+    "platform.machine",
+    "platform.python_implementation",
+    "platform.version",
+    "platform_machine",
+    "platform_python_implementation",
+    "platform_release",
+    "platform_system",
+    "platform_version",
+    "python_full_version",
+    "python_implementation",
+    "python_version",
+    "sys.platform",
+    "sys_platform",
+    # keep-sorted end
+]
+
+# The longer operators are first, so that they are matched before their
+# prefixes.
+_MARKER_OPERATORS = ["===", "==", "!=", "<=", ">=", "~=", "<", ">"]
+
 def requirement(spec):
     """Parse a PEP508 requirement line
 
@@ -53,14 +83,14 @@ def to_pep508(line):
     Returns:
         {type}`str` the PEP 508 requirement.
     """
-    spec = _strip_options(line)
 
-    # The `@` of a direct URL is before the first `;`, which is either in the
-    # URL or the start of the marker, so an `@` in a marker is not matched.
-    if "@" not in spec.partition(";")[0]:
-        return spec
-
-    name, at, url = spec.partition("@")
+    # The `@` of a direct URL precedes any `;` or whitespace-prefixed option,
+    # so `@` in a marker or option is not treated as a direct URL.
+    name, at, url = line.partition("@")
+    if not at or ";" in name:
+        return _strip_options(line)
+    if " -" in name or "\t-" in name:
+        return _strip_options(line)
 
     # PEP 508 does not allow a version for the direct URL requirements, but
     # `name==version @ url` has always been accepted here, so that the version
@@ -68,54 +98,33 @@ def to_pep508(line):
     name, _, _ = name.partition("==")
 
     # The URL may have a `;`, e.g. for the URL parameters, so the marker
-    # starts at the first `;` that is followed by a complete marker. The quotes
-    # are not tracked here, because a URL may have them, and a `;` in a quoted
-    # marker value is not followed by a complete marker.
+    # starts at the first `;` that is followed by a complete marker. Quotes are
+    # not tracked across the URL because URLs may contain apostrophes and cannot
+    # contain unencoded whitespace; options start at the first whitespace-
+    # prefixed `-` before a marker.
+    prev = ""
     for i, c in enumerate(url.elems()):
-        if c == ";" and _is_marker(url[i + 1:]):
-            # PEP 508 needs a whitespace between the URL and the marker, but
-            # `name @ url; marker` is accepted by `pip` in the requirements
-            # files.
-            return name + at + url[:i].rstrip() + " ;" + url[i + 1:]
+        if c == "-" and prev in (" ", "\t"):
+            return name + at + url[:i].rstrip()
+        if c == ";":
+            marker = _strip_options(url[i + 1:])
+            if _is_marker(marker):
+                # PEP 508 needs a whitespace between the URL and the marker,
+                # but `name @ url; marker` is accepted by `pip` in the
+                # requirements files.
+                return name + at + url[:i].rstrip() + " ;" + marker
+        prev = c
 
     return name + at + url.rstrip()
 
-# The marker variables of PEP 508 and their aliases that `packaging` accepts.
-_MARKER_VARIABLES = [
-    "dependency_groups",
-    "extra",
-    "extras",
-    "implementation_name",
-    "implementation_version",
-    "os.name",
-    "os_name",
-    "platform.machine",
-    "platform.python_implementation",
-    "platform.release",
-    "platform.system",
-    "platform.version",
-    "platform_machine",
-    "platform_python_implementation",
-    "platform_release",
-    "platform_system",
-    "platform_version",
-    "python_full_version",
-    "python_implementation",
-    "python_version",
-    "sys.platform",
-    "sys_platform",
-]
-
-# The longer operators are first, so that they are matched before their
-# prefixes.
-_MARKER_OPERATORS = ["===", "==", "!=", "<=", ">=", "~=", "<", ">"]
-
 def _is_marker(text):
-    """Check if the text is a complete PEP 508 marker.
+    """Check if the text has the syntax of a complete PEP 508 marker.
 
     The marker parser of `pypackaging` fails on an invalid marker and the
-    failure cannot be handled in Starlark, so this follows the same grammar
-    to find the start of the marker without failing.
+    failure cannot be handled in Starlark, so this validates the marker token
+    structure to find the start of the marker without failing. String-literal
+    escape and control-character validation is deferred to
+    `pypackaging.requirements.parse`.
 
     Args:
         text: {type}`str` the text after a `;` of a direct URL.
@@ -131,16 +140,16 @@ def _is_marker(text):
     # a value on the right side, or `and`, `or` or `)` after a comparison.
     expect = "lhs"
     depth = 0
-    for kind, value in tokens:
+    for kind in tokens:
         if expect == "lhs" and kind == "(":
             depth += 1
         elif expect == "lhs" and kind == "value":
             expect = "op"
-        elif expect == "op" and kind == "op":
+        elif expect == "op" and kind in ("op", "in"):
             expect = "rhs"
         elif expect == "op" and kind == "not":
             expect = "in"
-        elif expect == "in" and kind == "op" and value == "in":
+        elif expect == "in" and kind == "in":
             expect = "rhs"
         elif expect == "rhs" and kind == "value":
             expect = "bool"
@@ -154,14 +163,14 @@ def _is_marker(text):
     return expect == "bool" and depth == 0
 
 def _marker_tokens(text):
-    """Split the text into the marker tokens.
+    """Split the text into PEP 508 marker token kinds.
 
     Args:
         text: {type}`str` the text to split.
 
     Returns:
-        {type}`list[tuple[str, str]]` the kind and the value of the tokens, or
-        `None` if the text has something that a marker cannot have.
+        {type}`list[str]` token kinds, or an empty list if the text has
+        something that a marker cannot have.
     """
     tokens = []
     n = len(text)
@@ -175,15 +184,15 @@ def _marker_tokens(text):
             continue
 
         if c in ("(", ")"):
-            tokens.append((c, c))
+            tokens.append(c)
             pos += 1
             continue
 
         if c in ("\"", "'"):
             end = text.find(c, pos + 1)
             if end < 0:
-                return None
-            tokens.append(("value", text[pos:end + 1]))
+                return []
+            tokens.append("value")
             pos = end + 1
             continue
 
@@ -193,7 +202,7 @@ def _marker_tokens(text):
                 op = candidate
                 break
         if op:
-            tokens.append(("op", op))
+            tokens.append("op")
             pos += len(op)
             continue
 
@@ -204,15 +213,15 @@ def _marker_tokens(text):
             end = i + 1
         word = text[pos:end]
         if word in ("and", "or"):
-            tokens.append(("bool", word))
+            tokens.append("bool")
         elif word == "in":
-            tokens.append(("op", word))
+            tokens.append("in")
         elif word == "not":
-            tokens.append(("not", word))
+            tokens.append("not")
         elif word in _MARKER_VARIABLES:
-            tokens.append(("value", word))
+            tokens.append("value")
         else:
-            return None
+            return []
         pos = end
 
     return tokens
