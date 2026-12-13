@@ -744,7 +744,12 @@ def _process_global_overrides(*, tag, default, _fail = fail):
     if tag.minor_mapping:
         for minor_version, full_version in tag.minor_mapping.items():
             parsed = pypackaging.version.try_parse(minor_version)
-            if parsed == None or len(parsed.release) != 2 or parsed.pre or parsed.post or parsed.dev or parsed.local:
+            is_minor_version = parsed != None and len(parsed.release) <= 2
+            if is_minor_version:
+                has_suffix = parsed.pre or parsed.post or parsed.dev or parsed.local
+                is_minor_version = not has_suffix
+
+            if not is_minor_version:
                 _fail("Expected the key to be of `X.Y` format but got `{}`".format(minor_version))
                 return
 

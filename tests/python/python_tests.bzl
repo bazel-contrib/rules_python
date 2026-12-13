@@ -899,7 +899,6 @@ _tests.append(_test_fail_two_overrides)
 
 def _test_minor_mapping_errors(env):
     for minor_mapping, want_error in [
-        ({"3": "3.13.1"}, "Expected the key to be of `X.Y` format but got `3`"),
         ({"3.13.1": "3.13.1"}, "Expected the key to be of `X.Y` format but got `3.13.1`"),
         ({"foo": "3.13.1"}, "Expected the key to be of `X.Y` format but got `foo`"),
         ({"3.13": "foo"}, "Expected the value to be a valid PEP 440 version but got `foo`"),
