@@ -48,8 +48,12 @@ def simpleapi_download(
                 wins. This is similar to what uv does, see
                 https://docs.astral.sh/uv/concepts/indexes/#searching-across-multiple-indexes.
                 PRs for implementing other strategies are welcome.
-           * sources: list[str], the sources to download things for. Each value is
-             the contents of requirements files.
+           * sources: dict[str, dict[str, list[str]]], the versions to
+             download things for, with the locked `<algo>:<digest>` hashes of
+             each version.
+             If every version of a package has hashes, each hash is looked up
+             on the first index that serves it and stored as a fact, so that
+             the next evaluation does not call the indexes.
            * envsubst: list[str], the envsubst vars for performing substitution in index url.
            * netrc: The netrc parameter for ctx.download, see http_file for docs.
            * auth_patterns: The auth_patterns parameter for ctx.download, see
@@ -84,70 +88,146 @@ def simpleapi_download(
 
     read_simpleapi = read_simpleapi or _read_simpleapi
 
+    # Ensure the value is not frozen
+    index_urls = [] + (attr.extra_index_urls or [])
+    if attr.index_url not in index_urls:
+        index_urls.append(attr.index_url)
+
+    if index_url_overrides or len(index_urls) == 1:
+        # Only one index is used for each package, so there is no need to look
+        # the packages up on the index root pages.
+        configured = {
+            pkg: [index_url_overrides.get(pkg, attr.index_url)]
+            for pkg in sources
+        }
+        find_indexes = lambda sources, _versions: {
+            pkg: configured[pkg]
+            for pkg in sources
+        }
+    else:
+        configured = {pkg: index_urls for pkg in sources}
+        find_indexes = lambda sources, versions: _find_indexes(
+            ctx,
+            index_urls = index_urls,
+            sources = sources,
+            versions = versions,
+            read_simpleapi = read_simpleapi,
+            cache = cache,
+            get_auth = get_auth,
+            attr = attr,
+            block = not parallel_download,
+        )
+
+    contents = {}
+    locked = {}
+    unlocked = {}
+    for pkg, versions in sources.items():
+        if not _is_locked(versions):
+            unlocked[pkg] = versions
+            continue
+
+        result = _from_locked_facts(pkg, versions, configured[pkg], cache)
+        if result:
+            contents[pkg] = result
+        else:
+            locked[pkg] = versions
+
+    if not locked and not unlocked:
+        return contents
+
     ctx.report_progress("Fetch package lists from PyPI index")
 
-    # NOTE: we are not merging results from multiple indexes to replicate how `pip` would
-    # handle this case. What we do is we select a particular index to download the packages
-    dist_urls = _get_dist_urls(
+    read_pages = lambda urls, versions: _read_pages(
         ctx,
-        default_index = attr.index_url,
-        index_urls = attr.extra_index_urls,
-        index_url_overrides = index_url_overrides,
-        sources = sources,
+        urls = urls,
+        versions = versions,
         read_simpleapi = read_simpleapi,
         cache = cache,
         get_auth = get_auth,
         attr = attr,
         block = not parallel_download,
-        _fail = _fail,
     )
+
+    # The root pages are not stored as facts for the locked packages, because
+    # their files are stored by hash instead.
+    locked_indexes = find_indexes(locked, None) if locked else {}
+
+    # NOTE: we are not merging results from multiple indexes to replicate how
+    # `pip` would handle this case. What we do is we select a particular index
+    # to download the packages
+    unlocked_indexes = find_indexes(
+        unlocked,
+        {pkg: None for pkg in unlocked},
+    ) if unlocked else {}
 
     ctx.report_progress("Fetching package URLs from PyPI index")
 
-    downloads = {}
-    contents = {}
-    for pkg, url in dist_urls.items():
-        result = read_simpleapi(
-            ctx = ctx,
-            attr = attr,
-            url = url,
-            cache = cache,
-            versions = sources[pkg],
-            get_auth = get_auth,
-            block = not parallel_download,
-            parse_index = False,
-        )
-        if hasattr(result, "wait"):
-            # We will process it in a separate loop:
-            downloads[pkg] = result
-        else:
-            contents[pkg] = _with_index_url(url, result.output)
+    dist_urls = {
+        pkg: _page_url(indexes[0], pkg)
+        for pkg, indexes in unlocked_indexes.items()
+    }
+    pages = read_pages(
+        dist_urls,
+        {pkg: sorted(unlocked[pkg]) for pkg in dist_urls},
+    )
+    for pkg, output in pages.items():
+        contents[pkg] = _with_index_url(dist_urls[pkg], output)
 
-    for pkg, d in downloads.items():
-        # If we use `block` == False, then we need to have a second loop that is
-        # collecting all of the results as they were being downloaded in parallel.
-        contents[pkg] = _with_index_url(dist_urls[pkg], d.wait().output)
+    found = _resolve_locked(locked, locked_indexes, read_pages)
+    for pkg, found_dists in found.items():
+        contents[pkg] = _locked_result(
+            pkg,
+            locked[pkg],
+            configured[pkg],
+            found_dists,
+            skipped = {},
+            cache = cache,
+        )
 
     return contents
 
-def _get_dist_urls(ctx, *, default_index, index_urls, index_url_overrides, sources, read_simpleapi, attr, block, _fail = fail, **kwargs):
-    # Ensure the value is not frozen
-    index_urls = [] + (index_urls or [])
-    if default_index not in index_urls:
-        index_urls.append(default_index)
+def _is_locked(versions):
+    """Return whether every requested version has locked hashes.
 
-    index_url_overrides = index_url_overrides or {}
-    if index_url_overrides or len(index_urls) == 1:
-        # Let's not call the index at all and just assume that all of the overrides have been
-        # specified or there is only a single index and there is no need to download anything
-        return {
-            pkg: _normalize_url("{}/{}/".format(
-                index_url_overrides.get(pkg, default_index),
-                pkg.replace("_", "-"),  # Use the official normalization for URLs
-            ))
-            for pkg in sources
-        }
+    Args:
+        versions: {type}`dict[str, list[str]]` the locked `<algo>:<digest>`
+            hashes for each requested version.
 
+    Returns:
+        {type}`bool` `True` if the distributions can be looked up by hash.
+    """
+    for hashes in versions.values():
+        if not hashes:
+            return False
+
+    return True
+
+def _find_indexes(
+        ctx,
+        *,
+        index_urls,
+        sources,
+        versions,
+        read_simpleapi,
+        attr,
+        block,
+        **kwargs):
+    """Return the indexes that have each package, in the declared order.
+
+    Args:
+        ctx: The module_ctx or repository_ctx.
+        index_urls: {type}`list[str]` the indexes in the declared order.
+        sources: {type}`dict[str, dict]` the requested packages.
+        versions: {type}`dict[str, None] | None` the packages for which the
+            root page lookup is stored as facts, `None` to not store any.
+        read_simpleapi: the function to read the Simple API.
+        attr: the attributes passed to `read_simpleapi`.
+        block: {type}`bool` whether to download one index at a time.
+        **kwargs: passed to `read_simpleapi`.
+
+    Returns:
+        {type}`dict[str, list[str]]` the index URLs for each package.
+    """
     downloads = {}
     results = {}
 
@@ -157,7 +237,7 @@ def _get_dist_urls(ctx, *, default_index, index_urls, index_url_overrides, sourc
             attr = attr,
             url = _normalize_url("{index_url}/".format(index_url = index_url)),
             parse_index = True,
-            versions = {pkg: None for pkg in sources},
+            versions = versions,
             block = block,
             **kwargs
         )
@@ -170,28 +250,298 @@ def _get_dist_urls(ctx, *, default_index, index_urls, index_url_overrides, sourc
         results[index_url] = download.wait()
 
     found_on_index = {}
-    for index_url, result in results.items():
+
+    # Walk the indexes in the declared order. The `results` dict has cache hits
+    # inserted before downloads, so its order depends on what is cached.
+    for index_url in index_urls:
+        result = results[index_url]
         for pkg in sources:
-            if pkg in found_on_index:
-                # We have already found the package, skip searching for it in
-                # other indexes.
-                #
-                # If we wanted to merge all of the index results, we would have to continue here
-                # and in the outer function process merging of the results.
-                continue
-
-            found = result.output.get(pkg)
-            if not found:
-                continue
-
-            # Ignore the URL here because we know how to construct it.
-
-            found_on_index[pkg] = _normalize_url("{}/{}/".format(
-                index_url,
-                pkg.replace("_", "-"),  # Use the official normalization for URLs
-            ))
+            if result.output.get(pkg):
+                found_on_index.setdefault(pkg, []).append(index_url)
 
     return found_on_index
+
+def _page_url(index_url, pkg):
+    return _normalize_url("{}/{}/".format(
+        index_url,
+        pkg.replace("_", "-"),  # Use the official normalization for URLs
+    ))
+
+def _read_pages(ctx, *, urls, versions, read_simpleapi, block, **kwargs):
+    """Read the package pages in parallel.
+
+    Args:
+        ctx: The module_ctx or repository_ctx.
+        urls: {type}`dict[str, str]` the package page URL for each package.
+        versions: {type}`dict[str, list[str]]` the versions to store as facts
+            for each package. The pages of the other packages are not stored.
+        read_simpleapi: the function to read the Simple API.
+        block: {type}`bool` whether to download one page at a time.
+        **kwargs: passed to `read_simpleapi`.
+
+    Returns:
+        {type}`dict[str, struct]` the parsed package page for each package.
+    """
+    downloads = {}
+    contents = {}
+    for pkg, url in urls.items():
+        result = read_simpleapi(
+            ctx = ctx,
+            url = url,
+            versions = versions.get(pkg),
+            block = block,
+            parse_index = False,
+            **kwargs
+        )
+        if hasattr(result, "wait"):
+            # We will process it in a separate loop:
+            downloads[pkg] = result
+        else:
+            contents[pkg] = result.output
+
+    for pkg, d in downloads.items():
+        # If we use `block` == False, then we need to have a second loop that
+        # is collecting all of the results as they were being downloaded in
+        # parallel.
+        contents[pkg] = d.wait().output
+
+    return contents
+
+def _resolve_locked(sources, indexes, read_pages):
+    """Find each locked hash on the first index that serves it.
+
+    The indexes are read in the declared order, and an index is read only
+    for the packages that still have hashes that were not found.
+
+    Args:
+        sources: {type}`dict[str, dict[str, list[str]]]` the locked hashes for
+            each version of each package.
+        indexes: {type}`dict[str, list[str]]` the indexes that have each
+            package, see {obj}`_find_indexes`.
+        read_pages: the function to read the package pages, see
+            {obj}`_read_pages`.
+
+    Returns:
+        {type}`dict[str, dict[str, struct]]` for each package, the locked
+        distribution for each found hash, see {obj}`_locked_result`.
+    """
+
+    # A package that no index has is left out, the same as for the packages
+    # without locked hashes.
+    found = {pkg: {} for pkg in sources if pkg in indexes}
+    max_indexes = 0
+    for candidates in indexes.values():
+        max_indexes = max(max_indexes, len(candidates))
+
+    for i in range(max_indexes):
+        urls = {}
+        index_by_pkg = {}
+        for pkg, found_dists in found.items():
+            candidates = indexes[pkg]
+            if i < len(candidates) and _has_missing(sources[pkg], found_dists):
+                index_by_pkg[pkg] = candidates[i]
+                urls[pkg] = _page_url(candidates[i], pkg)
+
+        if not urls:
+            break
+
+        # Read the pages without storing them as facts, the found
+        # distributions are stored by hash instead.
+        for pkg, page in read_pages(urls, {}).items():
+            _find_hashes(
+                found[pkg],
+                sources[pkg],
+                index_url = index_by_pkg[pkg],
+                page_url = urls[pkg],
+                page = page,
+            )
+
+    return found
+
+def _has_missing(versions, found):
+    for hashes in versions.values():
+        for digest in hashes:
+            if digest not in found:
+                return True
+
+    return False
+
+def _find_hashes(found, versions, *, index_url, page_url, page):
+    """Add the locked hashes that the page serves and were not found yet.
+
+    Args:
+        found: {type}`dict[str, struct]` the found distributions, modified in
+            place.
+        versions: {type}`dict[str, list[str]]` the locked hashes.
+        index_url: {type}`str` the index URL of the page.
+        page_url: {type}`str` the URL of the package page.
+        page: {type}`struct` the parsed package page.
+    """
+    for hashes in versions.values():
+        for digest in hashes:
+            dist = page.whls.get(digest) or page.sdists.get(digest)
+            if not dist or digest in found:
+                continue
+
+            found[digest] = struct(
+                index_url = index_url,
+                url = _relative_url(page_url, dist.url),
+                filename = dist.filename,
+                yanked = dist.yanked,
+            )
+
+def _relative_url(page_url, url):
+    """Return the URL relative to the package page if it is on the same host.
+
+    This keeps the lockfile small. The URL is kept as is if it is on another
+    host, or if it is already relative.
+
+    Args:
+        page_url: {type}`str` the URL of the package page, ending with `/`.
+        url: {type}`str` the URL of the file from the package page.
+
+    Returns:
+        {type}`str` the URL relative to the package page, a path from the
+        root of the host or the URL as is.
+    """
+    if url.startswith(page_url):
+        return url[len(page_url):]
+
+    scheme, sep, rest = page_url.partition("://")
+    if not sep:
+        return url
+
+    host, _, _ = rest.partition("/")
+    origin = scheme + sep + host
+    if url.startswith(origin + "/"):
+        return url[len(origin):]
+
+    return url
+
+def _from_locked_facts(pkg, versions, indexes, cache):
+    """Return the package from the facts if every locked hash is in them.
+
+    Args:
+        pkg: {type}`str` the normalized package name.
+        versions: {type}`dict[str, list[str]]` the locked hashes.
+        indexes: {type}`list[str]` the configured indexes for the package.
+        cache: {type}`struct` the `pypi_cache` instance.
+
+    Returns:
+        The same as {obj}`_locked_result` or `None` if a hash is missing.
+    """
+    found = {}
+    skipped = {}
+    for version, hashes in versions.items():
+        version_skipped = cache.get_skipped(pkg, version)
+        for digest in hashes:
+            if digest in version_skipped:
+                skipped[digest] = True
+                continue
+
+            dist = cache.get_locked(pkg, version, digest)
+
+            # Ignore the facts from an index that is no longer configured.
+            if not dist or dist.index_url not in indexes:
+                return None
+
+            found[digest] = dist
+
+    return _locked_result(
+        pkg,
+        versions,
+        indexes,
+        found,
+        skipped = skipped,
+        cache = cache,
+    )
+
+def _locked_result(pkg, versions, indexes, found, *, skipped, cache):
+    """Build the package sources from the found locked hashes.
+
+    The found hashes are stored as facts, so that the next evaluation does not
+    need to call the indexes. The wheels that no configured platform can
+    select are only listed, so that the lockfile stays small.
+
+    Args:
+        pkg: {type}`str` the normalized package name.
+        versions: {type}`dict[str, list[str]]` the locked hashes.
+        indexes: {type}`list[str]` the configured indexes for the package.
+        found: {type}`dict[str, struct]` the found distribution for each hash.
+            The struct has the `index_url` of the index that serves it, the
+            `url` that may be relative to the package page on that index, the
+            `filename` and the `yanked` reason or `None`.
+        skipped: {type}`dict[str, bool]` the hashes of the wheels that no
+            configured platform can select, from the facts.
+        cache: {type}`struct` the `pypi_cache` instance.
+
+    Returns:
+        {type}`struct` the same as the values of {obj}`simpleapi_download`.
+        The `index_url` is the package page on the first index that serves a
+        stored hash. The URLs of the files from other indexes are absolute.
+        The `unselectable` dict has the hashes of the skipped wheels.
+    """
+    kept = {}
+    unselectable = {}
+    for version, hashes in versions.items():
+        version_skipped = []
+        for digest in hashes:
+            locked = found.get(digest)
+            if digest in skipped:
+                version_skipped.append(digest)
+            elif not locked:
+                continue
+            elif cache.is_selectable(locked.filename):
+                kept[digest] = version
+            else:
+                version_skipped.append(digest)
+
+        cache.set_skipped(pkg, version, version_skipped)
+        for digest in version_skipped:
+            unselectable[digest] = True
+
+    used = {found[digest].index_url: True for digest in kept}
+    primary = indexes[0]
+    for index_url in indexes:
+        if index_url in used:
+            primary = index_url
+            break
+
+    whls = {}
+    sdists = {}
+    hashes_by_version = {}
+    for digest, version in kept.items():
+        locked = found[digest]
+        cache.set_locked(pkg, version, digest, locked)
+        url = locked.url
+        if locked.index_url != primary:
+            url = urllib.absolute_url(_page_url(locked.index_url, pkg), url)
+
+        dist = struct(
+            digest = digest,
+            filename = locked.filename,
+            version = version,
+            metadata_url = "",
+            metadata_sha256 = "",
+            url = url,
+            yanked = locked.yanked,
+        )
+        if locked.filename.endswith(".whl"):
+            whls[digest] = dist
+        else:
+            sdists[digest] = dist
+        hashes_by_version.setdefault(version, []).append(digest)
+
+    return struct(
+        sdists = sdists,
+        whls = whls,
+        hashes_by_version = {
+            version: sorted(digests)
+            for version, digests in hashes_by_version.items()
+        },
+        index_url = _page_url(primary, pkg),
+        unselectable = unselectable,
+    )
 
 def _normalize_url(url):
     return urllib.strip_empty_path_segments(url)
@@ -296,4 +646,5 @@ def _with_index_url(index_url, values):
         whls = values.whls,
         hashes_by_version = values.hashes_by_version,
         index_url = index_url,
+        unselectable = {},
     )

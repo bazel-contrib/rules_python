@@ -8,6 +8,9 @@ In the future the same will be used to:
 - Store PyPI index query results as facts in the MODULE.bazel.lock file
 """
 
+load("@bazel_skylib//lib:types.bzl", "types")
+load(":parse_whl_name.bzl", "parse_whl_name")
+load(":select_whl.bzl", "select_whl")
 load(":version_from_filename.bzl", "version_from_filename")
 
 # This value should be changed whenever the storage format changes.
@@ -21,9 +24,16 @@ load(":version_from_filename.bzl", "version_from_filename")
 #      `<distribution>@<root_url>`. Each distribution URL maps to a single
 #      string with only the information that cannot be derived from the URL:
 #      `<digest>[|<filename>[|<yanked>]]`.
-_FACT_VERSION = "v3"
+# v4: distributions for requirements with hashes are keyed by
+#      `<distribution>==<version>@<digest>` and map to
+#      `[<index_url>, <url>[, <filename>[, <yanked>]]]`. The locked wheels
+#      that no configured platform can select are listed under
+#      `<distribution>==<version>` for the `wheel_filter` platforms.
+_FACT_VERSION = "v4"
 
-def pypi_cache(mctx = None, store = None):
+_NOOP_LOGGER = struct(debug = lambda *_args, **_kwargs: None)
+
+def pypi_cache(mctx = None, store = None, wheel_platforms = None):
     """The cache for PyPI index queries.
 
     Currently the key is of the following structure:
@@ -32,6 +42,10 @@ def pypi_cache(mctx = None, store = None):
     Args:
         mctx: The module context
         store: The in-memory store, should implement dict interface for get and setdefault
+        wheel_platforms: {type}`list[struct] | None` the target platforms of
+            all hubs that read the index, as the values of
+            `hub_builder.bzl%hub_platforms`. If set, the facts store only the
+            locked wheels that one of them can select.
 
     Returns:
         A cache struct
@@ -43,9 +57,38 @@ def pypi_cache(mctx = None, store = None):
     self = struct(
         _mcache = mcache,
         _facts = fcache,
+        _wheel_filter = _wheel_filter(wheel_platforms),
         setdefault = lambda key, parsed_result: _pypi_cache_setdefault(self, key, parsed_result),
         get = lambda key: _pypi_cache_get(self, key),
         get_facts = lambda: _pypi_cache_get_facts(self),
+        get_locked = lambda pkg, version, digest: _pypi_cache_get_locked(
+            self,
+            pkg,
+            version,
+            digest,
+        ),
+        set_locked = lambda pkg, version, digest, dist: _pypi_cache_set_locked(
+            self,
+            pkg,
+            version,
+            digest,
+            dist,
+        ),
+        is_selectable = lambda filename: _is_selectable(
+            self._wheel_filter,
+            filename,
+        ),
+        get_skipped = lambda pkg, version: _pypi_cache_get_skipped(
+            self,
+            pkg,
+            version,
+        ),
+        set_skipped = lambda pkg, version, digests: _pypi_cache_set_skipped(
+            self,
+            pkg,
+            version,
+            digests,
+        ),
     )
 
     # buildifier: enable=uninitialized
@@ -91,10 +134,11 @@ def _pypi_cache_get(self, key):
     # cache is empty, we will attempt to read from facts, however, reading from memory
     # first allows us to not parse the contents of the lock file that may add up.
     cached = _filter_packages(self._mcache.get(real_url), versions)
-    if not self._facts:
+    if not versions or not self._facts:
+        # Without versions the result is only cached in memory.
         return cached
 
-    if not cached and versions:
+    if not cached:
         # Could not get from in-memory, read from lockfile facts
         cached = self._facts.get(index_url, versions)
     else:
@@ -104,6 +148,161 @@ def _pypi_cache_get(self, key):
         self._facts.setdefault(index_url, cached)
 
     return cached
+
+def _pypi_cache_get_locked(self, pkg, version, digest):
+    """Return the distribution that serves a locked hash from the facts.
+
+    Args:
+        self: {type}`struct` The self of this implementation.
+        pkg: {type}`str` The normalized package name.
+        version: {type}`str` The locked version.
+        digest: {type}`str` The locked `<algo>:<digest>` hash.
+
+    Returns:
+        {type}`struct | None` with `index_url`, `url`, `filename` and `yanked`
+        or `None` if the hash is not in the facts.
+    """
+    if not self._facts:
+        return None
+
+    entry = self._facts.get_entry(_locked_fact_key(pkg, version, digest))
+    if not _is_locked_entry(entry):
+        # Defensive: the facts come from a user-editable lockfile.
+        return None
+
+    return _decode_locked_entry(entry)
+
+def _pypi_cache_set_locked(self, pkg, version, digest, dist):
+    """Store the distribution that serves a locked hash as a fact.
+
+    Args:
+        self: {type}`struct` The self of this implementation.
+        pkg: {type}`str` The normalized package name.
+        version: {type}`str` The locked version.
+        digest: {type}`str` The locked `<algo>:<digest>` hash.
+        dist: {type}`struct` with `index_url`, `url`, `filename` and
+            `yanked`, see {obj}`_pypi_cache_get_locked`.
+    """
+    if not self._facts:
+        return
+
+    self._facts.set_entry(
+        _locked_fact_key(pkg, version, digest),
+        _encode_locked_entry(dist),
+    )
+
+def _pypi_cache_get_skipped(self, pkg, version):
+    """Return the locked wheels that no configured platform can select.
+
+    Args:
+        self: {type}`struct` The self of this implementation.
+        pkg: {type}`str` The normalized package name.
+        version: {type}`str` The locked version.
+
+    Returns:
+        {type}`list[str]` the `<algo>:<digest>` hashes. The list from the
+        lockfile is used only if it was stored for the same platforms.
+    """
+    if not self._facts or not self._wheel_filter:
+        return []
+
+    key = _skipped_fact_key(pkg, version)
+    same_filter = self._facts.known_facts.get(
+        "wheel_filter",
+    ) == self._wheel_filter.key
+    if key not in self._facts.facts and not same_filter:
+        return []
+
+    digests = self._facts.get_entry(key)
+    if not types.is_list(digests):
+        return []
+
+    return digests
+
+def _pypi_cache_set_skipped(self, pkg, version, digests):
+    """Store the locked wheels that no configured platform can select.
+
+    Args:
+        self: {type}`struct` The self of this implementation.
+        pkg: {type}`str` The normalized package name.
+        version: {type}`str` The locked version.
+        digests: {type}`list[str]` the sorted `<algo>:<digest>` hashes.
+    """
+    if not self._facts or not digests:
+        return
+
+    self._facts.facts["wheel_filter"] = self._wheel_filter.key
+    self._facts.set_entry(_skipped_fact_key(pkg, version), digests)
+
+def _wheel_filter(wheel_platforms):
+    """Return the filter for the locked wheels to store.
+
+    The `key` identifies the platforms, so that the skipped wheels that were
+    stored for other platforms are not used. It has only the major and minor
+    Python version, because the wheel tags do not depend on the patch version.
+
+    Args:
+        wheel_platforms: {type}`list[struct] | None` see {obj}`pypi_cache`.
+
+    Returns:
+        {type}`struct | None` the filter or `None` to store all wheels.
+    """
+    if not wheel_platforms:
+        return None
+
+    platforms = {}
+    for p in wheel_platforms:
+        key = "|".join([
+            p.env["implementation_name"],
+            ".".join(p.env["python_full_version"].split(".")[:2]),
+            ",".join(p.whl_abi_tags),
+            ",".join(p.whl_platform_tags),
+        ])
+        platforms[key] = p
+
+    return struct(
+        key = sorted(platforms.keys()),
+        platforms = platforms.values(),
+        # `_is_selectable` results by the wheel tags, which many wheels share.
+        selectable_by_tags = {},
+    )
+
+def _is_selectable(wheel_filter, filename):
+    """Return whether a configured platform can select the distribution.
+
+    Args:
+        wheel_filter: {type}`struct | None` see {obj}`_wheel_filter`.
+        filename: {type}`str` the filename of the distribution.
+
+    Returns:
+        {type}`bool` `True` for sdists, for all files without a filter and
+        for the wheels that one of the platforms can select.
+    """
+    if wheel_filter == None or not filename.endswith(".whl"):
+        return True
+
+    parsed = parse_whl_name(filename)
+    tags = "-".join([parsed.python_tag, parsed.abi_tag, parsed.platform_tag])
+    if tags not in wheel_filter.selectable_by_tags:
+        wheel_filter.selectable_by_tags[tags] = _is_selectable_by_any(
+            wheel_filter.platforms,
+            struct(filename = filename),
+        )
+    return wheel_filter.selectable_by_tags[tags]
+
+def _is_selectable_by_any(platforms, dist):
+    for p in platforms:
+        if select_whl(
+            whls = [dist],
+            python_version = p.env["python_full_version"],
+            implementation_name = p.env["implementation_name"],
+            whl_abi_tags = p.whl_abi_tags,
+            whl_platform_tags = p.whl_platform_tags,
+            logger = _NOOP_LOGGER,
+        ):
+            return True
+
+    return False
 
 def _pypi_cache_get_facts(self):
     if not self._facts:
@@ -189,6 +388,8 @@ def facts_cache(known_facts, facts_version = _FACT_VERSION):
         A struct that has:
             * `get` method for getting values from the facts cache.
             * `setdefault` method for setting values in the cache.
+            * `get_entry` method for getting a single fact by its key.
+            * `set_entry` method for setting a single fact by its key.
             * `facts` attribute that should be passed to the {obj}`module_ctx.extension_metadata` to persist facts.
     """
     if known_facts == None:
@@ -205,9 +406,46 @@ def facts_cache(known_facts, facts_version = _FACT_VERSION):
             facts_version,
         ),
         setdefault = lambda url, value: _store_facts(facts, facts_version, url, value),
+        get_entry = lambda key: _get_entry(
+            facts,
+            known_facts,
+            key,
+            facts_version,
+        ),
+        set_entry = lambda key, value: _set_entry(
+            facts,
+            key,
+            value,
+            facts_version,
+        ),
         known_facts = known_facts,
         facts = facts,
     )
+
+def _get_entry(facts, known_facts, key, facts_version):
+    """Return a fact from this evaluation or from the lockfile.
+
+    Args:
+        facts: {type}`dict` The facts of this evaluation.
+        known_facts: The facts from the lockfile.
+        key: {type}`str` The fact key.
+        facts_version: {type}`str` The version of the facts schema.
+
+    Returns:
+        The fact value or `None`.
+    """
+    if key in facts:
+        return facts[key]
+
+    if known_facts.get("fact_version") != facts_version:
+        # cannot trust known facts, different version that we know how to parse
+        return None
+
+    return known_facts.get(key)
+
+def _set_entry(facts, key, value, facts_version):
+    facts["fact_version"] = facts_version
+    facts[key] = value
 
 def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_version):
     if known_facts.get("fact_version") != facts_version:
@@ -317,8 +555,19 @@ def _store_facts(facts, fact_version, index_url, value):
       "<distribution>@<root_url>": {
         "<dist url>": "<encoded entry>",  # see `_encode_dist_entry`
       },
+
+      # For requirements with hashes, e.g.
+      # `foo==1.0@sha256:deadbeef`, see `_encode_locked_entry`
+      "<distribution>==<version>@<digest>": ["<index_url>", "<url>"],
+
+      # The locked wheels that no `wheel_filter` platform can select.
+      "<distribution>==<version>": ["<digest>"],
+      "wheel_filter": ["<impl>|<major.minor>|<abi tags>|<platform tags>"],
     }
     ```
+
+    The facts for requirements with hashes are stored by
+    {obj}`_pypi_cache_set_locked` instead of this function.
 
     Adding a new field to the encoded entry requires bumping `_FACT_VERSION`.
     """
@@ -435,3 +684,89 @@ def _decode_dist_entry(entry, url):
         _, _, filename = url.rpartition("/")
 
     return filename, digest, yanked
+
+def _locked_fact_key(pkg, version, digest):
+    """Return the fact key for a locked hash.
+
+    The key is `<distribution>==<version>@<digest>`, so that the lockfile
+    entries are grouped by the package name. The `==` keeps it distinct from
+    the other keys.
+
+    Args:
+        pkg: {type}`str` The normalized package name.
+        version: {type}`str` The locked version.
+        digest: {type}`str` The locked `<algo>:<digest>` hash.
+
+    Returns:
+        {type}`str` The fact key, e.g. `foo==1.0@sha256:deadbeef`.
+    """
+    return "{}=={}@{}".format(pkg, version, digest)
+
+def _skipped_fact_key(pkg, version):
+    """Return the fact key for the locked wheels that are not stored.
+
+    Args:
+        pkg: {type}`str` The normalized package name.
+        version: {type}`str` The locked version.
+
+    Returns:
+        {type}`str` The fact key, e.g. `foo==1.0`.
+    """
+    return "{}=={}".format(pkg, version)
+
+def _encode_locked_entry(dist):
+    """Encode the distribution that serves a locked hash.
+
+    The format is `[<index_url>, <url>[, <filename>[, <yanked>]]]`. The
+    filename is stored only if it is not the URL basename or if the
+    distribution is yanked, in which case it may be empty. See
+    {obj}`_encode_dist_entry` for the same rules. The URL may be relative to
+    the package page on the index.
+
+    Args:
+        dist: {type}`struct` with `index_url`, `url`, `filename` and `yanked`.
+
+    Returns:
+        {type}`list[str]` The compact representation of the distribution.
+    """
+    entry = [dist.index_url, dist.url]
+    _, _, default_filename = dist.url.rpartition("/")
+    filename = "" if dist.filename == default_filename else dist.filename
+    if dist.yanked != None:
+        entry.extend([filename, dist.yanked])
+    elif filename:
+        entry.append(filename)
+    return entry
+
+def _is_locked_entry(entry):
+    if not types.is_list(entry) or len(entry) < 2 or len(entry) > 4:
+        return False
+
+    for value in entry:
+        if not types.is_string(value):
+            return False
+
+    return True
+
+def _decode_locked_entry(entry):
+    """Decode the distribution that serves a locked hash.
+
+    Args:
+        entry: {type}`list[str]` The value created by
+            {obj}`_encode_locked_entry`.
+
+    Returns:
+        {type}`struct` with `index_url`, `url`, `filename` and `yanked`.
+    """
+    index_url = entry[0]
+    url = entry[1]
+    filename = entry[2] if len(entry) > 2 else ""
+    if not filename:
+        _, _, filename = url.rpartition("/")
+
+    return struct(
+        index_url = index_url,
+        url = url,
+        filename = filename,
+        yanked = entry[3] if len(entry) > 3 else None,
+    )

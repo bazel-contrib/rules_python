@@ -22,6 +22,7 @@ load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buil
 load("//python/private/pypi:hub_builder.bzl", _hub_builder = "hub_builder")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:parse_simpleapi_html.bzl", "parse_simpleapi_html")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:platform.bzl", _plat = "platform")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pypi_cache.bzl", "pypi_cache")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:simpleapi_download.bzl", "simpleapi_download")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")  # buildifier: disable=bzl-visibility
 load("//tests/pypi/extension:pip_parse.bzl", _parse = "pip_parse")
@@ -53,6 +54,15 @@ simple==0.0.1 \
 def _default_whl_abi_tags(os, cpu, freethreaded):
     platform = "{}_{}{}".format(os, cpu, freethreaded)
     return default_platforms()[platform]["whl_abi_tags"]
+
+def _simpleapi_download(read_simpleapi):
+    """Return the real `simpleapi_download` with a mocked `read_simpleapi`."""
+    return lambda ctx, cache, **kwargs: simpleapi_download(
+        ctx,
+        cache = pypi_cache(),
+        read_simpleapi = read_simpleapi,
+        **kwargs
+    )
 
 def hub_builder(
         env,
@@ -665,11 +675,7 @@ def _test_simple_extras_vs_no_extras_simpleapi(env):
 
     builder = hub_builder(
         env,
-        simpleapi_download_fn = lambda *args, **kwargs: simpleapi_download(
-            read_simpleapi = mockread_simpleapi,
-            *args,
-            **kwargs
-        ),
+        simpleapi_download_fn = _simpleapi_download(mockread_simpleapi),
     )
     builder.pip_parse(
         mocks.mctx(
@@ -757,11 +763,7 @@ def _test_simple_sha512_simpleapi(env):
 
     builder = hub_builder(
         env,
-        simpleapi_download_fn = lambda *args, **kwargs: simpleapi_download(
-            read_simpleapi = mockread_simpleapi,
-            *args,
-            **kwargs
-        ),
+        simpleapi_download_fn = _simpleapi_download(mockread_simpleapi),
     )
     builder.pip_parse(
         mocks.mctx(
@@ -1097,11 +1099,7 @@ def _test_torch_experimental_index_url(env):
             "python_3_12_host": "unit_test_interpreter_target",
         },
         minor_mapping = {"3.12": "3.12.19"},
-        simpleapi_download_fn = lambda *args, **kwargs: simpleapi_download(
-            read_simpleapi = mockread_simpleapi,
-            *args,
-            **kwargs
-        ),
+        simpleapi_download_fn = _simpleapi_download(mockread_simpleapi),
     )
     builder.pip_parse(
         mocks.mctx(
@@ -1314,6 +1312,7 @@ simple==0.0.1 --hash=sha256:deadb00f
                     sdists = {},
                     hashes_by_version = {},
                     index_url = test.expect_index_url,
+                    unselectable = {},
                 ),
             }
 
@@ -1379,7 +1378,7 @@ simple==0.0.1 --hash=sha256:deadb00f
                 index_url_overrides = {},
                 netrc = None,
                 sources = {
-                    "simple": ["0.0.1"],
+                    "simple": {"0.0.1": ["sha256:deadb00f"]},
                 },
             ),
             "cache": {},
@@ -1506,6 +1505,7 @@ def _test_simple_get_index(env):
                     "0.0.4": ["sha256:deadb44f"],
                 },
                 index_url = "https://pypi.org/simple",
+                unselectable = {},
             ),
             "simple": struct(
                 whls = {
@@ -1541,6 +1541,7 @@ def _test_simple_get_index(env):
                     "0.0.3": ["sha256:deadbeef"],
                 },
                 index_url = "https://with_index_url",
+                unselectable = {},
             ),
         }
 
@@ -1778,10 +1779,12 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
                 index_url_overrides = {},
                 netrc = None,
                 sources = {
-                    "pip_fallback": ["0.0.1"],
-                    "plat_pkg": ["0.0.4"],
-                    "simple": ["0.0.1"],
-                    "some_other_pkg": ["0.0.1"],
+                    "pip_fallback": {"0.0.1": []},
+                    "plat_pkg": {"0.0.4": []},
+                    "simple": {
+                        "0.0.1": ["sha256:deadb00f", "sha256:deadbeef"],
+                    },
+                    "some_other_pkg": {"0.0.1": []},
                 },
             ),
             "cache": {},

@@ -79,6 +79,9 @@ foo==0.0.2; python_full_version >= '3.10.0' \
 boo==0.0.4; python_full_version < '3.10.0' \
     --hash=sha256:deadbaaf
 """,
+        "requirements_no_hash": """\
+foo==0.0.2
+""",
         "requirements_optional_hash": """
 bar==0.0.4 @ https://example.org/bar-0.0.4.whl
 foo==0.0.5 @ https://example.org/foo-0.0.5.whl --hash=sha256:deadbeef
@@ -751,6 +754,7 @@ def _test_overlapping_shas_with_index_results(env):
         get_index_urls = lambda _, __, **kwargs: {
             "foo": struct(
                 index_url = "https://example.com",
+                unselectable = {},
                 sdists = {
                     "sha256:5d15t": struct(
                         url = "sdist",
@@ -830,6 +834,7 @@ def _test_non_sha256_hash_matching(env):
         get_index_urls = lambda _, __, **kwargs: {
             "foo": struct(
                 index_url = "https://example.com",
+                unselectable = {},
                 sdists = {},
                 whls = {
                     "sha512:deadbeef": struct(
@@ -898,6 +903,7 @@ def _test_get_index_urls_different_versions(env):
         get_index_urls = lambda _, __, **kwargs: {
             "foo": struct(
                 index_url = "",
+                unselectable = {},
                 sdists = {},
                 whls = {
                     "sha256:deadb11f": struct(
@@ -976,7 +982,7 @@ def _test_get_index_urls_cross_platform(env):
     calls = []
 
     def _get_index_urls(_, distributions, **__):
-        calls.append({k: list(v) for k, v in distributions.items()})
+        calls.append(distributions)
         return {}
 
     parse_requirements(
@@ -1006,12 +1012,45 @@ def _test_get_index_urls_cross_platform(env):
     #   - bar: 0.0.1 from requirements_windows only
     env.expect.that_collection(calls).contains_exactly([
         {
-            "bar": ["0.0.1"],
-            "foo": ["0.0.2", "0.0.3"],
+            "bar": {"0.0.1": ["sha256:deadb00f"]},
+            "foo": {
+                "0.0.2": ["sha256:deadbeef"],
+                "0.0.3": [
+                    "sha256:5d15t",
+                    "sha256:deadb11f",
+                    "sha256:deadbaaf",
+                ],
+            },
         },
     ])
 
 _tests.append(_test_get_index_urls_cross_platform)
+
+def _test_get_index_urls_without_hashes(env):
+    """Verifies that a package with a line without hashes is not locked."""
+    calls = []
+
+    def _get_index_urls(_, distributions, **__):
+        calls.append(distributions)
+        return {}
+
+    parse_requirements(
+        requirements_by_platform = {
+            "requirements_no_hash": ["cp39_osx_x86_64"],
+            "requirements_windows": [],
+        },
+        platforms = _make_platforms(["cp39_osx_x86_64"]),
+        get_index_urls = _get_index_urls,
+    )
+
+    env.expect.that_collection(calls).contains_exactly([
+        {
+            "bar": {"0.0.1": ["sha256:deadb00f"]},
+            "foo": {"0.0.2": []},
+        },
+    ])
+
+_tests.append(_test_get_index_urls_without_hashes)
 
 def _test_get_index_urls_single_py_version(env):
     """Test index URL matching when only a single Python version is used."""
@@ -1035,6 +1074,7 @@ def _test_get_index_urls_single_py_version(env):
         get_index_urls = lambda _, __, **kwargs: {
             "foo": struct(
                 index_url = "",
+                unselectable = {},
                 sdists = {},
                 whls = {
                     "sha256:deadb11f": struct(

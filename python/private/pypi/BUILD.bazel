@@ -166,6 +166,7 @@ bzl_library(
         ":whl_library",
         "//python/private:auth",
         "//python/private:envvars",
+        "//python/private:full_version",
         "//python/private:normalize_name",
         "//python/private:pyproject_utils",
         "//python/private:repo_utils",
@@ -390,7 +391,12 @@ bzl_library(
 bzl_library(
     name = "pypi_cache",
     srcs = ["pypi_cache.bzl"],
-    deps = [":version_from_filename"],
+    deps = [
+        ":parse_whl_name",
+        ":select_whl",
+        ":version_from_filename",
+        "@bazel_skylib//lib:types",
+    ],
 )
 
 bzl_library(
