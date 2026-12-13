@@ -51,6 +51,10 @@ _SHARED_CACHE_ENV = "RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE"
 # `rules_python_integration_test()`.
 _BAZEL_VERSION_ENV = "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION"
 
+# The directory under the outer Bazel's output user root that holds the
+# shared caches. It is short to keep the Windows paths short.
+_SHARED_CACHE_DIR = "rpi_cache"
+
 # The inner Bazel servers are short-lived, so start the repo contents cache
 # garbage collection soon after they go idle, and drop entries the tests
 # haven't used for a week.
@@ -58,15 +62,75 @@ _REPO_CONTENTS_CACHE_GC_IDLE_DELAY = "1m"
 _REPO_CONTENTS_CACHE_GC_MAX_AGE = "7d"
 
 
-def _shares_cache(bazel_version: str) -> bool:
-    """Whether the inner Bazel has the repo contents cache (Bazel 8+).
+def _parse_bazel_version(bazel_version: str) -> tuple[int, int, int]:
+    """Parses a Bazel version, e.g. "9.3.1" or "10.0.0rc2".
 
-    `self` is the Bazel of `.bazelversion`, which is 8 or later.
+    `self` is the Bazel of `.bazelversion`, which the macro can't read. It is
+    assumed to be at least 9.0.1, so it is treated as the newest version.
+
+    Returns:
+        The (major, minor, patch) version, or (0, 0, 0) if it is unknown.
     """
     if bazel_version == "self":
+        return (9999, 0, 0)
+    match = re.match(r"(\d+)\.(\d+)\.(\d+)", bazel_version)
+    if not match:
+        return (0, 0, 0)
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def _has_portable_repo_contents_cache(version: tuple[int, int, int]) -> bool:
+    """Whether the repo contents cache can be shared across output bases.
+
+    Before Bazel replants symlinks in a repo as relative ones when moving it
+    into the repo contents cache (bazelbuild/bazel#28582, in 9.0.1 and
+    backported to 8.8.0 in bazelbuild/bazel#30034), absolute symlinks such as
+    the `python` one of the interpreter repos point into the output base that
+    fetched the repo, and dangle once it's gone (#4495, #4605). Every test
+    has its own inner output base, so only share the cache when it is fixed.
+    """
+    if version >= (9, 0, 1):
         return True
-    major, _, _ = bazel_version.partition(".")
-    return major.isdigit() and int(major) >= 8
+    return (8, 8, 0) <= version < (9, 0, 0)
+
+
+def shared_cache_root(
+    outer_test_tmpdir: pathlib.PurePath, environ: Mapping[str, str]
+) -> pathlib.PurePath | None:
+    """Returns the directory for the caches shared by all inner Bazels.
+
+    The outer `TEST_TMPDIR` is under the outer Bazel's `execroot`, e.g.
+    `<output_user_root>/<hash>/execroot/_main/_tmp/<hash>`, so the caches go
+    in the outer output user root, e.g. `~/.cache/bazel/_bazel_<user>` or
+    `C:\\b`. It is the same for all tests of a CI job, is often kept by the CI
+    agent and is short on Windows. If `TEST_TMPDIR` isn't under an `execroot`,
+    e.g. with `--test_tmpdir`, the caches go under the home directory instead.
+
+    Args:
+        outer_test_tmpdir: The `TEST_TMPDIR` of the outer Bazel.
+        environ: The environment of the test.
+
+    Returns:
+        The cache directory, or None if neither is available.
+    """
+    for parent in outer_test_tmpdir.parents:
+        if parent.name == "execroot":
+            return parent.parent.parent / _SHARED_CACHE_DIR
+    home = environ.get("HOME", "") or environ.get("USERPROFILE", "")
+    if not home:
+        return None
+    return type(outer_test_tmpdir)(home) / ".cache" / "rules_python_integration"
+
+
+def _rc_value(path: pathlib.PurePath) -> str:
+    """Quotes a path for a bazelrc file.
+
+    Bazel's rc file parser treats a backslash as an escape character and
+    splits words on whitespace, so use forward slashes, which Bazel also
+    accepts on Windows, and quote the value.
+    """
+    value = path.as_posix().replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{value}"'
 
 
 def shared_cache_bazelrc(
@@ -77,38 +141,43 @@ def shared_cache_bazelrc(
     The inner Bazel keeps its `output_user_root`, and with it the default
     repository cache, under the test's `TEST_TMPDIR`, so every test downloads
     and fetches all external repositories again. Pointing all tests at one
-    repository cache and one repo contents cache under `$HOME/.cache` lets
-    them reuse downloads and fetched repositories. Bazel 8 disables the repo
+    repository cache, and on Bazel versions where it is safe, one repo
+    contents cache, lets them reuse downloads and fetched repositories; see
+    `shared_cache_root()` for the location. Bazel 8 disables the repo
     contents cache unless `--repo_contents_cache` is set, so it is set
-    explicitly. Bazel 7 has no repo contents cache and keeps its per-test
-    caches. The workspace `.bazelrc` is still read.
+    explicitly. Bazel 7 keeps its per-test caches. The workspace `.bazelrc`
+    is still read.
 
     Args:
         environ: The environment of the test.
         test_tmp_dir: Directory to write the rc file to.
 
     Returns:
-        The rc file to pass with `--bazelrc`, or None when `HOME` is unset,
-        on Windows, for Bazel 7 or an unknown Bazel version, or when the test
+        The rc file to pass with `--bazelrc`, or None when there is no cache
+        directory, for Bazel 7 or an unknown Bazel version, or when the test
         opts out with `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE=0`.
     """
-    if os.name == "nt" or environ.get(_SHARED_CACHE_ENV) == "0":
+    if environ.get(_SHARED_CACHE_ENV) == "0":
         return None
-    if not _shares_cache(environ.get(_BAZEL_VERSION_ENV, "")):
+    version = _parse_bazel_version(environ.get(_BAZEL_VERSION_ENV, ""))
+    if version < (8, 0, 0):
         return None
-    home = environ.get("HOME", "")
-    if not home:
-        return None
-    cache_dir = pathlib.Path(home) / ".cache" / "rules_python_integration"
-    bazelrc = test_tmp_dir / "shared_cache.bazelrc"
-    bazelrc.write_text(
-        f"common --repository_cache={cache_dir / 'repos'}\n"
-        f"common --repo_contents_cache={cache_dir / 'contents'}\n"
-        "common --repo_contents_cache_gc_idle_delay="
-        f"{_REPO_CONTENTS_CACHE_GC_IDLE_DELAY}\n"
-        "common --repo_contents_cache_gc_max_age="
-        f"{_REPO_CONTENTS_CACHE_GC_MAX_AGE}\n"
+    cache_root = shared_cache_root(
+        pathlib.Path(environ.get("TEST_TMPDIR", "")), environ
     )
+    if cache_root is None:
+        return None
+    lines = [f"common --repository_cache={_rc_value(cache_root / 'repos')}"]
+    if _has_portable_repo_contents_cache(version):
+        lines += [
+            f"common --repo_contents_cache={_rc_value(cache_root / 'contents')}",
+            "common --repo_contents_cache_gc_idle_delay="
+            + _REPO_CONTENTS_CACHE_GC_IDLE_DELAY,
+            "common --repo_contents_cache_gc_max_age="
+            + _REPO_CONTENTS_CACHE_GC_MAX_AGE,
+        ]
+    bazelrc = test_tmp_dir / "shared_cache.bazelrc"
+    bazelrc.write_text("".join(line + "\n" for line in lines))
     return bazelrc
 
 

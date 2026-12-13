@@ -171,8 +171,8 @@ def rules_python_integration_test(
                 # there doesn't appear to be a way to tell Bazel to limit their
                 # concurrency, only disable it entirely with exclusive.
                 "exclusive",
-                # The runner shares the inner Bazel caches under the user's
-                # home directory; see `runner.shared_cache_bazelrc()`.
+                # The runner shares the inner Bazel caches outside the
+                # test directory; see `runner.shared_cache_root()`.
                 "no-sandbox",
                 # The CI RBE setup can't successfully run these tests remotely.
                 "no-remote-exec",
