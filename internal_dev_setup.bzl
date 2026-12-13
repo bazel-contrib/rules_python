@@ -61,7 +61,7 @@ def rules_python_internal_setup():
     # this is only needed for loading their BUILD files. Bazel 9 and later
     # ignore the WORKSPACE files.
     # LINT.IfChange(workspace_bazel_binaries)
-    bazel_binaries(versions = ["7.7.0", "8.8.2"])
+    bazel_binaries(versions = ["7.7.2", "8.8.2"])
 
     # LINT.ThenChange(//MODULE.bazel:bazel_binaries)
     bazel_features_deps()
