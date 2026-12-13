@@ -336,8 +336,38 @@ def _which_describe_failure(binary_name, path):
         path_str = "\n".join(path_parts),
     )
 
-# Keeps the command line well below OS limits (notably on Windows).
-_MKDIR_BATCH_SIZE = 50
+# The most characters of path arguments for one `mkdir` call. Windows has the
+# smallest limit for a command line, 32767 characters including the program
+# and the quotes, so stay well below it. Other platforms allow much more.
+_MKDIR_MAX_ARGS_LEN = 24000
+
+def _batch_by_length(args, max_len):
+    """Splits `args` into consecutive batches that fit a command line.
+
+    Each argument counts with its quotes and a separator. An argument that is
+    longer than `max_len` gets a batch of its own.
+
+    Args:
+        args: {type}`list[str]` The arguments, in order.
+        max_len: {type}`int` The most characters of one batch.
+
+    Returns:
+        {type}`list[list[str]]` The batches.
+    """
+    batches = []
+    batch = []
+    batch_len = 0
+    for arg in args:
+        arg_len = len(arg) + 3
+        if batch and batch_len + arg_len > max_len:
+            batches.append(batch)
+            batch = []
+            batch_len = 0
+        batch.append(arg)
+        batch_len += arg_len
+    if batch:
+        batches.append(batch)
+    return batches
 
 def _mkdir(mrctx, path):
     path = mrctx.path(path)
@@ -366,11 +396,12 @@ def _mkdirs(mrctx, paths):
 
     Directories outside the repository root are created with batched
     `mkdir -p` invocations, so that e.g. a hundred directories do not take a
-    hundred process spawns. Failures are ignored, like with `mkdir`.
+    hundred process spawns. A batch holds as many paths as fit in a command
+    line. Failures are ignored, like with `mkdir`.
 
     Args:
         mrctx: module_ctx or repository_ctx.
-        paths: {type}`list[path | str]` The directories to create.
+        paths: {type}`list[path | str]` The absolute directories to create.
     """
     repo_root = str(mrctx.path("."))
     outside = []
@@ -387,10 +418,10 @@ def _mkdirs(mrctx, paths):
     mkdir_bin = mrctx.which("mkdir")
     if not mkdir_bin:
         return
-    for i in range(0, len(outside), _MKDIR_BATCH_SIZE):
+    for batch in _batch_by_length(outside, _MKDIR_MAX_ARGS_LEN):
         # A failed batch must not stop the later ones: failures are ignored,
         # and each batch holds unrelated directories.
-        mrctx.execute([mkdir_bin, "-p"] + outside[i:i + _MKDIR_BATCH_SIZE])
+        mrctx.execute([mkdir_bin, "-p"] + batch)
 
 def _norm_path(mrctx, p):
     p = str(p)
