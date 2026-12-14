@@ -34,7 +34,6 @@ def whl_library_deps_targets(
         include = [],
         hub_extras = None,
         deps_with_extras = False,
-        deps_without_extras = False,
         pkg_deprecation = None,
         group_deps = [],
         group_name = None,
@@ -98,14 +97,6 @@ def whl_library_deps_targets(
             `dep_template` to point to a hub repository, which has the
             `[<extra>]` targets for all of the extras in `hub_extras`. Without
             it the `pkg` targets of the dependencies are used, which include
-            the extras from their requirement lines.
-        deps_without_extras: {type}`bool` Use the `[]` targets for the
-            dependencies that are written without extras in `requires_dist`,
-            e.g. `Requires-Dist: bar` is a dependency on the `[]` target of
-            `bar`, and for the dependencies on the extras that are not
-            available. This needs `dep_template` to point to a hub
-            repository, which is where the value comes from. Without it the
-            `pkg` targets of the dependencies are used, which include all of
             the extras from their requirement lines.
         pkg_deprecation: {type}`str | None` The deprecation message of the
             `pkg` target. A hub passes no extras to its whl repositories, so
@@ -222,7 +213,6 @@ def whl_library_deps_targets(
         base = targets.base,
         deps_with_extras = deps_with_extras,
         available_extras = _available_extras(hub_extras, group_deps, py_library_label),
-        deps_without_extras = deps_without_extras,
     )
 
     settings = _config_settings(
@@ -441,8 +431,7 @@ def _parse_requires_dist(
         libraries,
         base,
         deps_with_extras,
-        available_extras,
-        deps_without_extras):
+        available_extras):
     reqs = parse_requires_dist(requires_dist)
     cache = deps_cache(include)
 
@@ -465,7 +454,6 @@ def _parse_requires_dist(
             extras = lib.extras,
             keep_extras = deps_with_extras,
             available_extras = available_extras,
-            empty_extras = deps_without_extras,
         )
         for lib in libraries
     }
@@ -501,8 +489,7 @@ def _config_settings(package_deps, rules, **kwargs):
     return settings
 
 def _pkg_label(dep_template, dep):
-    # The dependencies on the extras are returned as `foo[bar]` and the ones
-    # that need the package without extras as `foo[]`.
+    # The dependencies on the extras are returned as `foo[bar]`.
     dep_name, _, extra = dep.partition("[")
     return dep_template.format(
         name = dep_name,

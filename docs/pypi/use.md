@@ -124,16 +124,6 @@ platforms of the hub, so only the `extra` in the markers of the requirement is
 evaluated: `bar[win]; sys_platform == "win32"` results in a warning even if the
 hub has no Windows platforms.
 
-With a `uv.lock` file a package has all of the extras that are recorded for
-it in the lock file, so `@pypi//foo` may have more extras than any one of the
-packages that depend on it requests. The dependencies that the wheel
-`METADATA` requests without extras, e.g. `Requires-Dist: bar`, then use the
-`[]` targets, and so do the dependencies on the extras that are not in the
-lock file. With a requirements file such dependencies use the targets with
-all of the extras, e.g. `@pypi//bar`, because `pip` installs the extras of a
-requirement for everything that depends on it. A hub that uses both kinds of
-lock files is like a hub with only requirements files.
-
 All of the targets of a package that is in an
 {attr}`pip.parse.experimental_requirement_cycles` group include the whole
 group.
@@ -184,11 +174,6 @@ The dependencies of the packages use the extras from the wheel `METADATA`,
 previously such extras were ignored. A warning is printed for the extras that
 the package does not provide and for the extras from the wheel `METADATA` that
 are not in the lock file.
-:::
-
-:::{versionchanged} VERSION_NEXT_FEATURE
-With a `uv.lock` file the dependencies that are requested without extras use
-the packages without extras.
 :::
 
 ## Consuming Wheel Dists Directly
