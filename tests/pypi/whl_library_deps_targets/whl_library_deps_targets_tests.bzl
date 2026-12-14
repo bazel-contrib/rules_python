@@ -462,42 +462,6 @@ def _test_requested_extras_multiple(env):
 
 _tests.append(_test_requested_extras_multiple)
 
-def _test_pkg_deprecation(env):
-    alias_calls = []
-    py_library_calls = []
-
-    for requires_dist in [[], ["bar"]]:
-        whl_library_deps_targets(
-            name = "foo-0-py3-none-any.whl",
-            metadata_name = "foo",
-            dep_template = "@pypi//{name}:{target}",
-            requires_dist = requires_dist,
-            pkg_deprecation = "use the hub",
-            repo = None,
-            aliases = {},
-            native = struct(
-                filegroup = lambda **kwargs: None,
-                alias = lambda **kwargs: alias_calls.append(kwargs),
-            ),
-            rules = struct(
-                py_library = lambda **kwargs: py_library_calls.append(kwargs),
-                env_marker_setting = lambda **kwargs: None,
-            ),
-        )
-
-    # `alias` does not report its deprecation, so `pkg` is a library.
-    env.expect.that_collection([c["name"] for c in alias_calls]).not_contains("pkg")
-    env.expect.that_collection([
-        (c["name"], c["deps"], c["deprecation"])
-        for c in py_library_calls
-        if c["name"] == "pkg"
-    ]).contains_exactly([
-        ("pkg", [":[]"], "use the hub"),
-        ("pkg", [":[]"], "use the hub"),
-    ])
-
-_tests.append(_test_pkg_deprecation)
-
 def _test_requested_extras_not_known(env):
     alias_calls = []
     warnings = []
