@@ -405,13 +405,8 @@ def _test_extras(env):
     })
     env.expect.that_collection(graph.warnings).contains_exactly([])
 
-    # The `whl` target has the wheels of the extras that are locked for the
-    # platform.
-    expect_closure(env, graph, "a", {
-        "linux": ["a", "b"],
-        "osx": ["a", "b", "c"],
-        "windows": ["a"],
-    }, target = "whl")
+    # The `whl` target has the wheels of the package without extras.
+    expect_closure(env, graph, "a", {"linux": ["a"], "osx": ["a"], "windows": ["a"]}, target = "whl")
 
     # The targets of the extras are the package without extras on the
     # platforms that the extra is not locked for.
