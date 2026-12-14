@@ -45,7 +45,8 @@ def _test_legacy_aliases(env):
         "[]": "@repo//:[]",
         "srcs": "@repo//:srcs",
         "whl_file": "@repo//:whl_file",
-        "whl": "@repo//:whl",
+        "whl": ":_whl[]",
+        "_whl[]": "@repo//:_whl[]",
         "data": "@repo//:data",
         "dist_info": "@repo//:dist_info",
         "extracted_whl_files": "@repo//:extracted_whl_files",
@@ -99,7 +100,7 @@ def _test_config_setting_aliases(env):
     # the analysis if there is no match and nothing is incompatible.
     for name in [
         "[]",
-        "whl",
+        "_whl[]",
         "data",
         "dist_info",
         "extracted_whl_files",
@@ -168,7 +169,7 @@ def _test_unavailable_platforms(env):
     # depending on them are skipped. Anything else is an error.
     for name in [
         "[]",
-        "whl",
+        "_whl[]",
         "data",
         "dist_info",
         "extracted_whl_files",
@@ -400,7 +401,7 @@ def _test_group_aliases(env):
         },
         {
             "name": "_whl",
-            "actual": "@repo//:whl",
+            "actual": "@repo//:_whl[]",
             "visibility": ["//_groups:__subpackages__"],
         },
         {
@@ -424,8 +425,12 @@ def _test_group_aliases(env):
             "actual": ":[]",
         },
         {
-            "name": "whl",
+            "name": "_whl[]",
             "actual": "//_groups:my_group_whl",
+        },
+        {
+            "name": "whl",
+            "actual": ":_whl[]",
         },
         {
             "name": "srcs",
@@ -472,14 +477,14 @@ def _test_group_aliases_no_match(env):
     # no wheel for a platform of the hub.
     env.expect.that_dict(got).contains_at_least({
         "pkg": ":[]",
-        "whl": "//_groups:my_group_whl",
+        "whl": ":_whl[]",
         "_pkg": {
             "//_config:is_cp311_linux_x86_64": "@repo//:[]",
             "//_config:is_cp311_windows_x86_64": "_no_wheel_for_current_config",
             "//conditions:default": "_no_wheel_for_current_config_error",
         },
         "_whl": {
-            "//_config:is_cp311_linux_x86_64": "@repo//:whl",
+            "//_config:is_cp311_linux_x86_64": "@repo//:_whl[]",
             "//_config:is_cp311_windows_x86_64": "_no_wheel_for_current_config",
             "//conditions:default": "_no_wheel_for_current_config_error",
         },
@@ -580,6 +585,11 @@ def _test_deps_and_aliases_integration(env):
         {
             "name": "pkg",
             "actual": ":[]",
+            "visibility": ["//:__subpackages__"],
+        },
+        {
+            "name": "whl",
+            "actual": ":_whl[]",
             "visibility": ["//:__subpackages__"],
         },
         {
@@ -837,10 +847,32 @@ _EXTRAS_CASES = {
     ),
 }
 
+def _whl_label(label):
+    if label.endswith("_pkg"):
+        return label.removesuffix("_pkg") + "_whl"
+    if label == "pkg":
+        return "whl"
+    if "[" not in label:
+        return label
+    prefix, _, extras = label.rpartition("[")
+    return prefix + "_whl[" + extras
+
+def _whl(value):
+    """Return the targets with the wheels for the targets of the libraries."""
+    if type(value) == type([]):
+        return [_whl_label(v) for v in value]
+    if type(value) != type({}):
+        return _whl_label(value)
+    ret = {}
+    for k, v in value.items():
+        ret[k] = [_whl_label(x) for x in v] if type(v) == type([]) else _whl_label(v)
+    return ret
+
 def _test_extras_targets(env):
     for name, case in _EXTRAS_CASES.items():
         aliases = {}
         libraries = {}
+        wheels = {}
         py_library_calls = []
 
         def _py_library(**kwargs):
@@ -849,7 +881,10 @@ def _test_extras_targets(env):
 
         pkg_aliases(
             name = "foo",
-            native = struct(alias = lambda *, name, actual, **_: aliases.update({name: actual})),
+            native = struct(
+                alias = lambda *, name, actual, **_: aliases.update({name: actual}),
+                filegroup = lambda *, name, srcs, **_: wheels.update({name: srcs}),
+            ),
             rules = struct(py_library = _py_library),
             select = lambda value, no_match_error = None: value,
             **case.kwargs
@@ -857,6 +892,16 @@ def _test_extras_targets(env):
         env.expect.where(case = name).that_dict(aliases).contains_at_least(case.aliases)
         env.expect.where(case = name).that_dict(libraries).contains_exactly(case.libraries)
         env.expect.where(case = name).that_collection(aliases.keys()).contains_none_of(case.libraries.keys())
+
+        # The wheels have the same targets as the libraries.
+        env.expect.where(case = name).that_dict(aliases).contains_at_least({
+            _whl(k): _whl(v)
+            for k, v in case.aliases.items()
+        })
+        env.expect.where(case = name).that_dict(wheels).contains_exactly({
+            _whl(k): _whl(v)
+            for k, v in case.libraries.items()
+        })
 
         # Like in the whl repositories, the sources are the default outputs.
         for call in py_library_calls:

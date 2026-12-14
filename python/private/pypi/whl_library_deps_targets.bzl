@@ -157,6 +157,7 @@ def whl_library_deps_targets(
         hub_extras = (hub_extras or {}).get(normalize_name(metadata_name)) or [],
         excludes = group_deps,
         py_library_label = py_library_label,
+        whl_file_label = whl_file_label,
         visibility = visibility,
         impl_vis = impl_vis,
         dep_template = dep_template,
@@ -170,9 +171,12 @@ def whl_library_deps_targets(
         # need any of the extra targets, so just create the aliases.
         aliases = aliases | {
             targets.pkg.name: targets.pkg.actual,
-            whl_file_label: repo_label(WHEEL_FILE),
+            targets.whl.name: targets.whl.actual,
         } | {
             lib.name: repo_label(PY_SRCS_LABEL)
+            for lib in targets.libraries
+        } | {
+            lib.whl_name: repo_label(WHEEL_FILE)
             for lib in targets.libraries
         }
 
@@ -192,7 +196,6 @@ def whl_library_deps_targets(
         requires_dist = requires_dist,
         include = include,
         libraries = targets.libraries,
-        base = targets.base,
     )
 
     settings = _config_settings(
@@ -208,20 +211,20 @@ def whl_library_deps_targets(
     else:
         select_fn = select
 
-    if hasattr(native, "filegroup"):
+    for lib in targets.libraries if hasattr(native, "filegroup") else []:
         # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
         # The transitive dependencies are available via the `data` attribute.
         native.filegroup(
-            name = whl_file_label,
+            name = lib.whl_name,
             srcs = [repo_label(WHEEL_FILE)],
             data = _deps(
                 deps = [],
-                package_deps = package_deps[WHEEL_FILE_PUBLIC_LABEL],
+                package_deps = package_deps[lib.name],
                 settings = settings,
                 label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL),
                 select = select_fn,
             ),
-            visibility = impl_vis,
+            visibility = lib.visibility,
         )
 
     if hasattr(rules, "py_library"):
@@ -236,11 +239,8 @@ def whl_library_deps_targets(
             rules = rules,
         )
 
-    native.alias(
-        name = targets.pkg.name,
-        actual = targets.pkg.actual,
-        visibility = targets.pkg.visibility,
-    )
+    for alias in [targets.pkg, targets.whl]:
+        native.alias(name = alias.name, actual = alias.actual, visibility = alias.visibility)
 
 def _extras_targets(
         *,
@@ -250,6 +250,7 @@ def _extras_targets(
         hub_extras,
         excludes,
         py_library_label,
+        whl_file_label,
         visibility,
         impl_vis,
         dep_template,
@@ -284,6 +285,8 @@ def _extras_targets(
     def _library(target, extras, is_member = True):
         return struct(
             name = target,
+            # The wheels of the library and of its dependencies.
+            whl_name = whl_file_label if target == py_library_label else WHEEL_FILE_IMPL_LABEL + target,
             extras = [e for e in extras if provides_extra == None or e in provided_extras],
             excludes = excludes if is_member or not is_legacy else [],
             visibility = impl_vis if is_member or not is_legacy else visibility,
@@ -297,8 +300,10 @@ def _extras_targets(
         # the same as `pkg` and includes the requested extras.
         requested = py_library_label
         pkg = struct(name = extra_label(""), actual = ":" + PY_LIBRARY_PUBLIC_LABEL, visibility = visibility)
+        whl = struct(name = WHEEL_FILE_IMPL_LABEL + extra_label(""), actual = ":" + WHEEL_FILE_PUBLIC_LABEL, visibility = visibility)
     else:
         pkg = struct(name = PY_LIBRARY_PUBLIC_LABEL, actual = ":" + requested, visibility = impl_vis)
+        whl = struct(name = WHEEL_FILE_PUBLIC_LABEL, actual = ":" + WHEEL_FILE_IMPL_LABEL + requested, visibility = impl_vis)
 
     libraries = [_library(requested, requested_extras)]
     for extra in sorted(provided_extras.keys() + unknown_extras):
@@ -307,10 +312,7 @@ def _extras_targets(
     if not is_legacy and requested != extra_label(""):
         libraries.append(_library(extra_label(""), []))
 
-    # The wheels are of the package without extras, which is the same as `pkg`
-    # in the legacy mode.
-    base = requested if is_legacy else extra_label("")
-    return struct(libraries = libraries, requested = requested, base = base, pkg = pkg)
+    return struct(libraries = libraries, requested = requested, pkg = pkg, whl = whl)
 
 def _warn_unknown_extras(name, unknown_extras, dep_template, tags, warn):
     desc = " ".join([name] + [
@@ -350,22 +352,10 @@ def _parse_requires_dist(
         name,
         requires_dist,
         include,
-        libraries,
-        base):
+        libraries):
     reqs = parse_requires_dist(requires_dist)
     cache = deps_cache(include)
-
-    # The wheels of a dependency are the same with and without its extras, so
-    # the `whl` target does not need to tell them apart.
-    lib = [lib for lib in libraries if lib.name == base][0]
-    whl = {WHEEL_FILE_PUBLIC_LABEL: deps(
-        name = normalize_name(name),
-        reqs = reqs,
-        cache = cache,
-        excludes = lib.excludes,
-        extras = lib.extras,
-    )}
-    return whl | {
+    return {
         lib.name: deps(
             name = normalize_name(name),
             reqs = reqs,
