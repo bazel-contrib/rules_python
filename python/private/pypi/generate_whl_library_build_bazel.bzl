@@ -14,6 +14,7 @@
 
 """Generate the BUILD.bazel contents for a repo defined by a whl_library."""
 
+load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:text_util.bzl", "render")
 
 _RENDER = {
@@ -53,6 +54,10 @@ whl_package_metadata(
 {kwargs}
 )
 """
+
+# The hub selects the extras, so the `pkg` target of a whl repository of a hub
+# has no extras.
+_PKG_DEPRECATION = "Depend on {hub}//{name} (with the requested extras) or :[] / :[<extra>]; this target has no extras"
 
 def generate_whl_library_build_bazel(
         *,
@@ -103,6 +108,10 @@ def generate_whl_library_build_bazel(
         # and the same wheel can be used by different hubs.
         loads.append("""load("{}", "deps_without_extras", "packages")""".format(config_load))
         kwargs["deps_without_extras"] = "deps_without_extras"
+        kwargs["pkg_deprecation"] = _PKG_DEPRECATION.format(
+            hub = config_load.partition("//")[0],
+            name = normalize_name(kwargs.get("metadata_name")),
+        )
         kwargs["hub_extras"] = "packages"
         kwargs["include"] = "list(packages)"
     if requires_dist:

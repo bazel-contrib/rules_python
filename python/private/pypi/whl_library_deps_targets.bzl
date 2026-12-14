@@ -35,6 +35,7 @@ def whl_library_deps_targets(
         include = [],
         hub_extras = None,
         deps_without_extras = False,
+        pkg_deprecation = None,
         group_deps = [],
         group_name = None,
         dep_template,
@@ -99,6 +100,12 @@ def whl_library_deps_targets(
             which is where the value comes from. Without it the `pkg`
             targets of the dependencies are used, which include all of the
             extras from their requirement lines.
+        pkg_deprecation: {type}`str | None` The deprecation message of the
+            `pkg` target. A hub passes no extras to its whl repositories, so
+            their `pkg` is the package without extras and the users should
+            depend on the hub or on the `[]` and `[<extra>]` targets instead.
+            `alias` does not report its `deprecation`, so `pkg` is then a
+            `py_library` that depends on the target of the requested extras.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         tags: {type}`list[str]` The tags set on the targets.
@@ -182,7 +189,6 @@ def whl_library_deps_targets(
         # point at the srcs targets so that the group implementation can use them. We don't
         # need any of the extra targets, so just create the aliases.
         aliases = aliases | {
-            targets.pkg.name: targets.pkg.actual,
             targets.whl.name: targets.whl.actual,
         } | {
             lib.name: repo_label(PY_SRCS_LABEL)
@@ -200,6 +206,8 @@ def whl_library_deps_targets(
         )
 
     if not requires_dist:
+        _pkg(targets.pkg, visibility, pkg_deprecation, repo_label(PY_SRCS_LABEL), tags, native, rules)
+
         # If there are extras, then they will be visible in requires_dist.
         return
 
@@ -247,12 +255,27 @@ def whl_library_deps_targets(
             rules = rules,
         )
 
-    for alias in [targets.pkg, targets.whl]:
-        native.alias(
-            name = alias.name,
-            actual = alias.actual,
-            visibility = alias.visibility,
-        )
+    _pkg(targets.pkg, targets.pkg.visibility, pkg_deprecation, repo_label(PY_SRCS_LABEL), tags, native, rules)
+    native.alias(
+        name = targets.whl.name,
+        actual = targets.whl.actual,
+        visibility = targets.whl.visibility,
+    )
+
+def _pkg(pkg, visibility, deprecation, srcs, tags, native, rules):
+    if not deprecation:
+        native.alias(name = pkg.name, actual = pkg.actual, visibility = visibility)
+        return
+
+    rules.py_library(
+        name = pkg.name,
+        srcs = [srcs],
+        deps = [pkg.actual],
+        precompile = "disabled",
+        deprecation = deprecation,
+        tags = tags,
+        visibility = visibility,
+    )
 
 def _extras_targets(
         *,

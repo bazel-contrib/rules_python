@@ -224,7 +224,10 @@ bzl_library(
 bzl_library(
     name = "generate_whl_library_build_bazel",
     srcs = ["generate_whl_library_build_bazel.bzl"],
-    deps = ["//python/private:text_util"],
+    deps = [
+        "//python/private:normalize_name",
+        "//python/private:text_util",
+    ],
 )
 
 bzl_library(
@@ -765,6 +768,25 @@ bzl_library(
 )
 
 bzl_library(
+    name = "py_sdist_wheel",
+    srcs = ["py_sdist_wheel.bzl"],
+    deps = [
+        ":py_built_wheel_info",
+        "//python/private:attr_builders",
+        "//python/private:attributes",
+        "//python/private:builders",
+        "//python/private:common",
+        "//python/private:normalize_name",
+        "//python/private:py_info",
+        "//python/private:py_interpreter_program",
+        "//python/private:reexports",
+        "//python/private:rule_builders",
+        "//python/private:toolchain_types",
+        "@pypackaging.bzl//:pypackaging",
+    ],
+)
+
+bzl_library(
     name = "argparse",
     srcs = ["argparse.bzl"],
 )
@@ -807,25 +829,6 @@ bzl_library(
 bzl_library(
     name = "py_built_wheel_info",
     srcs = ["py_built_wheel_info.bzl"],
-)
-
-bzl_library(
-    name = "py_sdist_wheel",
-    srcs = ["py_sdist_wheel.bzl"],
-    deps = [
-        ":py_built_wheel_info",
-        "//python/private:attr_builders",
-        "//python/private:attributes",
-        "//python/private:builders",
-        "//python/private:common",
-        "//python/private:normalize_name",
-        "//python/private:py_info",
-        "//python/private:py_interpreter_program",
-        "//python/private:reexports",
-        "//python/private:rule_builders",
-        "//python/private:toolchain_types",
-        "@pypackaging.bzl//:pypackaging",
-    ],
 )
 
 bzl_library(
