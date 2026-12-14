@@ -130,6 +130,8 @@ class TestContents(unittest.TestCase):
                 },
                 {
                     main_dep,
+                    # `pkg` is an alias to the package without extras.
+                    main_dep.removesuffix(":pkg") + ":[]",
                     "//:certifi_pkg",
                     "//:charset_normalizer_pkg",
                     "//:idna_pkg",

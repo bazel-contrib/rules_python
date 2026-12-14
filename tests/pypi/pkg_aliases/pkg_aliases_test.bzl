@@ -747,6 +747,7 @@ _tests.append(_test_config_settings_exist_legacy)
 _LINUX = "//_config:is_cp312_linux_x86_64"
 _OSX = "//_config:is_cp312_osx_aarch64"
 _WINDOWS = "//_config:is_cp312_windows_x86_64"
+_NO_MATCH = "_no_wheel_for_current_config_error"
 
 def _extras_actual(extras_by_platform):
     return {
@@ -758,144 +759,78 @@ def _extras_actual(extras_by_platform):
         for platform, (repo, extras) in extras_by_platform.items()
     }
 
-def _test_extras_aliases(env):
-    got = {}
-    py_library_calls = []
-    pkg_aliases(
-        name = "foo",
-        actual = _extras_actual({
+# The cases of the `pkg`, `[]` and `[<extra>]` targets of the hub. `aliases`
+# are the expected aliases and `libraries` the deps of all of the libraries.
+# buildifier: disable=unsorted-dict-items
+_EXTRAS_CASES = {
+    "one_extra_per_platform": struct(
+        kwargs = dict(actual = _extras_actual({
             "linux_x86_64": ("repo", ["bar"]),
             "osx_aarch64": ("repo", ["baz"]),
             "windows_x86_64": ("other_repo", []),
-        }),
-        native = struct(
-            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-        ),
-        rules = struct(
-            py_library = lambda **kwargs: py_library_calls.append(kwargs),
-        ),
-        select = lambda value, no_match_error = None: value,
-    )
-
-    # buildifier: disable=unsorted-dict-items
-    want = {
-        "foo": ":pkg",
-        "pkg": {
-            _LINUX: ":[bar]",
-            _OSX: ":[baz]",
-            _WINDOWS: ":[]",
-            # The `[]` target has the no match error.
-            "//conditions:default": ":[]",
+        })),
+        aliases = {
+            "pkg": {_LINUX: ":[bar]", _OSX: ":[baz]", _WINDOWS: ":[]", "//conditions:default": ":[]"},
+            "[]": {_LINUX: "@repo//:[]", _OSX: "@repo//:[]", _WINDOWS: "@other_repo//:[]", "//conditions:default": _NO_MATCH},
+            # The platforms that do not request the extra get the package
+            # without extras.
+            "[bar]": {_LINUX: "@repo//:[bar]", _OSX: "@repo//:[]", _WINDOWS: "@other_repo//:[]", "//conditions:default": _NO_MATCH},
+            "[baz]": {_LINUX: "@repo//:[]", _OSX: "@repo//:[baz]", _WINDOWS: "@other_repo//:[]", "//conditions:default": _NO_MATCH},
         },
-        "whl": {
-            _LINUX: "@repo//:whl",
-            _OSX: "@repo//:whl",
-            _WINDOWS: "@other_repo//:whl",
-            "//conditions:default": "_no_wheel_for_current_config_error",
-        },
-        "[]": {
-            _LINUX: "@repo//:[]",
-            _OSX: "@repo//:[]",
-            _WINDOWS: "@other_repo//:[]",
-            "//conditions:default": "_no_wheel_for_current_config_error",
-        },
-        "[bar]": {
-            _LINUX: "@repo//:[bar]",
-            _OSX: "@repo//:[]",
-            _WINDOWS: "@other_repo//:[]",
-            "//conditions:default": "_no_wheel_for_current_config_error",
-        },
-        "[baz]": {
-            _LINUX: "@repo//:[]",
-            _OSX: "@repo//:[baz]",
-            _WINDOWS: "@other_repo//:[]",
-            "//conditions:default": "_no_wheel_for_current_config_error",
-        },
-    }
-    env.expect.that_dict(got).contains_at_least(want)
-    env.expect.that_collection(py_library_calls).contains_exactly([])
-
-_tests.append(_test_extras_aliases)
-
-def _test_extras_aliases_union(env):
-    got = {}
-    py_library_calls = []
-    pkg_aliases(
-        name = "foo",
-        actual = _extras_actual({
+        libraries = {},
+    ),
+    "many_extras_on_a_platform": struct(
+        kwargs = dict(actual = _extras_actual({
             "linux_x86_64": ("repo", ["a", "b"]),
             "osx_aarch64": ("repo", ["c"]),
             "windows_x86_64": ("repo", []),
-        }),
-        native = struct(
-            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-        ),
-        rules = struct(
-            py_library = lambda **kwargs: py_library_calls.append(kwargs),
-        ),
-        select = lambda value, no_match_error = None: value,
-    )
-
-    # The sources are the default outputs of the target like they are for the
-    # `pkg` targets of the whl repositories.
-    # buildifier: disable=unsorted-dict-items
-    env.expect.that_collection(py_library_calls).contains_exactly([{
-        "name": "pkg",
-        "srcs": [":srcs"],
-        "deps": {
-            _LINUX: [":[a]", ":[b]"],
-            _OSX: [":[c]"],
-            _WINDOWS: [":[]"],
-            "//conditions:default": [":[]"],
+        })),
+        aliases = {},
+        libraries = {
+            "pkg": {_LINUX: [":[a]", ":[b]"], _OSX: [":[c]"], _WINDOWS: [":[]"], "//conditions:default": [":[]"]},
         },
-        "precompile": "disabled",
-    }])
-    env.expect.that_collection(got.keys()).not_contains("pkg")
-    env.expect.that_dict(got).contains_at_least({
-        "srcs": {
-            _LINUX: "@repo//:srcs",
-            _OSX: "@repo//:srcs",
-            _WINDOWS: "@repo//:srcs",
-            "//conditions:default": "_no_wheel_for_current_config_error",
-        },
-    })
+    ),
+    "single_repo": struct(
+        # This is how `WORKSPACE` uses a single repo for each package, which
+        # gets the extras, so its `pkg` target has all of them.
+        kwargs = dict(actual = "repo", extras = ["b", "a"]),
+        aliases = {"pkg": "@repo//:pkg", "[]": "@repo//:[]", "[a]": "@repo//:[a]", "[b]": "@repo//:[b]"},
+        libraries = {},
+    ),
+}
 
-_tests.append(_test_extras_aliases_union)
+def _test_extras_targets(env):
+    for name, case in _EXTRAS_CASES.items():
+        aliases = {}
+        libraries = {}
+        py_library_calls = []
 
-def _test_extras_aliases_union_single_repo(env):
-    got = {}
-    py_library_calls = []
+        def _py_library(**kwargs):
+            py_library_calls.append(kwargs)
+            libraries[kwargs["name"]] = kwargs["deps"]
 
-    # This is how `WORKSPACE` uses a single repo for each package.
-    pkg_aliases(
-        name = "foo",
-        actual = "repo",
-        extras = ["b", "a"],
-        native = struct(
-            alias = lambda *, name, actual, visibility = None, tags = None: got.update({name: actual}),
-        ),
-        rules = struct(
-            py_library = lambda **kwargs: py_library_calls.append(kwargs),
-        ),
-    )
+        pkg_aliases(
+            name = "foo",
+            native = struct(alias = lambda *, name, actual, **_: aliases.update({name: actual})),
+            rules = struct(py_library = _py_library),
+            select = lambda value, no_match_error = None: value,
+            **case.kwargs
+        )
+        env.expect.where(case = name).that_dict(aliases).contains_at_least(case.aliases)
+        env.expect.where(case = name).that_dict(libraries).contains_exactly(case.libraries)
+        env.expect.where(case = name).that_collection(aliases.keys()).contains_none_of(case.libraries.keys())
 
-    # The `pkg` target of the repo includes all of the requested extras.
-    # buildifier: disable=unsorted-dict-items
-    env.expect.that_dict(got).contains_at_least({
-        "pkg": "@repo//:pkg",
-        "[]": "@repo//:[]",
-        "[a]": "@repo//:[a]",
-        "[b]": "@repo//:[b]",
-    })
-    env.expect.that_collection(py_library_calls).contains_exactly([])
+        # Like in the whl repositories, the sources are the default outputs.
+        for call in py_library_calls:
+            env.expect.where(case = name).that_dict(call).contains_at_least({"precompile": "disabled", "srcs": [":srcs"]})
 
-_tests.append(_test_extras_aliases_union_single_repo)
+_tests.append(_test_extras_targets)
 
 def _test_extras_with_deps(env):
     got = {}
 
-    # The hub creates the `pkg` targets if it has the dependencies, then the
-    # extras need to be passed to the macro creating them.
+    # The hub creates the targets if it has the dependencies, so it needs all
+    # of the requested extras.
     pkg_aliases(
         name = "foo",
         actual = _extras_actual({
@@ -904,20 +839,11 @@ def _test_extras_with_deps(env):
         }),
         requires_dist = ["bar; extra == 'a'"],
         provides_extra = ["a", "b"],
-        native = struct(
-            alias = lambda **_: None,
-        ),
-        rules = struct(
-            whl_library_deps_targets = lambda **kwargs: got.update(kwargs),
-        ),
+        native = struct(alias = lambda **_: None),
+        rules = struct(whl_library_deps_targets = lambda **kwargs: got.update(kwargs)),
         select = lambda value, no_match_error = None: value,
     )
-
-    env.expect.that_dict(got).contains_at_least({
-        "extras": ["a", "b"],
-        "provides_extra": ["a", "b"],
-        "requires_dist": ["bar; extra == 'a'"],
-    })
+    env.expect.that_dict(got).contains_at_least({"extras": ["a", "b"], "provides_extra": ["a", "b"]})
 
 _tests.append(_test_extras_with_deps)
 

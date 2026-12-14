@@ -14,7 +14,6 @@ def _whl_config_repo_impl(rctx):
         "config.bzl",
         rctx.attr._config_template,
         substitutions = {
-            "%%DEPS_WITHOUT_EXTRAS%%": repr(rctx.attr.deps_without_extras),
             # The extras that are locked for each package, so that the
             # whl repositories only depend on the targets of the locked
             # extras of each other.
@@ -27,9 +26,6 @@ def _whl_config_repo_impl(rctx):
 
 whl_config_repo = repository_rule(
     attrs = {
-        "deps_without_extras": attr.bool(
-            doc = "The `deps_without_extras` value of the `config.bzl` file.",
-        ),
         "extras": attr.string_list_dict(
             doc = "The extras that are locked for each package in `whl_map`.",
         ),
