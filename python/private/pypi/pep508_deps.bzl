@@ -1045,10 +1045,12 @@ def _is_used(req, extras, results):
         platform for any of the wanted extras.
     """
     for x, conditions in extras.items():
-        for when in _evaluate(req, x, results):
-            for condition in conditions:
-                if _and(condition, when) != None:
-                    return True
+        when = _evaluate(req, x, results)
+        if when == None:
+            continue
+        for condition in conditions:
+            if _and(condition, when) != None:
+                return True
 
     return False
 
