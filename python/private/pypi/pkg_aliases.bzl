@@ -354,31 +354,33 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
 
     _pkg(
         settings = actual.keys(),
-        # The extras are passed to a single repo, so its `pkg` has them, but
-        # it does not depend on the other members of a group.
-        single_repo_pkg = None if group_name or not single_repo else "@{}//:{}".format(single_repo, PY_LIBRARY_PUBLIC_LABEL),
         extras_by_setting = extras_by_setting,
-        label = lambda extra: group if group_name and not extra else ":" + extra_label(extra),
         native = native,
         rules = rules,
         select = _select,
     )
 
-def _pkg(*, settings, single_repo_pkg, extras_by_setting, label, native, rules, select):
-    """Create `pkg` from the targets of the requested extras on each platform."""
-    targets = {
-        s: sorted([label(e) for e in extras_by_setting.get(s, ()) or [""]])
-        for s in settings
-    }
-    unique = {t[0]: None for t in targets.values()}
-    if len(unique) == 1 and all([len(t) == 1 for t in targets.values()]):
-        native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0])
-    elif all([len(t) == 1 for t in targets.values()]):
-        native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = select({s: t[0] for s, t in targets.items()}))
-    elif single_repo_pkg:
-        native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = single_repo_pkg)
-    else:
-        _py_library(rules, PY_LIBRARY_PUBLIC_LABEL, select(targets))
+def _requested_label(extras):
+    # The target of the requested extras, like in the whl repositories.
+    return extra_label(",".join(sorted(extras)))
+
+def _pkg(*, settings, extras_by_setting, native, rules, select):
+    """Alias `pkg` to the target of the requested extras on each platform.
+
+    The target of two or more extras, e.g. `[a,b]`, combines the targets of
+    the extras.
+    """
+    targets = {s: ":" + _requested_label(extras_by_setting.get(s, ())) for s in settings}
+    combined = {}
+    for s in settings:
+        extras = sorted(extras_by_setting.get(s, ()))
+        if len(extras) > 1:
+            combined[_requested_label(extras)] = [":" + extra_label(e) for e in extras]
+    for name, deps in combined.items():
+        _py_library(rules, name, deps)
+
+    unique = {t: None for t in targets.values()}
+    native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0] if len(unique) == 1 else select(targets))
 
 def _py_library(rules, name, deps):
     rules.py_library(
