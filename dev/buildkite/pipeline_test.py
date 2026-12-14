@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check generated jobs and failure propagation without starting Bazel.
 
-Usage: python3 -m unittest discover -s .buildkite -p '*_test.py'
+Usage: python3 -m unittest discover -s dev/buildkite -p '*_test.py'
 """
 
 import json

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate initial Linux fast-test jobs for the shared Buildkite pipeline.
 
-Usage: .buildkite/pipeline.py | buildkite-agent pipeline upload
+Usage: dev/buildkite/pipeline.py | buildkite-agent pipeline upload
 
 Emits Buildkite JSON using only the Python standard library; no input files
 or credentials are required. This supplements BazelCI rather than replacing
