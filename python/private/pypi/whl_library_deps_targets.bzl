@@ -34,6 +34,7 @@ def whl_library_deps_targets(
         include = [],
         hub_extras = None,
         deps_with_extras = False,
+        whl_visibility = None,
         group_deps = [],
         group_name = None,
         dep_template,
@@ -90,6 +91,9 @@ def whl_library_deps_targets(
             and a warning is printed. The `[<extra>]` targets are created for
             the extras of this package, because the hub has aliases to them.
             A `None` value means that no extras are available.
+        whl_visibility: {type}`list[str] | None` The visibility of the targets
+            with the wheels of the libraries, the same as the libraries if
+            `None`.
         deps_with_extras: {type}`bool` Use the extras written in
             `requires_dist` for the dependencies, e.g. `bar[socks]` is a
             dependency on the `[socks]` target of `bar`. This needs
@@ -236,7 +240,7 @@ def whl_library_deps_targets(
                 label = lambda dep: _pkg_label(dep_template, dep, WHEEL_FILE_PUBLIC_LABEL, lambda e: WHEEL_FILE_IMPL_LABEL + extra_label(e)),
                 select = select_fn,
             ),
-            visibility = lib.visibility,
+            visibility = whl_visibility or lib.visibility,
         )
 
     if hasattr(rules, "py_library"):
