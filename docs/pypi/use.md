@@ -65,51 +65,20 @@ be automatically added as transitive dependencies of the package. In the
 example above, you'd just put `requirement("useful_dep")` or
 `@pypi//useful_dep`.
 
-If you need only some of the extras, the hub repo also has a target for the
-package without any extras and a target for each extra used in the lock file,
-in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
-has the same targets. The hubs of `multi_pip_parse` do not have them. For
-example, if the lock file has `google-api-core[async_rest,grpc]`, then the hub
-has:
+The hub repo also has a target for each extra that the lock file requests and a
+target for the package without any extras, in both bzlmod and `WORKSPACE` and
+in the {ref}`unified @pypi hub <unified-pypi-hub>`, but not in the hubs of
+`multi_pip_parse`:
 
-```
-@pypi//google_api_core               # The package with the requested extras
-@pypi//google_api_core:[]            # The package without any extras
-@pypi//google_api_core:[async_rest]  # The package with the async_rest extra
-@pypi//google_api_core:[grpc]        # The package with the grpc extra
-```
+* `@pypi//foo:[x]` is the package with the `x` extra.
+* `@pypi//foo:[]` is the package without any extras.
+* `@pypi//foo` is the package with the extras that the lock file requests for
+  the target platform, like before.
 
-Extra names are normalized in the same way as the package names, so
-`async-rest` becomes `async_rest`.
-
-Each `[extra]` target already includes the package, so to request more than
-one extra, depend on the target of each extra:
-
-```starlark
-py_library(
-    name = "my_lib",
-    deps = [
-        ":other_lib",
-        "@pypi//google_api_core:[async_rest]",
-        "@pypi//google_api_core:[grpc]",
-        "@pypi//numpy",
-    ],
-)
-```
-
-If the lock file requests different extras for a package on different
-platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
-`@pypi//foo` includes only the extras requested for the target platform and
-`@pypi//foo:[bar]` on macOS is the same as `@pypi//foo:[]`.
-
-`@pypi//foo` is an alias to the target of the extras requested on the
-platform. If the lock file requests two or more extras, then that is a
-target like `@pypi//foo:[a,b]`, which depends on the targets of the extras.
-
-All of the targets of a package that is in an
-{attr}`pip.parse.experimental_requirement_cycles` group include the whole
-group. The members of the group are the packages with the extras from the lock
-file, so the `[]` target of a member includes them as well.
+Extra names are normalized like package names, so `async-rest` becomes
+`async_rest`. To use more than one extra, depend on the target of each extra.
+A package in an {attr}`pip.parse.experimental_requirement_cycles` group brings
+the whole group with each of its targets.
 
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
