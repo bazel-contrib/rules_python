@@ -65,113 +65,65 @@ be automatically added as transitive dependencies of the package. In the
 example above, you'd just put `requirement("useful_dep")` or
 `@pypi//useful_dep`.
 
-If you need only some of the extras, the hub repo also has a target for the
-package without any extras and a target for each extra used in the lock file,
-in both bzlmod and `WORKSPACE`. The {ref}`unified @pypi hub <unified-pypi-hub>`
-has the same targets. The hubs of `multi_pip_parse` do not have them. For
-example, if the lock file has `google-api-core[async_rest,grpc]`, then the hub
-has:
+The hub repo also has a target for each extra that the lock file requests and a
+target for the package without any extras, in both bzlmod and `WORKSPACE` and
+in the {ref}`unified @pypi hub <unified-pypi-hub>`, but not in the hubs of
+`multi_pip_parse`:
 
-```
-@pypi//google_api_core               # The package with the requested extras
-@pypi//google_api_core:[]            # The package without any extras
-@pypi//google_api_core:[async_rest]  # The package with the async_rest extra
-@pypi//google_api_core:[grpc]        # The package with the grpc extra
-```
+* `@pypi//foo:[x]` is the package with the `x` extra.
+* `@pypi//foo:[]` is the package without any extras.
+* `@pypi//foo` is the package with the extras that the lock file requests for
+  the target platform, like before.
+* `@pypi//foo:whl` is the wheel with the wheels of its dependencies, without
+  the wheels of the extras.
 
-Extra names are normalized in the same way as the package names, so
-`async-rest` becomes `async_rest`.
+Extra names are normalized like package names, so `async-rest` becomes
+`async_rest`. To use more than one extra, depend on the target of each extra.
+A package in an {attr}`pip.parse.experimental_requirement_cycles` group brings
+the whole group with each of its targets. The members of a group are the
+packages without extras, so their extras come with `@pypi//foo`.
 
-Each `[extra]` target already includes the package, so to request more than
-one extra, depend on the target of each extra:
-
-```starlark
-py_library(
-    name = "my_lib",
-    deps = [
-        ":other_lib",
-        "@pypi//google_api_core:[async_rest]",
-        "@pypi//google_api_core:[grpc]",
-        "@pypi//numpy",
-    ],
-)
-```
-
-If the lock file requests different extras for a package on different
-platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
-`@pypi//foo` includes only the extras requested for the target platform and
-`@pypi//foo:[bar]` on macOS is the same as `@pypi//foo:[]`.
-
-`@pypi//foo` is an alias to the target of the extras requested on the
-platform. If the lock file requests two or more extras, then that is a
-target like `@pypi//foo:[a,b]`, which depends on the targets of the extras.
-
-The dependencies of the packages use the extras written in the wheel
-`METADATA`, so if `foo` depends on `bar[socks]`, then `@pypi//foo` depends on
-`@pypi//bar:[socks]`. If the extra is not in the lock file, then `@pypi//foo`
-depends on `@pypi//bar` like before and a warning asking you to add
-`bar[socks]` to the requirements or the lock file is printed when the package
-is loaded. There is one warning for each wheel, which names the hub, or the
-repository of the wheel if there is no hub, and lists all of the extras that
-are missing, e.g.
-`WARNING: @pypi: foo 1.0 requires bar[socks], but these extras are not in the
-lock file; add them to the requirements or the lock file`. For example, when
-compiling the requirements with `uv pip compile`, pass `--no-strip-extras` to
-keep the extras in the output. The wheel repositories do not know the
-platforms of the hub, so only the `extra` in the markers of the requirement is
-evaluated: `bar[win]; sys_platform == "win32"` results in a warning even if the
-hub has no Windows platforms.
-
-All of the targets of a package that is in an
-{attr}`pip.parse.experimental_requirement_cycles` group include the whole
-group.
+With bzlmod the repositories of the wheels do not depend on the extras, so
+changing the extras in the lock file does not refetch the wheels. Depend on
+the hub targets instead of the `pkg` targets of these repositories, which are
+deprecated.
 
 If the lock file requests an extra that the package does not provide, e.g.
-`foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because
-an unknown extra does not have any dependencies. A warning that names the hub,
-or the repository of the wheel if there is no hub, is printed when the package
-is loaded, e.g. `WARNING: @pypi: foo 1.0 does not provide the extra 'nope'`,
-which is how `pip` handles the unknown extras. With bzlmod the warning is
-printed for all of the versions of the package in the hub that do not provide
-the extra, because the extras are not passed to the repositories of the
-wheels. The extras that a package
-provides are the `Provides-Extra` fields of the wheel `METADATA` and the extras
-that are used in the markers of its requirements, e.g. `extra == "socks"`,
-because the old metadata versions do not have the `Provides-Extra` fields.
+`foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because an
+unknown extra does not have any dependencies. A warning that names the hub, or
+the repository of the wheel if there is no hub, is printed when the package is
+loaded, e.g. `WARNING: @pypi: foo 1.0 does not provide the extra 'nope'`, which
+is how `pip` handles the unknown extras. With bzlmod the warning is for all of
+the versions of the package in the hub. The extras that a package provides are
+the `Provides-Extra` fields of the wheel `METADATA` and the extras that are used
+in the markers of its requirements, e.g. `extra == "socks"`, because the old
+metadata versions do not have the `Provides-Extra` fields.
 
-In bzlmod the extras are not passed to the repositories of the wheels, so
-changing the extras in the lock file does not refetch them and a wheel that
-is requested with different extras on different platforms uses a single
-repository.
+The dependencies between the packages follow the wheel `METADATA`: if `foo`
+requires `bar[socks]`, then `@pypi//foo` brings `@pypi//bar:[socks]`, and if it
+requires `bar`, then it brings `@pypi//bar` with the extras that the lock file
+requests for it. If such an extra is not in the lock file, then `@pypi//bar` is
+used and a warning lists the missing extras, e.g. `WARNING: @pypi: foo 1.0
+requires bar[socks], but these extras are not in the lock file; add them to the
+requirements or the lock file`. With `uv pip compile`, pass `--no-strip-extras`
+to keep the extras.
 
 When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
 wheels. Their `pkg` targets include the extras from the lock file and they
 have the `[]` target and the `[extra]` targets for the extras used in the lock
-file and for all of the extras that the package provides. The repositories of
-the wheels depend on each other directly, like with `pip_parse` in `WORKSPACE`
-without `use_hub_alias_dependencies`, and they use the extras from the wheel
-`METADATA` that are in the lock file in the same way as with a hub.
-
-The `whl` targets, e.g. `@pypi//foo:whl`, include the wheels of the
-dependencies of the extras requested in the lock file, like the `pkg` targets
-include their libraries.
-
-With bzlmod, and in `WORKSPACE` with `use_hub_alias_dependencies = True`, the
-members of the `experimental_requirement_cycles` groups are the packages
-without extras. The dependencies of the extras from the lock file
-are included by depending on the package itself, e.g. `@pypi//foo`, and not by
-depending on another member of its group.
+file and for all of the extras that the package provides. They depend on
+each other with the extras from the wheel `METADATA` in the same way.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[extra]` targets were added.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-The dependencies of the packages use the extras from the wheel `METADATA`,
-previously such extras were ignored. A warning is printed for the extras that
-the package does not provide and for the extras from the wheel `METADATA` that
-are not in the lock file.
+A warning is printed for the extras that the package does not provide. The
+dependencies use the extras from the wheel `METADATA`, previously such extras
+were ignored, and a warning is printed for the ones that are not in the lock
+file.
 :::
 
 ## Consuming Wheel Dists Directly
