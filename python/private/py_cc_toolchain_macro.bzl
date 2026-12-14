@@ -16,7 +16,7 @@
 
 load(
     "//python/private/pypi:pep508_env.bzl",
-    "platform_machine_cpu_select_map",
+    "cpu_select_map",
     "sys_platform_select_map",
 )
 load(":py_cc_toolchain_rule.bzl", _py_cc_toolchain = "py_cc_toolchain")
@@ -41,6 +41,6 @@ def py_cc_toolchain(**kwargs):
     if kwargs.get("platform_machine") == None:
         # NOTE: this is the name of the CPU and not what Python reports on
         # each OS, because the platform tag is derived from it.
-        kwargs["platform_machine"] = select(platform_machine_cpu_select_map)
+        kwargs["platform_machine"] = select(cpu_select_map)
 
     _py_cc_toolchain(**kwargs)

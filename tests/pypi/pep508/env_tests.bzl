@@ -3,11 +3,9 @@
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load(
     "//python/private/pypi:pep508_env.bzl",  # buildifier: disable=bzl-visibility
-    "platform_machine_conditions",
-    "platform_machine_cpu_select_map",
-    "platform_machine_select_map",
-    "platform_system_values",
-    "sys_platform_values",
+    "cpu_select_map",
+    "os_select_map",
+    "platform_env",
     pep508_env = "env",
 )
 
@@ -130,76 +128,52 @@ def _test_env_platform_machine_override(env):
 
 _tests.append(_test_env_platform_machine_override)
 
-def _test_platform_machine_conditions(env):
-    """Test that the `platform_machine` config settings match the env."""
-    default = "//conditions:default"
-    cpus = sorted([
-        cpu
-        for cpu in platform_machine_cpu_select_map.values()
-        if cpu
-    ])
+def _test_select_maps(env):
+    """Test that the select maps return the names of the constraint values."""
+    env.expect.that_dict(os_select_map).contains_at_least({
+        str(Label("@platforms//os:linux")): "linux",
+        str(Label("@platforms//os:netbsd")): "netbsd",
+        str(Label("@platforms//os:osx")): "osx",
+        str(Label("@platforms//os:windows")): "windows",
+        "//conditions:default": "",
+    })
+    env.expect.that_dict(cpu_select_map).contains_at_least({
+        str(Label("@platforms//cpu:aarch64")): "aarch64",
+        str(Label("@platforms//cpu:x86_32")): "x86_32",
+        str(Label("@platforms//cpu:x86_64")): "x86_64",
+        "//conditions:default": "",
+    })
 
-    # `emscripten` is an OS that is not in the table.
-    # LINT.IfChange(platform_machine_oses)
-    oses = [
-        # keep-sorted start
-        "android",
-        "emscripten",
-        "freebsd",
-        "ios",
-        "linux",
-        "netbsd",
-        "openbsd",
-        "osx",
-        "tvos",
-        "visionos",
-        "watchos",
-        "windows",
-        # keep-sorted end
-    ]
-    # LINT.ThenChange(//python/private/pypi/pep508_env.bzl:platform_machine_conditions)
+_tests.append(_test_select_maps)
 
-    for os in oses:
-        want = {}
-        for cpu in cpus:
-            value = pep508_env(os = os, arch = cpu)["platform_machine"]
-            want.setdefault(value, []).append(cpu)
+def _test_platform_env(env):
+    """Test the values that the analysis phase gets from the OS and the CPU."""
+    env.expect.that_dict(
+        platform_env(os = "windows", cpu = "x86_64"),
+    ).contains_exactly({
+        "os_name": "nt",
+        "platform_machine": "AMD64",
+        "platform_system": "Windows",
+        "sys_platform": "win32",
+    })
+    env.expect.that_dict(
+        platform_env(os = "osx", cpu = "aarch64"),
+    ).contains_exactly({
+        "os_name": "posix",
+        "platform_machine": "arm64",
+        "platform_system": "Darwin",
+        "sys_platform": "darwin",
+    })
 
-        got = {}
-        for value, conditions in platform_machine_conditions.items():
-            os_cpus = conditions.get(os, conditions.get(default, []))
-            if os_cpus:
-                got[value] = sorted(os_cpus)
+    # The `//conditions:default` values of the select maps.
+    env.expect.that_dict(platform_env(os = "", cpu = "")).contains_exactly({
+        "os_name": "posix",
+        "platform_machine": "",
+        "platform_system": "",
+        "sys_platform": "",
+    })
 
-        env.expect.where(os = os).that_dict(got).contains_exactly(want)
-
-    # `py_cc_toolchain` uses the name of the CPU.
-    expected_cpu_map = {
-        str(Label("@platforms//cpu:" + cpu)): cpu
-        for cpu in ["aarch64", "armv7", "x86_32", "x86_64"]
-    }
-    env.expect.that_dict({
-        key: platform_machine_cpu_select_map[key]
-        for key in expected_cpu_map
-    }).contains_exactly(expected_cpu_map)
-
-    # Each value has a target and the default is the empty value.
-    env.expect.that_collection(
-        platform_machine_select_map.values(),
-    ).contains_exactly(
-        platform_machine_conditions.keys() + [""],
-    )
-
-_tests.append(_test_platform_machine_conditions)
-
-def _test_os_values_are_unique(env):
-    """Test that there is one target for each value."""
-    for values in [platform_system_values, sys_platform_values]:
-        env.expect.that_collection(values.values()).contains_exactly(
-            {v: None for v in values.values()}.keys(),
-        )
-
-_tests.append(_test_os_values_are_unique)
+_tests.append(_test_platform_env)
 
 def env_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(

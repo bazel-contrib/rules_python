@@ -646,7 +646,7 @@ Supported keys:
 
 The values are compared with the markers as they are.
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} VERSION_NEXT_PATCH
 The default of `platform_machine` depends on the {attr}`os_name` and its other
 spellings are no longer equal to it, e.g. `platform_machine == "aarch64"` is
 false on macOS, the same as in Python.

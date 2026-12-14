@@ -37,7 +37,6 @@ _os_aliases = {
 #
 # The keys are the `@platforms//cpu` names and the values are what is used for
 # `platform_machine` if there is no OS specific value below.
-# LINT.IfChange(platform_machine_values)
 _platform_machine_values = {
     # keep-sorted start
     "aarch32": "aarch32",
@@ -69,14 +68,14 @@ _platform_machine_values = {
     "x86_64": "x86_64",
     # keep-sorted end
 }
-# LINT.ThenChange(:platform_machine_conditions)
 
-# The values by the CPU only. This is for `py_cc_toolchain`, where the value is
-# a part of the platform tag of the extension modules on Linux, e.g.
-# `x86_32-linux-gnu`, which should not change with the values of the markers.
-platform_machine_cpu_select_map = {
-    str(Label("@platforms//cpu:" + cpu)): value
-    for cpu, value in _platform_machine_values.items()
+# The names of the `@platforms//cpu` constraint values.
+#
+# The labels are absolute, because `py_cc_toolchain` uses the map in the
+# repositories of the toolchains.
+cpu_select_map = {
+    str(Label("@platforms//cpu:" + cpu)): cpu
+    for cpu in _platform_machine_values
 } | {
     _DEFAULT: "",
 }
@@ -87,7 +86,6 @@ platform_machine_cpu_select_map = {
 #
 # The keys are the `@platforms//os` names and the `@platforms//cpu` names.
 
-# LINT.IfChange(platform_machine_os_values)
 # Apple silicon is `arm64`, the same as `uv` has for macOS and iOS.
 _APPLE_PLATFORM_MACHINE = {
     # keep-sorted start
@@ -155,140 +153,9 @@ _platform_machine_os_values = {
     },
     # keep-sorted end
 }
-# LINT.ThenChange(//tests/pypi/pep508/env_tests.bzl:platform_machine_oses)
-
-# When the `platform_machine` has each of the values: the `@platforms//cpu`
-# names that the value is used for by the `@platforms//os` name, where the
-# `//conditions:default` key is for the OSes that are not in the dict. The
-# list is empty if the OS does not use the value. The test checks that the
-# table matches `_platform_machine`.
-#
-# This is used to define the
-# `//python/config_settings/platform_machine:<value>` targets.
-# LINT.IfChange(platform_machine_conditions)
-platform_machine_conditions = {
-    # keep-sorted start block=yes
-    "AMD64": {"windows": ["x86_64"]},
-    "ARM64": {"windows": ["aarch64"]},
-    "aarch32": {
-        "android": [],
-        "linux": [],
-        "//conditions:default": ["aarch32"],
-    },
-    "aarch64": {
-        "freebsd": [],
-        "ios": [],
-        "netbsd": [],
-        "openbsd": [],
-        "osx": [],
-        "tvos": [],
-        "visionos": [],
-        "watchos": [],
-        "windows": [],
-        "//conditions:default": ["aarch64"],
-    },
-    "amd64": {
-        "freebsd": ["x86_64"],
-        "netbsd": ["x86_64"],
-        "openbsd": ["x86_64"],
-    },
-    "arm64": {
-        "freebsd": ["aarch64"],
-        "ios": ["aarch64", "arm64e"],
-        "openbsd": ["aarch64"],
-        "osx": ["aarch64", "arm64e"],
-        "tvos": ["aarch64", "arm64e"],
-        "visionos": ["aarch64", "arm64e"],
-        "watchos": ["aarch64", "arm64e"],
-    },
-    "arm64_32": {"//conditions:default": ["arm64_32"]},
-    "arm64e": {
-        "ios": [],
-        "osx": [],
-        "tvos": [],
-        "visionos": [],
-        "watchos": [],
-        "//conditions:default": ["arm64e"],
-    },
-    "armv6-m": {"//conditions:default": ["armv6-m"]},
-    "armv7": {
-        "android": [],
-        "linux": [],
-        "//conditions:default": ["armv7"],
-    },
-    "armv7-m": {"//conditions:default": ["armv7-m"]},
-    "armv7e-m": {"//conditions:default": ["armv7e-m"]},
-    "armv7e-mf": {"//conditions:default": ["armv7e-mf"]},
-    "armv7k": {"//conditions:default": ["armv7k"]},
-    "armv7l": {
-        "android": ["aarch32", "armv7"],
-        "linux": ["aarch32", "armv7"],
-    },
-    "armv8-m": {"//conditions:default": ["armv8-m"]},
-    "cortex-r52": {"//conditions:default": ["cortex-r52"]},
-    "cortex-r82": {"//conditions:default": ["cortex-r82"]},
-    "evbarm": {"netbsd": ["aarch64"]},
-    "i386": {
-        "android": [],
-        "freebsd": ["i386", "x86_32"],
-        "linux": [],
-        "netbsd": ["i386", "x86_32"],
-        "openbsd": ["i386", "x86_32"],
-        "windows": [],
-        "//conditions:default": ["i386"],
-    },
-    "i686": {
-        "android": ["i386", "x86_32"],
-        "linux": ["i386", "x86_32"],
-    },
-    "mips64": {"//conditions:default": ["mips64"]},
-    "ppc": {"//conditions:default": ["ppc"]},
-    "ppc32": {"//conditions:default": ["ppc32"]},
-    "ppc64le": {"//conditions:default": ["ppc64le"]},
-    "riscv32": {"//conditions:default": ["riscv32"]},
-    "riscv64": {"//conditions:default": ["riscv64"]},
-    "s390x": {"//conditions:default": ["s390x"]},
-    "wasm32": {"//conditions:default": ["wasm32"]},
-    "wasm64": {"//conditions:default": ["wasm64"]},
-    "x86": {
-        "windows": ["i386", "x86_32"],
-    },
-    "x86_32": {
-        "android": [],
-        "freebsd": [],
-        "linux": [],
-        "netbsd": [],
-        "openbsd": [],
-        "windows": [],
-        "//conditions:default": ["x86_32"],
-    },
-    "x86_64": {
-        "freebsd": [],
-        "netbsd": [],
-        "openbsd": [],
-        "windows": [],
-        "//conditions:default": ["x86_64"],
-    },
-    # keep-sorted end
-}
-# LINT.ThenChange(//docs/api/rules_python/python/config_settings/platform_machine/index.md:platform_machine_targets)
-
-platform_machine_select_map = {
-    str(Label("//python/config_settings/platform_machine:" + value)): value
-    for value in platform_machine_conditions
-} | {
-    # The value is empty string if it cannot be determined:
-    # https://docs.python.org/3/library/platform.html#platform.machine
-    _DEFAULT: "",
-}
 
 # Platform system returns results from the `uname` call.
-#
-# This is also used to define the
-# `//python/config_settings/platform_system:<value>` targets.
-# LINT.IfChange(platform_system_values)
-platform_system_values = {
-    # keep-sorted start
+_platform_system_values = {
     # See https://peps.python.org/pep-0738/#platform
     "android": "Android",
     "freebsd": "FreeBSD",
@@ -300,19 +167,6 @@ platform_system_values = {
     "openbsd": "OpenBSD",
     "osx": "Darwin",  # NOTE: macos is an alias to osx, we handle it through _os_aliases
     "windows": "Windows",
-    # keep-sorted end
-}
-# LINT.ThenChange(//docs/api/rules_python/python/config_settings/platform_system/index.md:platform_system_targets)
-
-platform_system_select_map = {
-    str(Label(
-        "//python/config_settings/platform_system:" + py_system,
-    )): py_system
-    for py_system in platform_system_values.values()
-} | {
-    # The value is empty string if it cannot be determined:
-    # https://docs.python.org/3/library/platform.html#platform.system
-    _DEFAULT: "",
 }
 
 # The copy of SO [answer](https://stackoverflow.com/a/13874620) containing
@@ -340,12 +194,7 @@ platform_system_select_map = {
 # (**) Prior Python 3.8 could also be aix5 or aix7; use sys.platform.startswith()
 #
 # We are using only the subset that we actually support.
-#
-# This is also used to define the
-# `//python/config_settings/sys_platform:<value>` targets.
-# LINT.IfChange(sys_platform_values)
-sys_platform_values = {
-    # keep-sorted start
+_sys_platform_values = {
     # These values are decided by the sys.platform docs.
     "android": "android",
     "emscripten": "emscripten",
@@ -360,18 +209,12 @@ sys_platform_values = {
     "osx": "darwin",  # NOTE: macos is an alias to osx, we handle it through _os_aliases
     "wasi": "wasi",
     "windows": "win32",
-    # keep-sorted end
 }
-# LINT.ThenChange(//docs/api/rules_python/python/config_settings/sys_platform/index.md:sys_platform_targets)
 
-# The labels are absolute, because `py_cc_toolchain` uses the map in the
-# repositories of the toolchains.
 sys_platform_select_map = {
     # These values are decided by the sys.platform docs.
-    str(Label(
-        "//python/config_settings/sys_platform:" + py_platform,
-    )): py_platform
-    for py_platform in sys_platform_values.values()
+    "@platforms//os:{}".format(bazel_os): py_platform
+    for bazel_os, py_platform in _sys_platform_values.items()
 } | {
     # For lack of a better option, use empty string. No standard doc/spec
     # about sys_platform value.
@@ -388,8 +231,21 @@ os_name_select_map = {
     _DEFAULT: "posix",
 }
 
-def _platform_machine(os, cpu):
-    """Return the `platform_machine` value.
+# The names of the `@platforms//os` constraint values that the env has values
+# for.
+os_select_map = {
+    str(Label("@platforms//os:" + os)): os
+    for os in (
+        _platform_machine_os_values.keys() +
+        _platform_system_values.keys() +
+        _sys_platform_values.keys()
+    )
+} | {
+    _DEFAULT: "",
+}
+
+def platform_machine(*, os, cpu):
+    """Return the `platform_machine` value that Python reports.
 
     Args:
         os: {type}`str` the `@platforms//os` name, may be empty.
@@ -401,6 +257,35 @@ def _platform_machine(os, cpu):
     """
     os_values = _platform_machine_os_values.get(os, {})
     return os_values.get(cpu, _platform_machine_values.get(cpu, ""))
+
+def platform_env(*, os, cpu):
+    """Return the markers that depend on the target OS and CPU.
+
+    This is the single place where the `@platforms` names are mapped to the
+    marker values, for both the repository and the analysis phase.
+
+    Args:
+        os: {type}`str` the `@platforms//os` name, may be empty.
+        cpu: {type}`str` the `@platforms//cpu` name, may be empty.
+
+    Returns:
+        {type}`dict[str, str]` the `os_name`, `platform_machine`,
+        `platform_system` and `sys_platform` values, where the values that
+        cannot be determined are empty, except for `os_name`, which is `posix`.
+    """
+    return {
+        "os_name": os_name_select_map.get(
+            "@platforms//os:" + os,
+            os_name_select_map[_DEFAULT],
+        ),
+        "platform_machine": platform_machine(os = os, cpu = cpu),
+        # The value is empty string if it cannot be determined:
+        # https://docs.python.org/3/library/platform.html#platform.system
+        "platform_system": _platform_system_values.get(os, ""),
+        # For lack of a better option, use empty string. No standard doc/spec
+        # about sys_platform value.
+        "sys_platform": _sys_platform_values.get(os, ""),
+    }
 
 def env(*, env = None, os, arch, python_version = "", extra = None):
     """Return an env target platform
@@ -434,19 +319,14 @@ def env(*, env = None, os, arch, python_version = "", extra = None):
         }
 
     os = _os_aliases.get(os, os)
-    if arch:
-        env.setdefault(
-            "platform_machine",
-            _platform_machine(os, _cpu_aliases.get(arch, arch)),
-        )
-
+    arch = _cpu_aliases.get(arch, arch)
+    values = platform_env(os = os, cpu = arch)
     if os:
-        env.setdefault("os_name", os_name_select_map.get(
-            "@platforms//os:" + os,
-            os_name_select_map[_DEFAULT],
-        ))
-        env.setdefault("platform_system", platform_system_values.get(os, ""))
-        env.setdefault("sys_platform", sys_platform_values.get(os, ""))
+        for key in ["os_name", "platform_system", "sys_platform"]:
+            env.setdefault(key, values[key])
+
+    if arch:
+        env.setdefault("platform_machine", values["platform_machine"])
 
     set_missing_env_defaults(env)
 
