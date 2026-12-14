@@ -650,6 +650,27 @@ def _test_locked_template_index(env):
 
 _tests.append(_test_locked_template_index)
 
+def _test_locked_template_primary_index(env):
+    """The files of a template primary index are joined with its resolved URL.
+
+    The facts still store the template and the URL relative to its host.
+    """
+    _run(
+        env,
+        {"foo": {"1.0": [_FOO_WHL]}},
+        index_url = "$MIRROR",
+        extra = [],
+        want = {"foo": _sources(
+            "$MIRROR/foo/",
+            _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL.filename),
+        )},
+        want_facts = _facts({
+            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL.filename,
+        }),
+    )
+
+_tests.append(_test_locked_template_primary_index)
+
 def _test_unlocked_partial_extra_index_reads_only_facts(env):
     """The packages that are not on an index are stored as facts.
 

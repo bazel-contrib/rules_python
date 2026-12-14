@@ -341,9 +341,9 @@ def _locked_result(pkg, hashes, indexes, found, *, cache, resolve_url):
     Returns:
         {type}`struct` the same as the values of {obj}`simpleapi_download`.
         The `index_url` is the package page on the first index that serves a
-        found hash. The URLs of the files from the other indexes are made
-        absolute with the resolved package page, because an index URL
-        template is not a valid base URL.
+        found hash. The URLs of the files from the other indexes or from an
+        index URL template are made absolute with the resolved package page,
+        because a template is not a valid base URL.
     """
     primary = indexes[0]
     used = {dist.index_url: True for dist in found.values()}
@@ -358,11 +358,10 @@ def _locked_result(pkg, hashes, indexes, found, *, cache, resolve_url):
     for digest, locked in found.items():
         cache.set_locked(pkg, digest, locked)
         url = locked.url
-        if locked.index_url != primary:
-            url = urllib.absolute_url(
-                resolve_url(_page_url(locked.index_url, pkg)),
-                url,
-            )
+        page_url = _page_url(locked.index_url, pkg)
+        resolved = resolve_url(page_url)
+        if locked.index_url != primary or resolved != page_url:
+            url = urllib.absolute_url(resolved, url)
 
         version = hashes[digest]
         dist = struct(
