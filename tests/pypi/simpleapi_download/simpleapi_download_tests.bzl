@@ -391,20 +391,12 @@ _tests.append(_test_download_envsubst_url)
 
 _MAIN = "https://main.example/simple"
 _EXTRA = "https://extra.example/simple"
+_MIRROR = "https://mirror.example/simple"
 _FOO_WHL = "sha256:" + "a" * 64
 _FOO_SDIST = "sha256:" + "b" * 64
 _FOO_CPU_WHL = "sha256:" + "c" * 64
 _FOO_NEW_WHL = "sha256:" + "d" * 64
-
-def _key(pkg_version, digest, index_url):
-    """Return the fact key of a locked hash served by an index."""
-    return "{}@{}@{}".format(pkg_version, digest, index_url)
-
-def _root_page(*names):
-    return "\n".join([
-        '<a href="/simple/{0}/">{0}</a>'.format(name)
-        for name in names
-    ])
+_BAR_WHL = "sha256:" + "e" * 64
 
 def _pkg_page(*files):
     links = []
@@ -417,522 +409,271 @@ def _pkg_page(*files):
         ))
     return "\n".join(links)
 
-# The extra index has `foo`, but not the locked files of `foo==1.0`, like the
-# `+cpu` wheels of `torch` on the PyTorch index in #4581.
-_INDEXES = {
-    _EXTRA + "/": _root_page("foo"),
+# The extra index has `foo`, but only its `+cpu` wheel, like `torch` on the
+# PyTorch index in #4581. `bar` is only on the main index.
+_PAGES = {
+    _EXTRA + "/": '<a href="/simple/foo/">foo</a>',
     _EXTRA + "/foo/": _pkg_page(
         ("../../files/foo-1.0+cpu-py3-none-any.whl", _FOO_CPU_WHL),
     ),
-    _MAIN + "/": _root_page("foo"),
+    _MAIN + "/": '<a href="/simple/bar/">bar</a><a href="/simple/foo/">foo</a>',
+    _MAIN + "/bar/": _pkg_page(
+        ("https://files.example/bar-2.0-py3-none-any.whl", _BAR_WHL),
+    ),
     _MAIN + "/foo/": _pkg_page(
         ("../../files/foo-1.0-py3-none-any.whl", _FOO_WHL),
         ("https://files.example/foo-1.0.tar.gz", _FOO_SDIST),
         ("https://files.example/foo-1.1-py3-none-any.whl", _FOO_NEW_WHL),
+    ),
+    _MIRROR + "/": '<a href="/simple/foo/">foo</a>',
+    _MIRROR + "/foo/": _pkg_page(
+        ("https://mirror.example/files/foo-1.0-py3-none-any.whl", _FOO_WHL),
     ),
 }
 
 def _no_network(*args):
     fail("Unexpected download: {}".format(args[1]))
 
-def _download_locked(
-        mctx,
-        sources,
-        cache = None,
-        index_url = _MAIN,
-        extra_index_urls = None,
-        envsubst = None):
-    if extra_index_urls == None:
-        extra_index_urls = [_EXTRA]
+def _download(mctx, sources, cache, index_url = _MAIN, extra = [_EXTRA]):
     return simpleapi_download(
         ctx = mctx,
         attr = struct(
             index_url_overrides = {},
             index_url = index_url,
-            extra_index_urls = extra_index_urls,
+            extra_index_urls = extra,
             sources = sources,
-            envsubst = envsubst or [],
+            envsubst = ["MIRROR"],
         ),
-        cache = cache or pypi_cache(mctx = mctx),
+        cache = cache,
         parallel_download = False,
         get_auth = lambda ctx, urls, ctx_attr: {},
     )
 
-def _foo_1_0(url, digest, filename):
+def _run(env, sources, want, want_facts, pages = _PAGES, facts = {}, **kwargs):
+    """Check a cold evaluation and then a warm one that makes no index calls."""
+    for downloads in [pages, {"*": _no_network}]:
+        mctx = mocks.mctx(
+            facts = facts,
+            environ = {"MIRROR": _MIRROR},
+            mock_downloads = downloads,
+        )
+        cache = pypi_cache(mctx = mctx)
+        got = _download(mctx, sources, cache, **kwargs)
+        if want != None:
+            env.expect.that_dict(got).contains_exactly(want)
+        env.expect.that_dict(cache.get_facts()).contains_exactly(want_facts)
+        facts = want_facts
+
+def _dist(digest, url, version = "1.0"):
     return struct(
         digest = digest,
-        filename = filename,
-        version = "1.0",
+        filename = url.rpartition("/")[2],
+        version = version,
         metadata_url = "",
         metadata_sha256 = "",
         url = url,
         yanked = None,
     )
 
-_FOO_1_0 = struct(
-    index_url = _MAIN + "/foo/",
-    sdists = {
-        _FOO_SDIST: _foo_1_0(
-            "https://files.example/foo-1.0.tar.gz",
-            _FOO_SDIST,
-            "foo-1.0.tar.gz",
-        ),
-    },
-    whls = {
-        _FOO_WHL: _foo_1_0(
-            "../../files/foo-1.0-py3-none-any.whl",
-            _FOO_WHL,
-            "foo-1.0-py3-none-any.whl",
-        ),
-    },
-    hashes_by_version = {"1.0": sorted([_FOO_SDIST, _FOO_WHL])},
-)
+def _sources(index_url, *dists):
+    whls = {}
+    sdists = {}
+    hashes_by_version = {}
+    for d in dists:
+        if d.filename.endswith(".whl"):
+            whls[d.digest] = d
+        else:
+            sdists[d.digest] = d
+        hashes_by_version.setdefault(d.version, []).append(d.digest)
 
-_FOO_1_0_FACTS = {
-    "fact_version": "v4",
-    _key("foo==1.0", _FOO_SDIST, _MAIN): [
-        "https://files.example/foo-1.0.tar.gz",
-    ],
-    _key("foo==1.0", _FOO_WHL, _MAIN): ["../../files/foo-1.0-py3-none-any.whl"],
-}
-
-def _test_locked_skips_index_without_hash(env):
-    """An index that has the package, but not the locked hash, is skipped."""
-    mctx = mocks.mctx(facts = {}, mock_downloads = _INDEXES)
-    cache = pypi_cache(mctx = mctx)
-
-    contents = _download_locked(
-        mctx,
-        {"foo": {"1.0": sorted([_FOO_SDIST, _FOO_WHL])}},
-        cache = cache,
+    return struct(
+        index_url = index_url,
+        sdists = sdists,
+        whls = whls,
+        hashes_by_version = {
+            v: sorted(digests)
+            for v, digests in hashes_by_version.items()
+        },
     )
 
-    env.expect.that_dict(contents).contains_exactly({"foo": _FOO_1_0})
+_CPU = _dist(_FOO_CPU_WHL, "../../files/foo-1.0+cpu-py3-none-any.whl")
+_SDIST = _dist(_FOO_SDIST, "https://files.example/foo-1.0.tar.gz")
+_WHL = _dist(_FOO_WHL, "../../files/foo-1.0-py3-none-any.whl")
+_SDIST_FACT = {"foo@{}@{}".format(_FOO_SDIST, _MAIN): _SDIST.url}
+_WHL_FACT = {"foo@{}@{}".format(_FOO_WHL, _MAIN): _WHL.url}
 
-    # Only the locked hashes are stored, not the index or package pages.
-    env.expect.that_dict(cache.get_facts()).contains_exactly(_FOO_1_0_FACTS)
-
-_tests.append(_test_locked_skips_index_without_hash)
-
-def _test_locked_merges_indexes(env):
-    """Each locked hash is taken from the first index that serves it."""
-    mctx = mocks.mctx(facts = {}, mock_downloads = _INDEXES)
-    cache = pypi_cache(mctx = mctx)
-
-    contents = _download_locked(
-        mctx,
-        {"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])}},
-        cache = cache,
-    )
-
-    # The package page of the first index is used, the URLs of the files from
-    # other indexes are absolute.
-    env.expect.that_dict(contents).contains_exactly({
-        "foo": struct(
-            index_url = _EXTRA + "/foo/",
-            sdists = {},
-            whls = {
-                _FOO_CPU_WHL: _foo_1_0(
-                    "../../files/foo-1.0+cpu-py3-none-any.whl",
-                    _FOO_CPU_WHL,
-                    "foo-1.0+cpu-py3-none-any.whl",
-                ),
-                _FOO_WHL: _foo_1_0(
-                    "https://main.example/files/foo-1.0-py3-none-any.whl",
-                    _FOO_WHL,
-                    "foo-1.0-py3-none-any.whl",
-                ),
-            },
-            hashes_by_version = {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])},
-        ),
-    })
-    env.expect.that_dict(cache.get_facts()).contains_exactly({
-        "fact_version": "v4",
-        _key("foo==1.0", _FOO_CPU_WHL, _EXTRA): [
-            "../../files/foo-1.0+cpu-py3-none-any.whl",
-        ],
-        _key("foo==1.0", _FOO_WHL, _MAIN): [
-            "../../files/foo-1.0-py3-none-any.whl",
-        ],
-    })
-
-_tests.append(_test_locked_merges_indexes)
+def _facts(*facts):
+    result = {"fact_version": "v4"}
+    for f in facts:
+        result.update(f)
+    return result
 
 def _test_locked_reads_only_facts(env):
-    """The second evaluation reads the locked hashes from the facts only.
+    """Each locked hash comes from the first index that serves it.
 
-    See https://github.com/bazel-contrib/rules_python/issues/4581.
+    The files from the other indexes have absolute URLs and the second
+    evaluation makes no index calls.
     """
-    sources = {"foo": {"1.0": sorted([_FOO_SDIST, _FOO_WHL])}}
-    mctx = mocks.mctx(facts = {}, mock_downloads = _INDEXES)
-    cache = pypi_cache(mctx = mctx)
-    _download_locked(mctx, sources, cache = cache)
-    facts = cache.get_facts()
-
-    # Any call to an index fails the test.
-    mctx = mocks.mctx(facts = facts, mock_downloads = {"*": _no_network})
-    cache = pypi_cache(mctx = mctx)
-    contents = _download_locked(mctx, sources, cache = cache)
-
-    env.expect.that_dict(contents).contains_exactly({"foo": _FOO_1_0})
-    env.expect.that_dict(cache.get_facts()).contains_exactly(_FOO_1_0_FACTS)
+    _run(
+        env,
+        {
+            "bar": {"2.0": [_BAR_WHL]},
+            "foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_SDIST, _FOO_WHL])},
+        },
+        want = {
+            "bar": _sources(_MAIN + "/bar/", _dist(
+                _BAR_WHL,
+                "https://files.example/bar-2.0-py3-none-any.whl",
+                version = "2.0",
+            )),
+            "foo": _sources(
+                _EXTRA + "/foo/",
+                _CPU,
+                _SDIST,
+                _dist(_FOO_WHL, "https://main.example/files/" + _WHL.filename),
+            ),
+        },
+        want_facts = _facts(
+            {
+                "bar@{}@{}".format(_BAR_WHL, _MAIN): (
+                    "https://files.example/bar-2.0-py3-none-any.whl"
+                ),
+                "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU.url,
+            },
+            _SDIST_FACT,
+            _WHL_FACT,
+        ),
+    )
 
 _tests.append(_test_locked_reads_only_facts)
 
-def _test_locked_relock_refetches(env):
-    """A new locked hash is fetched and the facts of the old one are dropped."""
-    mctx = mocks.mctx(facts = _FOO_1_0_FACTS, mock_downloads = _INDEXES)
-    cache = pypi_cache(mctx = mctx)
-
-    contents = _download_locked(
-        mctx,
+def _test_locked_refetches_missing_facts(env):
+    """A new hash or the facts of an index that is not configured refetch."""
+    _run(
+        env,
         {"foo": {"1.1": [_FOO_NEW_WHL]}},
-        cache = cache,
-    )
-
-    env.expect.that_dict(contents).contains_exactly({
-        "foo": struct(
-            index_url = _MAIN + "/foo/",
-            sdists = {},
-            whls = {
-                _FOO_NEW_WHL: struct(
-                    digest = _FOO_NEW_WHL,
-                    filename = "foo-1.1-py3-none-any.whl",
-                    version = "1.1",
-                    metadata_url = "",
-                    metadata_sha256 = "",
-                    url = "https://files.example/foo-1.1-py3-none-any.whl",
-                    yanked = None,
-                ),
-            },
-            hashes_by_version = {"1.1": [_FOO_NEW_WHL]},
-        ),
-    })
-    env.expect.that_dict(cache.get_facts()).contains_exactly({
-        "fact_version": "v4",
-        _key("foo==1.1", _FOO_NEW_WHL, _MAIN): [
+        facts = _facts(_SDIST_FACT, _WHL_FACT),
+        extra = [],
+        want = {"foo": _sources(_MAIN + "/foo/", _dist(
+            _FOO_NEW_WHL,
             "https://files.example/foo-1.1-py3-none-any.whl",
-        ],
-    })
-
-_tests.append(_test_locked_relock_refetches)
-
-def _test_locked_ignores_unconfigured_index(env):
-    """The facts from an index that is no longer configured are refetched."""
-    facts = dict(_FOO_1_0_FACTS)
-    facts.pop(_key("foo==1.0", _FOO_WHL, _MAIN))
-    facts[_key("foo==1.0", _FOO_WHL, "https://old.example/simple")] = [
-        "foo.whl",
-    ]
-    mctx = mocks.mctx(facts = facts, mock_downloads = _INDEXES)
-    cache = pypi_cache(mctx = mctx)
-
-    contents = _download_locked(
-        mctx,
-        {"foo": {"1.0": sorted([_FOO_SDIST, _FOO_WHL])}},
-        cache = cache,
+            version = "1.1",
+        ))},
+        want_facts = _facts({
+            "foo@{}@{}".format(_FOO_NEW_WHL, _MAIN): (
+                "https://files.example/foo-1.1-py3-none-any.whl"
+            ),
+        }),
+    )
+    _run(
+        env,
+        {"foo": {"1.0": [_FOO_WHL]}},
+        facts = _facts({"foo@{}@https://old/simple".format(_FOO_WHL): "x"}),
+        extra = [],
+        want = {"foo": _sources(_MAIN + "/foo/", _WHL)},
+        want_facts = _facts(_WHL_FACT),
     )
 
-    env.expect.that_dict(contents).contains_exactly({"foo": _FOO_1_0})
-    env.expect.that_dict(cache.get_facts()).contains_exactly(_FOO_1_0_FACTS)
-
-_tests.append(_test_locked_ignores_unconfigured_index)
+_tests.append(_test_locked_refetches_missing_facts)
 
 def _test_locked_hubs_with_different_indexes(env):
     """Hubs that serve the same hash from different indexes keep their facts."""
-    mirror = "https://mirror.example/simple"
-    pages = dict(_INDEXES)
-    pages[mirror + "/foo/"] = _pkg_page(
-        ("../../files/foo-1.0-py3-none-any.whl", _FOO_WHL),
-    )
     sources = {"foo": {"1.0": [_FOO_WHL]}}
+    facts = {}
+    for downloads in [_PAGES, {"*": _no_network}]:
+        mctx = mocks.mctx(facts = facts, mock_downloads = downloads)
+        cache = pypi_cache(mctx = mctx)
+        for index_url in [_MAIN, _MIRROR]:
+            _download(mctx, sources, cache, index_url = index_url, extra = [])
 
-    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
-    cache = pypi_cache(mctx = mctx)
-    for index_url in [_MAIN, mirror]:
-        _download_locked(
-            mctx,
-            sources,
-            cache = cache,
-            index_url = index_url,
-            extra_index_urls = [],
-        )
-    facts = cache.get_facts()
-
-    env.expect.that_dict(facts).contains_exactly({
-        "fact_version": "v4",
-        _key("foo==1.0", _FOO_WHL, _MAIN): [
-            "../../files/foo-1.0-py3-none-any.whl",
-        ],
-        _key("foo==1.0", _FOO_WHL, mirror): [
-            "../../files/foo-1.0-py3-none-any.whl",
-        ],
-    })
-
-    # Any call to an index fails the test.
-    mctx = mocks.mctx(facts = facts, mock_downloads = {"*": _no_network})
-    cache = pypi_cache(mctx = mctx)
-    for index_url in [_MAIN, mirror]:
-        _download_locked(
-            mctx,
-            sources,
-            cache = cache,
-            index_url = index_url,
-            extra_index_urls = [],
-        )
-
-    env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
+        facts = _facts(_WHL_FACT, {
+            "foo@{}@{}".format(_FOO_WHL, _MIRROR): "/files/" + _WHL.filename,
+        })
+        env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
 
 _tests.append(_test_locked_hubs_with_different_indexes)
 
 def _test_locked_empty_index_root(env):
     """An index root page without packages does not stop the evaluation."""
-    pages = dict(_INDEXES)
+    pages = dict(_PAGES)
     pages[_EXTRA + "/"] = ""
-    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
-
-    contents = _download_locked(
-        mctx,
+    _run(
+        env,
         {"foo": {"1.0": sorted([_FOO_SDIST, _FOO_WHL])}},
+        pages = pages,
+        want = {"foo": _sources(_MAIN + "/foo/", _SDIST, _WHL)},
+        want_facts = _facts(_SDIST_FACT, _WHL_FACT),
     )
-
-    env.expect.that_dict(contents).contains_exactly({"foo": _FOO_1_0})
 
 _tests.append(_test_locked_empty_index_root)
 
-def _test_locked_failed_supplementary_page(env):
-    """A package page that fails on a later index serves no hashes.
+def _test_locked_failed_later_page(env):
+    """A page that fails on a later index keeps the hashes found earlier.
 
-    The hashes found on the earlier indexes are kept and the missing hash is
-    not stored, so that the next evaluation retries it.
+    The missing hash is not stored, so that the next evaluation retries it.
     """
-    pages = dict(_INDEXES)
-
-    # The main index lists `foo`, but its package page fails.
+    pages = dict(_PAGES)
     pages.pop(_MAIN + "/foo/")
     mctx = mocks.mctx(facts = {}, mock_downloads = pages)
     cache = pypi_cache(mctx = mctx)
+    got = _download(mctx, {"foo": {"1.0": [_FOO_CPU_WHL, _FOO_WHL]}}, cache)
 
-    contents = _download_locked(
-        mctx,
-        {"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])}},
-        cache = cache,
-    )
-
-    env.expect.that_dict(contents).contains_exactly({
-        "foo": struct(
-            index_url = _EXTRA + "/foo/",
-            sdists = {},
-            whls = {
-                _FOO_CPU_WHL: _foo_1_0(
-                    "../../files/foo-1.0+cpu-py3-none-any.whl",
-                    _FOO_CPU_WHL,
-                    "foo-1.0+cpu-py3-none-any.whl",
-                ),
-            },
-            hashes_by_version = {"1.0": [_FOO_CPU_WHL]},
-        ),
+    env.expect.that_dict(got).contains_exactly({
+        "foo": _sources(_EXTRA + "/foo/", _CPU),
     })
-    env.expect.that_dict(cache.get_facts()).contains_exactly({
-        "fact_version": "v4",
-        _key("foo==1.0", _FOO_CPU_WHL, _EXTRA): [
-            "../../files/foo-1.0+cpu-py3-none-any.whl",
-        ],
-    })
+    env.expect.that_dict(cache.get_facts()).contains_exactly(_facts({
+        "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU.url,
+    }))
 
-_tests.append(_test_locked_failed_supplementary_page)
+_tests.append(_test_locked_failed_later_page)
 
-def _test_locked_template_index_joins_resolved_url(env):
-    """The files of a template index are joined with the resolved URL.
+def _test_locked_template_index(env):
+    """The facts store the index template and URLs relative to its host.
 
-    The template is stored in the facts, so that the substituted values,
-    e.g. credentials, are not stored.
+    The files are joined with the resolved URL, because the template is not
+    a valid base URL.
     """
-    mirror = "https://mirror.example/simple"
-    pages = dict(_INDEXES)
-    pages[mirror + "/"] = _root_page("foo")
-    pages[mirror + "/foo/"] = _pkg_page(
-        ("/files/foo-1.0-py3-none-any.whl", _FOO_WHL),
-    )
-    sources = {"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])}}
-    want = {
-        "foo": struct(
-            index_url = _EXTRA + "/foo/",
-            sdists = {},
-            whls = {
-                _FOO_CPU_WHL: _foo_1_0(
-                    "../../files/foo-1.0+cpu-py3-none-any.whl",
-                    _FOO_CPU_WHL,
-                    "foo-1.0+cpu-py3-none-any.whl",
-                ),
-                _FOO_WHL: _foo_1_0(
-                    "https://mirror.example/files/foo-1.0-py3-none-any.whl",
-                    _FOO_WHL,
-                    "foo-1.0-py3-none-any.whl",
-                ),
-            },
-            hashes_by_version = {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])},
-        ),
-    }
-
-    mctx = mocks.mctx(
-        facts = {},
-        environ = {"MIRROR": mirror},
-        mock_downloads = pages,
-    )
-    cache = pypi_cache(mctx = mctx)
-    cold = _download_locked(
-        mctx,
-        sources,
-        cache = cache,
-        extra_index_urls = [_EXTRA, "$MIRROR"],
-        envsubst = ["MIRROR"],
-    )
-    facts = cache.get_facts()
-
-    env.expect.that_dict(cold).contains_exactly(want)
-    env.expect.that_dict(facts).contains_exactly({
-        "fact_version": "v4",
-        _key("foo==1.0", _FOO_CPU_WHL, _EXTRA): [
-            "../../files/foo-1.0+cpu-py3-none-any.whl",
-        ],
-        _key("foo==1.0", _FOO_WHL, "$MIRROR"): [
-            "/files/foo-1.0-py3-none-any.whl",
-        ],
-    })
-
-    # Any call to an index fails the test.
-    mctx = mocks.mctx(
-        facts = facts,
-        environ = {"MIRROR": mirror},
-        mock_downloads = {"*": _no_network},
-    )
-    warm = _download_locked(
-        mctx,
-        sources,
-        extra_index_urls = [_EXTRA, "$MIRROR"],
-        envsubst = ["MIRROR"],
+    _run(
+        env,
+        {"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])}},
+        extra = [_EXTRA, "$MIRROR"],
+        want = {"foo": _sources(
+            _EXTRA + "/foo/",
+            _CPU,
+            _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL.filename),
+        )},
+        want_facts = _facts({
+            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL.filename,
+            "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU.url,
+        }),
     )
 
-    env.expect.that_dict(warm).contains_exactly(want)
-
-_tests.append(_test_locked_template_index_joins_resolved_url)
-
-_BAR_WHL = "sha256:" + "e" * 64
-
-# The locked files of `foo==1.0` are split between the indexes and `bar` is
-# only on the main index.
-_SPLIT_INDEXES = {
-    _EXTRA + "/": _root_page("foo"),
-    _EXTRA + "/foo/": _pkg_page(
-        ("../../files/foo-1.0-py3-none-any.whl", _FOO_WHL),
-    ),
-    _MAIN + "/": _root_page("bar", "foo"),
-    _MAIN + "/bar/": _pkg_page(
-        ("https://files.example/bar-2.0-py3-none-any.whl", _BAR_WHL),
-    ),
-    _MAIN + "/foo/": _pkg_page(
-        ("https://files.example/foo-1.0.tar.gz", _FOO_SDIST),
-    ),
-}
-
-def _test_locked_split_across_indexes_reads_only_facts(env):
-    """Locked hashes split between the indexes are read from the facts only."""
-    sources = {
-        "bar": {"2.0": [_BAR_WHL]},
-        "foo": {"1.0": sorted([_FOO_SDIST, _FOO_WHL])},
-    }
-    mctx = mocks.mctx(facts = {}, mock_downloads = _SPLIT_INDEXES)
-    cache = pypi_cache(mctx = mctx)
-    cold = _download_locked(mctx, sources, cache = cache)
-    facts = cache.get_facts()
-
-    env.expect.that_dict(cold).contains_exactly({
-        "bar": struct(
-            index_url = _MAIN + "/bar/",
-            sdists = {},
-            whls = {
-                _BAR_WHL: struct(
-                    digest = _BAR_WHL,
-                    filename = "bar-2.0-py3-none-any.whl",
-                    version = "2.0",
-                    metadata_url = "",
-                    metadata_sha256 = "",
-                    url = "https://files.example/bar-2.0-py3-none-any.whl",
-                    yanked = None,
-                ),
-            },
-            hashes_by_version = {"2.0": [_BAR_WHL]},
-        ),
-        "foo": struct(
-            index_url = _EXTRA + "/foo/",
-            sdists = {
-                _FOO_SDIST: _foo_1_0(
-                    "https://files.example/foo-1.0.tar.gz",
-                    _FOO_SDIST,
-                    "foo-1.0.tar.gz",
-                ),
-            },
-            whls = {
-                _FOO_WHL: _foo_1_0(
-                    "../../files/foo-1.0-py3-none-any.whl",
-                    _FOO_WHL,
-                    "foo-1.0-py3-none-any.whl",
-                ),
-            },
-            hashes_by_version = {"1.0": sorted([_FOO_SDIST, _FOO_WHL])},
-        ),
-    })
-    env.expect.that_dict(facts).contains_exactly({
-        _key("bar==2.0", _BAR_WHL, _MAIN): [
-            "https://files.example/bar-2.0-py3-none-any.whl",
-        ],
-        "fact_version": "v4",
-        _key("foo==1.0", _FOO_SDIST, _MAIN): [
-            "https://files.example/foo-1.0.tar.gz",
-        ],
-        _key("foo==1.0", _FOO_WHL, _EXTRA): [
-            "../../files/foo-1.0-py3-none-any.whl",
-        ],
-    })
-
-    # Any call to an index, including the root pages, fails the test.
-    mctx = mocks.mctx(facts = facts, mock_downloads = {"*": _no_network})
-    cache = pypi_cache(mctx = mctx)
-    warm = _download_locked(mctx, sources, cache = cache)
-
-    env.expect.that_dict(warm).contains_exactly(cold)
-    env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
-
-_tests.append(_test_locked_split_across_indexes_reads_only_facts)
+_tests.append(_test_locked_template_index)
 
 def _test_unlocked_partial_extra_index_reads_only_facts(env):
-    """An extra index with only some of the packages is read from the facts.
+    """The packages that are not on an index are stored as facts.
 
     The requirements have no hashes. See
     https://github.com/bazel-contrib/rules_python/issues/4581.
     """
-    sources = {"bar": {"2.0": []}, "foo": {"1.0": []}}
-    mctx = mocks.mctx(facts = {}, mock_downloads = _SPLIT_INDEXES)
-    cache = pypi_cache(mctx = mctx)
-    cold = _download_locked(mctx, sources, cache = cache)
-    facts = cache.get_facts()
-
-    env.expect.that_collection(sorted(cold.keys())).contains_exactly([
-        "bar",
-        "foo",
-    ])
-    env.expect.that_str(cold["bar"].index_url).equals(_MAIN + "/bar/")
-    env.expect.that_str(cold["foo"].index_url).equals(_EXTRA + "/foo/")
-    env.expect.that_str(facts["bar@" + _EXTRA + "/"]).equals("")
-
-    # Any call to an index, including the root pages, fails the test.
-    mctx = mocks.mctx(facts = facts, mock_downloads = {"*": _no_network})
-    cache = pypi_cache(mctx = mctx)
-    warm = _download_locked(mctx, sources, cache = cache)
-
-    env.expect.that_dict(warm).contains_exactly(cold)
-    env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
+    _run(
+        env,
+        {"bar": {"2.0": []}, "foo": {"1.0+cpu": []}},
+        want = None,
+        want_facts = {
+            "bar@https://extra.example/simple/": "",
+            "bar@https://main.example/simple": {
+                "https://files.example/bar-2.0-py3-none-any.whl": _BAR_WHL,
+            },
+            "bar@https://main.example/simple/": "/simple/bar/",
+            "fact_version": "v4",
+            "foo@https://extra.example/simple": {
+                "../../files/foo-1.0+cpu-py3-none-any.whl": _FOO_CPU_WHL,
+            },
+            "foo@https://extra.example/simple/": "/simple/foo/",
+            "foo@https://main.example/simple/": "/simple/foo/",
+        },
+    )
 
 _tests.append(_test_unlocked_partial_extra_index_reads_only_facts)
 
