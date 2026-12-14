@@ -19,22 +19,8 @@ def _path_new(path, mock_files = None):
     )
 
 def _path_str(x):
-    """Return the path string of a path argument.
-
-    The `module_ctx` and `repository_ctx` methods accept a `string`, a
-    `Label` or a `path`, so the mocks convert every path argument with this
-    function.
-
-    Args:
-        x: {type}`string | Label | MockPath` the path argument.
-
-    Returns:
-        {type}`string` The path string.
-    """
-    if hasattr(x, "_path"):
-        # A mock path from `mocks.path`, `mctx.path` or `rctx.path`.
-        return x._path
-    return str(x)
+    """Return the path string of a `string`, `Label` or mock path argument."""
+    return x._path if hasattr(x, "_path") else str(x)
 
 def _file_new(short_path, *, path = None, is_source = True, owner = None):
     """Create a mock File object.
