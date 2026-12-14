@@ -23,7 +23,7 @@ thresholds across `git diff`, comments, PR descriptions, and review replies:
        `.agents/rules/rust.md`.
      - Python suppressions: `# pyrefly: ignore[...]`, `# ruff: noqa`, and
        `# type: ignore`.
-   - Custom timeouts, retry counts, or payload/UI caps outside the conservative
+   - Custom timeouts, retry counts, or resource/UI caps outside the conservative
      self-approvable criteria in `.agents/rules/code-style.md`.
    - Review thread replies claiming a rule or convention does not apply.
 3. Classify every exception into one of three outcomes:
