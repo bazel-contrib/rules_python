@@ -74,14 +74,6 @@ rules_python_integration_test(
 )
 
 rules_python_integration_test(
-    name = "deprecation_warnings_workspace_test",
-    bazel_versions = ["8.5.1"],
-    bzlmod = False,
-    py_main = "deprecation_warnings_test.py",
-    workspace_path = "deprecation_warnings",
-)
-
-rules_python_integration_test(
     name = "local_toolchains_test",
     env = {
         "RULES_PYTHON_BZLMOD_DEBUG": "1",

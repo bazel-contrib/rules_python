@@ -13,9 +13,7 @@ common --incompatible_python_disallow_native_rules
 build --incompatible_default_to_explicit_init_py
 build --@rules_python//python/config_settings:incompatible_default_to_explicit_init_py=True
 
-# Fail instead of printing rules_python deprecation warnings, so that CI
-# catches the use of deprecated functionality, e.g. implicit __init__.py
-# creation.
+# Fail on the rules_python deprecation warnings of this workspace in CI.
 common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1
 
 import %workspace%/../downloader_cfg.bazelrc

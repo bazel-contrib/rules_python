@@ -19,7 +19,6 @@ load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("@toml.bzl", "toml")
 load("//python/private:auth.bzl", "AUTH_ATTRS")
-load("//python/private:deprecation.bzl", "with_deprecation")
 load("//python/private:envvars.bzl", "envvars")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:pyproject_utils.bzl", "read_pyproject", "version_from_requires_python")
@@ -293,7 +292,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
             if hub_name == "pypi":
                 if is_pypi_hub_reserved:
                     renamed_name = mod.name + "_pypi"
-                    with_deprecation.warn(
+                    print(
                         (
                             "WARNING: The PyPI hub name 'pypi' is reserved " +
                             "(module '{}'). The hub was renamed to '{}'. " +
@@ -302,13 +301,12 @@ You cannot use both the additive_build_content and additive_build_content_file a
                             mod.name,
                             renamed_name,
                         ),
-                        is_root = mod.is_root,
-                    )
+                    )  # buildifier: disable=print
                     hub_name = renamed_name
                     if not renamed_default_hub:
                         renamed_default_hub = hub_name
                 else:
-                    with_deprecation.warn(
+                    print(
                         (
                             "WARNING: The PyPI hub name 'pypi' is reserved " +
                             "(module '{}'). Please rename your hub, otherwise " +
@@ -317,8 +315,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
                             mod.name,
                             mod.name,
                         ),
-                        is_root = mod.is_root,
-                    )
+                    )  # buildifier: disable=print
 
             if hub_name not in pip_hub_map:
                 builder = hub_builder(

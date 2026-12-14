@@ -1,3 +1,0 @@
-load(":deprecation_tests.bzl", "deprecation_test_suite")
-
-deprecation_test_suite(name = "deprecation_tests")

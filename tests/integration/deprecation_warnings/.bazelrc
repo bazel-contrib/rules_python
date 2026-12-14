@@ -1,1 +1,2 @@
+common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1
 import %workspace%/../downloader_cfg.bazelrc

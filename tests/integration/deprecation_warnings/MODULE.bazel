@@ -6,11 +6,7 @@ local_path_override(
     path = "../../..",
 )
 
-python = use_extension("@rules_python//python/extensions:python.bzl", "python")
-python.toolchain(python_version = "3.11")
-
-# A dependency with the same deprecated usage, to check that strict mode only
-# fails for the root module.
+# A dependency with the same deprecated usage, to check that it only warns.
 bazel_dep(name = "dep", version = "0.0.0")
 local_path_override(
     module_name = "dep",

@@ -61,7 +61,6 @@ load(
     "runfiles_root_path",
 )
 load(":common_labels.bzl", "labels")
-load(":deprecation.bzl", "with_deprecation")
 load(":flags.bzl", "BootstrapImplFlag", "ValidateTestMainFlag", "VenvsUseDeclareSymlinkFlag", "read_possibly_native_flag")
 load(":precompile.bzl", "maybe_precompile")
 load(":py_cc_link_params_info.bzl", "PyCcLinkParamsInfo")
@@ -427,7 +426,8 @@ def _create_executable(
     # one of the default outputs.
     if build_zip_enabled:
         if not is_windows:
-            with_deprecation.warn(
+            # buildifier: disable=print
+            print(
                 """
 ======================================================================
 WARNING: Target: {}
@@ -439,7 +439,6 @@ WARNING: Target: {}
   https://github.com/bazel-contrib/rules_python/issues/3567
 ======================================================================
                """.rstrip().format(ctx.label),
-                is_root = not ctx.label.repo_name,
             )
 
         extra_default_outputs.append(zip_file)
@@ -1747,8 +1746,7 @@ def _get_base_runfiles_for_binary(
     app_runfiles = app_runfiles.build(ctx)
 
     if _should_create_init_files(ctx):
-        with_deprecation.warn(
-            """
+        message = """
 ======================================================================
 WARNING: Target {} is using implicit __init__.py creation.
   This diabolic behavior is deprecated and will be disabled by default in a
@@ -1771,14 +1769,14 @@ WARNING: Target {} is using implicit __init__.py creation.
 
     --incompatible_default_to_explicit_init_py
 ======================================================================
-            """.rstrip().format(ctx.label),
-            # Setting `legacy_create_init = 1` on the target is a deliberate
-            # opt-in, so only warn about it.
-            fail_on_deprecation = (
-                False if ctx.attr.legacy_create_init == 1 else None
-            ),
-            is_root = not ctx.label.repo_name,
-        )
+        """.rstrip().format(ctx.label)
+
+        # Fail for the main repository only: users cannot change dependencies.
+        if rp_config.fail_on_deprecation and not ctx.label.repo_name:
+            fail(message)
+
+        # buildifier: disable=print
+        print(message)
         app_runfiles = _py_builtins.merge_runfiles_with_generated_inits_empty_files_supplier(
             ctx = ctx,
             runfiles = app_runfiles,

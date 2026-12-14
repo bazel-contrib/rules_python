@@ -16,7 +16,6 @@
 """
 
 load("@rules_python_internal//:rules_python_config.bzl", "config")
-load(":envvars.bzl", "envvars")
 
 _DEPRECATION_MESSAGE = """
 The '{name}' symbol in '{old_load}'
@@ -55,53 +54,6 @@ def _symbol(kwargs, *, symbol_name, new_load, old_load, snippet = ""):
         kwargs["deprecation"] = deprecation
     return kwargs
 
-def _should_fail(*, is_root, fail_on_deprecation = None):
-    """Whether a deprecation warning should fail the build.
-
-    Only the warnings about the root module, or the main repository in
-    WORKSPACE builds, fail: the dependencies cannot be changed by the user.
-
-    Args:
-        is_root: {type}`bool` whether the warning is about the root module.
-        fail_on_deprecation: {type}`bool | None` whether deprecations are
-            errors. If `None`, the {envvar}`RULES_PYTHON_FAIL_ON_DEPRECATION`
-            environment variable decides.
-
-    Returns:
-        {type}`bool` True if the build should fail.
-    """
-    if fail_on_deprecation == None:
-        fail_on_deprecation = config.fail_on_deprecation
-    return is_root and fail_on_deprecation
-
-def _warn(message, *, is_root, fail_on_deprecation = None):
-    """Print a deprecation warning, or fail if deprecations are errors.
-
-    Set {envvar}`RULES_PYTHON_FAIL_ON_DEPRECATION` to `1` to turn the
-    warnings about the root module into errors, e.g. in CI to keep a
-    workspace free of deprecated functionality.
-
-    Args:
-        message: {type}`str` the warning to print.
-        is_root: {type}`bool` whether the warning is about the root module,
-            or the main repository in WORKSPACE builds. Only those fail.
-        fail_on_deprecation: {type}`bool | None` whether deprecations are
-            errors. If `None`, the {envvar}`RULES_PYTHON_FAIL_ON_DEPRECATION`
-            environment variable decides.
-    """
-    if _should_fail(
-        is_root = is_root,
-        fail_on_deprecation = fail_on_deprecation,
-    ):
-        fail(message + "\n\nThis is an error because {}=1 is set.".format(
-            envvars.FAIL_ON_DEPRECATION,
-        ))
-
-    # buildifier: disable=print
-    print(message)
-
 with_deprecation = struct(
-    should_fail = _should_fail,
     symbol = _symbol,
-    warn = _warn,
 )
