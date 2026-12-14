@@ -948,6 +948,50 @@ def _test_pypi_cache_skipped_needs_same_wheel_filter(env):
 
 _tests.append(_test_pypi_cache_skipped_needs_same_wheel_filter)
 
+def _test_pypi_cache_skipped_merges_locks(env):
+    """Verifies that the skipped wheels of several locks are all kept.
+
+    Two hubs may lock the same version with different wheels that no
+    configured platform can select.
+    """
+    linux = struct(
+        env = {
+            "implementation_name": "cpython",
+            "python_full_version": "3.13.1",
+        },
+        whl_abi_tags = ["none", "abi3", "cp313"],
+        whl_platform_tags = ["any", "manylinux_*_x86_64"],
+    )
+    cache = pypi_cache(mctx = mocks.mctx(facts = {}), wheel_platforms = [linux])
+    cache.set_skipped("pkg", "1.0.0", ["sha256:win_a"])
+    cache.set_skipped("pkg", "1.0.0", ["sha256:win_b"])
+    facts = cache.get_facts()
+    env.expect.that_dict(facts).contains_exactly({
+        "fact_version": "v4",
+        "pkg==1.0.0": ["sha256:win_a", "sha256:win_b"],
+        "wheel_filter": ["cpython|3.13|none,abi3,cp313|any,manylinux_*_x86_64"],
+    })
+
+    # The next evaluation sees the hashes of both locks, even after the first
+    # hub stored its own hashes again.
+    cache = pypi_cache(
+        mctx = mocks.mctx(facts = facts),
+        wheel_platforms = [linux],
+    )
+    cache.set_skipped("pkg", "1.0.0", ["sha256:win_a"])
+    env.expect.that_collection(
+        cache.get_skipped("pkg", "1.0.0"),
+    ).contains_exactly(["sha256:win_a", "sha256:win_b"])
+
+    # The hashes that no lock requests any more are not stored.
+    env.expect.that_dict(cache.get_facts()).contains_exactly({
+        "fact_version": "v4",
+        "pkg==1.0.0": ["sha256:win_a"],
+        "wheel_filter": ["cpython|3.13|none,abi3,cp313|any,manylinux_*_x86_64"],
+    })
+
+_tests.append(_test_pypi_cache_skipped_merges_locks)
+
 def pypi_cache_test_suite(name):
     test_suite(
         name = name,

@@ -194,6 +194,10 @@ def _pypi_cache_set_locked(self, pkg, version, digest, dist):
 def _pypi_cache_get_skipped(self, pkg, version):
     """Return the locked wheels that no configured platform can select.
 
+    The hashes stored in this evaluation are merged with the ones from the
+    lockfile, because several hubs may lock different wheels of the same
+    version.
+
     Args:
         self: {type}`struct` The self of this implementation.
         pkg: {type}`str` The normalized package name.
@@ -207,32 +211,43 @@ def _pypi_cache_get_skipped(self, pkg, version):
         return []
 
     key = _skipped_fact_key(pkg, version)
-    same_filter = self._facts.known_facts.get(
-        "wheel_filter",
-    ) == self._wheel_filter.key
-    if key not in self._facts.facts and not same_filter:
-        return []
+    values = [self._facts.facts.get(key)]
+    if self._facts.known_facts.get("wheel_filter") == self._wheel_filter.key:
+        values.append(self._facts.get_known(key))
 
-    digests = self._facts.get_entry(key)
-    if not types.is_list(digests):
-        return []
+    digests = {}
+    for value in values:
+        if not types.is_list(value):
+            # Defensive: the facts come from a user-editable lockfile.
+            continue
+        for digest in value:
+            digests[digest] = True
 
-    return digests
+    return digests.keys()
 
 def _pypi_cache_set_skipped(self, pkg, version, digests):
     """Store the locked wheels that no configured platform can select.
+
+    The hashes are merged with the ones that other hubs stored for the same
+    version in this evaluation. The hashes from the lockfile are not, so that
+    the hashes that no lock requests any more are dropped.
 
     Args:
         self: {type}`struct` The self of this implementation.
         pkg: {type}`str` The normalized package name.
         version: {type}`str` The locked version.
-        digests: {type}`list[str]` the sorted `<algo>:<digest>` hashes.
+        digests: {type}`list[str]` the `<algo>:<digest>` hashes.
     """
     if not self._facts or not digests:
         return
 
+    key = _skipped_fact_key(pkg, version)
+    merged = {d: True for d in self._facts.facts.get(key, [])}
+    for digest in digests:
+        merged[digest] = True
+
     self._facts.facts["wheel_filter"] = self._wheel_filter.key
-    self._facts.set_entry(_skipped_fact_key(pkg, version), digests)
+    self._facts.set_entry(key, sorted(merged.keys()))
 
 def _wheel_filter(wheel_platforms):
     """Return the filter for the locked wheels to store.
@@ -390,6 +405,7 @@ def facts_cache(known_facts, facts_version = _FACT_VERSION):
             * `setdefault` method for setting values in the cache.
             * `get_entry` method for getting a single fact by its key.
             * `set_entry` method for setting a single fact by its key.
+            * `get_known` method for getting a single fact from the lockfile.
             * `facts` attribute that should be passed to the {obj}`module_ctx.extension_metadata` to persist facts.
     """
     if known_facts == None:
@@ -418,6 +434,7 @@ def facts_cache(known_facts, facts_version = _FACT_VERSION):
             value,
             facts_version,
         ),
+        get_known = lambda key: _get_entry({}, known_facts, key, facts_version),
         known_facts = known_facts,
         facts = facts,
     )
