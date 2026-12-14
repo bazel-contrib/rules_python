@@ -14,7 +14,6 @@
 
 """pkg_aliases tests"""
 
-load("@bazel_skylib//lib:types.bzl", "types")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:config_settings.bzl", "config_settings")  # buildifier: disable=bzl-visibility
@@ -46,7 +45,8 @@ def _test_legacy_aliases(env):
         "[]": "@repo//:[]",
         "srcs": "@repo//:srcs",
         "whl_file": "@repo//:whl_file",
-        "whl": "@repo//:whl",
+        "whl": ":_whl[]",
+        "_whl[]": "@repo//:_whl[]",
         "data": "@repo//:data",
         "dist_info": "@repo//:dist_info",
         "extracted_whl_files": "@repo//:extracted_whl_files",
@@ -100,7 +100,7 @@ def _test_config_setting_aliases(env):
     # the analysis if there is no match and nothing is incompatible.
     for name in [
         "[]",
-        "whl",
+        "_whl[]",
         "data",
         "dist_info",
         "extracted_whl_files",
@@ -169,7 +169,7 @@ def _test_unavailable_platforms(env):
     # depending on them are skipped. Anything else is an error.
     for name in [
         "[]",
-        "whl",
+        "_whl[]",
         "data",
         "dist_info",
         "extracted_whl_files",
@@ -375,25 +375,32 @@ configuration settings:
 
 _tests.append(_test_multiplatform_whl_aliases)
 
-def _expect_wheels(env, got, group_name):
-    """Expect the `whl` targets of a package in a group.
+def _member_whl_label(label):
+    """Return the label of the target with the wheels for a library label."""
+    if label.endswith("_pkg"):
+        return label.removesuffix("_pkg") + "_whl"
+    if label == "pkg":
+        return "whl"
+    if label.startswith(":_[") or label.startswith("_["):
+        return label.replace("_[", "_whl_member[", 1)
+    if "[" not in label:
+        return label
+    prefix, _, extras = label.rpartition("[")
+    return prefix + "_whl[" + extras
 
-    The `whl` target of each whl repository has the wheels of the package
-    without extras, so it is the only member for the wheels.
-    """
-    env.expect.that_collection(got.wheels.keys()).contains_at_least(["_whl", "whl"])
-    env.expect.that_collection([
-        name
-        for name in got.wheels
-        if name not in ["_whl", "_whl_member[]", "whl"]
-    ]).contains_exactly([])
-    labels = []
-    for deps in got.wheels.values():
+def _expect_wheels(env, got, group_name):
+    """Expect the wheels of a package in a group to mirror its libraries."""
+    want = {}
+    for name, deps in got.libraries.items():
+        whl_deps = []
         for dep in deps:
-            for values in dep.values() if types.is_dict(dep) else [[dep]]:
-                labels.extend(values)
-    env.expect.that_collection([label for label in labels if "_whl[" in label]).contains_exactly([])
-    env.expect.that_collection(labels).contains("//_groups:{}_whl".format(group_name))
+            if type(dep) == type({}):
+                whl_deps.append({k: [_member_whl_label(x) for x in v] for k, v in dep.items()})
+            else:
+                whl_deps.append(_member_whl_label(dep))
+        want[_member_whl_label(name)] = whl_deps
+    env.expect.that_dict(got.wheels).contains_exactly(want)
+    env.expect.that_str(_member_whl_label("//_groups:{}_pkg".format(group_name))).equals("//_groups:{}_whl".format(group_name))
 
 def _group_targets(**kwargs):
     """Return the aliases, the libraries, the wheels and the marker settings of a package in a group."""
@@ -452,6 +459,7 @@ def _test_group_aliases(env):
         "foo": ":pkg",
         "pkg": ":[]",
         "srcs": "@repo//:srcs",
+        "whl": ":_whl[]",
         "whl_file": "@repo//:whl_file",
     })
 
@@ -584,6 +592,11 @@ def _test_deps_and_aliases_integration(env):
         {
             "name": "pkg",
             "actual": ":[]",
+            "visibility": ["//visibility:public"],
+        },
+        {
+            "name": "whl",
+            "actual": ":_whl[]",
             "visibility": ["//visibility:public"],
         },
         {
@@ -800,10 +813,32 @@ _EXTRAS_CASES = {
     ),
 }
 
+def _whl_label(label):
+    if label.endswith("_pkg"):
+        return label.removesuffix("_pkg") + "_whl"
+    if label == "pkg":
+        return "whl"
+    if "[" not in label:
+        return label
+    prefix, _, extras = label.rpartition("[")
+    return prefix + "_whl[" + extras
+
+def _whl(value):
+    """Return the targets with the wheels for the targets of the libraries."""
+    if type(value) == type([]):
+        return [_whl_label(v) for v in value]
+    if type(value) != type({}):
+        return _whl_label(value)
+    ret = {}
+    for k, v in value.items():
+        ret[k] = [_whl_label(x) for x in v] if type(v) == type([]) else _whl_label(v)
+    return ret
+
 def _test_extras_targets(env):
     for name, case in _EXTRAS_CASES.items():
         aliases = {}
         libraries = {}
+        wheels = {}
         py_library_calls = []
 
         def _py_library(**kwargs):
@@ -812,7 +847,10 @@ def _test_extras_targets(env):
 
         pkg_aliases(
             name = "foo",
-            native = struct(alias = lambda *, name, actual, **_: aliases.update({name: actual})),
+            native = struct(
+                alias = lambda *, name, actual, **_: aliases.update({name: actual}),
+                filegroup = lambda *, name, srcs, **_: wheels.update({name: srcs}),
+            ),
             rules = struct(py_library = _py_library),
             select = lambda value, no_match_error = None: value,
             **case.kwargs
@@ -820,6 +858,16 @@ def _test_extras_targets(env):
         env.expect.where(case = name).that_dict(aliases).contains_at_least(case.aliases)
         env.expect.where(case = name).that_dict(libraries).contains_exactly(case.libraries)
         env.expect.where(case = name).that_collection(aliases.keys()).contains_none_of(case.libraries.keys())
+
+        # The wheels have the same targets as the libraries.
+        env.expect.where(case = name).that_dict(aliases).contains_at_least({
+            _whl(k): _whl(v)
+            for k, v in case.aliases.items()
+        })
+        env.expect.where(case = name).that_dict(wheels).contains_exactly({
+            _whl(k): _whl(v)
+            for k, v in case.libraries.items()
+        })
 
         # Like in the whl repositories, the sources are the default outputs.
         for call in py_library_calls:

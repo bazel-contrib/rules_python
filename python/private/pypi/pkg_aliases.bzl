@@ -44,7 +44,6 @@ load(
     "DIST_INFO_LABEL",
     "EXTRACTED_WHEEL_FILES",
     "NO_MATCH_ERROR_LABEL",
-    "PY_LIBRARY_IMPL_LABEL",
     "PY_LIBRARY_PUBLIC_LABEL",
     "PY_SRCS_LABEL",
     "UNAVAILABLE_PACKAGE_LABEL",
@@ -52,6 +51,7 @@ load(
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
+    "whl_extra_label",
 )
 load(":unavailable_package.bzl", "unavailable_package")
 load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
@@ -202,13 +202,7 @@ def pkg_aliases(
             rules = rules,
         )
 
-    # The `pkg` targets are created by `_extras_targets` below and the `whl`
-    # target of the whl repository has the wheels of the package without
-    # extras on all of the platforms, see `_group_wheels` for the groups.
-    target_names = {} if requires_dist or group_name else {
-        WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_PUBLIC_LABEL,
-    }
-    target_names = target_names | {
+    target_names = {
         DATA_LABEL: DATA_LABEL,
         DIST_INFO_LABEL: DIST_INFO_LABEL,
         EXTRACTED_WHEEL_FILES: EXTRACTED_WHEEL_FILES,
@@ -309,26 +303,38 @@ def pkg_aliases(
                 visibility = ["//visibility:private"],
             )
 
-    if group_name:
-        _group_wheels(
+    # The wheels have the same targets as the libraries, so that `whl` has
+    # the wheels of what `pkg` brings.
+    kinds = [
+        struct(
+            public = PY_LIBRARY_PUBLIC_LABEL,
+            label = extra_label,
+            member_label = lambda extra: "_" + extra_label(extra),
+            library = lambda name, deps, visibility: rules.py_library(name = name, deps = deps, visibility = visibility),
+            combine = lambda name, deps: _py_library(rules, name, deps),
+        ),
+        struct(
+            public = WHEEL_FILE_PUBLIC_LABEL,
+            label = whl_extra_label,
+            member_label = lambda extra: WHEEL_FILE_IMPL_LABEL + "_member" + extra_label(extra),
+            # The targets are also `data`, because a `filegroup` does not
+            # forward the `data` runfiles of its `srcs` without
+            # `--incompatible_filegroup_runfiles_for_data`.
+            library = lambda name, deps, visibility: _native.filegroup(name = name, srcs = deps, data = deps, visibility = visibility),
+            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps),
+        ),
+    ]
+    for kind in kinds:
+        _pkg_targets(
             actual = actual,
+            extras_by_setting = extras_by_setting,
             group_name = group_name,
-            is_member = "" in group_extras,
-            marker = group_markers.get(""),
+            group_extras = group_extras,
+            group_markers = group_markers,
+            kind = kind,
             native = _native,
             select = select,
         )
-
-    _pkg_targets(
-        actual = actual,
-        extras_by_setting = extras_by_setting,
-        group_name = group_name,
-        group_extras = group_extras,
-        group_markers = group_markers,
-        native = _native,
-        rules = rules,
-        select = select,
-    )
 
 def _member_setting(extra):
     """Return the name of the marker setting of a member of a group."""
@@ -361,7 +367,7 @@ def _all_extras(extras_by_setting, group_extras = []):
         ret.update({e: None for e in extras if e})
     return sorted(ret)
 
-def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_markers, native, rules, select):
+def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_markers, kind, native, select):
     """Create the `pkg`, `[]` and `[<extra>]` targets.
 
     The whl repositories have an `[<extra>]` target for every extra that the
@@ -380,7 +386,7 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_m
         # without extras.
         if extra not in extras_by_setting.get(setting, ()):
             extra = ""
-        return repo if repo in _LOCAL_TARGETS else "@{}//:{}".format(repo, extra_label(extra))
+        return repo if repo in _LOCAL_TARGETS else "@{}//:{}".format(repo, kind.label(extra))
 
     if group_extras:
         _group_targets(
@@ -390,43 +396,40 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_m
             group_name = group_name,
             group_extras = group_extras,
             group_markers = group_markers,
-            rules = rules,
+            kind = kind,
             select = select,
             select_or_default = _select,
         )
     else:
         for extra in [""] + _all_extras(extras_by_setting):
-            native.alias(name = extra_label(extra), actual = _select({s: _target(s, repo, extra) for s, repo in actual.items()}))
+            native.alias(name = kind.label(extra), actual = _select({s: _target(s, repo, extra) for s, repo in actual.items()}))
 
     _pkg(
         settings = actual.keys(),
         extras_by_setting = extras_by_setting,
+        kind = kind,
         native = native,
-        rules = rules,
         select = _select,
     )
 
-def _requested_label(extras):
-    # The target of the requested extras, like in the whl repositories.
-    return extra_label(",".join(sorted(extras)))
-
-def _pkg(*, settings, extras_by_setting, native, rules, select):
+def _pkg(*, settings, extras_by_setting, kind, native, select):
     """Alias `pkg` to the target of the requested extras on each platform.
 
     The target of two or more extras, e.g. `[a,b]`, combines the targets of
     the extras.
     """
-    targets = {s: ":" + _requested_label(extras_by_setting.get(s, ())) for s in settings}
+    label = lambda extras: kind.label(",".join(sorted(extras)))
+    targets = {s: ":" + label(extras_by_setting.get(s, ())) for s in settings}
     combined = {}
     for s in settings:
         extras = sorted(extras_by_setting.get(s, ()))
         if len(extras) > 1:
-            combined[_requested_label(extras)] = [":" + extra_label(e) for e in extras]
+            combined[label(extras)] = [":" + kind.label(e) for e in extras]
     for name, deps in combined.items():
-        _py_library(rules, name, deps)
+        kind.combine(name, deps)
 
     unique = {t: None for t in targets.values()}
-    native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0] if len(unique) == 1 else select(targets))
+    native.alias(name = kind.public, actual = unique.keys()[0] if len(unique) == 1 else select(targets))
 
 def _py_library(rules, name, deps):
     rules.py_library(
@@ -438,49 +441,7 @@ def _py_library(rules, name, deps):
         precompile = "disabled",
     )
 
-def _group_wheels(*, actual, group_name, is_member, marker, native, select):
-    """Create the `whl` targets of a package in a group.
-
-    The `whl` target of the whl repositories has the wheels of the package
-    without extras, so only the package without extras is a member for the
-    wheels. Like for the libraries, the group has the wheel on the platforms
-    where the marker of the member matches, and the whole group is
-    incompatible on the platforms that the package has no wheel for, see
-    `_group_targets`.
-    """
-    if types.is_string(actual):
-        actual = {_DEFAULT: actual}
-
-    def _select(values):
-        return values[_DEFAULT] if values.keys() == [_DEFAULT] else select(values)
-
-    wheels = {
-        setting: [repo if repo in _LOCAL_TARGETS else "@{}//:{}".format(repo, WHEEL_FILE_PUBLIC_LABEL)]
-        for setting, repo in actual.items()
-    }
-
-    # The targets are also `data`, because a `filegroup` does not forward the
-    # `data` runfiles of its `srcs` without
-    # `--incompatible_filegroup_runfiles_for_data`.
-    member = WHEEL_FILE_IMPL_LABEL + "_member" + extra_label("")
-    members = []
-    if is_member:
-        native.filegroup(name = member, srcs = _select(wheels), data = _select(wheels), visibility = ["//visibility:private"])
-        members = [":" + member]
-        if marker:
-            members = select({
-                ":is_{}_true".format(_member_setting("")): members,
-                _DEFAULT: [],
-            })
-    native.filegroup(name = WHEEL_FILE_IMPL_LABEL, srcs = members, data = members, visibility = ["//_groups:__subpackages__"])
-
-    # The wheel of the package is the default output, so that `$(location)`
-    # works, and the group library has the wheels of the other members.
-    group = "//_groups:{}_{}".format(group_name, WHEEL_FILE_PUBLIC_LABEL)
-    public = _select({setting: [group] + whl for setting, whl in wheels.items()})
-    native.filegroup(name = WHEEL_FILE_PUBLIC_LABEL, srcs = public, data = public)
-
-def _group_targets(*, actual, all_extras, target, group_name, group_extras, group_markers, rules, select, select_or_default):
+def _group_targets(*, actual, all_extras, target, group_name, group_extras, group_markers, kind, select, select_or_default):
     """Create the `pkg`, `[]` and `[<extra>]` targets of a package in a group.
 
     The targets of the package in the whl repositories do not depend on any
@@ -494,16 +455,12 @@ def _group_targets(*, actual, all_extras, target, group_name, group_extras, grou
     targets are the target of the whl repository together with the group
     library.
     """
-    group = "//_groups:{}_{}".format(group_name, PY_LIBRARY_PUBLIC_LABEL)
+    group = "//_groups:{}_{}".format(group_name, kind.public)
 
     member_deps = []
     for extra in sorted(group_extras):
-        member = "_" + extra_label(extra)
-        rules.py_library(
-            name = member,
-            deps = select_or_default({s: [target(s, repo, extra)] for s, repo in actual.items()}),
-            visibility = ["//visibility:private"],
-        )
+        member = kind.member_label(extra)
+        kind.library(member, select_or_default({s: [target(s, repo, extra)] for s, repo in actual.items()}), ["//visibility:private"])
         if group_markers.get(extra):
             member_deps = member_deps + select({
                 ":is_{}_true".format(_member_setting(extra)): [":" + member],
@@ -512,14 +469,14 @@ def _group_targets(*, actual, all_extras, target, group_name, group_extras, grou
         else:
             member_deps = member_deps + [":" + member]
 
-    rules.py_library(name = PY_LIBRARY_IMPL_LABEL, deps = member_deps, visibility = ["//_groups:__subpackages__"])
+    kind.library("_" + kind.public, member_deps, ["//_groups:__subpackages__"])
 
     targets = {
-        extra_label(extra): {s: [group, target(s, repo, extra)] for s, repo in actual.items()}
+        kind.label(extra): {s: [group, target(s, repo, extra)] for s, repo in actual.items()}
         for extra in [""] + all_extras
     }
     for name, deps in targets.items():
-        _py_library(rules, name, select_or_default(deps))
+        kind.combine(name, select_or_default(deps))
 
 def _config_settings(actual):
     """Flatten and sort the config setting labels from `actual`.
