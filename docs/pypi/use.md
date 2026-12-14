@@ -85,9 +85,7 @@ without its extras and only on some platforms, see the
 [circular dependencies](./circular-dependencies) docs.
 
 With bzlmod the repositories of the wheels do not depend on the extras, so
-changing the extras in the lock file does not refetch the wheels. Depend on
-the hub targets instead of the `pkg` targets of these repositories, which are
-deprecated.
+changing the extras in the lock file does not refetch the wheels.
 
 If the lock file requests an extra that the package does not provide, e.g.
 `foo[nope]`, then `@pypi//foo:[nope]` is the same as `@pypi//foo:[]`, because an
