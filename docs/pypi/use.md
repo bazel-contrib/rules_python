@@ -75,8 +75,7 @@ extras:
 * `@pypi//foo:[]` is the package without any extras.
 * `@pypi//foo` is the package with the extras that the lock file requests for
   the target platform, like before.
-* `@pypi//foo:whl` is the wheel with the wheels of its dependencies, without
-  the wheels of the extras.
+* `@pypi//foo:whl` has the wheels of what `@pypi//foo` brings.
 
 Extra names are normalized like package names, so `async-rest` becomes
 `async_rest`. To use more than one extra, depend on the target of each extra.

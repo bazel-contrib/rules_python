@@ -135,7 +135,12 @@ def _test_hub_whl_of_a_group_member(name):
         group_name = "g",
         group_extras = [""],
         native = struct(
-            alias = lambda **_: None,
+            # Only the `whl` alias is needed here.
+            alias = lambda *, name, actual, **_: rt_util.helper_target(
+                native.alias,
+                name = test_name + "_" + name,
+                actual = _local(actual),
+            ) if name == "whl" else None,
             filegroup = _filegroup,
         ),
         rules = struct(
