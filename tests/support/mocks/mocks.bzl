@@ -452,7 +452,18 @@ def _rctx_execute(
         custom_reporter,
     )  # @unused
     self.execute_calls.append(arguments)
-    return struct(return_code = 0, stdout = "", stderr = "")
+    if self.mock_execute_return_code_fn:
+        return_code = self.mock_execute_return_code_fn(arguments)
+    else:
+        return_code = 0
+    return struct(
+        # int: Exit status of the executed command.
+        return_code = return_code,
+        # str: Captured standard output.
+        stdout = "",
+        # str: Captured standard error.
+        stderr = "",
+    )
 
 def _rctx_symlink(self, target, link_name):
     self.mock_files[str(link_name)] = {"target": str(target), "type": "symlink"}
@@ -464,6 +475,7 @@ def _rctx_new(
         mock_which = None,
         mock_downloads = None,
         mock_extracts = None,
+        mock_execute_return_code_fn = None,
         os_name = "linux",
         arch_name = "x86_64"):
     """Create a mock repository_ctx object.
@@ -479,6 +491,8 @@ def _rctx_new(
             url to string or callable.
         mock_extracts: {type}`dict[string, dict[string, string]]` Dict mapping
             downloaded filename to a dict of extracted filename to content.
+        mock_execute_return_code_fn: {type}`callable | None` Called with the
+            `execute` arguments to get the return code; 0 if unset.
         os_name: {type}`string` The OS name.
         arch_name: {type}`string` The architecture name.
 
@@ -498,6 +512,9 @@ def _rctx_new(
         mock_which = mock_which,
         mock_downloads = mock_downloads,
         mock_extracts = mock_extracts,
+        # callable | None: Optional callback taking execute args and returning
+        # an int exit status.
+        mock_execute_return_code_fn = mock_execute_return_code_fn,
         execute_calls = [],
         report_progress_calls = [],
         attr = struct(**attr),
@@ -523,6 +540,7 @@ def _rctx_new(
         ),
         execute = lambda *a, **k: _rctx_execute(self, *a, **k),
         symlink = lambda *a, **k: _rctx_symlink(self, *a, **k),
+        watch = lambda *a, **k: None,
         report_progress = lambda *a, **k: _mrctx_report_progress(self, *a, **k),
     )
 

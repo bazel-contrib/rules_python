@@ -15,8 +15,10 @@
 "Python toolchain module extensions for use with bzlmod."
 
 load("@bazel_features//:features.bzl", "bazel_features")
+load("@pypackaging.bzl", "pypackaging")
 load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "PLATFORMS")
 load(":auth.bzl", "AUTH_ATTRS")
+load(":envvars.bzl", "envvars")
 load(":full_version.bzl", "full_version")
 load(
     ":pbs_manifest.bzl",
@@ -38,7 +40,6 @@ load(
     "sorted_host_platform_names",
     "sorted_host_platforms",
 )
-load(":version.bzl", "version")
 
 def parse_modules(
         *,
@@ -72,7 +73,7 @@ def parse_modules(
               platform suffix.
             * register_coverage_tool: bool
     """
-    if module_ctx.getenv("RULES_PYTHON_BZLMOD_DEBUG", "0") == "1":
+    if module_ctx.getenv(envvars.BZLMOD_DEBUG, "0") == "1":
         debug_info = {
             "toolchains_registered": [],
         }
@@ -332,7 +333,7 @@ def _python_impl(module_ctx):
                 all_host_compatible_impls.setdefault(full_python_version, []).append(
                     host_compat_entry,
                 )
-                parsed_version = version.parse(full_python_version)
+                parsed_version = pypackaging.version.parse(full_python_version)
                 all_host_compatible_impls.setdefault(
                     "{}.{}".format(*parsed_version.release[0:2]),
                     [],
@@ -365,7 +366,7 @@ def _python_impl(module_ctx):
             all_host_compatible_impls[key] = sorted(
                 entries,
                 reverse = True,
-                key = lambda e: version.key(version.parse(e.full_python_version)),
+                key = lambda e: pypackaging.version.parse(e.full_python_version).key,
             )
 
     for host_repo_name, info in needed_host_repos.items():
@@ -572,13 +573,13 @@ def _fail_multiple_default_toolchains_in_module(mod, toolchain_attrs):
     ))
 
 def _validate_version(version_str, *, _fail = fail):
-    v = version.parse(version_str, strict = True, _fail = _fail)
+    v = pypackaging.version.try_parse(version_str)
     if v == None:
-        # Only reachable in tests
+        _fail("The 'python_version' attribute needs to be a valid PEP 440 version, got: '{}'".format(version_str))
         return False
 
     if len(v.release) < 3:
-        _fail("The 'python_version' attribute needs to specify the full version in at least 'X.Y.Z' format, got: '{}'".format(v.string))
+        _fail("The 'python_version' attribute needs to specify the full version in at least 'X.Y.Z' format, got: '{}'".format(version_str))
         return False
 
     return True
@@ -726,6 +727,30 @@ def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
 
         default["platforms"] = override_first
 
+def _is_invalid_minor_version(version_str):
+    """Checks whether a `minor_mapping` key is invalid.
+
+    Args:
+        version_str: {type}`str` the `minor_mapping` key to check.
+
+    Returns:
+        {type}`bool` True if `version_str` is not a valid minor version key.
+    """
+    parsed = pypackaging.version.try_parse(version_str)
+    if parsed == None:
+        return True
+
+    # Single-segment keys (e.g. "3") are allowed for backwards compatibility.
+    if len(parsed.release) > 2:
+        return True
+
+    return any([
+        parsed.pre,
+        parsed.post,
+        parsed.dev,
+        parsed.local,
+    ])
+
 def _process_global_overrides(*, tag, default, _fail = fail):
     if tag.available_python_versions:
         available_versions = default["tool_versions"]
@@ -743,12 +768,19 @@ def _process_global_overrides(*, tag, default, _fail = fail):
 
     if tag.minor_mapping:
         for minor_version, full_version in tag.minor_mapping.items():
-            parsed = version.parse(minor_version, strict = True, _fail = _fail)
-            if len(parsed.release) > 2 or parsed.pre or parsed.post or parsed.dev or parsed.local:
-                fail("Expected the key to be of `X.Y` format but got `{}`".format(parsed.string))
+            if _is_invalid_minor_version(minor_version):
+                _fail((
+                    "Expected the `minor_mapping` key to be of `X.Y` " +
+                    "format but got `{}`"
+                ).format(minor_version))
+                return
 
-            # Ensure that the version is valid
-            version.parse(full_version, strict = True, _fail = _fail)
+            if pypackaging.version.try_parse(full_version) == None:
+                _fail((
+                    "Expected the `minor_mapping` value to be a valid " +
+                    "PEP 440 version but got `{}`"
+                ).format(full_version))
+                return
 
         default["minor_mapping"] = tag.minor_mapping
 
@@ -967,11 +999,11 @@ def _get_toolchain_config(
 
     versions = {}
     for version_string in available_versions:
-        v = version.parse(version_string, strict = True)
+        v = pypackaging.version.parse(version_string)
         versions.setdefault(
             "{}.{}".format(v.release[0], v.release[1]),
             [],
-        ).append((version.key(v), v.string))
+        ).append((v.key, pypackaging.version.to_string(v)))
 
     minor_mapping = {
         major_minor: max(subset)[1]
@@ -1670,7 +1702,7 @@ python = module_extension(
         "single_version_platform_override": _single_version_platform_override,
         "toolchain": _toolchain,
     },
-    environ = ["RULES_PYTHON_BZLMOD_DEBUG"],
+    environ = [envvars.BZLMOD_DEBUG],
     os_dependent = True,
     arch_dependent = True,
 )

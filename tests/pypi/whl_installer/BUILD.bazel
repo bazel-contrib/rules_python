@@ -10,3 +10,14 @@ py_test(
         "//python/private/pypi/whl_installer:lib",
     ],
 )
+
+py_test(
+    name = "wheel_installer_test",
+    size = "small",
+    srcs = [
+        "wheel_installer_test.py",
+    ],
+    deps = [
+        "//python/private/pypi/whl_installer:lib",
+    ],
+)

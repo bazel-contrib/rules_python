@@ -3,6 +3,10 @@
 import pathlib
 import re
 
+# The release blocks end with a newline; this adds the two blank lines that
+# separate them from the next version.
+_VERSION_SEPARATOR = "\n\n"
+
 
 def _get_sub_category(content):
     """Extracts the sub-category in parentheses from the entry content."""
@@ -286,14 +290,19 @@ def _add_news_to_changelog(input_path, output_path, version, entries, release_da
                 header_str.rstrip() + "\n\nNo notable unreleased changes.\n"
             )
 
-        # Replace in changelog_content
-        new_content = re.sub(
-            pattern,
-            r"\g<anchor>\n" + new_release_block.strip() + "\n",
-            changelog_content,
-            count=1,
-            flags=re.DOTALL,
+        # Replace in changelog_content. The match stops before the blank
+        # lines that separate the block from the next version, so normalize
+        # them instead of adding a newline on every merge.
+        new_content = (
+            changelog_content[: match.start()]
+            + version_anchor
+            + "\n"
+            + new_release_block.strip()
+            + "\n"
         )
+        rest = changelog_content[match.end() :].lstrip()
+        if rest:
+            new_content += _VERSION_SEPARATOR + rest
         output_path.write_text(new_content, encoding="utf-8")
 
     else:
@@ -309,7 +318,7 @@ def _add_news_to_changelog(input_path, output_path, version, entries, release_da
         new_content = (
             changelog_content[:insertion_point]
             + new_release_block
-            + "\n\n"
+            + _VERSION_SEPARATOR
             + changelog_content[insertion_point:]
         )
         output_path.write_text(new_content, encoding="utf-8")
