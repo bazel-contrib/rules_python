@@ -51,7 +51,6 @@ whl_library_targets(
     include = list(packages),
     metadata_name = "foo",
     name = "foo.whl",
-    pkg_deprecation = "Depend on @pypi//foo (with the requested extras) or :[] / :[<extra>]; this target has no extras",
     requires_dist = [
         "foo",
         "bar-baz",
@@ -129,7 +128,6 @@ whl_library_targets(
     include = list(packages),
     metadata_name = "foo",
     name = "foo.whl",
-    pkg_deprecation = "Depend on @pypi//foo (with the requested extras) or :[] / :[<extra>]; this target has no extras",
     requires_dist = [
         "foo",
         "bar-baz",
@@ -207,7 +205,6 @@ whl_library_targets(
     include = list(packages),
     metadata_name = "foo",
     name = "foo.whl",
-    pkg_deprecation = "Depend on @pypi//foo (with the requested extras) or :[] / :[<extra>]; this target has no extras",
     requires_dist = [
         "foo",
         "bar-baz",
@@ -267,7 +264,6 @@ whl_library_targets(
     include = list(packages),
     metadata_name = "foo",
     name = "foo.whl",
-    pkg_deprecation = "Depend on @pypi//foo (with the requested extras) or :[] / :[<extra>]; this target has no extras",
     tags = [
         "pypi_name=foo",
         "pypi_version=0",
