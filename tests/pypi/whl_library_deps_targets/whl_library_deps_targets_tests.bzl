@@ -470,6 +470,10 @@ def _test_requested_extras_multiple(env):
         for c in filegroup_calls
     ]).contains_exactly([
         ("whl", ["@pip_base//:whl", "@pip_dep1//:whl", "@pip_dep2//:whl"]),
+        ("_whl[extra1]", ["@pip_base//:whl", "@pip_dep1//:whl"]),
+        ("_whl[extra2]", ["@pip_base//:whl", "@pip_dep2//:whl"]),
+        ("_whl[extra3]", ["@pip_base//:whl", "@pip_dep3//:whl"]),
+        ("_whl[]", ["@pip_base//:whl"]),
     ])
 
 _tests.append(_test_requested_extras_multiple)
