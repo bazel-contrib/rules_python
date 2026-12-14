@@ -620,13 +620,13 @@ def _test_deps_and_aliases_integration(env):
             "actual": ":pkg",
         },
         {
-            "name": "[]",
-            "actual": ":pkg",
+            "name": "pkg",
+            "actual": ":[]",
             "visibility": ["//visibility:public"],
         },
         {
-            "name": "_whl[]",
-            "actual": ":whl",
+            "name": "whl",
+            "actual": ":_whl[]",
             "visibility": ["//visibility:public"],
         },
         {
@@ -664,7 +664,7 @@ def _test_deps_and_aliases_integration(env):
 
     # buildifier: disable=unsorted-dict-items
     want_library = {
-        "name": "pkg",
+        "name": "[]",
         "deps": ["srcs", "//bar:pkg"] + select({":is_include_baz_true": ["//baz:pkg"], "//conditions:default": []}),
         "srcs": ["srcs"],
         "tags": [],
@@ -1122,6 +1122,45 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
     }])
 
 _tests.append(_test_extras_aliases_group_with_extras_and_markers)
+
+def _test_no_whl_pkg_references(env):
+    labels = []
+
+    def _collect(value):
+        values = value.values() if type(value) == type({}) else [value]
+        for v in values:
+            labels.extend(v if type(v) == type([]) else [v])
+
+    for group_name in [None, "group"]:
+        pkg_aliases(
+            name = "foo",
+            actual = _extras_actual({
+                "linux_x86_64": ("repo", ["a", "b"]),
+                "osx_aarch64": ("repo", ["a"]),
+                "windows_x86_64": ("other_repo", []),
+            }),
+            group_name = group_name,
+            native = struct(
+                alias = lambda *, actual, **_: _collect(actual),
+                filegroup = lambda *, srcs, **_: _collect(srcs),
+            ),
+            rules = struct(
+                py_library = lambda *, deps, **_: _collect(deps),
+                unavailable_package = lambda **_: None,
+            ),
+            select = lambda value, no_match_error = None: value,
+        )
+
+    # The `pkg` targets of the whl repositories of a hub are deprecated, so
+    # the hub uses the `[]` and `[<extra>]` targets instead.
+    env.expect.that_collection([
+        label
+        for label in labels
+        if label.startswith("@") and label.endswith("//:pkg")
+    ]).contains_exactly([])
+    env.expect.that_collection(labels).contains("@repo//:[a]")
+
+_tests.append(_test_no_whl_pkg_references)
 
 def pkg_aliases_test_suite(name):
     """Create the test suite.
