@@ -38,6 +38,7 @@ _PLATFORM_MACHINE_ALIASES = {
     # keep-sorted end
 }
 
+# LINT.IfChange(marker_escapes)
 # The characters that the parser does not accept as they are in a string
 # literal. The backslash has to be the first one, so that the backslashes of
 # the other escape sequences are not escaped again.
@@ -47,6 +48,7 @@ _ESCAPES = [
     ("\r", "\\r"),
     ("\000", "\\x00"),
 ]
+# LINT.ThenChange(//python/private/pypi/pep508_deps.bzl:marker_escapes)
 
 def evaluate(marker, *, env, strict = True):
     """Evaluate the marker against a given env.

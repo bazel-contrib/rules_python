@@ -640,6 +640,7 @@ def _platforms(module_ctx, *, python_version, config, target_platforms):
 
         # TODO @aignas 2025-07-07: this is probably doing the parsing of the version too
         # many times.
+        # LINT.IfChange(platform_key_format)
         abi = "{}{}{}.{}".format(
             python_tag(values.env["implementation_name"]),
             python_version.release[0],
@@ -647,6 +648,7 @@ def _platforms(module_ctx, *, python_version, config, target_platforms):
             python_version.release[2],
         )
         key = "{}_{}".format(abi, platform)
+        # LINT.ThenChange(//python/private/pypi/requirements_files_by_platform.bzl:platform_key_format)
 
         env_ = env(
             env = values.env,

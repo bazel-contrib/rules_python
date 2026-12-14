@@ -123,6 +123,90 @@ def _test_maybe_fix_permissions_skips_on_windows(env):
 
 _tests.append(_test_maybe_fix_permissions_skips_on_windows)
 
+def _long_dirs(count):
+    # Each path is 6000 characters, so that three fit in a command line.
+    return ["/cache/{}{}".format(i, "x" * 5990) for i in range(count)]
+
+def _test_mkdirs_batches_directories_outside_the_repo(env):
+    mock_rctx = mocks.rctx(
+        os_name = "linux",
+        mock_which = {"mkdir": "/bin/mkdir"},
+    )
+    dirs = _long_dirs(7)
+
+    repo_utils.mkdirs(mock_rctx, dirs)
+
+    calls = mock_rctx.execute_calls
+    env.expect.that_int(len(calls)).equals(3)
+    env.expect.that_str(calls[0][0].basename).equals("mkdir")
+    env.expect.that_str(calls[0][1]).equals("-p")
+    env.expect.that_str(calls[0][2]).equals("--")
+    env.expect.that_collection(calls[0][3:]).contains_exactly(
+        dirs[:3],
+    ).in_order()
+    env.expect.that_collection(calls[1][3:]).contains_exactly(
+        dirs[3:6],
+    ).in_order()
+    env.expect.that_collection(calls[2][3:]).contains_exactly(
+        dirs[6:],
+    ).in_order()
+
+_tests.append(_test_mkdirs_batches_directories_outside_the_repo)
+
+def _test_mkdirs_uses_one_call_for_short_paths(env):
+    mock_rctx = mocks.rctx(
+        os_name = "linux",
+        mock_which = {"mkdir": "/bin/mkdir"},
+    )
+    dirs = ["/cache/d{}".format(i) for i in range(120)]
+
+    repo_utils.mkdirs(mock_rctx, dirs)
+
+    calls = mock_rctx.execute_calls
+    env.expect.that_int(len(calls)).equals(1)
+    env.expect.that_collection(calls[0][3:]).contains_exactly(dirs).in_order()
+
+_tests.append(_test_mkdirs_uses_one_call_for_short_paths)
+
+def _test_mkdirs_skips_existing_directories(env):
+    mock_rctx = mocks.rctx(
+        os_name = "linux",
+        mock_which = {"mkdir": "/bin/mkdir"},
+        mock_files = {"/cache/a": ""},
+    )
+
+    repo_utils.mkdirs(mock_rctx, ["/cache/a", "/cache/b"])
+
+    calls = mock_rctx.execute_calls
+    env.expect.that_int(len(calls)).equals(1)
+    env.expect.that_collection(calls[0][1:]).contains_exactly([
+        "-p",
+        "--",
+        "/cache/b",
+    ]).in_order()
+
+_tests.append(_test_mkdirs_skips_existing_directories)
+
+def _test_mkdirs_continues_after_a_failed_batch(env):
+    # The first batch fails, e.g. because a parent is not a directory.
+    mock_rctx = mocks.rctx(
+        os_name = "linux",
+        mock_which = {"mkdir": "/bin/mkdir"},
+        # Only the first batch has several dirs.
+        mock_execute_return_code_fn = lambda args: 1 if len(args) > 4 else 0,
+    )
+    dirs = _long_dirs(4)
+
+    repo_utils.mkdirs(mock_rctx, dirs)
+
+    calls = mock_rctx.execute_calls
+    env.expect.that_int(len(calls)).equals(2)
+    env.expect.that_collection(calls[1][3:]).contains_exactly(
+        dirs[3:],
+    ).in_order()
+
+_tests.append(_test_mkdirs_continues_after_a_failed_batch)
+
 def repo_utils_test_suite(name):
     """Create the test suite.
 
