@@ -76,21 +76,18 @@ def _test_simple(env):
             index_url = "https://main.com/bar/",
             sdists = {"deadbeef": "bar"},
             hashes_by_version = {"fizz": "bar"},
-            unselectable = {},
             whls = {"deadb33f": "bar"},
         ),
         "baz": struct(
             index_url = "https://main.com/baz/",
             sdists = {"deadbeef": "baz"},
             hashes_by_version = {"fizz": "baz"},
-            unselectable = {},
             whls = {"deadb33f": "baz"},
         ),
         "foo": struct(
             index_url = "https://extra.com/foo/",
             sdists = {"deadbeef": "foo"},
             hashes_by_version = {"fizz": "foo"},
-            unselectable = {},
             whls = {"deadb33f": "foo"},
         ),
     })
@@ -191,21 +188,18 @@ def _test_index_overrides(env):
             index_url = "https://main.com/ba-z/",
             sdists = {"deadbeef": "ba-z"},
             hashes_by_version = {"fizz": "ba-z"},
-            unselectable = {},
             whls = {"deadb33f": "ba-z"},
         ),
         "bar": struct(
             index_url = "https://main.com/bar/",
             sdists = {"deadbeef": "bar"},
             hashes_by_version = {"fizz": "bar"},
-            unselectable = {},
             whls = {"deadb33f": "bar"},
         ),
         "foo": struct(
             index_url = "https://extra.com/foo/",
             sdists = {"deadbeef": "foo"},
             hashes_by_version = {"fizz": "foo"},
-            unselectable = {},
             whls = {"deadb33f": "foo"},
         ),
     })
@@ -492,7 +486,6 @@ _FOO_1_0 = struct(
         ),
     },
     hashes_by_version = {"1.0": sorted([_FOO_SDIST, _FOO_WHL])},
-    unselectable = {},
 )
 
 _FOO_1_0_FACTS = {
@@ -551,7 +544,6 @@ def _test_locked_merges_indexes(env):
                 ),
             },
             hashes_by_version = {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])},
-            unselectable = {},
         ),
     })
     env.expect.that_dict(cache.get_facts()).contains_exactly({
@@ -614,7 +606,6 @@ def _test_locked_relock_refetches(env):
                 ),
             },
             hashes_by_version = {"1.1": [_FOO_NEW_WHL]},
-            unselectable = {},
         ),
     })
     env.expect.that_dict(cache.get_facts()).contains_exactly({
@@ -740,7 +731,6 @@ def _test_locked_failed_supplementary_page(env):
                 ),
             },
             hashes_by_version = {"1.0": [_FOO_CPU_WHL]},
-            unselectable = {},
         ),
     })
     env.expect.that_dict(cache.get_facts()).contains_exactly({
@@ -782,7 +772,6 @@ def _test_locked_template_index_joins_resolved_url(env):
                 ),
             },
             hashes_by_version = {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])},
-            unselectable = {},
         ),
     }
 
@@ -874,7 +863,6 @@ def _test_locked_split_across_indexes_reads_only_facts(env):
                 ),
             },
             hashes_by_version = {"2.0": [_BAR_WHL]},
-            unselectable = {},
         ),
         "foo": struct(
             index_url = _EXTRA + "/foo/",
@@ -893,7 +881,6 @@ def _test_locked_split_across_indexes_reads_only_facts(env):
                 ),
             },
             hashes_by_version = {"1.0": sorted([_FOO_SDIST, _FOO_WHL])},
-            unselectable = {},
         ),
     })
     env.expect.that_dict(facts).contains_exactly({
@@ -948,171 +935,6 @@ def _test_unlocked_partial_extra_index_reads_only_facts(env):
     env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
 
 _tests.append(_test_unlocked_partial_extra_index_reads_only_facts)
-
-_BAZ_LINUX_WHL = "sha256:" + "1" * 64
-_BAZ_WIN_WHL = "sha256:" + "2" * 64
-_BAZ_SDIST = "sha256:" + "3" * 64
-_BAZ_LINUX_FILENAME = "baz-1.0-cp313-cp313-manylinux_2_17_x86_64.whl"
-_BAZ_WIN_FILENAME = "baz-1.0-cp313-cp313-win_amd64.whl"
-
-# The files are on the same host as the index.
-_FILTER_INDEXES = {
-    _EXTRA + "/": _root_page("foo"),
-    _MAIN + "/": _root_page("baz"),
-    _MAIN + "/baz/": _pkg_page(
-        ("https://main.example/files/" + _BAZ_LINUX_FILENAME, _BAZ_LINUX_WHL),
-        ("https://main.example/files/" + _BAZ_WIN_FILENAME, _BAZ_WIN_WHL),
-        ("https://main.example/simple/baz/baz-1.0.tar.gz", _BAZ_SDIST),
-    ),
-}
-
-_BAZ_SOURCES = {
-    "baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_SDIST, _BAZ_WIN_WHL])},
-}
-
-def _platform(platform_tag):
-    return struct(
-        env = {
-            "implementation_name": "cpython",
-            "python_full_version": "3.13.1",
-        },
-        whl_abi_tags = ["none", "abi3", "cp313"],
-        whl_platform_tags = ["any", platform_tag],
-    )
-
-_LINUX = _platform("manylinux_*_x86_64")
-_WINDOWS = _platform("win_amd64")
-
-def _baz_dist(digest, filename, url):
-    return struct(
-        digest = digest,
-        filename = filename,
-        version = "1.0",
-        metadata_url = "",
-        metadata_sha256 = "",
-        url = url,
-        yanked = None,
-    )
-
-_BAZ_LINUX = _baz_dist(
-    _BAZ_LINUX_WHL,
-    _BAZ_LINUX_FILENAME,
-    "/files/" + _BAZ_LINUX_FILENAME,
-)
-_BAZ_SDIST_DIST = _baz_dist(_BAZ_SDIST, "baz-1.0.tar.gz", "baz-1.0.tar.gz")
-
-_BAZ_LINUX_FACTS = {
-    "baz==1.0": [_BAZ_WIN_WHL],
-    _key("baz==1.0", _BAZ_LINUX_WHL, _MAIN): ["/files/" + _BAZ_LINUX_FILENAME],
-    _key("baz==1.0", _BAZ_SDIST, _MAIN): ["baz-1.0.tar.gz"],
-    "fact_version": "v4",
-    "wheel_filter": ["cpython|3.13|none,abi3,cp313|any,manylinux_*_x86_64"],
-}
-
-def _recording(calls, pages):
-    """Serve the pages and record the downloaded URLs."""
-
-    def download(mctx, url, output, *_args):
-        calls.append(url)
-        mctx.mock_files[output._path] = pages[url]
-        return struct(success = True, wait = lambda: struct(success = True))
-
-    return {url: download for url in pages}
-
-def _test_locked_skips_unselectable_wheels(env):
-    """Only the locked wheels that a configured platform can select are stored.
-
-    The other wheels are listed for the platforms, so that the next
-    evaluation does not call the index. The URLs on the same host as the
-    index are stored relative to the package page.
-    """
-    mctx = mocks.mctx(facts = {}, mock_downloads = _FILTER_INDEXES)
-    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
-    cold = _download_locked(mctx, _BAZ_SOURCES, cache = cache)
-
-    env.expect.that_dict(cold).contains_exactly({
-        "baz": struct(
-            index_url = _MAIN + "/baz/",
-            sdists = {_BAZ_SDIST: _BAZ_SDIST_DIST},
-            whls = {_BAZ_LINUX_WHL: _BAZ_LINUX},
-            hashes_by_version = {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_SDIST])},
-            unselectable = {_BAZ_WIN_WHL: True},
-        ),
-    })
-    env.expect.that_dict(cache.get_facts()).contains_exactly(_BAZ_LINUX_FACTS)
-
-    # Any call to an index fails the test.
-    mctx = mocks.mctx(
-        facts = cache.get_facts(),
-        mock_downloads = {"*": _no_network},
-    )
-    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
-    warm = _download_locked(mctx, _BAZ_SOURCES, cache = cache)
-
-    env.expect.that_dict(warm).contains_exactly(cold)
-    env.expect.that_dict(cache.get_facts()).contains_exactly(_BAZ_LINUX_FACTS)
-
-_tests.append(_test_locked_skips_unselectable_wheels)
-
-def _test_locked_wheel_filter_change_refetches(env):
-    """A new platform refetches the wheels skipped for the old platforms."""
-    calls = []
-    mctx = mocks.mctx(
-        facts = _BAZ_LINUX_FACTS,
-        mock_downloads = _recording(calls, _FILTER_INDEXES),
-    )
-    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX, _WINDOWS])
-    contents = _download_locked(mctx, _BAZ_SOURCES, cache = cache)
-
-    env.expect.that_collection(calls).contains_exactly([
-        _EXTRA + "/",
-        _MAIN + "/",
-        _MAIN + "/baz/",
-    ])
-    env.expect.that_dict(contents).contains_exactly({
-        "baz": struct(
-            index_url = _MAIN + "/baz/",
-            sdists = {_BAZ_SDIST: _BAZ_SDIST_DIST},
-            whls = {
-                _BAZ_LINUX_WHL: _BAZ_LINUX,
-                _BAZ_WIN_WHL: _baz_dist(
-                    _BAZ_WIN_WHL,
-                    _BAZ_WIN_FILENAME,
-                    "/files/" + _BAZ_WIN_FILENAME,
-                ),
-            },
-            hashes_by_version = {"1.0": _BAZ_SOURCES["baz"]["1.0"]},
-            unselectable = {},
-        ),
-    })
-    env.expect.that_dict(cache.get_facts()).contains_exactly({
-        _key("baz==1.0", _BAZ_LINUX_WHL, _MAIN): [
-            "/files/" + _BAZ_LINUX_FILENAME,
-        ],
-        _key("baz==1.0", _BAZ_SDIST, _MAIN): ["baz-1.0.tar.gz"],
-        _key("baz==1.0", _BAZ_WIN_WHL, _MAIN): ["/files/" + _BAZ_WIN_FILENAME],
-        "fact_version": "v4",
-    })
-
-_tests.append(_test_locked_wheel_filter_change_refetches)
-
-def _test_locked_stored_wheel_becomes_unselectable(env):
-    """A stored wheel that the platforms no longer select is skipped offline."""
-    facts = {
-        _key("baz==1.0", _BAZ_LINUX_WHL, _MAIN): [
-            "/files/" + _BAZ_LINUX_FILENAME,
-        ],
-        _key("baz==1.0", _BAZ_SDIST, _MAIN): ["baz-1.0.tar.gz"],
-        _key("baz==1.0", _BAZ_WIN_WHL, _MAIN): ["/files/" + _BAZ_WIN_FILENAME],
-        "fact_version": "v4",
-    }
-    mctx = mocks.mctx(facts = facts, mock_downloads = {"*": _no_network})
-    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
-    _download_locked(mctx, _BAZ_SOURCES, cache = cache)
-
-    env.expect.that_dict(cache.get_facts()).contains_exactly(_BAZ_LINUX_FACTS)
-
-_tests.append(_test_locked_stored_wheel_becomes_unselectable)
 
 def simpleapi_download_test_suite(name):
     """Create the test suite.

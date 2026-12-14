@@ -198,7 +198,6 @@ def simpleapi_download(
             locked[pkg],
             configured[pkg],
             found_dists,
-            skipped = {},
             cache = cache,
             resolve_url = resolve_url,
         )
@@ -470,29 +469,10 @@ def _relative_url(page_url, url):
     return url
 
 def _from_locked_facts(pkg, versions, indexes, cache, *, resolve_url):
-    """Return the package from the facts if every locked hash is in them.
-
-    Args:
-        pkg: {type}`str` the normalized package name.
-        versions: {type}`dict[str, list[str]]` the locked hashes.
-        indexes: {type}`list[str]` the configured indexes for the package.
-        cache: {type}`struct` the `pypi_cache` instance.
-        resolve_url: see {obj}`_locked_result`.
-
-    Returns:
-        The same as {obj}`_locked_result` or `None` if a hash is missing.
-    """
+    """Return the package from the facts or `None` if a hash is missing."""
     found = {}
-    skipped = {}
     for version, hashes in versions.items():
-        version_skipped = cache.get_skipped(pkg, version)
         for digest in hashes:
-            if digest in version_skipped:
-                skipped[digest] = True
-                continue
-
-            # The facts from an index that is no longer configured are not
-            # read.
             dist = cache.get_locked(pkg, version, digest, indexes)
             if not dist:
                 return None
@@ -504,66 +484,22 @@ def _from_locked_facts(pkg, versions, indexes, cache, *, resolve_url):
         versions,
         indexes,
         found,
-        skipped = skipped,
         cache = cache,
         resolve_url = resolve_url,
     )
 
-def _locked_result(
-        pkg,
-        versions,
-        indexes,
-        found,
-        *,
-        skipped,
-        cache,
-        resolve_url):
-    """Build the package sources from the found locked hashes.
+def _locked_result(pkg, versions, indexes, found, *, cache, resolve_url):
+    """Store the found locked hashes as facts and return the package sources.
 
-    The found hashes are stored as facts, so that the next evaluation does not
-    need to call the indexes. The wheels that no configured platform can
-    select are only listed, so that the lockfile stays small.
-
-    Args:
-        pkg: {type}`str` the normalized package name.
-        versions: {type}`dict[str, list[str]]` the locked hashes.
-        indexes: {type}`list[str]` the configured indexes for the package.
-        found: {type}`dict[str, struct]` the found distribution for each hash.
-            The struct has the `index_url` of the index that serves it, the
-            `url` that may be relative to the package page on that index, the
-            `filename` and the `yanked` reason or `None`.
-        skipped: {type}`dict[str, bool]` the hashes of the wheels that no
-            configured platform can select, from the facts.
-        cache: {type}`struct` the `pypi_cache` instance.
-        resolve_url: the function to substitute the environment variables
-            in an index URL. The URLs of the files from other indexes are
-            joined with the resolved package page, because a template is
-            not a valid base URL.
-
-    Returns:
-        {type}`struct` the same as the values of {obj}`simpleapi_download`.
-        The `index_url` is the package page on the first index that serves a
-        stored hash. The URLs of the files from other indexes are absolute.
-        The `unselectable` dict has the hashes of the skipped wheels.
+    The `index_url` is the package page on the first index that serves a found
+    hash. The URLs of the files from the other indexes are made absolute with
+    `resolve_url`, because an index URL template is not a valid base URL.
     """
     kept = {}
-    unselectable = {}
     for version, hashes in versions.items():
-        version_skipped = []
         for digest in hashes:
-            locked = found.get(digest)
-            if digest in skipped:
-                version_skipped.append(digest)
-            elif not locked:
-                continue
-            elif cache.is_selectable(locked.filename):
+            if digest in found:
                 kept[digest] = version
-            else:
-                version_skipped.append(digest)
-
-        cache.set_skipped(pkg, version, version_skipped)
-        for digest in version_skipped:
-            unselectable[digest] = True
 
     used = {found[digest].index_url: True for digest in kept}
     primary = indexes[0]
@@ -608,7 +544,6 @@ def _locked_result(
             for version, digests in hashes_by_version.items()
         },
         index_url = _page_url(primary, pkg),
-        unselectable = unselectable,
     )
 
 def _normalize_url(url):
@@ -714,5 +649,4 @@ def _with_index_url(index_url, values):
         whls = values.whls,
         hashes_by_version = values.hashes_by_version,
         index_url = index_url,
-        unselectable = {},
     )

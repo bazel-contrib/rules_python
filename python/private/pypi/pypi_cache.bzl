@@ -9,8 +9,6 @@ In the future the same will be used to:
 """
 
 load("@bazel_skylib//lib:types.bzl", "types")
-load(":parse_whl_name.bzl", "parse_whl_name")
-load(":select_whl.bzl", "select_whl")
 load(":version_from_filename.bzl", "version_from_filename")
 
 # This value should be changed whenever the storage format changes.
@@ -26,15 +24,11 @@ load(":version_from_filename.bzl", "version_from_filename")
 #      `<digest>[|<filename>[|<yanked>]]`.
 # v4: distributions for requirements with hashes are keyed by
 #      `<distribution>==<version>@<digest>@<index_url>` and map to
-#      `[<url>[, <filename>[, <yanked>]]]`. The locked wheels
-#      that no configured platform can select are listed under
-#      `<distribution>==<version>` for the `wheel_filter` platforms. The
-#      packages that are not on an index map to `""` in the index URL facts.
+#      `[<url>[, <filename>[, <yanked>]]]`. The packages that are not on an
+#      index map to `""` in the index URL facts.
 _FACT_VERSION = "v4"
 
-_NOOP_LOGGER = struct(debug = lambda *_args, **_kwargs: None)
-
-def pypi_cache(mctx = None, store = None, wheel_platforms = None):
+def pypi_cache(mctx = None, store = None):
     """The cache for PyPI index queries.
 
     Currently the key is of the following structure:
@@ -43,10 +37,6 @@ def pypi_cache(mctx = None, store = None, wheel_platforms = None):
     Args:
         mctx: The module context
         store: The in-memory store, should implement dict interface for get and setdefault
-        wheel_platforms: {type}`list[struct] | None` the target platforms of
-            all hubs that read the index, as the values of
-            `hub_builder.bzl%hub_platforms`. If set, the facts store only the
-            locked wheels that one of them can select.
 
     Returns:
         A cache struct
@@ -58,7 +48,6 @@ def pypi_cache(mctx = None, store = None, wheel_platforms = None):
     self = struct(
         _mcache = mcache,
         _facts = fcache,
-        _wheel_filter = _wheel_filter(wheel_platforms),
         setdefault = lambda key, parsed_result: _pypi_cache_setdefault(self, key, parsed_result),
         get = lambda key: _pypi_cache_get(self, key),
         get_facts = lambda: _pypi_cache_get_facts(self),
@@ -71,21 +60,6 @@ def pypi_cache(mctx = None, store = None, wheel_platforms = None):
             version,
             digest,
             dist,
-        ),
-        is_selectable = lambda filename: _is_selectable(
-            self._wheel_filter,
-            filename,
-        ),
-        get_skipped = lambda pkg, version: _pypi_cache_get_skipped(
-            self,
-            pkg,
-            version,
-        ),
-        set_skipped = lambda pkg, version, digests: _pypi_cache_set_skipped(
-            self,
-            pkg,
-            version,
-            digests,
         ),
     )
 
@@ -254,134 +228,6 @@ def _pypi_cache_set_locked(self, pkg, version, digest, dist):
         _encode_locked_entry(dist),
     )
 
-def _pypi_cache_get_skipped(self, pkg, version):
-    """Return the locked wheels that no configured platform can select.
-
-    The hashes stored in this evaluation are merged with the ones from the
-    lockfile, because several hubs may lock different wheels of the same
-    version.
-
-    Args:
-        self: {type}`struct` The self of this implementation.
-        pkg: {type}`str` The normalized package name.
-        version: {type}`str` The locked version.
-
-    Returns:
-        {type}`list[str]` the `<algo>:<digest>` hashes. The list from the
-        lockfile is used only if it was stored for the same platforms.
-    """
-    if not self._facts or not self._wheel_filter:
-        return []
-
-    key = _skipped_fact_key(pkg, version)
-    values = [self._facts.facts.get(key)]
-    if self._facts.known_facts.get("wheel_filter") == self._wheel_filter.key:
-        values.append(self._facts.get_known(key))
-
-    digests = {}
-    for value in values:
-        if not types.is_list(value):
-            # Defensive: the facts come from a user-editable lockfile.
-            continue
-        for digest in value:
-            digests[digest] = True
-
-    return digests.keys()
-
-def _pypi_cache_set_skipped(self, pkg, version, digests):
-    """Store the locked wheels that no configured platform can select.
-
-    The hashes are merged with the ones that other hubs stored for the same
-    version in this evaluation. The hashes from the lockfile are not, so that
-    the hashes that no lock requests any more are dropped.
-
-    Args:
-        self: {type}`struct` The self of this implementation.
-        pkg: {type}`str` The normalized package name.
-        version: {type}`str` The locked version.
-        digests: {type}`list[str]` the `<algo>:<digest>` hashes.
-    """
-    if not self._facts or not digests:
-        return
-
-    key = _skipped_fact_key(pkg, version)
-    merged = {d: True for d in self._facts.facts.get(key, [])}
-    for digest in digests:
-        merged[digest] = True
-
-    self._facts.facts["wheel_filter"] = self._wheel_filter.key
-    self._facts.set_entry(key, sorted(merged.keys()))
-
-def _wheel_filter(wheel_platforms):
-    """Return the filter for the locked wheels to store.
-
-    The `key` identifies the platforms, so that the skipped wheels that were
-    stored for other platforms are not used. It has only the major and minor
-    Python version, because the wheel tags do not depend on the patch version.
-
-    Args:
-        wheel_platforms: {type}`list[struct] | None` see {obj}`pypi_cache`.
-
-    Returns:
-        {type}`struct | None` the filter or `None` to store all wheels.
-    """
-    if not wheel_platforms:
-        return None
-
-    platforms = {}
-    for p in wheel_platforms:
-        key = "|".join([
-            p.env["implementation_name"],
-            ".".join(p.env["python_full_version"].split(".")[:2]),
-            ",".join(p.whl_abi_tags),
-            ",".join(p.whl_platform_tags),
-        ])
-        platforms[key] = p
-
-    return struct(
-        key = sorted(platforms.keys()),
-        platforms = platforms.values(),
-        # `_is_selectable` results by the wheel tags, which many wheels share.
-        selectable_by_tags = {},
-    )
-
-def _is_selectable(wheel_filter, filename):
-    """Return whether a configured platform can select the distribution.
-
-    Args:
-        wheel_filter: {type}`struct | None` see {obj}`_wheel_filter`.
-        filename: {type}`str` the filename of the distribution.
-
-    Returns:
-        {type}`bool` `True` for sdists, for all files without a filter and
-        for the wheels that one of the platforms can select.
-    """
-    if wheel_filter == None or not filename.endswith(".whl"):
-        return True
-
-    parsed = parse_whl_name(filename)
-    tags = "-".join([parsed.python_tag, parsed.abi_tag, parsed.platform_tag])
-    if tags not in wheel_filter.selectable_by_tags:
-        wheel_filter.selectable_by_tags[tags] = _is_selectable_by_any(
-            wheel_filter.platforms,
-            struct(filename = filename),
-        )
-    return wheel_filter.selectable_by_tags[tags]
-
-def _is_selectable_by_any(platforms, dist):
-    for p in platforms:
-        if select_whl(
-            whls = [dist],
-            python_version = p.env["python_full_version"],
-            implementation_name = p.env["implementation_name"],
-            whl_abi_tags = p.whl_abi_tags,
-            whl_platform_tags = p.whl_platform_tags,
-            logger = _NOOP_LOGGER,
-        ):
-            return True
-
-    return False
-
 def _pypi_cache_get_facts(self):
     if not self._facts:
         return {}
@@ -460,7 +306,6 @@ def facts_cache(known_facts, facts_version = _FACT_VERSION):
             * `setdefault` method for setting values in the cache.
             * `get_entry` method for getting a single fact by its key.
             * `set_entry` method for setting a single fact by its key.
-            * `get_known` method for getting a single fact from the lockfile.
             * `facts` attribute that should be passed to the {obj}`module_ctx.extension_metadata` to persist facts.
     """
     if known_facts == None:
@@ -489,7 +334,6 @@ def facts_cache(known_facts, facts_version = _FACT_VERSION):
             value,
             facts_version,
         ),
-        get_known = lambda key: _get_entry({}, known_facts, key, facts_version),
         known_facts = known_facts,
         facts = facts,
     )
@@ -636,10 +480,6 @@ def _store_facts(facts, fact_version, index_url, value):
       # `foo==1.0@sha256:deadbeef@https://pypi.org/simple`, see
       # `_encode_locked_entry`
       "<distribution>==<version>@<digest>@<index_url>": ["<url>"],
-
-      # The locked wheels that no `wheel_filter` platform can select.
-      "<distribution>==<version>": ["<digest>"],
-      "wheel_filter": ["<impl>|<major.minor>|<abi tags>|<platform tags>"],
     }
     ```
 
@@ -782,18 +622,6 @@ def _locked_fact_key(pkg, version, digest, index_url):
         `foo==1.0@sha256:deadbeef@https://pypi.org/simple`.
     """
     return "{}=={}@{}@{}".format(pkg, version, digest, index_url)
-
-def _skipped_fact_key(pkg, version):
-    """Return the fact key for the locked wheels that are not stored.
-
-    Args:
-        pkg: {type}`str` The normalized package name.
-        version: {type}`str` The locked version.
-
-    Returns:
-        {type}`str` The fact key, e.g. `foo==1.0`.
-    """
-    return "{}=={}".format(pkg, version)
 
 def _encode_locked_entry(dist):
     """Encode the distribution that serves a locked hash.

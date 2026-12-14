@@ -1312,7 +1312,6 @@ simple==0.0.1 --hash=sha256:deadb00f
                     sdists = {},
                     hashes_by_version = {},
                     index_url = test.expect_index_url,
-                    unselectable = {},
                 ),
             }
 
@@ -1505,7 +1504,6 @@ def _test_simple_get_index(env):
                     "0.0.4": ["sha256:deadb44f"],
                 },
                 index_url = "https://pypi.org/simple",
-                unselectable = {},
             ),
             "simple": struct(
                 whls = {
@@ -1541,7 +1539,6 @@ def _test_simple_get_index(env):
                     "0.0.3": ["sha256:deadbeef"],
                 },
                 index_url = "https://with_index_url",
-                unselectable = {},
             ),
         }
 
