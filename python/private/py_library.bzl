@@ -36,6 +36,7 @@ load(
     "create_py_info",
     "filter_to_direct_sources",
     "filter_to_py_srcs",
+    "runfiles_root_path",
 )
 load(":common_labels.bzl", "labels")
 load(":flags.bzl", "AddSrcsToRunfilesFlag", "PrecompileFlag", "VenvsSitePackages")
@@ -222,15 +223,23 @@ Source files are no longer added to the runfiles directly.
 :::
 """
 
-def get_package_and_version(data_files):
+def get_package_and_version(ctx, data_files, site_packages_root):
     """Return package name and version
 
     If the package comes from PyPI then it will have a `.dist-info` as part of `data`, which
     allows us to get the name of the package and its version.
 
+    Only the `.dist-info` directly under `site_packages_root` counts. Some wheels
+    vendor other distributions' metadata deeper down (e.g. `py` vendors
+    `iniconfig`, `ray` vendors `idna`), and other metadata can sit outside the
+    import root; neither names this library.
+
     Args:
+        ctx: {type}`ctx` the current target ctx.
         data_files: {type}`list[File]` the files in the library's `data`
             attribute.
+        site_packages_root: {type}`str` the repo-relative import root, without
+            a trailing slash.
 
     Returns:
         {type}`tuple[str | None, str | None]` the distribution name, lowercased
@@ -247,12 +256,8 @@ def get_package_and_version(data_files):
         if not d.dirname.endswith(".dist-info"):
             continue
 
-        # Take the shallowest .dist-info: the distribution's own, at the import
-        # root. Some wheels vendor other distributions' metadata deeper down (py
-        # vendors iniconfig, ray vendors idna and attrs), which would otherwise
-        # name this whole package after the vendored one.
-        if (not dist_info_metadata or
-            d.dirname.count("/") <= dist_info_metadata.dirname.count("/")):
+        _, _, repo_rel_path = runfiles_root_path(ctx, d.short_path).partition("/")
+        if paths.dirname(paths.dirname(repo_rel_path)) == site_packages_root:
             dist_info_metadata = d
 
     if not dist_info_metadata:
@@ -274,8 +279,6 @@ def _get_imports_and_venv_symlinks(ctx):
     imports = depset()
     venv_symlinks = []
     if VenvsSitePackages.is_enabled(ctx):
-        package, version_str = get_package_and_version(ctx.files.data)
-
         # NOTE: Already a list, but buildifier thinks its a depset and
         # adds to_list() calls later.
         imports = list(ctx.attr.imports)
@@ -298,6 +301,11 @@ def _get_imports_and_venv_symlinks(ctx):
                 imports[0],
                 site_packages_root,
             ))
+        package, version_str = get_package_and_version(
+            ctx,
+            ctx.files.data,
+            site_packages_root,
+        )
         venv_symlinks = get_venv_symlinks(
             ctx,
             ctx.files.srcs + ctx.files.data + ctx.files.pyi_srcs,

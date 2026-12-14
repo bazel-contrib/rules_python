@@ -2,9 +2,10 @@ load("//python:py_library.bzl", "py_library")
 
 package(default_visibility = ["//visibility:public"])
 
-# Vendors the metadata of another distribution, vendored_dist 0.1.0, below its
-# own package, as py vendors iniconfig and ray vendors idna. It must still be
-# named after its own top-level .dist-info, or the real vendored_dist is dropped.
+# Carries the metadata of another distribution twice: vendored_dist 0.1.0 below
+# its own package, as py vendors iniconfig and ray vendors idna, and
+# vendored_dist 0.2.0 outside its import root. It must still be named after its
+# own .dist-info at the import root, or the real vendored_dist is dropped.
 py_library(
     name = "dist_info_vendorer",
     srcs = glob(["site-packages/**/*.py"]),
