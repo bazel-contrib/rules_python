@@ -572,8 +572,8 @@ def _test_deps_and_aliases_integration(env):
             "actual": ":pkg",
         },
         {
-            "name": "[]",
-            "actual": ":pkg",
+            "name": "pkg",
+            "actual": ":[]",
             "visibility": ["//:__subpackages__"],
         },
         {
@@ -619,7 +619,7 @@ def _test_deps_and_aliases_integration(env):
 
     # buildifier: disable=unsorted-dict-items
     want_library = {
-        "name": "pkg",
+        "name": "[]",
         "deps": ["srcs", "//bar:pkg"] + select({":is_include_baz_true": ["//baz:pkg"], "//conditions:default": []}),
         "srcs": ["srcs"],
         "tags": [],
