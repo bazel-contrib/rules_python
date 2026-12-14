@@ -1056,6 +1056,54 @@ def _test_get_index_urls_without_hashes(env):
 
 _tests.append(_test_get_index_urls_without_hashes)
 
+def _test_unselectable_wheels_do_not_fall_back_to_pip(env):
+    """Verifies that locked wheels that no platform can select are skipped.
+
+    There is no sdist, so pip would fail the same way. A hash that the index
+    does not serve still falls back to pip.
+    """
+    for unselectable, want_srcs in [
+        ({"sha512:deadbeef": True}, []),
+        ({}, [
+            struct(
+                distribution = "foo",
+                extra_pip_args = [],
+                filename = "",
+                requirement_line = "foo==0.0.1 --hash=sha512:deadbeef",
+                digest = "",
+                target_platforms = ["cp39_linux_x86_64"],
+                url = "",
+                yanked = None,
+            ),
+        ]),
+    ]:
+        got = parse_requirements(
+            requirements_by_platform = {
+                "requirements_sha512": ["cp39_linux_x86_64"],
+            },
+            get_index_urls = lambda _, __, **kwargs: {
+                "foo": struct(
+                    index_url = "https://example.com",
+                    unselectable = unselectable,
+                    sdists = {},
+                    whls = {},
+                    hashes_by_version = {},
+                ),
+            },
+        )
+
+        env.expect.that_collection(got).contains_exactly([
+            struct(
+                name = "foo",
+                index_url = "https://example.com",
+                is_exposed = True,
+                is_multiple_versions = False,
+                srcs = want_srcs,
+            ),
+        ])
+
+_tests.append(_test_unselectable_wheels_do_not_fall_back_to_pip)
+
 def _test_get_index_urls_single_py_version(env):
     """Test index URL matching when only a single Python version is used."""
     got = parse_requirements(

@@ -890,6 +890,8 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
 
     whls = []
     sdist = None
+    has_unselectable = False
+    has_missing = False
 
     # First try to find distributions by the hashes if provided
     hashes_to_use = requirement.srcs.hashes
@@ -916,8 +918,10 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
         if digest in index_urls.unselectable:
             # No configured platform can select the wheel, so it was left out
             # of the lockfile facts on purpose.
+            has_unselectable = True
             continue
 
+        has_missing = True
         logger.warn(lambda: "Could not find a whl or an sdist with hash {}; note that the index may be advertising digests calculated with a different hash algorithm".format(digest))
 
     yanked = {}
@@ -941,7 +945,10 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
         # may be a little bit more helpful when debugging? Most likely something is
         # going a bit wrong here, should we raise an error because the digests have
         # most likely mismatched? We are already printing a warning above.
-        return None, True
+        #
+        # If the only locked files are wheels that no configured platform can
+        # select, then pip would fail the same way, so do not fall back.
+        return None, has_missing or not has_unselectable
 
     # Select a single wheel that can work on the target_platform
     return select_whl(
