@@ -127,35 +127,90 @@ def to_pep508(line):
     # The `@` of a direct URL precedes any `;` or whitespace-prefixed option,
     # so `@` in a marker or option is not treated as a direct URL.
     name, at, url = line.partition("@")
-    if not at or ";" in name:
-        return _strip_options(line)
-    if " -" in name or "\t-" in name:
+    if not _is_direct_url_prefix(name, at):
         return _strip_options(line)
 
     # PEP 508 does not allow a version for the direct URL requirements, but
     # `name==version @ url` has always been accepted here, so that the version
     # of the distribution is known.
     name, _, _ = name.partition("==")
+    parts = _scan_direct_url(url)
+    if parts.marker_start != None:
+        marker = url[parts.marker_start:parts.options_start]
 
-    # The URL may have a `;`, e.g. for the URL parameters, so the marker
-    # starts at the first `;` that is followed by a complete marker. Quotes are
-    # not tracked across the URL because URLs may contain apostrophes and cannot
-    # contain unencoded whitespace; options start at the first whitespace-
-    # prefixed `-` before a marker.
+        # PEP 508 needs a whitespace between the URL and the marker,
+        # but `name @ url; marker` is accepted by `pip` in the
+        # requirements files.
+        return name + at + url[:parts.url_end].rstrip() + " ;" + marker
+
+    return name + at + url[:parts.url_end].rstrip()
+
+def _is_direct_url_prefix(name, at):
+    """Return whether the prefix before `@` introduces a direct URL.
+
+    Args:
+        name: {type}`str` text before the first `@`.
+        at: {type}`str` the `@` separator, or empty string if absent.
+
+    Returns:
+        {type}`bool` True if `@` starts a direct URL requirement.
+    """
+    if not at:
+        return False
+    if ";" in name:
+        return False
+    if " -" in name or "\t-" in name:
+        return False
+    return True
+
+def _scan_direct_url(url):
+    """Locate the URL, marker, and options boundaries after `@`.
+
+    The URL may contain `;` (e.g. for URL parameters) and apostrophes, and
+    cannot contain unencoded whitespace. Quotes are not tracked across the URL;
+    a `;` starts a marker only when a complete PEP 508 marker follows, and
+    options start at the first whitespace-prefixed `-` before a marker or after
+    a marker outside quoted strings.
+
+    Args:
+        url: {type}`str` text after the first `@` of a direct URL requirement.
+
+    Returns:
+        {type}`struct` with split indices into `url`.
+    """
     prev = ""
     for i, c in enumerate(url.elems()):
         if c == "-" and prev in (" ", "\t"):
-            return name + at + url[:i].rstrip()
-        if c == ";":
-            marker = _strip_options(url[i + 1:])
-            if _is_marker(marker):
-                # PEP 508 needs a whitespace between the URL and the marker,
-                # but `name @ url; marker` is accepted by `pip` in the
-                # requirements files.
-                return name + at + url[:i].rstrip() + " ;" + marker
+            return struct(
+                # int: index where the URL ends before options.
+                url_end = i,
+                # int | None: index after `;` if a marker exists.
+                marker_start = None,
+                # int: index where requirements.txt options start.
+                options_start = i,
+            )
         prev = c
+        if c != ";":
+            continue
+        options_start = _options_start(url, i + 1)
+        if _is_marker(url[i + 1:options_start]):
+            return struct(
+                # int: index of the `;` ending the URL.
+                url_end = i,
+                # int | None: index after `;` where the marker starts.
+                marker_start = i + 1,
+                # int: index where requirements.txt options start.
+                options_start = options_start,
+            )
 
-    return name + at + url.rstrip()
+    return struct(
+        # int: full URL length when no marker or options are present.
+        url_end = len(url),
+        # int | None: index after `;` if a marker exists.
+        marker_start = None,
+        # int: full URL length when no options are present.
+        options_start = len(url),
+    )
 
 def _is_marker(text):
     """Check if the text has the syntax of a complete PEP 508 marker.
@@ -282,25 +337,13 @@ def split_options(line):
     if " -" not in line and "\t-" not in line:
         return line, ""
 
-    # A direct URL cannot contain unencoded whitespace, so its apostrophes do
-    # not start a quoted string, and a `;` in it, e.g. for the URL parameters,
-    # only starts the marker if a complete marker follows, as in `to_pep508`.
-    start = 0
     name, at, url = line.partition("@")
-    if at and ";" not in name and " -" not in name and "\t-" not in name:
-        offset = len(name) + len(at)
-        prev = ""
-        for i, c in enumerate(url.elems()):
-            if c == "-" and prev in (" ", "\t"):
-                return line[:offset + i], line[offset + i:]
-            prev = c
-            if c != ";":
-                continue
-            marker_end = _options_start(line, offset + i + 1)
-            if _is_marker(line[offset + i + 1:marker_end]):
-                return line[:marker_end], line[marker_end:]
+    if _is_direct_url_prefix(name, at):
+        parts = _scan_direct_url(url)
+        end = len(name) + len(at) + parts.options_start
+        return line[:end], line[end:]
 
-    end = _options_start(line, start)
+    end = _options_start(line, 0)
     return line[:end], line[end:]
 
 def _options_start(line, start):

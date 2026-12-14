@@ -37,6 +37,23 @@ load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement")
 load(":select_whl.bzl", "select_whl")
 
+# The archive extensions that `pip` can unpack.
+_SDIST_EXTENSIONS = [
+    # keep-sorted start
+    ".tar",
+    ".tar.bz2",
+    ".tar.gz",
+    ".tar.lz",
+    ".tar.lzma",
+    ".tar.xz",
+    ".tbz",
+    ".tgz",
+    ".tlz",
+    ".txz",
+    ".zip",
+    # keep-sorted end
+]
+
 def parse_requirements(
         ctx,
         *,
@@ -287,7 +304,6 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
                 filename = filename,
                 url = url,
                 digest = _parse_uv_lock_hash(wheel.get("hash", "")),
-                kind = "wheel",
                 requirement = "",
             ))
 
@@ -300,7 +316,6 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
                 filename = sdist_filename,
                 url = sdist_url,
                 digest = _parse_uv_lock_hash(sdist.get("hash", "")),
-                kind = "sdist",
                 requirement = "",
             )
         elif sdist and "url" in source:
@@ -308,14 +323,17 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
             # the URL is in the source itself.
             sdist_url = source["url"]
             sdist_digest = _parse_uv_lock_hash(sdist.get("hash", ""))
-            sdist_filename = _uv_lock_url_sdist_filename(name, version, sdist_url)
+            sdist_filename = _uv_lock_url_sdist_filename(
+                name,
+                version,
+                sdist_url,
+            )
             sdist_struct = struct(
                 filename = sdist_filename,
                 # Without a filename it cannot be downloaded by Bazel, so
                 # leave it all to `pip`, the same as for a git source.
                 url = sdist_url if sdist_filename else "",
                 digest = sdist_digest if sdist_filename else "",
-                kind = "sdist",
                 requirement = _uv_lock_url_requirement(source, sdist_digest),
             )
         elif sdist:
@@ -333,7 +351,6 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
                 filename = "",
                 url = "",
                 digest = "",
-                kind = "git",
                 requirement = _uv_lock_git_requirement(pkg["source"]["git"]),
             )
 
@@ -342,9 +359,9 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
             # the requirement.
             logger.warn(lambda: (
                 "uv.lock: the files of '{}' that have no URL are not " +
-                "supported yet, e.g. of a `path` source. They are ignored and " +
-                "the package may not be available in the hub. Support for " +
-                "the local wheels is planned."
+                "supported yet, e.g. of a `path` source. They are ignored " +
+                "and the package may not be available in the hub. Support " +
+                "for the local wheels is planned."
             ).format(name))
 
         plat_to_src = {}
@@ -432,21 +449,6 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
 
     logger.debug(lambda: "Parsed {} packages from uv.lock".format(len(ret)))
     return ret
-
-# The archive extensions that `pip` can unpack.
-_SDIST_EXTENSIONS = [
-    ".tar.gz",
-    ".tgz",
-    ".tar",
-    ".zip",
-    ".tar.bz2",
-    ".tbz",
-    ".tar.xz",
-    ".txz",
-    ".tlz",
-    ".tar.lz",
-    ".tar.lzma",
-]
 
 def _uv_lock_url_sdist_filename(name, version, url):
     """Return the filename to download the sdist of a direct URL source to.

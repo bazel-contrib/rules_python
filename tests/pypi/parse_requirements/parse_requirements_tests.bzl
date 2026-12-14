@@ -1248,9 +1248,20 @@ def _test_uv_lock_url_sdist_variants(env):
             {"url": "https://example.org/a/main" + ext},
             "ext{}-0.0.1{}".format(ext.replace(".", "_"), ext),
             "https://example.org/a/main" + ext,
-            "ext{} @ https://example.org/a/main{} --hash=sha256:feedcafe".format(ext.replace(".", "-"), ext),
+            "ext{} @ https://example.org/a/main{} --hash=sha256:feedcafe".format(
+                ext.replace(".", "-"),
+                ext,
+            ),
         )
-        for ext in [".tar", ".tbz", ".tar.xz", ".txz", ".tlz", ".tar.lz", ".tar.lzma"]
+        for ext in [
+            ".tar",
+            ".tbz",
+            ".tar.xz",
+            ".txz",
+            ".tlz",
+            ".tar.lz",
+            ".tar.lzma",
+        ]
     }
 
     logs = []
@@ -1317,7 +1328,9 @@ def _test_uv_lock_url_sdist_with_extras(env):
                             "version": "0.0.1",
                         },
                         {
-                            "dependencies": [{"extra": ["extra"], "name": "foo"}],
+                            "dependencies": [
+                                {"extra": ["extra"], "name": "foo"},
+                            ],
                             "name": "root",
                             "source": {"virtual": "."},
                             "version": "0",
@@ -1373,7 +1386,7 @@ def _test_uv_lock_path_source(env):
 _tests.append(_test_uv_lock_path_source)
 
 def _test_uv_lock_git_source_with_local_wheel(env):
-    """Test that the files of a git source without a URL are not warned about."""
+    """Test that git source files without a URL are not warned about."""
     logs = []
     got = parse_requirements(
         ctx = mocks.mctx(

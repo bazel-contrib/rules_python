@@ -47,7 +47,11 @@ def _test_direct_reference(env):
             "/external/foo/foo_bar-0.0.1.tar.gz",
             "Foo.Bar[extra1,extra2] @ file:///external/foo/foo_bar-0.0.1.tar.gz",
         ),
-        ("foo@https://example.org/foo.tar.gz", "/foo.tar.gz", "foo @ file:///foo.tar.gz"),
+        (
+            "foo@https://example.org/foo.tar.gz",
+            "/foo.tar.gz",
+            "foo @ file:///foo.tar.gz",
+        ),
         # The paths on Windows and with spaces.
         (
             "foo @ https://example.org/foo.tar.gz --hash=sha256:deadbeef",
@@ -66,6 +70,23 @@ def _test_direct_reference(env):
             "foo @ https://example.org/foo.tar.gz ; python_version < '3.12' --hash=sha256:deadbeef",
             "/external/foo/foo-0.0.1.tar.gz",
             "foo @ file:///external/foo/foo-0.0.1.tar.gz ; python_version < '3.12' --hash=sha256:deadbeef",
+        ),
+        # Markers without preceding whitespace before `;` are preserved.
+        (
+            "foo @ https://example.org/foo.tar.gz; python_version < '3.12' --hash=sha256:deadbeef",
+            "/external/foo/foo-0.0.1.tar.gz",
+            "foo @ file:///external/foo/foo-0.0.1.tar.gz ; python_version < '3.12' --hash=sha256:deadbeef",
+        ),
+        (
+            "foo @ https://example.org/foo.tar.gz#subdirectory=python/foo;os_name=='posix' --hash=sha256:deadbeef",
+            "/external/foo/foo-0.0.1.tar.gz",
+            "foo @ file:///external/foo/foo-0.0.1.tar.gz#subdirectory=python/foo ; os_name=='posix' --hash=sha256:deadbeef",
+        ),
+        # Quoted `@` and ` -` in a marker do not confuse option splitting.
+        (
+            "foo @ https://example.org/foo.tar.gz ; platform_release == 'user@host -v' --hash=sha256:deadbeef",
+            "/external/foo/foo-0.0.1.tar.gz",
+            "foo @ file:///external/foo/foo-0.0.1.tar.gz ; platform_release == 'user@host -v' --hash=sha256:deadbeef",
         ),
         # Every byte outside of the unreserved characters is escaped.
         (
@@ -100,7 +121,10 @@ def _test_not_a_direct_reference(env):
         "foo==0.0.1 --index-url=https://user@example.org/simple",
     ]:
         env.expect.that_str(
-            local_sdist_requirement(requirement, "/external/foo/foo-0.0.1.tar.gz"),
+            local_sdist_requirement(
+                requirement,
+                "/external/foo/foo-0.0.1.tar.gz",
+            ),
         ).equals(requirement)
 
 _tests.append(_test_not_a_direct_reference)

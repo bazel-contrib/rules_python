@@ -415,6 +415,11 @@ wheel contents without building an `sdist` first.
 The whl-only pure Starlark operations have been refactored into {obj}`whl_archive` and the
 previously named {obj}`whl_library` repository became renamed to `pip_archive`.
 :::
+
+:::{versionchanged} VERSION_NEXT_PATCH
+Direct URL source distributions are built from the Bazel-downloaded archive so
+downloader configuration and credential helpers apply.
+:::
 """,
     implementation = _pip_archive_impl,
     environ = [
