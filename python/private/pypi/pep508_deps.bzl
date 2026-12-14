@@ -22,6 +22,66 @@ load(":labels.bzl", "group_member")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement")
 
+# The maximum number of the conditions of an extra or a dependency, beyond
+# which it is wanted unconditionally. Real packages have a few conditions,
+# but the alternatives in different variables could give one per chain of
+# the extras, which is exponential in the length of the chains.
+_MAX_CONDITIONS = 64
+
+# The variables that are compared as versions and are simplified to a single
+# interval without some versions.
+_VERSION_VARIABLES = [
+    # keep-sorted start
+    "implementation_version",
+    "python_full_version",
+    "python_version",
+    # keep-sorted end
+]
+
+_VERSION_OPERATORS = [
+    # keep-sorted start
+    "!=",
+    "<",
+    "<=",
+    "==",
+    ">",
+    ">=",
+    # keep-sorted end
+]
+
+# The version variables whose values are always final releases, e.g. `3.13`,
+# so that the strict bounds are folded with the excluded versions and the
+# adjacent intervals. PEP 440 compares the strict bounds of the other
+# variables differently, e.g. `<= "3.13.0"` and `!= "3.13.0"` hold for
+# `python_full_version` `3.13.0rc1`, but `< "3.13.0"` does not.
+_RELEASE_VARIABLES = [
+    # keep-sorted start
+    "python_version",
+    # keep-sorted end
+]
+
+# LINT.IfChange(marker_escapes)
+# The characters whose escape sequences `pypackaging.markers.to_string` does
+# not re-encode; markers containing them are kept as they are written.
+_MARKER_ESCAPE_CHARS = [
+    # keep-sorted start
+    "\000",
+    "\\",
+    "\n",
+    "\r",
+    # keep-sorted end
+]
+# LINT.ThenChange(//python/private/pypi/pep508_evaluate.bzl:marker_escapes)
+
+_ALWAYS = struct(
+    # dict[str, struct]: version variable name to its `_interval` struct.
+    intervals = {},
+    # tuple[str, ...]: sorted opaque marker clauses not simplified as intervals.
+    opaque = (),
+    # str | None: original marker text if unmodified, or None to render terms.
+    text = None,
+)
+
 def deps(
         name,
         *,
@@ -120,9 +180,9 @@ def _add(deps, deps_select, dep, markers = None):
 def _resolve_extras(self_name, reqs, extras):
     """Resolve extras which are due to depending on self[some_other_extra].
 
-    Some packages may have cyclic dependencies resulting from extras being used, one example is
-    `etils`, where we have one set of extras as aliases for other extras
-    and we have an extra called 'all' that includes all other extras.
+    Some packages may have cyclic dependencies resulting from extras being used,
+    one example is `etils`, where we have one set of extras as aliases for other
+    extras and we have an extra called 'all' that includes all other extras.
 
     Example: github.com/google/etils/blob/a0b71032095db14acf6b33516bca6d885fe09e35/pyproject.toml#L32.
 
@@ -155,16 +215,28 @@ def _resolve_extras(self_name, reqs, extras):
         extra is wanted, see `_condition`. The empty string is the package
         without extras.
     """
-    self_reqs = [req for req in reqs if req.name_ == self_name]
-
     wanted = {}
 
     # The items are `(extra, condition)`, where the condition was added to
     # the extra in the previous round and is not propagated yet.
     todo = []
     for x in extras or [""]:
-        if _add_condition(wanted, x, _ALWAYS) != None:
-            todo.append((x, _ALWAYS))
+        normalized = normalize_name(x)
+        conditions, added = _add_condition(
+            wanted.get(normalized, []),
+            _ALWAYS,
+        )
+        if added != None:
+            wanted[normalized] = conditions
+            todo.append((normalized, added))
+
+    self_reqs = [
+        req
+        for req in reqs
+        if req.name_ == self_name and req.extras
+    ]
+    if not self_reqs:
+        return wanted
 
     # The number of the conditions added to each extra, including the ones
     # that were replaced by weaker or merged conditions later.
@@ -189,50 +261,31 @@ def _resolve_extras(self_name, reqs, extras):
                 continue
 
             for req in self_reqs:
-                for when in _evaluate(req, extra):
-                    combined = _and(condition, when)
-                    if combined == None:
+                when = _evaluate(req, extra)
+                if when == None:
+                    continue
+                combined = _and(condition, when)
+                if combined == None:
+                    continue
+
+                for x in req.extras:
+                    conditions, added = _add_condition(
+                        wanted.get(x, []),
+                        combined,
+                    )
+                    if added == None:
                         continue
 
-                    for x in req.extras:
-                        added = _add_condition(wanted, x, combined)
-                        if added == None:
-                            continue
-
-                        num_added[x] = num_added.get(x, 0) + 1
-                        if num_added[x] > _MAX_CONDITIONS:
-                            added = _ALWAYS
-                            wanted[x] = [_ALWAYS]
-                        next_todo.append((x, added))
+                    num_added[x] = num_added.get(x, 0) + 1
+                    if num_added[x] > _MAX_CONDITIONS:
+                        added = _ALWAYS
+                        conditions = [_ALWAYS]
+                    wanted[x] = conditions
+                    next_todo.append((x, added))
 
         todo = next_todo
 
     return wanted
-
-# The maximum number of the conditions of an extra or a dependency, beyond
-# which it is wanted unconditionally. Real packages have a few conditions,
-# but the alternatives in different variables could give one per chain of
-# the extras, which is exponential in the length of the chains.
-_MAX_CONDITIONS = 64
-
-# The variables that are compared as versions and are simplified to a single
-# interval without some versions.
-_VERSION_VARIABLES = [
-    "implementation_version",
-    "python_full_version",
-    "python_version",
-]
-
-_VERSION_OPERATORS = ["!=", "<", "<=", "==", ">", ">="]
-
-# The version variables whose values are always final releases, e.g. `3.13`,
-# so that the strict bounds are folded with the excluded versions and the
-# adjacent intervals. PEP 440 compares the strict bounds of the other
-# variables differently, e.g. `<= "3.13.0"` and `!= "3.13.0"` hold for
-# `python_full_version` `3.13.0rc1`, but `< "3.13.0"` does not.
-_RELEASE_VARIABLES = [
-    "python_version",
-]
 
 def _condition(*, intervals = {}, opaque = (), text = None):
     """Create a condition, the markers that all need to hold.
@@ -248,49 +301,87 @@ def _condition(*, intervals = {}, opaque = (), text = None):
     Returns:
         {type}`struct` the condition, `_ALWAYS` if there are no markers.
     """
-    terms = []
-    for var, interval in intervals.items():
-        lower = interval.lower
-        upper = interval.upper
-        if lower and upper and lower.inclusive and upper.inclusive and lower.key == upper.key:
-            terms.append(_render_term(var, "==", lower.text))
-            continue
-
-        if lower:
-            terms.append(_render_term(var, ">=" if lower.inclusive else ">", lower.text))
-        if upper:
-            terms.append(_render_term(var, "<=" if upper.inclusive else "<", upper.text))
-        for bound in interval.excluded:
-            terms.append(_render_term(var, "!=", bound.text))
-
-    terms.extend(opaque)
     return struct(
+        # dict[str, struct]: version variable name to its `_interval` struct.
         intervals = intervals,
+        # tuple[str, ...]: sorted opaque marker clauses not simplified as
+        # intervals.
         opaque = opaque,
-        # The simplified markers, sorted.
-        terms = tuple(sorted(terms)),
+        # str | None: original marker text if unmodified, or None to render
+        # from `intervals` and `opaque`.
         text = text,
     )
 
-_ALWAYS = _condition()
+def _bound(key, text, inclusive):
+    """Create an endpoint bound of a version interval.
+
+    Args:
+        key: {type}`tuple` the PEP 440 version sort key.
+        text: {type}`str` the version literal as written in the marker.
+        inclusive: {type}`bool` whether the endpoint itself is allowed.
+
+    Returns:
+        {type}`struct` the version bound.
+    """
+    return struct(
+        # tuple: PEP 440 version sort key.
+        key = key,
+        # str: version literal as written in the marker.
+        text = text,
+        # bool: whether the endpoint version itself is included.
+        inclusive = inclusive,
+    )
+
+def _excluded_version(key, text):
+    """Create an excluded version entry for a version interval.
+
+    Args:
+        key: {type}`tuple` the PEP 440 version sort key.
+        text: {type}`str` the version literal as written in the marker.
+
+    Returns:
+        {type}`struct` the excluded version entry.
+    """
+    return struct(
+        # tuple: PEP 440 version sort key.
+        key = key,
+        # str: version literal as written in the marker.
+        text = text,
+    )
 
 def _interval(lower = None, upper = None, excluded = ()):
     """Create the interval of a version variable.
 
     Args:
-        lower: {type}`struct | None` the lower bound, a struct with the
-            `key` (the version sort key), the `text` (the version as
-            written) and `inclusive` fields.
-        upper: {type}`struct | None` the upper bound.
+        lower: {type}`struct | None` the lower bound, see `_bound`.
+        upper: {type}`struct | None` the upper bound, see `_bound`.
         excluded: {type}`tuple[struct, ...]` the versions within the bounds
-            that are not allowed, sorted by the `key`.
+            that are not allowed, sorted by `key`, see `_excluded_version`.
 
     Returns:
         {type}`struct` the interval.
     """
-    return struct(lower = lower, upper = upper, excluded = excluded)
+    return struct(
+        # struct | None: lower `_bound`, or None if unbounded below.
+        lower = lower,
+        # struct | None: upper `_bound`, or None if unbounded above.
+        upper = upper,
+        # tuple[struct, ...]: excluded `_excluded_version` entries within the
+        # bounds, sorted by `key`.
+        excluded = excluded,
+    )
 
 def _render_term(var, op, version):
+    """Render a version comparison term as a PEP 508 marker expression.
+
+    Args:
+        var: {type}`str` the marker version variable name.
+        op: {type}`str` the comparison operator.
+        version: {type}`str` the version literal string.
+
+    Returns:
+        {type}`str` the formatted marker term.
+    """
     return "{} {} \"{}\"".format(var, op, version)
 
 def _evaluate(req, extra):
@@ -305,22 +396,19 @@ def _evaluate(req, extra):
             string is the package without extras.
 
     Returns:
-        {type}`list[struct]` the conditions under which the marker holds,
-        see `_condition`. `[]` means never and `[_ALWAYS]` means always.
+        {type}`struct | None` the condition under which the marker holds, see
+        `_condition`. `None` means never and `_ALWAYS` means always.
     """
     if not req.marker:
-        return [_ALWAYS]
+        return _ALWAYS
 
     result = evaluate(req.marker, env = {"extra": extra}, strict = False)
     if result == True:
-        return [_ALWAYS]
+        return _ALWAYS
     if result == False:
-        return []
+        return None
 
-    condition = _parse_condition(result)
-    if condition == None:
-        return []
-    return [condition]
+    return _parse_condition(result)
 
 def _parse_condition(marker):
     """Parse a marker into a simplified condition.
@@ -336,7 +424,7 @@ def _parse_condition(marker):
 
     # The serializer does not encode the escape sequences of the string
     # literals, so such markers are kept as they are written.
-    for c in ["\\", "\n", "\r", "\000"]:
+    for c in _MARKER_ESCAPE_CHARS:
         if c in marker:
             return opaque
 
@@ -387,25 +475,34 @@ def _item_condition(item):
         {type}`struct` the condition.
     """
     lhs, op, rhs = item
-    if lhs.type == "variable" and rhs.type == "string":
-        var = lhs.value
-        value = rhs.value
-        if var in _VERSION_VARIABLES and op in _VERSION_OPERATORS and "*" not in value:
-            version = pypackaging.version.try_parse(value)
-            if _is_release(version):
-                bound = struct(key = version.key, text = value, inclusive = op in ["!=", "<=", "==", ">="])
-                if op == "!=":
-                    return _condition(intervals = {var: _interval(excluded = (bound,))})
+    if lhs.type != "variable" or rhs.type != "string":
+        return _condition(opaque = (pypackaging.markers.to_string([item]),))
 
-                lower = None
-                upper = None
-                if op in [">", ">=", "=="]:
-                    lower = bound
-                if op in ["<", "<=", "=="]:
-                    upper = bound
-                return _condition(intervals = {var: _interval(lower, upper)})
+    var = lhs.value
+    value = rhs.value
+    if (
+        var not in _VERSION_VARIABLES or
+        op not in _VERSION_OPERATORS or
+        "*" in value
+    ):
+        return _condition(opaque = (pypackaging.markers.to_string([item]),))
 
-    return _condition(opaque = (pypackaging.markers.to_string([item]),))
+    version = pypackaging.version.try_parse(value)
+    if not _is_release(version):
+        return _condition(opaque = (pypackaging.markers.to_string([item]),))
+
+    if op == "!=":
+        excluded = (_excluded_version(version.key, value),)
+        return _condition(intervals = {var: _interval(excluded = excluded)})
+
+    bound = _bound(version.key, value, op in ["<=", "==", ">="])
+    lower = None
+    upper = None
+    if op in [">", ">=", "=="]:
+        lower = bound
+    if op in ["<", "<=", "=="]:
+        upper = bound
+    return _condition(intervals = {var: _interval(lower, upper)})
 
 def _is_release(version):
     """Check if a version is a final release without an epoch or a local label.
@@ -450,7 +547,11 @@ def _and(condition, other):
     intervals = dict(condition.intervals)
     for var, interval in other.intervals.items():
         if var in intervals:
-            interval = _intersect_intervals(intervals[var], interval, fold = var in _RELEASE_VARIABLES)
+            interval = _intersect_intervals(
+                intervals[var],
+                interval,
+                fold = var in _RELEASE_VARIABLES,
+            )
             if interval == None:
                 return None
         intervals[var] = interval
@@ -468,7 +569,7 @@ def _intersect_intervals(interval, other, *, fold):
     """Intersect two version intervals.
 
     Args:
-        interval: {type}`struct` the interval, see `_condition`.
+        interval: {type}`struct` the interval, see `_interval`.
         other: {type}`struct` the other interval.
         fold: {type}`bool` whether the values are always final releases,
             see `_RELEASE_VARIABLES`.
@@ -477,14 +578,21 @@ def _intersect_intervals(interval, other, *, fold):
         {type}`struct | None` the intersection or `None` if it is empty.
     """
     lower = interval.lower
-    if lower == None or (other.lower != None and _is_tighter(other.lower, lower, 1)):
+    if lower == None:
         lower = other.lower
+    elif other.lower != None:
+        if _is_tighter(other.lower, lower, is_lower = True):
+            lower = other.lower
 
     upper = interval.upper
-    if upper == None or (other.upper != None and _is_tighter(other.upper, upper, -1)):
+    if upper == None:
         upper = other.upper
+    elif other.upper != None:
+        if _is_tighter(other.upper, upper, is_lower = False):
+            upper = other.upper
 
-    return _normalize_interval(lower, upper, interval.excluded + other.excluded, fold = fold)
+    excluded = list(interval.excluded) + list(other.excluded)
+    return _normalize_interval(lower, upper, excluded, fold = fold)
 
 def _normalize_interval(lower, upper, excluded, *, fold):
     """Create an interval with only the excluded versions within the bounds.
@@ -501,11 +609,11 @@ def _normalize_interval(lower, upper, excluded, *, fold):
         {type}`struct | None` the interval or `None` if it is empty.
     """
     if fold:
-        for bound in excluded:
-            if lower != None and lower.inclusive and bound.key == lower.key:
-                lower = struct(key = lower.key, text = lower.text, inclusive = False)
-            if upper != None and upper.inclusive and bound.key == upper.key:
-                upper = struct(key = upper.key, text = upper.text, inclusive = False)
+        for entry in excluded:
+            if lower != None and lower.inclusive and entry.key == lower.key:
+                lower = _bound(lower.key, lower.text, False)
+            if upper != None and upper.inclusive and entry.key == upper.key:
+                upper = _bound(upper.key, upper.text, False)
 
     if lower != None and upper != None:
         if lower.key > upper.key:
@@ -515,11 +623,11 @@ def _normalize_interval(lower, upper, excluded, *, fold):
 
     bounds = _interval(lower, upper)
     kept = []
-    for bound in sorted(excluded, key = lambda b: b.key):
-        if kept and kept[-1].key == bound.key:
+    for entry in sorted(excluded, key = lambda b: b.key):
+        if kept and kept[-1].key == entry.key:
             continue
-        if _contains(bounds, bound.key):
-            kept.append(bound)
+        if _contains(bounds, entry.key):
+            kept.append(entry)
 
     if kept and lower != None and upper != None and lower.key == upper.key:
         # The only allowed version is excluded.
@@ -532,21 +640,27 @@ def _contains(interval, key):
 
     Args:
         interval: {type}`struct` the interval, see `_interval`.
-        key: the version sort key.
+        key: {type}`tuple` the version sort key.
 
     Returns:
         {type}`bool` `True` if the version is allowed.
     """
     lower = interval.lower
-    if lower != None and (key < lower.key or (key == lower.key and not lower.inclusive)):
-        return False
+    if lower != None:
+        if key < lower.key:
+            return False
+        if key == lower.key and not lower.inclusive:
+            return False
 
     upper = interval.upper
-    if upper != None and (key > upper.key or (key == upper.key and not upper.inclusive)):
-        return False
+    if upper != None:
+        if key > upper.key:
+            return False
+        if key == upper.key and not upper.inclusive:
+            return False
 
-    for bound in interval.excluded:
-        if bound.key == key:
+    for entry in interval.excluded:
+        if entry.key == key:
             return False
     return True
 
@@ -563,7 +677,14 @@ def _union_intervals(interval, other, *, fold):
         {type}`struct | None` the union or `None` if it is not a single
         interval, e.g. `< 3.9` or `> 3.10`.
     """
-    if other.lower == None or (interval.lower != None and _is_tighter(interval.lower, other.lower, 1)):
+    other_starts_first = other.lower == None
+    if not other_starts_first and interval.lower != None:
+        other_starts_first = _is_tighter(
+            interval.lower,
+            other.lower,
+            is_lower = True,
+        )
+    if other_starts_first:
         interval, other = other, interval
 
     # Now `interval` starts first.
@@ -572,41 +693,85 @@ def _union_intervals(interval, other, *, fold):
     if first_upper != None and other.lower != None:
         if first_upper.key < other.lower.key:
             return None
-        if first_upper.key == other.lower.key and not (first_upper.inclusive and other.lower.inclusive):
-            if not fold:
-                return None
-            if not first_upper.inclusive and not other.lower.inclusive:
-                # The intervals meet at a version that neither of them allows.
-                excluded.append(first_upper)
+        if first_upper.key == other.lower.key:
+            both_inclusive = first_upper.inclusive and other.lower.inclusive
+            if not both_inclusive:
+                if not fold:
+                    return None
+                if not first_upper.inclusive and not other.lower.inclusive:
+                    # The intervals meet at a version that neither allows.
+                    excluded.append(
+                        _excluded_version(first_upper.key, first_upper.text),
+                    )
 
     upper = first_upper
-    if upper != None and (other.upper == None or _is_tighter(upper, other.upper, -1)):
-        upper = other.upper
+    if upper != None:
+        if other.upper == None:
+            upper = None
+        elif _is_tighter(upper, other.upper, is_lower = False):
+            upper = other.upper
 
     kept = []
-    for bound in excluded:
-        if not _contains(interval, bound.key) and not _contains(other, bound.key):
-            kept.append(bound)
+    for entry in excluded:
+        in_interval = _contains(interval, entry.key)
+        in_other = _contains(other, entry.key)
+        if not in_interval and not in_other:
+            kept.append(entry)
 
     return _normalize_interval(interval.lower, upper, kept, fold = fold)
 
-def _is_tighter(bound, other, direction):
+def _is_tighter(bound, other, *, is_lower):
     """Check if a bound is tighter than another one.
 
     Args:
-        bound: {type}`struct` the bound, see `_condition`.
+        bound: {type}`struct` the bound, see `_bound`.
         other: {type}`struct` the other bound of the same side.
-        direction: {type}`int` `1` for the lower bounds and `-1` for the
-            upper bounds.
+        is_lower: {type}`bool` `True` for lower bounds, `False` for upper
+            bounds.
 
     Returns:
         {type}`bool` `True` if the bound allows fewer versions.
     """
     if bound.key == other.key:
         return other.inclusive and not bound.inclusive
-    if direction > 0:
+    if is_lower:
         return bound.key > other.key
     return bound.key < other.key
+
+def _bounds_equal(bound, other):
+    """Check if two optional bounds are semantically equal.
+
+    Args:
+        bound: {type}`struct | None` the bound, see `_bound`.
+        other: {type}`struct | None` the other bound.
+
+    Returns:
+        {type}`bool` `True` if both bounds represent the same endpoint.
+    """
+    if bound == None or other == None:
+        return bound == other
+    return bound.key == other.key and bound.inclusive == other.inclusive
+
+def _intervals_equal(interval, other):
+    """Check if two intervals are semantically equal.
+
+    Args:
+        interval: {type}`struct` the interval, see `_interval`.
+        other: {type}`struct` the other interval.
+
+    Returns:
+        {type}`bool` `True` if both intervals allow the same versions.
+    """
+    if not _bounds_equal(interval.lower, other.lower):
+        return False
+    if not _bounds_equal(interval.upper, other.upper):
+        return False
+    if len(interval.excluded) != len(other.excluded):
+        return False
+    for i in range(len(interval.excluded)):
+        if interval.excluded[i].key != other.excluded[i].key:
+            return False
+    return True
 
 def _implies(condition, other):
     """Check if a condition implies another one.
@@ -624,13 +789,17 @@ def _implies(condition, other):
 
         inner = condition.intervals[var]
         if interval.lower != None:
-            if inner.lower == None or _is_tighter(interval.lower, inner.lower, 1):
+            if inner.lower == None:
+                return False
+            if _is_tighter(interval.lower, inner.lower, is_lower = True):
                 return False
         if interval.upper != None:
-            if inner.upper == None or _is_tighter(interval.upper, inner.upper, -1):
+            if inner.upper == None:
                 return False
-        for bound in interval.excluded:
-            if _contains(inner, bound.key):
+            if _is_tighter(interval.upper, inner.upper, is_lower = False):
+                return False
+        for entry in interval.excluded:
+            if _contains(inner, entry.key):
                 return False
 
     for m in other.opaque:
@@ -658,10 +827,16 @@ def _merge(condition, other):
     intervals = dict(condition.intervals)
     differing = 0
     for var, interval in other.intervals.items():
-        if intervals[var] == interval:
+        if _intervals_equal(intervals[var], interval):
             continue
         differing += 1
-        union = _union_intervals(intervals[var], interval, fold = var in _RELEASE_VARIABLES)
+        if differing > 1:
+            return None
+        union = _union_intervals(
+            intervals[var],
+            interval,
+            fold = var in _RELEASE_VARIABLES,
+        )
         if union == None:
             return None
         if union == _interval():
@@ -677,48 +852,47 @@ def _merge(condition, other):
         opaque = condition.opaque,
     )
 
-def _add_condition(wanted, key, condition, merge = True):
-    """Add a condition under which a key is wanted.
+def _add_condition(conditions, condition, *, merge = True):
+    """Add a condition to a list of disjunctive conditions.
 
     Args:
-        wanted: {type}`dict[str, list[struct]]` the conditions of each key,
-            it is modified in place.
-        key: {type}`str` the key, e.g. an extra.
-        condition: {type}`struct` the condition, see `_condition`.
+        conditions: {type}`list[struct]` the existing conditions, see
+            `_condition`.
+        condition: {type}`struct` the condition to add, see `_condition`.
         merge: {type}`bool` whether to merge the condition with the existing
             ones, see `_merge`. The markers of the dependencies are kept as
             they are written.
 
     Returns:
-        {type}`struct | None` the condition that was added, which is weaker
-        than `condition` if it was merged with an existing one, `_ALWAYS` if
-        there would be more than `_MAX_CONDITIONS` conditions, or `None` if
-        one of the existing conditions of the key already covers it.
+        {type}`tuple[list[struct], struct | None]` the updated condition list
+        and the condition that was added (which may be weaker than `condition`
+        if merged, `_ALWAYS` if there would be more than `_MAX_CONDITIONS`
+        conditions, or `None` if an existing condition already covers it).
     """
-    conditions = wanted.get(key, [])
     for existing in conditions:
         if _implies(condition, existing):
-            return None
+            return conditions, None
 
-    # Each merge removes one of the conditions.
-    for _ in range(len(conditions) if merge else 0):
-        merged = None
-        for existing in conditions:
-            merged = _merge(existing, condition)
-            if merged != None:
-                conditions = [c for c in conditions if c != existing]
-                condition = merged
+    if merge:
+        # Each merge removes one of the conditions.
+        for _ in range(len(conditions)):
+            if condition == _ALWAYS:
                 break
-        if merged == None:
-            break
+            merged = None
+            for existing in conditions:
+                merged = _merge(existing, condition)
+                if merged != None:
+                    conditions = [c for c in conditions if c != existing]
+                    condition = merged
+                    break
+            if merged == None:
+                break
 
     kept = [c for c in conditions if not _implies(c, condition)]
     if len(kept) >= _MAX_CONDITIONS:
-        condition = _ALWAYS
-        kept = []
+        return [_ALWAYS], _ALWAYS
 
-    wanted[key] = kept + [condition]
-    return condition
+    return kept + [condition], condition
 
 def _render(condition):
     """Render a condition as a marker.
@@ -732,34 +906,79 @@ def _render(condition):
     """
     if condition.text != None:
         return condition.text
-    if len(condition.terms) == 1:
-        return condition.terms[0]
-    return " and ".join(["({})".format(m) for m in condition.terms])
+
+    terms = []
+    for var, interval in condition.intervals.items():
+        lower = interval.lower
+        upper = interval.upper
+        is_exact = (
+            lower != None and
+            upper != None and
+            lower.inclusive and
+            upper.inclusive and
+            lower.key == upper.key
+        )
+        if is_exact:
+            terms.append(_render_term(var, "==", lower.text))
+            continue
+
+        if lower != None:
+            lower_op = ">=" if lower.inclusive else ">"
+            terms.append(_render_term(var, lower_op, lower.text))
+        if upper != None:
+            upper_op = "<=" if upper.inclusive else "<"
+            terms.append(_render_term(var, upper_op, upper.text))
+        for entry in interval.excluded:
+            terms.append(_render_term(var, "!=", entry.text))
+
+    terms.extend(condition.opaque)
+    terms = sorted(terms)
+    if len(terms) == 1:
+        return terms[0]
+    return " and ".join(["({})".format(m) for m in terms])
 
 def _add_reqs(deps, deps_select, dep, reqs, *, extras):
+    """Add a dependency's requirements to `deps` or `deps_select`.
+
+    Args:
+        deps: {type}`dict[str, bool]` unconditional dependencies (mutated).
+        deps_select: {type}`dict[str, str]` conditional dependencies mapped to
+            their marker expression (mutated).
+        dep: {type}`str` the normalized dependency name.
+        reqs: {type}`list[struct]` requirements targeting `dep`.
+        extras: {type}`dict[str, list[struct]]` resolved extras and their
+            conditions from `_resolve_extras`.
+    """
     for req in reqs:
         if not req.marker:
             _add(deps, deps_select, dep)
             return
 
-    wanted = {}
+    dep_conditions = []
     for req in reqs:
         for x, conditions in extras.items():
-            for when in _evaluate(req, x):
-                for condition in conditions:
-                    combined = _and(condition, when)
-                    if combined == None:
-                        continue
-                    if combined == _ALWAYS:
-                        _add(deps, deps_select, dep)
-                        return
+            when = _evaluate(req, x)
+            if when == None:
+                continue
+            for condition in conditions:
+                combined = _and(condition, when)
+                if combined == None:
+                    continue
+                if combined == _ALWAYS:
+                    _add(deps, deps_select, dep)
+                    return
 
-                    if _add_condition(wanted, dep, combined, merge = False) == _ALWAYS:
-                        _add(deps, deps_select, dep)
-                        return
+                dep_conditions, added = _add_condition(
+                    dep_conditions,
+                    combined,
+                    merge = False,
+                )
+                if added == _ALWAYS:
+                    _add(deps, deps_select, dep)
+                    return
 
     markers = {}
-    for condition in wanted.get(dep, []):
+    for condition in dep_conditions:
         markers[_render(condition)] = None
 
     if markers:

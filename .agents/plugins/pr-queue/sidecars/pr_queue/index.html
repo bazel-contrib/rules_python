@@ -426,6 +426,20 @@
       padding-top: 2px;
     }
 
+    .review-option-checkbox {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .review-option-checkbox input {
+      margin: 0;
+    }
+
     .worktree-note {
       font-size: 11px;
       color: var(--fg-muted);
@@ -462,7 +476,7 @@
       margin-bottom: 8px;
     }
 
-    .lookup-rerun-btn {
+    .lookup-actions {
       margin-top: 8px;
     }
 
@@ -754,6 +768,7 @@
         queue: null,
         loading: false,
         launchingPr: null,
+        reviewOptions: {},
         lookupSeq: 0,
         serverPid: 0,
         serverUptimeBaseSec: null,
@@ -962,10 +977,90 @@
         return `${datePart}, ${timePart}`;
       }
 
+      function reviewOptionKey(prNum, repo) {
+        const cleanRepo = String(
+          repo || state.queue?.repo || state.config?.repo || ""
+        )
+          .trim()
+          .toLowerCase();
+        return cleanRepo ? `${cleanRepo}#${prNum}` : `#${prNum}`;
+      }
+
+      function getReviewOptions(prNum, repo) {
+        return state.reviewOptions[reviewOptionKey(prNum, repo)] || {
+          autoFix: false,
+          approveAndMerge: false,
+        };
+      }
+
+      function setReviewOption(prNum, key, checked, repo) {
+        if (!Number.isInteger(prNum) || prNum <= 0) return;
+        const optKey = reviewOptionKey(prNum, repo);
+        const value = Boolean(checked);
+        state.reviewOptions[optKey] = {
+          ...getReviewOptions(prNum, repo),
+          [key]: value,
+        };
+        const boxes = document.querySelectorAll(
+          "input[type='checkbox'][data-review-key][data-review-option]"
+        );
+        for (const box of boxes) {
+          if (
+            box.dataset.reviewKey === optKey &&
+            box.dataset.reviewOption === key &&
+            box.checked !== value
+          ) {
+            box.checked = value;
+          }
+        }
+      }
+
+      function formatReviewModeSuffix(opts) {
+        const modes = [];
+        if (opts.autoFix) modes.push("auto fix");
+        if (opts.approveAndMerge) modes.push("approve and merge");
+        return modes.length ? ` (${modes.join(", ")})` : "";
+      }
+
+      function makeReviewOptionCheckbox(prNum, key, labelText, disabled, repo) {
+        const label = document.createElement("label");
+        label.className = "review-option-checkbox";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.dataset.reviewKey = reviewOptionKey(prNum, repo);
+        input.dataset.reviewOption = key;
+        input.checked = Boolean(getReviewOptions(prNum, repo)[key]);
+        input.disabled = disabled;
+        input.addEventListener("change", () => {
+          setReviewOption(prNum, key, input.checked, repo);
+        });
+        const text = document.createElement("span");
+        text.textContent = labelText;
+        label.appendChild(input);
+        label.appendChild(text);
+        return label;
+      }
+
+      function appendReviewOptionCheckboxes(containerEl, prNum, disabled, repo) {
+        containerEl.appendChild(
+          makeReviewOptionCheckbox(prNum, "autoFix", "Auto fix", disabled, repo)
+        );
+        containerEl.appendChild(
+          makeReviewOptionCheckbox(
+            prNum,
+            "approveAndMerge",
+            "Approve and merge",
+            disabled,
+            repo
+          )
+        );
+      }
+
       function renderCardActions(pr, isStaleCard) {
         const actions = document.createElement("div");
         actions.className = "pr-actions";
         const prNum = asSafeInt(pr.number);
+        const repo = state.queue?.repo || state.config?.repo || "";
         const busy = state.launchingPr === prNum;
         const chat = pr.triggered_chat;
 
@@ -981,8 +1076,9 @@
             buttonText = "Review anyway ↗";
           }
           reviewBtn.textContent = buttonText;
-          reviewBtn.addEventListener("click", () => launchReview(prNum, false));
+          reviewBtn.addEventListener("click", () => launchReview(prNum, false, repo));
           actions.appendChild(reviewBtn);
+          appendReviewOptionCheckboxes(actions, prNum, busy || prNum <= 0, repo);
           return actions;
         }
 
@@ -997,8 +1093,9 @@
         rerunBtn.type = "button";
         rerunBtn.disabled = busy || prNum <= 0;
         rerunBtn.textContent = busy ? "Launching..." : "Re-run";
-        rerunBtn.addEventListener("click", () => launchReview(prNum, true));
+        rerunBtn.addEventListener("click", () => launchReview(prNum, true, repo));
         actions.appendChild(rerunBtn);
+        appendReviewOptionCheckboxes(actions, prNum, busy || prNum <= 0, repo);
 
         if (chat.stale_commit) {
           const staleTag = document.createElement("span");
@@ -1410,15 +1507,28 @@
           btn.dataset.hasExisting = "1";
           btn.textContent = `Re-run Review PR #${prNum} in Worktree ↗`;
         }
-        btn.disabled = state.launchingPr !== null;
+        const disabled = state.launchingPr !== null;
+        btn.disabled = disabled;
+        const checkboxes = el.lookupPanel.querySelectorAll(
+          ".lookup-actions input[type='checkbox']"
+        );
+        for (const box of checkboxes) {
+          box.disabled = disabled;
+        }
       }
 
-      async function launchReview(prNumber, force) {
+      async function launchReview(prNumber, force, repo) {
         if (!Number.isInteger(prNumber) || prNumber <= 0) return;
         if (state.launchingPr !== null) return;
+        const opts = getReviewOptions(prNumber, repo);
+        const autoFix = Boolean(opts.autoFix);
+        const approveAndMerge = Boolean(opts.approveAndMerge);
+        const modeSuffix = formatReviewModeSuffix({ autoFix, approveAndMerge });
         state.launchingPr = prNumber;
         showError("");
-        showStatus(`Creating worktree & launching /review-code for PR #${prNumber}...`);
+        showStatus(
+          `Creating worktree & launching /review-code for PR #${prNumber}${modeSuffix}...`
+        );
         if (state.queue) renderQueue(state.queue);
         syncLookupLaunchButton();
         try {
@@ -1429,17 +1539,25 @@
             body: JSON.stringify({
               pr_number: prNumber,
               force: Boolean(force),
+              auto_fix: autoFix,
+              approve_and_merge: approveAndMerge,
               source_conversation_id: sourceConversationId,
             }),
             // Covers worst-case sequential retries: two 3x60s git fetches (~364s),
             // uncached gh user+view lookups (~94s), local git (30s), and LS RPCs (~65s).
             timeoutMs: 560000,
           });
-          showStatus(
-            res.reused
-              ? `Opened existing review chat for PR #${prNumber}.`
-              : `Started review chat for PR #${prNumber} in ${res.worktree_path}`
-          );
+          let statusMsg =
+            `Started review chat for PR #${prNumber}${modeSuffix} ` +
+            `in ${res.worktree_path}`;
+          if (res.reused && modeSuffix) {
+            statusMsg =
+              `Opened existing review chat for PR #${prNumber}; checked options` +
+              `${modeSuffix} were not applied (use Re-run for a fresh chat).`;
+          } else if (res.reused) {
+            statusMsg = `Opened existing review chat for PR #${prNumber}.`;
+          }
+          showStatus(statusMsg);
           if (state.queue) {
             state.queue = {
               ...state.queue,
@@ -1659,9 +1777,18 @@
             ? `Re-run Review PR #${prNum} in Worktree ↗`
             : `Review PR #${prNum} in Worktree ↗`;
           newBtn.addEventListener("click", () =>
-            launchReview(prNum, newBtn.dataset.hasExisting === "1")
+            launchReview(prNum, newBtn.dataset.hasExisting === "1", repoLabel)
           );
-          el.lookupPanel.appendChild(newBtn);
+          const actionsWrap = document.createElement("div");
+          actionsWrap.className = "pr-actions lookup-actions";
+          actionsWrap.appendChild(newBtn);
+          appendReviewOptionCheckboxes(
+            actionsWrap,
+            prNum,
+            state.launchingPr !== null,
+            repoLabel
+          );
+          el.lookupPanel.appendChild(actionsWrap);
         } catch (err) {
           if (seq !== state.lookupSeq) return;
           el.lookupPanel.classList.add("hidden");
