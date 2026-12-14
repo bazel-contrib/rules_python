@@ -919,6 +919,36 @@ def _test_locked_split_across_indexes_reads_only_facts(env):
 
 _tests.append(_test_locked_split_across_indexes_reads_only_facts)
 
+def _test_unlocked_partial_extra_index_reads_only_facts(env):
+    """An extra index with only some of the packages is read from the facts.
+
+    The requirements have no hashes. See
+    https://github.com/bazel-contrib/rules_python/issues/4581.
+    """
+    sources = {"bar": {"2.0": []}, "foo": {"1.0": []}}
+    mctx = mocks.mctx(facts = {}, mock_downloads = _SPLIT_INDEXES)
+    cache = pypi_cache(mctx = mctx)
+    cold = _download_locked(mctx, sources, cache = cache)
+    facts = cache.get_facts()
+
+    env.expect.that_collection(sorted(cold.keys())).contains_exactly([
+        "bar",
+        "foo",
+    ])
+    env.expect.that_str(cold["bar"].index_url).equals(_MAIN + "/bar/")
+    env.expect.that_str(cold["foo"].index_url).equals(_EXTRA + "/foo/")
+    env.expect.that_str(facts["bar@" + _EXTRA + "/"]).equals("")
+
+    # Any call to an index, including the root pages, fails the test.
+    mctx = mocks.mctx(facts = facts, mock_downloads = {"*": _no_network})
+    cache = pypi_cache(mctx = mctx)
+    warm = _download_locked(mctx, sources, cache = cache)
+
+    env.expect.that_dict(warm).contains_exactly(cold)
+    env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
+
+_tests.append(_test_unlocked_partial_extra_index_reads_only_facts)
+
 _BAZ_LINUX_WHL = "sha256:" + "1" * 64
 _BAZ_WIN_WHL = "sha256:" + "2" * 64
 _BAZ_SDIST = "sha256:" + "3" * 64

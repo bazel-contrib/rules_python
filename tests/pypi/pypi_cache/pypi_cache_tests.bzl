@@ -674,8 +674,14 @@ def _test_memory_cache_index_urls(env):
     got = cache.get(key)
     got.contains_exactly({"pkg-a": "https://pypi.org/simple/pkg-a/"})
 
-    key = ("https://pypi.org/simple/", "https://pypi.org/simple/", {"pkg-c": None})
-    cache.get(key).equals(None)
+    # The root page is in memory, so a package that is not on it is not
+    # looked up again.
+    key = (
+        "https://pypi.org/simple/",
+        "https://pypi.org/simple/",
+        {"pkg-c": None},
+    )
+    cache.get(key).equals({})
 
 _tests.append(_test_memory_cache_index_urls)
 
@@ -819,6 +825,48 @@ def _test_pypi_cache_reads_index_urls_from_facts_drops_unaccessed(env):
     })
 
 _tests.append(_test_pypi_cache_reads_index_urls_from_facts_drops_unaccessed)
+
+def _test_pypi_cache_index_urls_store_misses(env):
+    """Verifies that the packages that are not on an index are stored too.
+
+    Otherwise the facts of an index that has only some of the packages are
+    never complete. See
+    https://github.com/bazel-contrib/rules_python/issues/4581.
+    """
+    cache = _cache(env, mctx = mocks.mctx(facts = {}))
+    key = (
+        "https://pypi.org/simple/",
+        "https://pypi.org/simple/",
+        {"pkg-a": None, "pkg-c": None},
+    )
+    cache.setdefault(key, {
+        "pkg-a": "https://pypi.org/simple/pkg-a/",
+        "pkg-b": "https://pypi.org/simple/pkg-b/",
+    }).contains_exactly({"pkg-a": "https://pypi.org/simple/pkg-a/"})
+
+    facts = cache.raw_facts()
+    env.expect.that_dict(facts).contains_exactly({
+        "fact_version": "v4",
+        "pkg-a@https://pypi.org/simple/": "https://pypi.org/simple/pkg-a/",
+        "pkg-c@https://pypi.org/simple/": "",
+    })
+
+    # The next evaluation reads the facts without the root page.
+    cache = _cache(env, mctx = mocks.mctx(facts = facts))
+    cache.get(key).contains_exactly({
+        "pkg-a": "https://pypi.org/simple/pkg-a/",
+    })
+    cache.expect_facts().contains_exactly(facts)
+
+    # A root page without any of the packages is not read again either.
+    key = (
+        "https://pypi.org/simple/",
+        "https://pypi.org/simple/",
+        {"pkg-c": None},
+    )
+    cache.get(key).equals({})
+
+_tests.append(_test_pypi_cache_index_urls_store_misses)
 
 def _test_pypi_cache_locked_round_trip(env):
     """Verifies that the locked hashes are stored and read back by hash."""

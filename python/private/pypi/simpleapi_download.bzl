@@ -642,7 +642,8 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
 
     cache_key = (url, real_url, versions)
     cached_result = cache.get(cache_key)
-    if cached_result:
+    if cached_result != None:
+        # An empty result is an index root page without the packages.
         return struct(success = True, output = cached_result)
 
     output_str = envsubst(
