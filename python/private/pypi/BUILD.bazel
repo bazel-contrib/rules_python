@@ -305,6 +305,8 @@ bzl_library(
         ":pep508_evaluate",
         ":pep508_requirement",
         "//python/private:normalize_name",
+        "@bazel_skylib//lib:types",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
@@ -419,6 +421,7 @@ bzl_library(
     deps = [
         ":argparse",
         ":whl_target_platforms",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
