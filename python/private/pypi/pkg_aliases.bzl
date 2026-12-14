@@ -166,6 +166,8 @@ def pkg_aliases(
             group_name = group_name,
             dep_template = "//{name}:{target}",  # this is const in this setting
             visibility = ["//visibility:public"],
+            # Only `whl` is public, the targets of the extras are internal.
+            whl_visibility = ["//:__subpackages__"],
             native = _native,
             rules = rules,
         )
@@ -273,15 +275,18 @@ def pkg_aliases(
         struct(
             public = PY_LIBRARY_PUBLIC_LABEL,
             label = extra_label,
+            attrs = {},
             combine = lambda name, deps: _py_library(rules, name, deps),
         ),
         struct(
             public = WHEEL_FILE_PUBLIC_LABEL,
             label = whl_extra_label,
+            # Only `whl` is public, the targets of the extras are internal.
+            attrs = {"visibility": ["//visibility:private"]},
             # The targets are also `data`, because a `filegroup` does not
             # forward the `data` runfiles of its `srcs` without
             # `--incompatible_filegroup_runfiles_for_data`.
-            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps),
+            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps, visibility = ["//visibility:private"]),
         ),
     ]
     for kind in kinds if not requires_dist else []:
@@ -345,13 +350,13 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, kind, native, select)
     for extra in [""] + _all_extras(extras_by_setting):
         targets = _select({s: _target(s, repo, extra) for s, repo in actual.items()})
         if not group_name:
-            native.alias(name = kind.label(extra), actual = targets)
+            native.alias(name = kind.label(extra), actual = targets, **kind.attrs)
         elif not extra:
             # The group library uses the package without extras of each
             # member, because the whl repositories of a hub have no extras.
             # The targets of the extras add the group library.
             native.alias(name = "_" + kind.public, actual = targets, visibility = ["//_groups:__subpackages__"])
-            native.alias(name = kind.label(extra), actual = group)
+            native.alias(name = kind.label(extra), actual = group, **kind.attrs)
         else:
             kind.combine(kind.label(extra), _select({
                 s: [group] + ([_target(s, repo, extra)] if extra in extras_by_setting.get(s, ()) else [])

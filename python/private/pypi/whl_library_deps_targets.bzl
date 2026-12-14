@@ -33,6 +33,7 @@ def whl_library_deps_targets(
         extras = [],
         include = [],
         hub_extras = None,
+        whl_visibility = None,
         group_deps = [],
         group_name = None,
         dep_template,
@@ -87,6 +88,9 @@ def whl_library_deps_targets(
             `packages` value of the hub `config.bzl`. The `[<extra>]` targets
             are created for the extras of this package, because the hub has
             aliases to them.
+        whl_visibility: {type}`list[str] | None` The visibility of the targets
+            with the wheels of the libraries, the same as the libraries if
+            `None`.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         tags: {type}`list[str]` The tags set on the targets.
@@ -224,7 +228,7 @@ def whl_library_deps_targets(
                 label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL),
                 select = select_fn,
             ),
-            visibility = lib.visibility,
+            visibility = whl_visibility or lib.visibility,
         )
 
     if hasattr(rules, "py_library"):
