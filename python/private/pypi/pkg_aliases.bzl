@@ -46,9 +46,9 @@ load(
     "PY_SRCS_LABEL",
     "UNAVAILABLE_PACKAGE_LABEL",
     "WHEEL_FILE",
-    "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
+    "whl_extra_label",
 )
 load(":unavailable_package.bzl", "unavailable_package")
 load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
@@ -172,18 +172,8 @@ def pkg_aliases(
             native = _native,
             rules = rules,
         )
-        target_names = {}
-    else:
-        if group_name:
-            whl_target = WHEEL_FILE_IMPL_LABEL
-        else:
-            whl_target = WHEEL_FILE_PUBLIC_LABEL
 
-        target_names = {
-            WHEEL_FILE_PUBLIC_LABEL: whl_target,
-        }
-
-    target_names = target_names | {
+    target_names = {
         DATA_LABEL: DATA_LABEL,
         DIST_INFO_LABEL: DIST_INFO_LABEL,
         EXTRACTED_WHEEL_FILES: EXTRACTED_WHEEL_FILES,
@@ -275,19 +265,35 @@ def pkg_aliases(
             name = PY_LIBRARY_PUBLIC_LABEL,
             actual = "//_groups:{}_pkg".format(group_name),
         )
-    if group_name:
         _native.alias(
             name = WHEEL_FILE_PUBLIC_LABEL,
             actual = "//_groups:{}_whl".format(group_name),
         )
 
-    if not requires_dist:
+    # The wheels have the same targets as the libraries, so that `whl` has
+    # the wheels of what `pkg` brings.
+    kinds = [
+        struct(
+            public = PY_LIBRARY_PUBLIC_LABEL,
+            label = extra_label,
+            combine = lambda name, deps: _py_library(rules, name, deps),
+        ),
+        struct(
+            public = WHEEL_FILE_PUBLIC_LABEL,
+            label = whl_extra_label,
+            # The targets are also `data`, because a `filegroup` does not
+            # forward the `data` runfiles of its `srcs` without
+            # `--incompatible_filegroup_runfiles_for_data`.
+            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps),
+        ),
+    ]
+    for kind in kinds if not requires_dist else []:
         _pkg_targets(
             actual = actual,
             extras_by_setting = extras_by_setting,
             group_name = group_name,
+            kind = kind,
             native = _native,
-            rules = rules,
             select = select,
         )
 
@@ -317,7 +323,7 @@ def _all_extras(extras_by_setting):
         ret.update({e: None for e in extras})
     return sorted(ret)
 
-def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select):
+def _pkg_targets(*, actual, extras_by_setting, group_name, kind, native, select):
     """Create the `pkg`, `[]` and `[<extra>]` targets.
 
     The whl repositories have an `[<extra>]` target for every extra that the
@@ -336,21 +342,21 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
         # without extras.
         if extra not in extras_by_setting.get(setting, ()):
             extra = ""
-        return repo if repo in _LOCAL_TARGETS else "@{}//:{}".format(repo, extra_label(extra))
+        return repo if repo in _LOCAL_TARGETS else "@{}//:{}".format(repo, kind.label(extra))
 
-    group = "//_groups:{}_{}".format(group_name, PY_LIBRARY_PUBLIC_LABEL)
+    group = "//_groups:{}_{}".format(group_name, kind.public)
     for extra in [""] + _all_extras(extras_by_setting):
         targets = _select({s: _target(s, repo, extra) for s, repo in actual.items()})
         if not group_name:
-            native.alias(name = extra_label(extra), actual = targets)
+            native.alias(name = kind.label(extra), actual = targets)
         elif not extra:
             # The group library uses the package without extras of each
             # member, because the whl repositories of a hub have no extras.
             # The targets of the extras add the group library.
-            native.alias(name = "_" + PY_LIBRARY_PUBLIC_LABEL, actual = targets, visibility = ["//_groups:__subpackages__"])
-            native.alias(name = extra_label(extra), actual = group)
+            native.alias(name = "_" + kind.public, actual = targets, visibility = ["//_groups:__subpackages__"])
+            native.alias(name = kind.label(extra), actual = group)
         else:
-            _py_library(rules, extra_label(extra), _select({
+            kind.combine(kind.label(extra), _select({
                 s: [group] + ([_target(s, repo, extra)] if extra in extras_by_setting.get(s, ()) else [])
                 for s, repo in actual.items()
             }))
@@ -358,32 +364,29 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
     _pkg(
         settings = actual.keys(),
         extras_by_setting = extras_by_setting,
+        kind = kind,
         native = native,
-        rules = rules,
         select = _select,
     )
 
-def _requested_label(extras):
-    # The target of the requested extras, like in the whl repositories.
-    return extra_label(",".join(sorted(extras)))
-
-def _pkg(*, settings, extras_by_setting, native, rules, select):
+def _pkg(*, settings, extras_by_setting, kind, native, select):
     """Alias `pkg` to the target of the requested extras on each platform.
 
     The target of two or more extras, e.g. `[a,b]`, combines the targets of
     the extras.
     """
-    targets = {s: ":" + _requested_label(extras_by_setting.get(s, ())) for s in settings}
+    label = lambda extras: kind.label(",".join(sorted(extras)))
+    targets = {s: ":" + label(extras_by_setting.get(s, ())) for s in settings}
     combined = {}
     for s in settings:
         extras = sorted(extras_by_setting.get(s, ()))
         if len(extras) > 1:
-            combined[_requested_label(extras)] = [":" + extra_label(e) for e in extras]
+            combined[label(extras)] = [":" + kind.label(e) for e in extras]
     for name, deps in combined.items():
-        _py_library(rules, name, deps)
+        kind.combine(name, deps)
 
     unique = {t: None for t in targets.values()}
-    native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0] if len(unique) == 1 else select(targets))
+    native.alias(name = kind.public, actual = unique.keys()[0] if len(unique) == 1 else select(targets))
 
 def _py_library(rules, name, deps):
     rules.py_library(
