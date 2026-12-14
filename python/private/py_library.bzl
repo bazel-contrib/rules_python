@@ -244,7 +244,15 @@ def get_package_and_version(data_files):
         if d.basename.lower() != "metadata":
             continue
 
-        if d.dirname.endswith(".dist-info"):
+        if not d.dirname.endswith(".dist-info"):
+            continue
+
+        # Take the shallowest .dist-info: the distribution's own, at the import
+        # root. Some wheels vendor other distributions' metadata deeper down (py
+        # vendors iniconfig, ray vendors idna and attrs), which would otherwise
+        # name this whole package after the vendored one.
+        if (not dist_info_metadata or
+            d.dirname.count("/") <= dist_info_metadata.dirname.count("/")):
             dist_info_metadata = d
 
     if not dist_info_metadata:
