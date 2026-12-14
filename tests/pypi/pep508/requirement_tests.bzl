@@ -53,12 +53,22 @@ def _test_requirement_line_parsing(env):
             [],
             "platform_release == 'a;b'",
         ),
+        "foo @ https://example.org/foo-1.0-py3-none-any.whl ; platform_release == 'user@host -v' --hash=sha256:deadbeef": (
+            "foo",
+            [],
+            "platform_release == 'user@host -v'",
+        ),
         # No whitespace between the URL and the marker
         "foo @ https://example.org/foo-1.0-py3-none-any.whl; os_name == 'a'": ("foo", [], "os_name == 'a'"),
         "foo @ https://example.org/foo-1.0-py3-none-any.whl;os_name==sys_platform": (
             "foo",
             [],
             "os_name==sys_platform",
+        ),
+        "foo @ https://example.org/foo-1.0-py3-none-any.whl;platform_release == 'user@host -v' --hash=sha256:deadbeef": (
+            "foo",
+            [],
+            "platform_release == 'user@host -v'",
         ),
         "foo @ https://example.org/foo-1.0-py3-none-any.whl;python_version not in '2.7' and (os_name == 'a' or extra == 'b')": (
             "foo",
