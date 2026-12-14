@@ -299,7 +299,10 @@ def test_self_extras_many_paths_with_platform_markers(env):
             if i == j:
                 continue
             requires_dist.append(
-                "foo[e{j}]; extra == 'e{i}' and python_version >= '3.{j}'".format(i = i, j = j),
+                "foo[e{j}]; extra == 'e{i}' and python_version >= '3.{j}'".format(
+                    i = i,
+                    j = j,
+                ),
             )
 
         if i:
@@ -426,10 +429,16 @@ def test_self_extras_alternative_paths_in_different_variables(env):
     requires_dist = ["last_dep; extra == 'e{}'".format(num_stages)]
     for i in range(num_stages):
         requires_dist.append(
-            "foo[e{j}]; extra == 'e{i}' and python_version != '3.{i}'".format(i = i, j = i + 1),
+            "foo[e{j}]; extra == 'e{i}' and python_version != '3.{i}'".format(
+                i = i,
+                j = i + 1,
+            ),
         )
         requires_dist.append(
-            "foo[e{j}]; extra == 'e{i}' and sys_platform != 'p{i}'".format(i = i, j = i + 1),
+            "foo[e{j}]; extra == 'e{i}' and sys_platform != 'p{i}'".format(
+                i = i,
+                j = i + 1,
+            ),
         )
 
     got = deps(
@@ -569,10 +578,13 @@ def test_self_extras_marker_with_both_quotes(env):
         "'\"": True,
         "5": False,
     }.items():
-        env.expect.where(platform_release = platform_release).that_bool(evaluate(
+        actual = evaluate(
             got.deps_select["b_dep"],
             env = {"platform_release": platform_release},
-        )).equals(want)
+        )
+        env.expect.where(
+            platform_release = platform_release,
+        ).that_bool(actual).equals(want)
 
 _tests.append(test_self_extras_marker_with_both_quotes)
 
@@ -667,10 +679,13 @@ def test_local_version_equality_is_not_simplified(env):
         "3.13.0": False,
         "3.13.0+local": True,
     }.items():
-        env.expect.where(python_full_version = python_full_version).that_bool(evaluate(
+        actual = evaluate(
             got.deps_select["dep"],
             env = {"python_full_version": python_full_version},
-        )).equals(want)
+        )
+        env.expect.where(
+            python_full_version = python_full_version,
+        ).that_bool(actual).equals(want)
 
 _tests.append(test_local_version_equality_is_not_simplified)
 
@@ -697,10 +712,13 @@ def test_pre_release_bound_is_not_simplified(env):
         "3.13.0": False,
         "3.13.0rc1": True,
     }.items():
-        env.expect.where(python_full_version = python_full_version).that_bool(evaluate(
+        actual = evaluate(
             got.deps_select["dep"],
             env = {"python_full_version": python_full_version},
-        )).equals(want)
+        )
+        env.expect.where(
+            python_full_version = python_full_version,
+        ).that_bool(actual).equals(want)
 
 _tests.append(test_pre_release_bound_is_not_simplified)
 
@@ -728,10 +746,13 @@ def test_self_extras_excluded_upper_bound_is_not_made_strict(env):
         "3.13.0rc1": True,
         "3.13.1": False,
     }.items():
-        env.expect.where(python_full_version = python_full_version).that_bool(evaluate(
+        actual = evaluate(
             got.deps_select["dep"],
             env = {"python_full_version": python_full_version},
-        )).equals(want)
+        )
+        env.expect.where(
+            python_full_version = python_full_version,
+        ).that_bool(actual).equals(want)
 
 _tests.append(test_self_extras_excluded_upper_bound_is_not_made_strict)
 
@@ -757,12 +778,157 @@ def test_self_extras_adjacent_bounds_are_not_merged(env):
         "3.13.0": True,
         "3.13.0rc1": False,
     }.items():
-        env.expect.where(python_full_version = python_full_version).that_bool(evaluate(
+        actual = evaluate(
             got.deps_select["dep"],
             env = {"python_full_version": python_full_version},
-        )).equals(want)
+        )
+        env.expect.where(
+            python_full_version = python_full_version,
+        ).that_bool(actual).equals(want)
 
 _tests.append(test_self_extras_adjacent_bounds_are_not_merged)
+
+def test_self_extras_without_extra_marker(env):
+    """Unmarked and platform-only self requirements resolve for multi-word names.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo-bar",
+        requires_dist = [
+            "foo.bar[d]",
+            "Foo_Bar[e]; python_version >= '3.10'",
+            "d_dep; extra == 'd'",
+            "e_dep; extra == 'e'",
+        ],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["d_dep"])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "e_dep": "python_version >= \"3.10\"",
+    })
+
+_tests.append(test_self_extras_without_extra_marker)
+
+def test_self_extras_unnormalized_requested_extra(env):
+    """Unnormalized caller extras match normalized self-requirement extras.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[foo-bar]; extra == 'foo-bar' and os_name == 'nt'",
+            "dep; extra == 'foo-bar'",
+        ],
+        extras = ["foo-bar"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly(["dep"])
+    env.expect.that_dict(got.deps_select).contains_exactly({})
+
+_tests.append(test_self_extras_unnormalized_requested_extra)
+
+def test_self_extras_excluded_lower_bound_is_not_made_strict(env):
+    """`>= "3.13.0"` and `!= "3.13.0"` hold for post-releases of `3.13.0`.
+
+    They are not the same as `> "3.13.0"`, which does not hold for them.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'all' and python_full_version >= '3.13.0'",
+            "dep; extra == 'b' and python_full_version != '3.13.0'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    for python_full_version, want in {
+        "3.12.0": False,
+        "3.13.0": False,
+        "3.13.0.post1": True,
+        "3.13.1": True,
+    }.items():
+        actual = evaluate(
+            got.deps_select["dep"],
+            env = {"python_full_version": python_full_version},
+        )
+        env.expect.where(
+            python_full_version = python_full_version,
+        ).that_bool(actual).equals(want)
+
+_tests.append(test_self_extras_excluded_lower_bound_is_not_made_strict)
+
+def test_self_extras_adjacent_lower_bounds_are_not_merged(env):
+    """`<= "3.13"` or `> "3.13"` does not hold for post-releases of `3.13`.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'all' and python_full_version <= '3.13'",
+            "foo[b]; extra == 'all' and python_full_version > '3.13'",
+            "dep; extra == 'b'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    for python_full_version, want in {
+        "3.12.0": True,
+        "3.13.0": True,
+        "3.13.0.post1": False,
+        "3.13.1": True,
+    }.items():
+        actual = evaluate(
+            got.deps_select["dep"],
+            env = {"python_full_version": python_full_version},
+        )
+        env.expect.where(
+            python_full_version = python_full_version,
+        ).that_bool(actual).equals(want)
+
+_tests.append(test_self_extras_adjacent_lower_bounds_are_not_merged)
+
+def test_self_extras_merge_semantic_interval_equality(env):
+    """Semantically equal intervals merge across another version variable.
+
+    Covers excluded versions created by merging `<` and `>` vs `!=`, and
+    equivalent version spellings such as `"3.10"` vs `"3.10.0"`.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[x]; extra == 'all' and python_version < '3.10'",
+            "foo[x]; extra == 'all' and python_version > '3.10'",
+            "foo[b]; extra == 'x' and implementation_version <= '3.12'",
+            "foo[b]; extra == 'all' and python_version != '3.10' and implementation_version >= '3.12'",
+            "foo[c]; extra == 'all' and implementation_version >= '3.10' and python_version < '3.12'",
+            "foo[c]; extra == 'all' and implementation_version >= '3.10.0' and python_version >= '3.12'",
+            "b_dep; extra == 'b'",
+            "c_dep; extra == 'c'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "b_dep": "python_version != \"3.10\"",
+        "c_dep": "implementation_version >= \"3.10\"",
+    })
+
+_tests.append(test_self_extras_merge_semantic_interval_equality)
 
 def _test_can_get_deps_based_on_specific_python_version(env):
     requires_dist = [
