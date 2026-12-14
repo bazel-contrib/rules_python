@@ -89,6 +89,7 @@ def _test_runner(*, name, bazel_version, py_main, py_deps, py_data):
 def rules_python_integration_test(
         name,
         workspace_path = None,
+        extra_workspace_paths = None,
         bzlmod = True,
         tags = None,
         py_main = None,
@@ -104,6 +105,9 @@ def rules_python_integration_test(
         name: Name of the test. This gets appended by the bazel version.
         workspace_path: The directory name. Defaults to `name` without the
             `_test` suffix.
+        extra_workspace_paths: `list[str] | None`, more directories whose
+            files the test needs, e.g. a local repository that the workspace
+            refers to by a relative path.
         bzlmod: bool, default True. If true, run with bzlmod enabled, otherwise
             disable bzlmod. The test runner is told the mode via the
             `RULES_PYTHON_INTEGRATION_TEST_BZLMOD` environment variable, which
@@ -147,7 +151,9 @@ def rules_python_integration_test(
     # in the workspaces can recursively expand to tens-of-thousands of entries,
     # which consumes lots of CPU and RAM and can render the system unusable.
     # To help prevent that, cap the size of the glob expansion.
-    workspace_files = integration_test_utils.glob_workspace_files(workspace_path)
+    workspace_files = []
+    for path in [workspace_path] + (extra_workspace_paths or []):
+        workspace_files.extend(integration_test_utils.glob_workspace_files(path))
     if len(workspace_files) > 1000:
         fail("Workspace {} has too many files. This likely means a bazel-* " +
              "symlink is being followed when it should be ignored.")
