@@ -169,7 +169,8 @@ file from `.agents/skills/review-code/`:
   ## Open Issues
 
   ### <ID>. [<SEVERITY>] <Short title> — [<file>:<line>](file:///...)
-  * Action: <Post comment | Fix directly and push to PR>
+  * Action: <Post comment | Fix directly and push to PR |
+    Wait for author (already requested) | Human sign-off required>
   * Problem: <1-2 sentences stating what is wrong and why.>
   * Proposed Fix: <First sentence under 20 words, high-level, direct, and to the
     point, stating the suggested fix. Up to 50 additional words for more
@@ -228,7 +229,8 @@ file from `.agents/skills/review-code/`:
   justification comment or reply. Whenever a justification is present or added,
   use the `Justification & Exception Auditor` to evaluate it, rejecting weak or
   inaccurate justifications as `SHOULD-FIX` and keeping plausible justifications
-  open as `[HUMAN-SIGN-OFF]` until the user explicitly signs off.
+  open as `[HUMAN-SIGN-OFF]` (with `Action: Human sign-off required`) until the
+  user explicitly signs off.
 - When reviewing an existing GitHub PR whose description has incorrect line
   wrapping against `.agents/rules/pr.md` (body prose over 72 columns,
   excluding long URLs, Markdown links, fenced code blocks, and Markdown
@@ -260,18 +262,23 @@ file from `.agents/skills/review-code/`:
 - Once all sub-agents finish, finalize `code-review-results.md` and provide a
   concise summary with the overall verdict and a clickable markdown link to
   `code-review-results.md` in the response.
-- If reviewing a PR belonging to another user and at least one net-new open
-  issue remains after the Anti-Noise Gate, prompt the user via a single
-  multi-select (`is_multi_select: true`) `ask_question` question (including a
-  clickable `[code-review-results.md](file:///...)` link in the `question`
-  prompt text) with the following options:
+- If reviewing a PR belonging to another user and at least one open issue
+  remains in `## Open Issues` after the Anti-Noise Gate, prompt the user via a
+  single multi-select (`is_multi_select: true`) `ask_question` question
+  (including a clickable `[code-review-results.md](file:///...)` link in the
+  `question` prompt text) with the following options:
   1. Post non-draft comments
   2. Post draft comments
   3. Also fix trivial issues and push to PR
   4. Review feedback further
   5. Also approve PR
-  6. Also fix all issues
-  7. Also push fixes to PR
+  6. Also merge PR
+  7. Also fix all issues
+  8. Also push fixes to PR
+  - Omit options 1–2 when no `Post comment` issues remain.
+  - Omit option 3 when no `Fix directly and push to PR` issues remain.
+  - Omit option 7 when no local fixes remain to implement.
+  - Omit option 8 when no local fixes remain to push.
 - When `Also fix trivial issues and push to PR` is selected:
   - Implement all `Fix directly and push to PR` issues locally.
   - Verify with `buildifier` and relevant `bazel test --config=fast-tests`
@@ -291,8 +298,17 @@ file from `.agents/skills/review-code/`:
   clickable `[code-review-results.md](file:///...)` link in the `question`
   prompt text) to choose whether to:
   1. Approve PR
-  2. Do nothing
-  3. Re-review
+  2. Approve and merge PR
+  3. Do nothing
+  4. Re-review
+- When `Also merge PR` or `Approve and merge PR` is selected:
+  - Finish any selected local fixes and pushes first.
+  - Re-fetch `headRefOid`, `comments`, `reviews`, and `reviewDecision` via
+    `gh pr view`; stop if unexpected commits or new unresolved findings appear.
+  - Approve the PR if not already approved by the user.
+  - Follow `.agents/skills/merge-pr/SKILL.md` without passing `--admin` or
+    `--delete-branch` and without auto-unblocking Buildkite builds blocked for
+    `.bazelci/` or non-`.github/` `.yml` changes.
 - Immediately before posting comments (after `ask_question` returns), re-fetch
   the latest PR description, commits, and review comments (`gh pr view`), move
   any issues addressed in the interim to `## Resolved Issues` in
@@ -366,6 +382,9 @@ posting comments, filter out noise:
     suppressing naming precision or simplification findings.
 12. Deduplicate Against Existing Comments: Inspect existing PR review comments
     and suppress candidate comments that duplicate feedback already posted.
+    Keep unresolved maintainer requests in `## Open Issues` with
+    `Action: Wait for author (already requested)` so approve-and-merge stays
+    blocked without posting duplicate comments.
 13. Preserve Documented Rule Findings: Keep every sub-agent finding backed by
     `.agents/rules/` or `AGENTS.md` in `## Open Issues`, regardless of `NIT`
     severity or legacy patterns in existing files.
