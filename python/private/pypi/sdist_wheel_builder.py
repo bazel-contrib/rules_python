@@ -37,6 +37,7 @@ from pathlib import Path
 
 from sdist_wheel_helpers import (
     apply_unified_patch,
+    missing_build_backend_hint,
     sanitize_wheel_entry_path,
     scrub_bazel_env,
     single_wheel_in,
@@ -676,6 +677,8 @@ def main() -> None:
                     "'sdist_build_deps' (pip.whl_mods / package_annotation) or "
                     "'py_sdist_wheel.build_deps'."
                 )
+            else:
+                hint = missing_build_backend_hint(result.stdout)
             sys.stderr.write(
                 f"Failed to build wheel from sdist '{args.sdist}':\n{result.stdout}{hint}\n"
             )

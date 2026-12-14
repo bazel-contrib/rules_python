@@ -310,7 +310,11 @@ class FetchPrQueueTest(unittest.IsolatedAsyncioTestCase):
             "run_gh_command_async",
             side_effect=ok_runner,
         ), mock.patch("sys.stdout", stdout):
-            rc = fetch_pr_queue.main(["--user", "alice", "--json"])
+            # main() uses the real clock, so disable the stale cutoff to keep
+            # the fixed fixture dates from aging out of the active list.
+            rc = fetch_pr_queue.main(
+                ["--user", "alice", "--json", "--max-age-days", "0"]
+            )
         self.assertEqual(rc, 0)
         payload = json.loads(stdout.getvalue())
         self.assertEqual(payload["count"], 1)

@@ -20,9 +20,29 @@ import pathlib
 import re
 import shlex
 import subprocess
+import sys
 import unittest
+from collections.abc import Callable, Mapping
 
 _logger = logging.getLogger(__name__)
+
+# Set to "0" (e.g. via the `env` of `rules_python_integration_test()`) to keep
+# the inner Bazel caches private to the test, e.g. to test a cold fetch.
+_SHARED_CACHE_ENV = "RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE"
+
+# The inner Bazel version, e.g. "8.9.0" or "self"; set by
+# `rules_python_integration_test()`.
+_BAZEL_VERSION_ENV = "RULES_PYTHON_INTEGRATION_TEST_BAZEL_VERSION"
+
+# The directory under the outer Bazel's output user root that holds the
+# shared caches. It is short to keep the Windows paths short.
+_SHARED_CACHE_DIR = "rpi_cache"
+
+# The inner Bazel servers are short-lived, so start the repo contents cache
+# garbage collection soon after they go idle, and drop entries the tests
+# haven't used for a week.
+_REPO_CONTENTS_CACHE_GC_IDLE_DELAY = "1m"
+_REPO_CONTENTS_CACHE_GC_MAX_AGE = "7d"
 
 
 def _windows_short_base_dir(outer_test_tmpdir: pathlib.Path) -> pathlib.Path | None:
@@ -40,6 +60,206 @@ def _windows_short_base_dir(outer_test_tmpdir: pathlib.Path) -> pathlib.Path | N
             digest = hashlib.sha256(str(outer_test_tmpdir).encode()).hexdigest()[:8]
             return parent.parent / digest
     return None
+
+
+def _uses_private_cache(bazel_version: str) -> bool:
+    """Returns whether `bazel_version` should keep per-test private caches.
+
+    Bazel 8.3.0 introduced `--repo_contents_cache`, and Bazel 9.0.1
+    (bazelbuild/bazel#28582, backported to 8.8.0 in bazelbuild/bazel#30034)
+    replants symlinks before caching so the contents cache can be shared across
+    output bases (#4495, #4605). Integration tests pin Bazel 8+ to 8.9.0+ and
+    9.3.3+ (see `MODULE.bazel`) and `.bazelversion` (`self`) to 9.1.1+, so all
+    Bazel 8+ test versions share both caches. Bazel 7 and unrecognized versions
+    keep per-test caches.
+
+    Args:
+        bazel_version: Bazel version string such as `"8.9.0"`, `"10.0.0rc4"`,
+            or `"self"`.
+
+    Returns:
+        True if `bazel_version` should keep private per-test caches, False if
+        both `--repository_cache` and `--repo_contents_cache` should be shared.
+    """
+    if bazel_version == "self":
+        return False
+    match = re.match(r"(\d+)\.", bazel_version)
+    if not match:
+        return True
+    return int(match.group(1)) < 8
+
+
+def shared_cache_root(
+    outer_test_tmpdir: pathlib.PurePath, environ: Mapping[str, str]
+) -> pathlib.PurePath | None:
+    """Returns the directory for the caches shared by all inner Bazels.
+
+    The outer `TEST_TMPDIR` is under the outer Bazel's `execroot`, e.g.
+    `<output_user_root>/<hash>/execroot/_main/_tmp/<hash>`, so the caches go
+    in the outer output user root, e.g. `~/.cache/bazel/_bazel_<user>` or
+    `C:\\b`. It is the same for all tests of a CI job, is often kept by the CI
+    agent and is short on Windows. If `TEST_TMPDIR` isn't under an `execroot`,
+    e.g. with `--test_tmpdir`, the caches go under the home directory instead.
+
+    Args:
+        outer_test_tmpdir: The `TEST_TMPDIR` of the outer Bazel.
+        environ: The environment of the test.
+
+    Returns:
+        The cache directory, or None if neither is available.
+    """
+    for parent in outer_test_tmpdir.parents:
+        if parent.name == "execroot":
+            return parent.parent.parent / _SHARED_CACHE_DIR
+    home = environ.get("HOME", "")
+    # Bazel's `tools/test/test-setup.sh` sets `HOME="$TEST_TMPDIR"` when `HOME`
+    # is unset in the client environment (standard on Windows), so ignore it
+    # here and fall back to `USERPROFILE` instead.
+    if home and type(outer_test_tmpdir)(home) == outer_test_tmpdir:
+        home = ""
+    if not home:
+        home = environ.get("USERPROFILE", "")
+    if not home:
+        return None
+    return type(outer_test_tmpdir)(home) / ".cache" / "rules_python_integration"
+
+
+def _rc_value(path: pathlib.PurePath) -> str:
+    """Quotes a path for a bazelrc file.
+
+    Bazel's rc file parser treats a backslash as an escape character and
+    splits words on whitespace, so use forward slashes, which Bazel also
+    accepts on Windows, and quote the value.
+
+    Args:
+        path: Directory path to format as a bazelrc flag value.
+
+    Returns:
+        The quoted POSIX-style path safe for a bazelrc flag value.
+    """
+    value = path.as_posix().replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{value}"'
+
+
+def shared_cache_bazelrc(
+    environ: Mapping[str, str], test_tmp_dir: pathlib.Path
+) -> pathlib.Path | None:
+    """Writes a bazelrc that shares the inner Bazel repository caches.
+
+    The inner Bazel keeps its `output_user_root`, and with it the default
+    repository cache, under the test's `TEST_TMPDIR`, so every test downloads
+    and fetches all external repositories again. Pointing all Bazel 8+ tests at
+    one repository cache and one repo contents cache lets them reuse downloads
+    and fetched repositories; see `shared_cache_root()` for the location and
+    `_uses_private_cache()` for the minimum Bazel version assumptions.
+    Bazel 7 keeps its per-test caches. The workspace `.bazelrc` is still read.
+
+    Args:
+        environ: The environment of the test.
+        test_tmp_dir: Directory to write the rc file to.
+
+    Returns:
+        The rc file to pass with `--bazelrc`, or None when there is no cache
+        directory, for Bazel 7 or an unknown Bazel version, or when the test
+        opts out with `RULES_PYTHON_INTEGRATION_TEST_SHARED_CACHE=0`.
+    """
+    if environ.get(_SHARED_CACHE_ENV) == "0":
+        return None
+    if _uses_private_cache(environ.get(_BAZEL_VERSION_ENV, "")):
+        return None
+    cache_root = shared_cache_root(
+        pathlib.Path(environ.get("TEST_TMPDIR", "")), environ
+    )
+    if cache_root is None:
+        return None
+    lines = [
+        f"common --repository_cache={_rc_value(cache_root / 'repos')}",
+        f"common --repo_contents_cache={_rc_value(cache_root / 'contents')}",
+        "common --repo_contents_cache_gc_idle_delay="
+        + _REPO_CONTENTS_CACHE_GC_IDLE_DELAY,
+        "common --repo_contents_cache_gc_max_age=" + _REPO_CONTENTS_CACHE_GC_MAX_AGE,
+    ]
+    bazelrc = test_tmp_dir / "shared_cache.bazelrc"
+    bazelrc.write_text("".join(line + "\n" for line in lines))
+    return bazelrc
+
+
+def bazelisk_home(environ: Mapping[str, str], platform: str) -> str:
+    """Returns the cache directory of Bazelisk, the same as outside the test.
+
+    The `self` Bazel is the `bazel` on `PATH`, which can be Bazelisk. It
+    needs a cache directory, but the inner Bazel doesn't get `HOME`, so
+    that it doesn't read the user's `~/.bazelrc`. Pass the directory that
+    Bazelisk would use outside the test (Go's `os.UserCacheDir()`) instead,
+    which also reuses the Bazel versions it already downloaded.
+
+    Args:
+        environ: The environment of the test.
+        platform: The `sys.platform` of the test.
+
+    Returns:
+        The directory, or an empty string if it is unknown.
+    """
+    explicit_home = environ.get("BAZELISK_HOME", "")
+    if explicit_home:
+        return explicit_home
+    if platform == "win32":
+        local_appdata = environ.get("LOCALAPPDATA", "")
+        if not local_appdata:
+            return ""
+        return local_appdata + "\\bazelisk"
+    home = environ.get("HOME", "")
+    if platform == "darwin":
+        if not home:
+            return ""
+        return home + "/Library/Caches/bazelisk"
+    xdg_cache_home = environ.get("XDG_CACHE_HOME", "")
+    if xdg_cache_home:
+        return xdg_cache_home + "/bazelisk"
+    if not home:
+        return ""
+    return home + "/.cache/bazelisk"
+
+
+def make_writable(path: pathlib.Path) -> Callable[[], None]:
+    """Makes a workspace file safe to change and returns how to undo it.
+
+    The workspace files are runfiles symlinks into the source tree, so
+    writing through them changes the sources. Bazel then doesn't upload the
+    test result to the cache (`--guard_against_concurrent_changes`), and a
+    local run leaves edits in the checkout. A symlink is replaced by a copy
+    of its target; undoing restores the symlink. A regular file gets its
+    content back, and a file that doesn't exist yet is removed.
+
+    Args:
+        path: The workspace file the test will write, replace, or remove.
+
+    Returns:
+        A function that undoes the test's changes to `path`.
+    """
+    if path.is_symlink():
+        target = os.readlink(path)
+        content = path.read_bytes()
+        path.unlink()
+        path.write_bytes(content)
+
+        def restore_symlink() -> None:
+            path.unlink(missing_ok=True)
+            os.symlink(target, path)
+
+        return restore_symlink
+    if path.exists():
+        content = path.read_bytes()
+
+        def restore_content() -> None:
+            path.write_bytes(content)
+
+        return restore_content
+
+    def remove() -> None:
+        path.unlink(missing_ok=True)
+
+    return remove
 
 
 class ExecuteError(Exception):
@@ -116,9 +336,12 @@ class TestCase(unittest.TestCase):
             # execution has entirely different directories for these.
             self.tmp_dir = outer_test_tmpdir / "bit_tmp"
             startup_flags = ()
-        self.bazel_cmd = (*interpreter, str(bazel), *startup_flags)
         self.test_tmp_dir.mkdir(parents=True, exist_ok=True)
         self.tmp_dir.mkdir(parents=True, exist_ok=True)
+        bazelrc = shared_cache_bazelrc(os.environ, self.test_tmp_dir)
+        if bazelrc is not None:
+            startup_flags = (*startup_flags, f"--bazelrc={bazelrc}")
+        self.bazel_cmd = (*interpreter, str(bazel), *startup_flags)
         self.bazel_env = {
             "PATH": os.environ["PATH"],
             "TEST_TMPDIR": str(self.test_tmp_dir),
@@ -128,13 +351,26 @@ class TestCase(unittest.TestCase):
             # If not present, it can't find some bash helpers in @bazel_tools
             "RUNFILES_DIR": os.environ["TEST_SRCDIR"],
         }
-        # Always set by `rules_python_integration_test()` for Python runners;
+        bazelisk_cache = bazelisk_home(os.environ, sys.platform)
+        if bazelisk_cache:
+            self.bazel_env["BAZELISK_HOME"] = bazelisk_cache
+        # Always set by `rules_python_integration_test()`;
         # "0" runs the inner Bazel in WORKSPACE mode.
         self.bzlmod = os.environ["RULES_PYTHON_INTEGRATION_TEST_BZLMOD"] == "1"
         # Flags inserted after the command of every Bazel invocation.
         self.bazel_flags = (
             [] if self.bzlmod else ["--noenable_bzlmod", "--enable_workspace"]
         )
+
+    def make_workspace_files_writable(self, *paths: str) -> None:
+        """Lets the test change workspace files without changing the sources.
+
+        Args:
+            *paths: Paths relative to the workspace root; see
+                `make_writable()`. The changes are undone when the test ends.
+        """
+        for path in paths:
+            self.addCleanup(make_writable(self.repo_root / path))
 
     def run_bazel(self, *args: str, check: bool = True) -> ExecuteResult:
         """Run a bazel invocation.

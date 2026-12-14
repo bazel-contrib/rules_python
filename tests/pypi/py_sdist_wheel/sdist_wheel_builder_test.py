@@ -282,6 +282,28 @@ class SdistWheelBuilderTest(unittest.TestCase):
             self.assertEqual(wheel_py, [])
             self.assertEqual(bin_dirs, [])
 
+    def test_missing_build_backend_hint(self):
+        self.assertEqual(
+            sdist_wheel_helpers.missing_build_backend_hint(
+                "pip._vendor.pyproject_hooks._impl.BackendUnavailable: "
+                "Cannot import 'hatchling.build'\n"
+            ),
+            "\nHint: The build backend 'hatchling.build' could not be "
+            "imported. Builds run with '--no-index --no-build-isolation', so "
+            "the build backend, its plugins and the sdist's pyproject.toml "
+            "'[build-system] requires' must be added to "
+            "'py_sdist_wheel.build_deps'.",
+        )
+        self.assertIn(
+            "The module 'hatch_vcs' could not be imported.",
+            sdist_wheel_helpers.missing_build_backend_hint(
+                "ModuleNotFoundError: No module named 'hatch_vcs'\n"
+            ),
+        )
+        self.assertEqual(
+            sdist_wheel_helpers.missing_build_backend_hint("error: oops\n"), ""
+        )
+
     def test_absolutize_and_sanitize_compile_flags(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = pathlib.Path(tmp)

@@ -15,6 +15,14 @@
 """
 console_script generator from entry_points.txt contents.
 
+Usage:
+    py_console_script_gen.py py_console_script_gen [options] <entry_points.txt> <out>
+
+Input file format:
+    An INI-style `entry_points.txt` file containing a `[console_scripts]`
+    section, and an optional template file with `%shebang%`, `%module%`,
+    `%attr%`, and `%entry_point%` placeholders.
+
 For Python versions earlier than 3.11 and for earlier bazel versions than 7.0 we need to workaround the issue of
 sys.path[0] breaking out of the runfiles tree see the following for more context:
 * https://github.com/bazel-contrib/rules_python/issues/382
@@ -37,8 +45,11 @@ from __future__ import annotations
 import argparse
 import configparser
 import pathlib
+import sys
+from collections.abc import Sequence
 
 _ENTRY_POINTS_TXT = "entry_points.txt"
+_SUBCOMMAND = "py_console_script_gen"
 
 _TEMPLATE = """\
 {shebang}import sys
@@ -157,8 +168,42 @@ def run(
         f.write(rendered)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="console_script generator")
+def _consume_subcommand(argv: Sequence[str]) -> list[str]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        argv: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Remaining arguments after the leading subcommand. Exits with code 0
+        for help flags or code 1 for a missing or unknown subcommand.
+    """
+    prog = sys.argv[0]
+    usage = f"Usage: {prog} {_SUBCOMMAND} [args...]"
+    if not argv:
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    subcommand = argv[0]
+    if subcommand in ("-h", "--help", "help"):
+        print(usage)
+        sys.exit(0)
+    if subcommand != _SUBCOMMAND:
+        print(
+            f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'",
+            file=sys.stderr,
+        )
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    return list(argv[1:])
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    raw_args = sys.argv[1:] if argv is None else argv
+    sub_args = _consume_subcommand(raw_args)
+    parser = argparse.ArgumentParser(
+        prog=f"{sys.argv[0]} {_SUBCOMMAND}",
+        description="console_script generator",
+    )
     parser.add_argument(
         "--template",
         type=pathlib.Path,
@@ -190,7 +235,7 @@ def main():
         metavar="OUT",
         help="The output file.",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(sub_args)
 
     run(
         entry_points=args.entry_points,
