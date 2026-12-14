@@ -86,13 +86,6 @@ def _pypi_cache_setdefault(self, key, parsed_result):
     if not versions or not self._facts:
         return parsed_result
 
-    if types.is_dict(parsed_result):
-        self._facts.setdefault(
-            index_url,
-            _index_entries(parsed_result, versions),
-        )
-        return _found_packages(parsed_result, versions)
-
     # Filter the packages to only what is needed before writing to the facts cache
     filtered = _filter_packages(parsed_result, versions)
     return self._facts.setdefault(index_url, filtered)
@@ -108,8 +101,6 @@ def _pypi_cache_get(self, key):
         The {type}`struct` or `None` based on if the result is in the cache or not.
     """
     index_url, real_url, versions = key
-    if types.is_dict(versions):
-        return _pypi_cache_get_index(self, index_url, real_url, versions)
 
     # When retrieving from memory cache, filter down to only what is needed. If the
     # cache is empty, we will attempt to read from facts, however, reading from memory
@@ -129,51 +120,6 @@ def _pypi_cache_get(self, key):
         self._facts.setdefault(index_url, cached)
 
     return cached
-
-def _pypi_cache_get_index(self, index_url, real_url, packages):
-    """Return the requested packages that are on an index root page.
-
-    The packages that are not on the index are stored as facts too, so that
-    the next evaluation does not read the root page of an index that has only
-    some of the packages.
-
-    Args:
-        self: {type}`struct` The self of this implementation.
-        index_url: {type}`str` The index root page URL as configured.
-        real_url: {type}`str` The index root page URL with the environment
-            variables substituted.
-        packages: {type}`dict[str, None]` The requested packages.
-
-    Returns:
-        {type}`dict[str, str] | None` the package page URL of each requested
-        package on the index, or `None` if the root page has to be read.
-    """
-    page = self._mcache.get(real_url)
-    if page != None:
-        if self._facts:
-            self._facts.setdefault(index_url, _index_entries(page, packages))
-        return _found_packages(page, packages)
-
-    if not self._facts:
-        return None
-
-    return self._facts.get(index_url, packages)
-
-def _index_entries(page, packages):
-    """Return the index URL facts of the requested packages.
-
-    Args:
-        page: {type}`dict[str, str]` The parsed index root page.
-        packages: {type}`dict[str, None]` The requested packages.
-
-    Returns:
-        {type}`dict[str, str]` the package page URL of each requested
-        package, or `""` if the package is not on the index.
-    """
-    return {pkg: page.get(pkg, "") for pkg in packages}
-
-def _found_packages(page, packages):
-    return {pkg: page[pkg] for pkg in packages if page.get(pkg)}
 
 def _pypi_cache_get_locked(self, pkg, version, digest, indexes):
     """Return the distribution that serves a locked hash from the facts.
@@ -257,6 +203,10 @@ def memory_cache(cache = None):
 def _filter_packages(dists, requested_versions):
     if dists == None or not requested_versions:
         return dists
+
+    if type(dists) == "dict":
+        # The packages that are not on the index map to `""`.
+        return {pkg: dists.get(pkg, "") for pkg in requested_versions}
 
     hashes_by_version = {}
     whls = {}
@@ -372,7 +322,7 @@ def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_ver
         result = {}
         for pkg in requested_versions.keys():
             url = known_facts.get(_index_fact_key(pkg, index_url))
-            if not types.is_string(url):
+            if url == None:
                 # If the results are incomplete, return None, so that we can
                 # fetch sources from the internet again.
                 return None
@@ -382,10 +332,7 @@ def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_ver
         # exist in known_facts but are not in requested_versions (e.g.
         # removed from all requirements files) are dropped from the
         # computed facts so they get cleaned up from the lockfile.
-        _store_facts(facts, facts_version, index_url, result)
-
-        # The packages that are not on the index map to `""`.
-        return _found_packages(result, requested_versions)
+        return _store_facts(facts, facts_version, index_url, result)
 
     fact_key = _dist_fact_key(index_url)
     known_sources = {}
