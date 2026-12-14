@@ -1,7 +1,7 @@
 ""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:labels.bzl", "extra_label", "whl_extra_label")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:labels.bzl", "extra_label")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_library_deps_targets.bzl", "whl_library_deps_targets")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:mocks.bzl", "mocks")
 
@@ -50,7 +50,7 @@ def _test_whl_library_deps_targets(env):
 
     env.expect.that_collection(filegroup_calls).contains_exactly([
         {
-            "name": "_whl[]",
+            "name": "whl",
             # NOTE @aignas 2026-07-25: depending on the brackets position one may get different
             # results in the expectation.
             "srcs": ["whl_file"],
@@ -127,7 +127,7 @@ def _test_whl_library_deps_targets_no_deps(env):
             "visibility": ["//visibility:public"],
         },
         {
-            "name": "_whl[]",
+            "name": "whl",
             "actual": "whl_file",
             "visibility": ["//visibility:public"],
         },
@@ -137,18 +137,8 @@ def _test_whl_library_deps_targets_no_deps(env):
             "visibility": ["//visibility:public"],
         },
         {
-            "name": "_whl[a]",
-            "actual": "whl_file",
-            "visibility": ["//visibility:public"],
-        },
-        {
             "name": "pkg",
             "actual": ":[]",
-            "visibility": ["//visibility:public"],
-        },
-        {
-            "name": "whl",
-            "actual": ":_whl[]",
             "visibility": ["//visibility:public"],
         },
     ])  # buildifier: @unsorted-dict-items
@@ -210,14 +200,7 @@ def _test_extras(env):
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("_whl[]", ["@pypi//bar:_whl[socks]"]),
-        # The wheels of each extra for the hub to select.
-        ("_whl[all]", ["@pypi//bar:_whl[socks]", "@pypi//grpc:whl"]),
-        ("_whl[async]", ["@pypi//bar:_whl[socks]", "@pypi//uvloop:whl"] + select({
-            ":is_include_aiohttp_true": ["@pypi//aiohttp:whl"],
-            "//conditions:default": [],
-        })),
-        ("_whl[grpc]", ["@pypi//bar:_whl[socks]", "@pypi//grpc:whl"]),
+        ("whl", ["@pypi//bar:whl"]),
     ])
     env.expect.that_collection(env_marker_setting_calls).contains_exactly([
         {
@@ -270,7 +253,6 @@ def _test_unknown_extras_in_hub(env):
         for c in alias_calls
     ]).contains_exactly([
         ("pkg", ":[]"),
-        ("whl", ":_whl[]"),
     ])
     env.expect.that_collection([
         (c["name"], c["deps"])
@@ -315,12 +297,10 @@ def _test_unknown_extras_in_hub_no_deps(env):
         (c["name"], c["actual"])
         for c in alias_calls
     ]).contains_exactly([
-        ("_whl[]", "whl_file"),
+        ("whl", "whl_file"),
         ("[]", "srcs"),
         ("[nope]", "srcs"),
-        ("_whl[nope]", "whl_file"),
         ("pkg", ":[]"),
-        ("whl", ":_whl[]"),
     ])
     env.expect.that_collection(warnings).contains_exactly([
         "WARNING: @pypi: foo does not provide the extra 'nope'",
@@ -402,7 +382,6 @@ def _test_requested_extras(env):
         for c in alias_calls
     ]).contains_exactly([
         ("pkg", ":[grpc,nope]"),
-        ("whl", ":_whl[grpc,nope]"),
     ])
     env.expect.that_collection([
         (c["name"], c["deps"])
@@ -415,16 +394,12 @@ def _test_requested_extras(env):
         ("[nope]", ["srcs", "@pip_bar//:pkg"]),
     ])
 
-    # The `whl` target includes the wheels of the requested extras.
+    # The `whl` target has the wheels of the package without extras.
     env.expect.that_collection([
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("_whl[grpc,nope]", ["@pip_bar//:whl", "@pip_grpc//:whl"]),
-        ("_whl[async]", ["@pip_bar//:whl", "@pip_uvloop//:whl"]),
-        ("_whl[grpc]", ["@pip_bar//:whl", "@pip_grpc//:whl"]),
-        ("_whl[nope]", ["@pip_bar//:whl"]),
-        ("_whl[]", ["@pip_bar//:whl"]),
+        ("whl", ["@pip_bar//:whl"]),
     ])
 
 _tests.append(_test_requested_extras)
@@ -468,7 +443,6 @@ def _test_requested_extras_multiple(env):
         for c in alias_calls
     ]).contains_exactly([
         ("pkg", ":[extra1,extra2]"),
-        ("whl", ":_whl[extra1,extra2]"),
     ])
     env.expect.that_collection([
         (c["name"], c["deps"])
@@ -484,11 +458,7 @@ def _test_requested_extras_multiple(env):
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("_whl[extra1,extra2]", ["@pip_base//:whl", "@pip_dep1//:whl", "@pip_dep2//:whl"]),
-        ("_whl[extra1]", ["@pip_base//:whl", "@pip_dep1//:whl"]),
-        ("_whl[extra2]", ["@pip_base//:whl", "@pip_dep2//:whl"]),
-        ("_whl[extra3]", ["@pip_base//:whl", "@pip_dep3//:whl"]),
-        ("_whl[]", ["@pip_base//:whl"]),
+        ("whl", ["@pip_base//:whl"]),
     ])
 
 _tests.append(_test_requested_extras_multiple)
@@ -558,9 +528,7 @@ def _test_requested_extras_not_known(env):
         "whl",
         "pkg",
         "[nope]",
-        "_whl[nope]",
         "[]",
-        "_whl[]",
     ])
 
 _tests.append(_test_requested_extras_not_known)
@@ -628,12 +596,10 @@ def _test_requested_extras_no_deps(env):
         (c["name"], c["actual"])
         for c in alias_calls
     ]).contains_exactly([
-        ("_whl[]", "whl_file"),
+        ("whl", "whl_file"),
         ("[]", "srcs"),
         ("[nope]", "srcs"),
-        ("_whl[nope]", "whl_file"),
         ("pkg", ":[nope]"),
-        ("whl", ":_whl[nope]"),
     ])
     env.expect.that_collection(py_library_calls).contains_exactly([])
 
@@ -675,7 +641,6 @@ def _test_requested_extras_in_group_legacy(env):
         ("pkg", "@pip__config//_groups:group_pkg", ["//visibility:public"]),
         ("whl", "@pip__config//_groups:group_whl", ["//visibility:public"]),
         ("[]", ":pkg", ["//visibility:public"]),
-        ("_whl[]", ":whl", ["//visibility:public"]),
     ])
     env.expect.that_collection([
         (c["name"], c["deps"], c["visibility"])
@@ -722,7 +687,6 @@ def _test_requested_extras_in_group(env):
         for c in alias_calls
     ]).contains_exactly([
         ("pkg", ":[a]", hub_only),
-        ("whl", ":_whl[a]", hub_only),
     ])
     env.expect.that_collection([
         (c["name"], c["deps"], c["visibility"])
@@ -736,9 +700,7 @@ def _test_requested_extras_in_group(env):
         (c["name"], c["data"], c["visibility"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("_whl[a]", ["@pypi//baz:whl", "@pypi//qux:whl"], hub_only),
-        ("_whl[b]", ["@pypi//qux:whl"], hub_only),
-        ("_whl[]", ["@pypi//qux:whl"], hub_only),
+        ("whl", ["@pypi//qux:whl"], hub_only),
     ])
 
 _tests.append(_test_requested_extras_in_group)
@@ -804,12 +766,12 @@ def _test_deps_with_extras(env):
 
     def _want(srcs, public, extra_label):
         baz = (
-            _when("baz", "@pypi//baz:" + public) +
+            _when("baz.2", "@pypi//baz:" + public) +
             _when("baz[a]", "@pypi//baz:" + extra_label("a")) +
             _when("baz[b]", "@pypi//baz:" + extra_label("b")) +
             _when("baz_2", "@pypi//baz_2:" + public)
         )
-        quux = _when("quux", "@pypi//quux:" + public)
+        quux = _when("quux.2", "@pypi//quux:" + public)
         quux_here = _when("quux[here]", "@pypi//quux:" + extra_label("here"))
         bar = "@pypi//bar:" + extra_label("socks")
         return struct(
@@ -830,13 +792,14 @@ def _test_deps_with_extras(env):
         ("[]", want.public),
         ("[x]", want.x),
     ])
-    want = _want([], "whl", whl_extra_label)
+
+    # The `whl` target has the wheels of the package without extras and of
+    # its dependencies without their extras.
     env.expect.that_collection([
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("_whl[]", want.public),
-        ("_whl[x]", want.x),
+        ("whl", ["@pypi//bar:whl", "@pypi//qux:whl"] + _when("baz", "@pypi//baz:whl") + _when("baz_2", "@pypi//baz_2:whl") + _when("quux", "@pypi//quux:whl")),
     ])
 
     # A single warning names the hub and lists each missing extra once, not
@@ -850,11 +813,13 @@ def _test_deps_with_extras(env):
         (c["name"], c["expression"])
         for c in env_marker_setting_calls
     ]).contains_exactly([
-        ("include_baz", "sys_platform == \"darwin\""),
+        ("include_baz", "(sys_platform == \"darwin\") or (sys_platform == \"linux\")"),
+        ("include_baz.2", "sys_platform == \"darwin\""),
         ("include_baz_2", "sys_platform == \"win32\""),
         ("include_baz[a]", "sys_platform == \"linux\""),
         ("include_baz[b]", "sys_platform == \"linux\""),
-        ("include_quux", "sys_platform == \"linux\""),
+        ("include_quux", "(sys_platform == \"linux\") or (sys_platform == \"win32\")"),
+        ("include_quux.2", "sys_platform == \"linux\""),
         ("include_quux[here]", "sys_platform == \"win32\""),
     ])
 
@@ -904,7 +869,6 @@ def _test_deps_with_extras_of_packages_without_known_extras(env):
         for c in alias_calls
     ]).contains_exactly([
         ("pkg", ":[]"),
-        ("whl", ":_whl[]"),
     ])
     env.expect.that_collection(warnings).contains_exactly([
         "WARNING: @pypi: foo 1.0 requires bar[socks], but these extras are not in the lock file; add them to the requirements or the lock file",
@@ -1046,7 +1010,7 @@ def _test_deps_without_extras(env):
     # without extras. The extras of the dependencies are not used, so the
     # `pkg` targets with all of the requested extras are used for them.
     qux = select({
-        ":is_include_qux_true": ["@pypi//qux:pkg"],
+        ":is_include_qux.2_true": ["@pypi//qux:pkg"],
         "//conditions:default": [],
     }) + select({
         ":is_include_qux[]_true": ["@pypi//qux:[]"],
@@ -1063,24 +1027,20 @@ def _test_deps_without_extras(env):
         (c["name"], c["expression"])
         for c in env_marker_setting_calls
     ]).contains_exactly([
-        ("include_qux", "sys_platform == \"win32\""),
+        ("include_qux", "(sys_platform == \"linux\") or (sys_platform == \"win32\")"),
+        ("include_qux.2", "sys_platform == \"win32\""),
         ("include_qux[]", "sys_platform == \"linux\""),
     ])
 
-    # The targets with the wheels use the wheels of the same packages.
-    qux_whl = select({
-        ":is_include_qux_true": ["@pypi//qux:whl"],
-        "//conditions:default": [],
-    }) + select({
-        ":is_include_qux[]_true": ["@pypi//qux:_whl[]"],
-        "//conditions:default": [],
-    })
+    # The whl targets use the wheels with all of the requested extras.
     env.expect.that_collection([
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("_whl[]", ["@pypi//bar:_whl[]", "@pypi//baz:whl"] + qux_whl),
-        ("_whl[a]", ["@pypi//bar:_whl[]", "@pypi//baz:whl", "@pypi//other:_whl[]"] + qux_whl),
+        ("whl", ["@pypi//bar:whl", "@pypi//baz:whl"] + select({
+            ":is_include_qux_true": ["@pypi//qux:whl"],
+            "//conditions:default": [],
+        })),
     ])
 
 _tests.append(_test_deps_without_extras)
