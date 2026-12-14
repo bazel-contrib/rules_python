@@ -281,6 +281,92 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 ["-O2", "-resource-dir=external/llvm/resource"],
             )
 
+    def test_build_ldshared_preserves_platform_flags(self):
+        self.assertEqual(
+            sdist_wheel_builder._build_ldshared(
+                "/bazel/cc_wrapper.sh",
+                "clang -bundle -undefined dynamic_lookup -arch arm64",
+                is_darwin=True,
+            ),
+            "/bazel/cc_wrapper.sh -bundle -undefined dynamic_lookup -arch arm64",
+        )
+        self.assertEqual(
+            sdist_wheel_builder._build_ldshared(
+                "/bazel/cc_wrapper.sh",
+                None,
+                is_darwin=True,
+            ),
+            "/bazel/cc_wrapper.sh -bundle -undefined dynamic_lookup",
+        )
+        self.assertEqual(
+            sdist_wheel_builder._build_ldshared(
+                "/bazel/gcc",
+                "gcc -pthread -shared",
+                is_darwin=False,
+            ),
+            "/bazel/gcc -pthread -shared",
+        )
+        self.assertEqual(
+            sdist_wheel_builder._build_ldshared(
+                "/bazel/gcc",
+                None,
+                is_darwin=False,
+            ),
+            "/bazel/gcc -shared",
+        )
+
+    def test_populate_scratch_bin_dir_posix_and_windows_launchers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            sp = tmp_path / "site-packages"
+            dist_info = sp / "demo_tool-1.0.dist-info"
+            dist_info.mkdir(parents=True)
+            (dist_info / "METADATA").write_text(
+                "Metadata-Version: 2.1\nName: demo-tool\nVersion: 1.0\n",
+                encoding="utf-8",
+            )
+            (dist_info / "entry_points.txt").write_text(
+                "[console_scripts]\ndemo-cli = demo_tool:main\n",
+                encoding="utf-8",
+            )
+            src_bin = tmp_path / "src_bin"
+            src_bin.mkdir()
+            copied_launcher = src_bin / "copied-cli"
+            copied_launcher.write_text(
+                "#!/bin/sh\n'''exec' \"$(dirname \"$0\")/python3\" \"$0\" \"$@\"\n' '''\n",
+                encoding="utf-8",
+            )
+
+            posix_bin = tmp_path / "posix_bin"
+            sdist_wheel_builder._populate_scratch_bin_dir(
+                posix_bin,
+                sys.executable,
+                [src_bin],
+                [str(sp)],
+                is_windows=False,
+            )
+            self.assertNotIn(
+                "dirname",
+                (posix_bin / "copied-cli").read_text(encoding="utf-8"),
+            )
+            self.assertNotIn(
+                "dirname",
+                (posix_bin / "demo-cli").read_text(encoding="utf-8"),
+            )
+
+            win_bin = tmp_path / "win_bin"
+            sdist_wheel_builder._populate_scratch_bin_dir(
+                win_bin,
+                sys.executable,
+                [],
+                [str(sp)],
+                is_windows=True,
+            )
+            self.assertTrue((win_bin / "python.exe").exists())
+            self.assertTrue((win_bin / "pythonw.exe").exists())
+            self.assertTrue((win_bin / "demo-cli.bat").is_file())
+            self.assertTrue((win_bin / "demo-cli-script.py").is_file())
+
     def test_apply_unified_patch_carries_relocated_hunk_offset(self):
         patch_text = (
             "--- a/sample.txt\n"

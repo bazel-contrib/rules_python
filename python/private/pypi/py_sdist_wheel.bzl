@@ -368,15 +368,14 @@ def _py_sdist_wheel_impl(ctx):
             feature_configuration = feature_config,
             action_name = ACTION_NAMES.cpp_compile,
         )
+        use_pic = (
+            cc_common.is_enabled(feature_configuration = feature_config, feature_name = "pic") or
+            cc_common.is_enabled(feature_configuration = feature_config, feature_name = "supports_pic")
+        )
         compile_vars = cc_common.create_compile_variables(
             cc_toolchain = cc_toolchain,
             feature_configuration = feature_config,
-            use_pic = True,
-        )
-        cc_env = cc_common.get_environment_variables(
-            feature_configuration = feature_config,
-            action_name = ACTION_NAMES.c_compile,
-            variables = compile_vars,
+            use_pic = use_pic,
         )
         c_flags = cc_common.get_memory_inefficient_command_line(
             feature_configuration = feature_config,
@@ -394,6 +393,18 @@ def _py_sdist_wheel_impl(ctx):
             is_using_linker = True,
             is_linking_dynamic_library = True,
         )
+        for action_name, env_vars in (
+            (ACTION_NAMES.c_compile, compile_vars),
+            (ACTION_NAMES.cpp_compile, compile_vars),
+            (ACTION_NAMES.cpp_link_dynamic_library, link_vars),
+        ):
+            for k, v in cc_common.get_environment_variables(
+                feature_configuration = feature_config,
+                action_name = action_name,
+                variables = env_vars,
+            ).items():
+                if k not in cc_env:
+                    cc_env[k] = v
         ld_flags = cc_common.get_memory_inefficient_command_line(
             feature_configuration = feature_config,
             action_name = ACTION_NAMES.cpp_link_dynamic_library,
@@ -416,12 +427,18 @@ def _py_sdist_wheel_impl(ctx):
         args.add_all(ld_flags, format_each = "--ldflag=%s")
         args.add_all(static_rt_libs, format_each = "--ldflag=%s")
 
-    # Python C headers (include/python3.x/Python.h, pyconfig.h)
+    # Python C headers (include/python3.x/Python.h, pyconfig.h).
+    # Collect includes, system_includes (populated by cc_library(includes=...)
+    # on Bazel 8), and external_includes when present.
     if py_cc_toolchain:
         headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
-        transitive_inputs.append(headers_cc_info.compilation_context.headers)
+        comp_ctx = headers_cc_info.compilation_context
+        transitive_inputs.append(comp_ctx.headers)
+        include_depsets = [comp_ctx.includes, comp_ctx.system_includes]
+        if hasattr(comp_ctx, "external_includes"):
+            include_depsets.append(comp_ctx.external_includes)
         args.add_all(
-            headers_cc_info.compilation_context.includes,
+            depset(transitive = include_depsets),
             uniquify = True,
             format_each = "--target-python-include=%s",
         )
