@@ -290,6 +290,29 @@ def _warn_unknown_extras(name, unknown_extras, dep_template, tags, warn):
     for extra in unknown_extras:
         warn("WARNING: {}: {} does not provide the extra '{}'".format(repo, desc, extra))
 
+def _py_libraries(*, libraries, package_deps, settings, srcs, label, select, tags, rules):
+    for lib in libraries:
+        rules.py_library(
+            name = lib.name,
+            # We include as srcs to ensure that the (locations :pkg) works as expected.
+            srcs = [srcs],
+            deps = _deps(
+                # We include as deps, so that `PyInfo` and friends (e.g. `pyi_srcs`) get
+                # propagated. Just passing the target as `srcs` is not enough to propagate
+                # `pyi_srcs`, see `tests/base_rules/py_library`.
+                deps = [srcs],
+                package_deps = package_deps[lib.name],
+                settings = settings,
+                label = label,
+                select = select,
+            ),
+            # Disable precompilation on this wrapper target to prevent duplicate
+            # pyc generation; the underlying PY_SRCS_LABEL target handles it.
+            precompile = "disabled",
+            tags = tags,
+            visibility = lib.visibility,
+        )
+
 def _parse_requires_dist(
         *,
         name,
@@ -338,29 +361,6 @@ def _config_settings(package_deps, rules, **kwargs):
                 **kwargs
             )
     return settings
-
-def _py_libraries(*, libraries, package_deps, settings, srcs, label, select, tags, rules):
-    for lib in libraries:
-        rules.py_library(
-            name = lib.name,
-            # We include as srcs to ensure that the (locations :pkg) works as expected.
-            srcs = [srcs],
-            deps = _deps(
-                # We include as deps, so that `PyInfo` and friends (e.g. `pyi_srcs`) get
-                # propagated. Just passing the target as `srcs` is not enough to propagate
-                # `pyi_srcs`, see `tests/base_rules/py_library`.
-                deps = [srcs],
-                package_deps = package_deps[lib.name],
-                settings = settings,
-                label = label,
-                select = select,
-            ),
-            # Disable precompilation on this wrapper target to prevent duplicate
-            # pyc generation; the underlying PY_SRCS_LABEL target handles it.
-            precompile = "disabled",
-            tags = tags,
-            visibility = lib.visibility,
-        )
 
 def _deps(deps, package_deps, settings, label, select):
     deps = [] + deps + [label(d) for d in sorted(package_deps.deps)]
