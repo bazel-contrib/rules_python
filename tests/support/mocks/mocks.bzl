@@ -18,6 +18,24 @@ def _path_new(path, mock_files = None):
         _path = path,
     )
 
+def _path_str(x):
+    """Return the path string of a path argument.
+
+    The `module_ctx` and `repository_ctx` methods accept a `string`, a
+    `Label` or a `path`, so the mocks convert every path argument with this
+    function.
+
+    Args:
+        x: {type}`string | Label | MockPath` the path argument.
+
+    Returns:
+        {type}`string` The path string.
+    """
+    if hasattr(x, "_path"):
+        # A mock path from `mocks.path`, `mctx.path` or `rctx.path`.
+        return x._path
+    return str(x)
+
 def _file_new(short_path, *, path = None, is_source = True, owner = None):
     """Create a mock File object.
 
@@ -115,7 +133,7 @@ def _fail_on_rules_python_file(x):
 def _mctx_read(self, x, watch = None):
     _ = watch  # @unused
     _fail_on_rules_python_file(x)
-    path_str = x._path if hasattr(x, "_path") else str(x)
+    path_str = _path_str(x)
     if path_str in self.mock_files:
         return self.mock_files[path_str]
     for k, v in self.mock_files.items():
@@ -125,7 +143,7 @@ def _mctx_read(self, x, watch = None):
 
 def _mctx_path(self, x):
     _fail_on_rules_python_file(x)
-    return _path_new(str(x), self.mock_files)
+    return _path_new(_path_str(x), self.mock_files)
 
 def _get_download_file_name(url, output = ""):
     """Compute the download file name.
@@ -137,11 +155,8 @@ def _get_download_file_name(url, output = ""):
     Returns:
         {type}`string` The file name.
     """
-    if hasattr(output, "_path"):
-        # A mock path from `mctx.path`
-        return output._path
     if output:
-        return str(output)
+        return _path_str(output)
     return str(url).split("?")[0].split("/")[-1]
 
 def _mctx_download(
@@ -280,7 +295,7 @@ def _mctx_new(
     return self
 
 def _rctx_read(self, x):
-    path_str = x._path if hasattr(x, "_path") else str(x)
+    path_str = _path_str(x)
     if path_str not in self.mock_files:
         fail("File not found in mock_files: " + path_str)
 
@@ -300,7 +315,7 @@ def _rctx_read(self, x):
     return val
 
 def _rctx_path(self, x):
-    return _path_new(str(x), self.mock_files)
+    return _path_new(_path_str(x), self.mock_files)
 
 def _rctx_file(self, path, content = "", executable = True, legacy_utf8 = True):
     _ = executable, legacy_utf8  # @unused
