@@ -70,5 +70,5 @@ bazel test //tests/integration:uv_lock_test_bazel_self \
 
 The WORKSPACE variant runs the same Python test cases with
 `--noenable_bzlmod --enable_workspace`, e.g.
-`//tests/integration:uv_lock_workspace_test_bazel_8.5.1`. It only exists for
+`//tests/integration:uv_lock_workspace_test_bazel_8.9.0`. It only exists for
 Bazel 7.x and 8.x because Bazel 9 ignores `WORKSPACE` files.

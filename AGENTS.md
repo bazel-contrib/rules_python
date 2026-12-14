@@ -101,7 +101,8 @@ execution logs, or check checklists in the PR description.
 ### GitHub PR interaction and AI disclosure
 
 * **Run local checks before pushing:** Run `bazel test --config=fast-tests`
-  and `buildifier` locally before opening or updating a PR.
+  and `pre-commit` hooks (see `.agents/rules/testing.md`) locally before
+  opening or updating a PR.
 * **Post AI disclosure when creating a PR or posting comments:**
   * When initially creating a new PR, post a single comment right after
     creation so maintainers understand who/what they are interacting with:

@@ -143,6 +143,7 @@ def pip_compile(
         args.append("--constraint=$(location {})".format(constraint))
     args.extend(extra_args)
 
+    # LINT.IfChange(resolver_deps)
     deps = [
         Label("@pypi__build//:lib"),
         Label("@pypi__click//:lib"),
@@ -160,6 +161,7 @@ def pip_compile(
         Label("@pypi__zipp//:lib"),
         Label("//python/runfiles:runfiles"),
     ] + extra_deps
+    # LINT.ThenChange(//python/private/pypi/dependency_resolver/BUILD.bazel:resolver_deps)
 
     tags = tags or []
     tags.append("requires-network")
