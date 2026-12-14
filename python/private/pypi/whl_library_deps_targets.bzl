@@ -194,7 +194,7 @@ def whl_library_deps_targets(
             for lib in targets.libraries
         }
 
-    for alias, actual in aliases.items():
+    for alias, actual in (aliases | targets.aliases).items():
         native.alias(
             name = alias,
             actual = actual,
@@ -320,9 +320,13 @@ def _extras_targets(
     # The target of the requested extras is the first one, so that the names of
     # the settings do not depend on the other extras.
     requested = extra_label(",".join(requested_extras))
+    aliases = {}
     if is_legacy:
         # The member is only usable through the group library, so `[]` is
-        # the same as `pkg` and includes the requested extras.
+        # the same as `pkg` and includes the requested extras, and so is the
+        # target of the requested extras, which the hub points to.
+        if len(requested_extras) > 1:
+            aliases[requested] = ":" + PY_LIBRARY_PUBLIC_LABEL
         requested = py_library_label
         pkg = struct(name = extra_label(""), actual = ":" + PY_LIBRARY_PUBLIC_LABEL, visibility = visibility)
         whl = struct(name = WHEEL_FILE_IMPL_LABEL + extra_label(""), actual = ":" + WHEEL_FILE_PUBLIC_LABEL, visibility = visibility)
@@ -340,7 +344,7 @@ def _extras_targets(
     # The targets of the extras that are not requested are not used, so there
     # is nothing to warn about for them.
     used = [requested, extra_label("")] + [extra_label(e) for e in requested_extras + list(hub_extras)]
-    return struct(libraries = libraries, requested = requested, pkg = pkg, whl = whl, used = used)
+    return struct(libraries = libraries, requested = requested, pkg = pkg, whl = whl, used = used, aliases = aliases)
 
 def _warn_unknown_extras(name, unknown_extras, dep_template, tags, warn):
     repo, desc = _describe(name, dep_template, tags)
