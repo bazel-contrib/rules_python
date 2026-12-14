@@ -67,13 +67,10 @@ platform_machine_select_map = {
     _DEFAULT: "",
 }
 
-# `platform.machine()` does not return the same value for the same hardware
-# on all of the OSes and the markers of the packages rely on the difference,
-# e.g. `platform_machine == 'aarch64'` is false on macOS.
-#
-# The keys are the `@platforms//os` names and the `@platforms//cpu` names.
-
-# Apple silicon is `arm64`, the same as `uv` has for macOS and iOS.
+# Apple silicon is `arm64` on macOS, iOS, tvOS, visionOS and watchOS. The
+# values for macOS and iOS are the same as what `uv` uses for its
+# `--python-platform` targets:
+# https://github.com/astral-sh/uv/blob/02f0d85f2358964a18114c08cb2260cc06684c43/crates/uv-configuration/src/target_triple.rs#L1304
 _APPLE_PLATFORM_MACHINE = {
     # keep-sorted start
     "aarch64": "arm64",
@@ -81,7 +78,7 @@ _APPLE_PLATFORM_MACHINE = {
     # keep-sorted end
 }
 
-# The BSDs name the machines differently, `platform.machine()` is
+# FreeBSD and OpenBSD name the machines differently, `platform.machine()` is
 # `uname -m`, see https://www.freebsd.org/platforms/ and
 # https://www.openbsd.org/plat.html
 _BSD_PLATFORM_MACHINE = {
@@ -92,10 +89,14 @@ _BSD_PLATFORM_MACHINE = {
     # keep-sorted end
 }
 
-# The 32-bit Linux values are the values of `uname -m` that are used in the
-# platform tags of the wheels, see
-# https://peps.python.org/pep-0599/#the-manylinux2014-policy
-_LINUX_32_BIT_PLATFORM_MACHINE = {
+# Linux and Android (which has the Linux kernel) report the values of
+# `uname -m`. Only the 32-bit ones differ from the CPU names, they are the
+# values that are used in the platform tags of the wheels, see
+# https://peps.python.org/pep-0599/#the-manylinux2014-policy and
+# https://peps.python.org/pep-0738/ for the Android ABIs. The 64-bit values
+# are the same as what `uv` uses for its Linux and Android targets, `uv` has
+# no 32-bit Linux targets.
+_LINUX_PLATFORM_MACHINE = {
     # keep-sorted start
     "aarch32": "armv7l",
     "armv7": "armv7l",
@@ -104,40 +105,47 @@ _LINUX_32_BIT_PLATFORM_MACHINE = {
     # keep-sorted end
 }
 
+# `uname -m` is the name of the NetBSD port (`MACHINE`), e.g. `amd64`, and
+# `uname -p` is the CPU (`MACHINE_ARCH`), e.g. `x86_64`, see
+# https://www.netbsd.org/ports/ and the `-m evbarm -a aarch64` example in
+# https://www.netbsd.org/docs/guide/en/chap-build.html
+_NETBSD_PLATFORM_MACHINE = {
+    # keep-sorted start
+    "aarch64": "evbarm",
+    "x86_32": "i386",
+    "x86_64": "amd64",
+    # keep-sorted end
+}
+
+# Windows reports `AMD64` and `ARM64` in upper case, the same as `uv` uses for
+# its Windows targets, and `x86` for all of the 32-bit x86 CPUs.
+_WINDOWS_PLATFORM_MACHINE = {
+    # keep-sorted start
+    "aarch64": "ARM64",
+    "i386": "x86",
+    "x86_32": "x86",
+    "x86_64": "AMD64",
+    # keep-sorted end
+}
+
+# `platform.machine()` does not return the same value for the same hardware
+# on all of the OSes and the markers of the packages rely on the difference,
+# e.g. `platform_machine == 'aarch64'` is false on macOS. The keys are the
+# `@platforms//os` names and the values are by the `@platforms//cpu` names,
+# the CPUs that are not in them use the CPU name.
 _platform_machine_os_values = {
-    # keep-sorted start block=yes
-    # Android has the Linux kernel and the same `uname -m` values, the 64-bit
-    # ones are the same as what `uv` uses for its Android targets (see below)
-    # and PEP 738 lists the ABIs: https://peps.python.org/pep-0738/
-    "android": _LINUX_32_BIT_PLATFORM_MACHINE,
+    # keep-sorted start
+    "android": _LINUX_PLATFORM_MACHINE,
     "freebsd": _BSD_PLATFORM_MACHINE,
     "ios": _APPLE_PLATFORM_MACHINE,
-    # The values for 64-bit Linux, macOS, iOS and Windows are the same as
-    # what `uv` uses for its `--python-platform` targets:
-    # https://github.com/astral-sh/uv/blob/02f0d85f2358964a18114c08cb2260cc06684c43/crates/uv-configuration/src/target_triple.rs#L1304
-    # `uv` has no 32-bit Linux targets.
-    "linux": _LINUX_32_BIT_PLATFORM_MACHINE,
-    # `uname -m` is the name of the NetBSD port (`MACHINE`), e.g. `amd64`, and
-    # `uname -p` is the CPU (`MACHINE_ARCH`), e.g. `x86_64`, see
-    # https://www.netbsd.org/ports/ and the `-m evbarm -a aarch64` example in
-    # https://www.netbsd.org/docs/guide/en/chap-build.html
-    "netbsd": {
-        "aarch64": "evbarm",
-        "x86_32": "i386",
-        "x86_64": "amd64",
-    },
+    "linux": _LINUX_PLATFORM_MACHINE,
+    "netbsd": _NETBSD_PLATFORM_MACHINE,
     "openbsd": _BSD_PLATFORM_MACHINE,
     "osx": _APPLE_PLATFORM_MACHINE,
     "tvos": _APPLE_PLATFORM_MACHINE,
     "visionos": _APPLE_PLATFORM_MACHINE,
     "watchos": _APPLE_PLATFORM_MACHINE,
-    "windows": {
-        "aarch64": "ARM64",
-        # Python reports `x86` for all of the 32-bit x86 CPUs.
-        "i386": "x86",
-        "x86_32": "x86",
-        "x86_64": "AMD64",
-    },
+    "windows": _WINDOWS_PLATFORM_MACHINE,
     # keep-sorted end
 }
 
