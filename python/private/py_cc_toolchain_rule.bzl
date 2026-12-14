@@ -42,19 +42,16 @@ def _get_platform_tag(sys_platform, platform_machine, libc):
 
     Args:
         sys_platform: Target PEP 508 OS marker, e.g. "win32", "darwin", "linux"
-        platform_machine: Target architecture name or PEP 508
-            `platform_machine` marker, e.g. "x86_64", "AMD64", "aarch64",
-            "ARM64", "x86_32".
+        platform_machine: Target PEP 508 CPU marker, e.g. "x86_64", "aarch64", "x86_32"
         libc: Target C library variant, e.g. "glibc", "musl"
 
     Returns:
         The platform tag, e.g. "x86_64-linux-gnu", "darwin", or "win_amd64"
     """
     if sys_platform == "win32":
-        machine = platform_machine.lower()
-        if machine in ("x86_64", "amd64"):
+        if platform_machine in ("x86_64", "amd64"):
             return "win_amd64"
-        if machine in ("aarch64", "arm64"):
+        if platform_machine in ("aarch64", "arm64"):
             return "win_arm64"
         return "win32"
     if sys_platform == "darwin":
@@ -186,8 +183,7 @@ Target C library variant, e.g. 'glibc', 'musl'.
         ),
         "platform_machine": attr.string(
             doc = """
-Target architecture name or PEP 508 `platform_machine` marker, e.g. 'x86_64',
-'AMD64', 'aarch64', 'ARM64', 'x86_32'.
+Target architecture as a PEP 508 `platform_machine` marker, e.g. 'x86_64', 'aarch64', 'x86_32'.
 
 :::{versionadded} 2.3.0
 :::

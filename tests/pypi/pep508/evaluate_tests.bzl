@@ -225,6 +225,7 @@ def _evaluate_partial_can_be_evaluated_again(env):
         "extra == 'foo' and '\\\\' not in os_name": "\"\\\\\" not in os_name",
         "extra == 'foo' and '\\d' not in os_name": "\"\\\\d\" not in os_name",
         "extra == 'foo' and '\\n' not in os_name": "\"\\n\" not in os_name",
+        "extra == 'foo' and '\\x27\"' not in os_name": "'\\x27\"' not in os_name",
     }.items():
         got = evaluate(input, env = {"extra": "foo"}, strict = False)
         env.expect.that_str(got).equals(want)
@@ -308,65 +309,6 @@ def _evaluate_platform_machine_in_env(env):
             )
 
 _tests.append(_evaluate_platform_machine_in_env)
-
-def _evaluate_platform_machine_partial(env):
-    # Nothing is assumed about the machine if it is not in the env, the
-    # comparison is left to be evaluated later.
-    platforms = [
-        ("linux", "aarch64"),
-        ("osx", "aarch64"),
-        ("windows", "x86_64"),
-    ]
-    partial_env = {"extra": "foo"}
-
-    string_cases = {
-        "platform_machine != 'AMD64' and extra == 'foo'": (
-            'platform_machine != "AMD64"'
-        ),
-        "platform_machine == 'aarch64' or extra == 'bar'": (
-            'platform_machine == "aarch64"'
-        ),
-        "platform_machine in 'AMD64 ARM64' and sys_platform == 'win32'": (
-            'platform_machine in "AMD64 ARM64" and sys_platform == "win32"'
-        ),
-    }
-    for expr, want in string_cases.items():
-        got = evaluate(expr, env = partial_env, strict = False)
-        env.expect.where(expression = expr).that_str(got).equals(want)
-
-        # What is left evaluates the same as the marker itself.
-        for os, cpu in platforms:
-            values = pep508_env(
-                os = os,
-                arch = cpu,
-                python_version = "3.2",
-                extra = "foo",
-            )
-            _check_evaluate(
-                env,
-                got,
-                evaluate(expr, env = values),
-                values,
-            )
-
-    bool_cases = {
-        "platform_machine == 'arm64' and extra == 'bar'": False,
-    }
-    for expr, want in bool_cases.items():
-        got = evaluate(expr, env = partial_env, strict = False)
-        env.expect.where(expression = expr).that_bool(got).equals(want)
-
-        # Full evaluation must agree with the short-circuited boolean result.
-        for os, cpu in platforms:
-            values = pep508_env(
-                os = os,
-                arch = cpu,
-                python_version = "3.2",
-                extra = "foo",
-            )
-            _check_evaluate(env, expr, got, values)
-
-_tests.append(_evaluate_platform_machine_partial)
 
 def _expr_case(expr, want, env):
     return struct(expr = expr.strip(), want = want, env = env)

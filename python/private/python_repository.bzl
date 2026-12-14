@@ -167,6 +167,7 @@ def _create_pycache_symlinks(rctx, logger):
     pycache_root_str = str(pycache_root) if pycache_root else None
 
     queue = [rctx.path(".")]
+    links = []
 
     # Starlark doesn't support recursion, use a loop with a queue.
     # Using a large range as a safeguard.
@@ -194,9 +195,7 @@ def _create_pycache_symlinks(rctx, logger):
                 pycache_relative = repo_utils.repo_root_relative_path(rctx, pycache_dir)
                 target_dir = pycache_root.get_child(pycache_relative)
 
-                repo_utils.mkdir(rctx, target_dir)
-                rctx.delete(pycache_dir)
-                rctx.symlink(target_dir, pycache_dir)
+                links.append((pycache_dir, target_dir))
             else:
                 rctx.delete(pycache_dir)
 
@@ -206,6 +205,11 @@ def _create_pycache_symlinks(rctx, logger):
                 # into a zip. A regular file seems to make python skip local pyc
                 # generation, so use that.
                 rctx.file(pycache_dir, content = "", executable = False)
+
+    repo_utils.mkdirs(rctx, [str(target_dir) for _, target_dir in links])
+    for pycache_dir, target_dir in links:
+        rctx.delete(pycache_dir)
+        rctx.symlink(target_dir, pycache_dir)
 
 def _python_repository_impl(rctx):
     if rctx.attr.distutils and rctx.attr.distutils_content:

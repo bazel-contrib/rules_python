@@ -34,49 +34,36 @@ _os_aliases = {
 # accessible to Starlark. Using CcToolchain.cpu might work, though.
 # Some targets are aliases and are omitted below as their value is implied
 # by the target they resolve to.
-#
-# The keys are the `@platforms//cpu` names and the values are what is used for
-# `platform_machine` if there is no OS specific value below.
-_platform_machine_values = {
-    # keep-sorted start
-    "aarch32": "aarch32",
-    "aarch64": "aarch64",
+platform_machine_select_map = {
+    "@platforms//cpu:aarch32": "aarch32",
+    "@platforms//cpu:aarch64": "aarch64",
     # @platforms//cpu:arm is an alias for @platforms//cpu:aarch32
     # @platforms//cpu:arm64 is an alias for @platforms//cpu:aarch64
-    "arm64_32": "arm64_32",
-    "arm64e": "arm64e",
-    "armv6-m": "armv6-m",
-    "armv7": "armv7",
-    "armv7-m": "armv7-m",
-    "armv7e-m": "armv7e-m",
-    "armv7e-mf": "armv7e-mf",
-    "armv7k": "armv7k",
-    "armv8-m": "armv8-m",
-    "cortex-r52": "cortex-r52",
-    "cortex-r82": "cortex-r82",
-    "i386": "i386",
-    "mips64": "mips64",
-    "ppc": "ppc",
-    "ppc32": "ppc32",
-    "ppc64le": "ppc64le",
-    "riscv32": "riscv32",
-    "riscv64": "riscv64",
-    "s390x": "s390x",
-    "wasm32": "wasm32",
-    "wasm64": "wasm64",
-    "x86_32": "x86_32",
-    "x86_64": "x86_64",
-    # keep-sorted end
-}
-
-# The names of the `@platforms//cpu` constraint values.
-#
-# The labels are absolute, because `py_cc_toolchain` uses the map in the
-# repositories of the toolchains.
-cpu_select_map = {
-    str(Label("@platforms//cpu:" + cpu)): cpu
-    for cpu in _platform_machine_values
-} | {
+    "@platforms//cpu:arm64_32": "arm64_32",
+    "@platforms//cpu:arm64e": "arm64e",
+    "@platforms//cpu:armv6-m": "armv6-m",
+    "@platforms//cpu:armv7": "armv7",
+    "@platforms//cpu:armv7-m": "armv7-m",
+    "@platforms//cpu:armv7e-m": "armv7e-m",
+    "@platforms//cpu:armv7e-mf": "armv7e-mf",
+    "@platforms//cpu:armv7k": "armv7k",
+    "@platforms//cpu:armv8-m": "armv8-m",
+    "@platforms//cpu:cortex-r52": "cortex-r52",
+    "@platforms//cpu:cortex-r82": "cortex-r82",
+    "@platforms//cpu:i386": "i386",
+    "@platforms//cpu:mips64": "mips64",
+    "@platforms//cpu:ppc": "ppc",
+    "@platforms//cpu:ppc32": "ppc32",
+    "@platforms//cpu:ppc64le": "ppc64le",
+    "@platforms//cpu:riscv32": "riscv32",
+    "@platforms//cpu:riscv64": "riscv64",
+    "@platforms//cpu:s390x": "s390x",
+    "@platforms//cpu:wasm32": "wasm32",
+    "@platforms//cpu:wasm64": "wasm64",
+    "@platforms//cpu:x86_32": "x86_32",
+    "@platforms//cpu:x86_64": "x86_64",
+    # The value is empty string if it cannot be determined:
+    # https://docs.python.org/3/library/platform.html#platform.machine
     _DEFAULT: "",
 }
 
@@ -169,6 +156,15 @@ _platform_system_values = {
     "windows": "Windows",
 }
 
+platform_system_select_map = {
+    "@platforms//os:{}".format(bazel_os): py_system
+    for bazel_os, py_system in _platform_system_values.items()
+} | {
+    # The value is empty string if it cannot be determined:
+    # https://docs.python.org/3/library/platform.html#platform.machine
+    _DEFAULT: "",
+}
+
 # The copy of SO [answer](https://stackoverflow.com/a/13874620) containing
 # all of the platforms:
 # ┍━━━━━━━━━━━━━━━━━━━━━┯━━━━━━━━━━━━━━━━━━━━━┑
@@ -231,10 +227,9 @@ os_name_select_map = {
     _DEFAULT: "posix",
 }
 
-# The names of the `@platforms//os` constraint values that the env has values
-# for.
+# The names of the `@platforms//os` constraint values that have values above.
 os_select_map = {
-    str(Label("@platforms//os:" + os)): os
+    "@platforms//os:" + os: os
     for os in (
         _platform_machine_os_values.keys() +
         _platform_system_values.keys() +
@@ -244,25 +239,10 @@ os_select_map = {
     _DEFAULT: "",
 }
 
-def platform_machine(*, os, cpu):
-    """Return the `platform_machine` value that Python reports.
-
-    Args:
-        os: {type}`str` the `@platforms//os` name, may be empty.
-        cpu: {type}`str` the `@platforms//cpu` name.
-
-    Returns:
-        {type}`str` the value or an empty string if it cannot be determined:
-        https://docs.python.org/3/library/platform.html#platform.machine
-    """
-    os_values = _platform_machine_os_values.get(os, {})
-    return os_values.get(cpu, _platform_machine_values.get(cpu, ""))
-
 def platform_env(*, os, cpu):
     """Return the markers that depend on the target OS and CPU.
 
-    This is the single place where the `@platforms` names are mapped to the
-    marker values, for both the repository and the analysis phase.
+    This is used for both the repository and the analysis phase.
 
     Args:
         os: {type}`str` the `@platforms//os` name, may be empty.
@@ -270,22 +250,22 @@ def platform_env(*, os, cpu):
 
     Returns:
         {type}`dict[str, str]` the `os_name`, `platform_machine`,
-        `platform_system` and `sys_platform` values, where the values that
-        cannot be determined are empty, except for `os_name`, which is `posix`.
+        `platform_system` and `sys_platform` values.
     """
+    os_key = "@platforms//os:" + os
+    machine = _platform_machine_os_values.get(os, {}).get(cpu)
+    if machine == None:
+        machine = _get(platform_machine_select_map, "@platforms//cpu:" + cpu)
+
     return {
-        "os_name": os_name_select_map.get(
-            "@platforms//os:" + os,
-            os_name_select_map[_DEFAULT],
-        ),
-        "platform_machine": platform_machine(os = os, cpu = cpu),
-        # The value is empty string if it cannot be determined:
-        # https://docs.python.org/3/library/platform.html#platform.system
-        "platform_system": _platform_system_values.get(os, ""),
-        # For lack of a better option, use empty string. No standard doc/spec
-        # about sys_platform value.
-        "sys_platform": _sys_platform_values.get(os, ""),
+        "os_name": _get(os_name_select_map, os_key),
+        "platform_machine": machine,
+        "platform_system": _get(platform_system_select_map, os_key),
+        "sys_platform": _get(sys_platform_select_map, os_key),
     }
+
+def _get(select_map, key):
+    return select_map.get(key, select_map[_DEFAULT])
 
 def env(*, env = None, os, arch, python_version = "", extra = None):
     """Return an env target platform

@@ -1,8 +1,34 @@
+load("//python:py_library.bzl", "py_library")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 
 package(default_visibility = ["//:__subpackages__"])
 
 exports_files(["dependency_resolver.py"])
+
+# For unit tests; compile_pip_requirements uses the source file directly.
+py_library(
+    name = "lib",
+    srcs = ["dependency_resolver.py"],
+    # LINT.IfChange(resolver_deps)
+    deps = [
+        "//python/runfiles",
+        "@pypi__build//:lib",
+        "@pypi__click//:lib",
+        "@pypi__colorama//:lib",
+        "@pypi__importlib_metadata//:lib",
+        "@pypi__more_itertools//:lib",
+        "@pypi__packaging//:lib",
+        "@pypi__pep517//:lib",
+        "@pypi__pip//:lib",
+        "@pypi__pip_tools//:lib",
+        "@pypi__pyproject_hooks//:lib",
+        "@pypi__setuptools//:lib",
+        "@pypi__tomli//:lib",
+        "@pypi__typing_extensions//:lib",
+        "@pypi__zipp//:lib",
+    ],
+    # LINT.ThenChange(//python/private/pypi/pip_compile.bzl:resolver_deps)
+)
 
 distribution_filegroup(
     name = "distribution",

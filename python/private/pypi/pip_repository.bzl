@@ -188,9 +188,12 @@ def _pip_repository_impl(rctx):
             # ensure that only the locked distributions can be used.
             digests = sorted({src.digest: None for src in whl.srcs})
             if all(digests):
+                # NOTE: the requirement of a direct URL sdist already has its
+                # hash.
                 selected_requirements[whl.name] = " ".join([requirement.requirement_line] + [
                     "--hash={}".format(d)
                     for d in digests
+                    if "--hash={}".format(d) not in requirement.requirement_line
                 ])
 
     bzl_packages = sorted(selected_requirements.keys())

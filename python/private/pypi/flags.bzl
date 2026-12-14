@@ -23,9 +23,9 @@ load("//python/private:common_labels.bzl", "labels")
 load(":env_marker_info.bzl", "EnvMarkerInfo")
 load(
     ":pep508_env.bzl",
-    "cpu_select_map",
     "os_select_map",
     "platform_env",
+    "platform_machine_select_map",
 )
 
 def define_pypi_internal_flags(name):
@@ -41,7 +41,8 @@ def define_pypi_internal_flags(name):
 def _default_env_marker_config(**kwargs):
     _env_marker_config(
         os = select(os_select_map),
-        cpu = select(cpu_select_map),
+        # The values are the names of the CPUs.
+        cpu = select(platform_machine_select_map),
         platform_release = select({
             "@platforms//os:osx": "USE_OSX_VERSION_FLAG",
             "//conditions:default": "",

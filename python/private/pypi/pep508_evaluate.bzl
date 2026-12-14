@@ -20,14 +20,13 @@ to evaluate what is known when the repositories are created (e.g. the `extra`)
 and to leave the rest for the analysis phase.
 
 The values are compared as they are, the same as `packaging` and `uv` do it,
-e.g. `arm64` and `aarch64` are not the same `platform_machine`. The env has to
-have the value that Python reports on the target platform, see
-`pep508_env.bzl`.
+e.g. `arm64` and `aarch64` are not the same `platform_machine`.
 """
 
 load("@bazel_skylib//lib:types.bzl", "types")
 load("@pypackaging.bzl", "pypackaging")
 
+# LINT.IfChange(marker_escapes)
 # The characters that the parser does not accept as they are in a string
 # literal. The backslash has to be the first one, so that the backslashes of
 # the other escape sequences are not escaped again.
@@ -37,6 +36,7 @@ _ESCAPES = [
     ("\r", "\\r"),
     ("\000", "\\x00"),
 ]
+# LINT.ThenChange(//python/private/pypi/pep508_deps.bzl:marker_escapes)
 
 def evaluate(marker, *, env, strict = True):
     """Evaluate the marker against a given env.
@@ -63,22 +63,24 @@ def evaluate(marker, *, env, strict = True):
 
     # The parser decodes the escape sequences of the string literals, but the
     # serializer does not encode them back.
-    return pypackaging.markers.to_string(_escape_string_literals(
+    return pypackaging.markers.to_string(_map_comparisons(
         result,
+        _with_escaped_strings,
         max_depth = len(marker),
     ))
 
-def _escape_string_literals(tree, *, max_depth):
-    """Copy the parsed marker with string literals re-escaped.
+def _map_comparisons(tree, fn, *, max_depth):
+    """Copy the parsed marker with a function applied to each comparison.
 
     Args:
         tree: {type}`list[tuple | list | str]` the parsed marker.
+        fn: {type}`callable` it is called with a `(lhs, op, rhs)` comparison
+            tuple and returns the tuple to use instead.
         max_depth: {type}`int` the upper bound for the number of the
             parenthesized expressions in the marker.
 
     Returns:
-        {type}`list[tuple | list | str]` a copy of the parsed marker with
-        string operands escaped.
+        {type}`list[tuple | list | str]` a copy of the parsed marker.
     """
     result = []
 
@@ -95,7 +97,7 @@ def _escape_string_literals(tree, *, max_depth):
                 dst.append(nested)
                 todo.append((item, nested))
             elif types.is_tuple(item):
-                dst.append(_with_escaped_strings(item))
+                dst.append(fn(item))
             else:
                 dst.append(item)
 
@@ -133,6 +135,11 @@ def _escaped(value):
     escaped = value.value
     for char, escape in _ESCAPES:
         escaped = escaped.replace(char, escape)
+
+    # A literal cannot be quoted when it has both quote characters, so one of
+    # them is written as an escape sequence.
+    if "\"" in escaped and "'" in escaped:
+        escaped = escaped.replace("'", "\\x27")
     if escaped == value.value:
         return value
 

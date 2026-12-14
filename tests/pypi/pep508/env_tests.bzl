@@ -3,8 +3,6 @@
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load(
     "//python/private/pypi:pep508_env.bzl",  # buildifier: disable=bzl-visibility
-    "cpu_select_map",
-    "os_select_map",
     "platform_env",
     pep508_env = "env",
 )
@@ -127,24 +125,6 @@ def _test_env_platform_machine_override(env):
     env.expect.that_str(got["platform_machine"]).equals("custom")
 
 _tests.append(_test_env_platform_machine_override)
-
-def _test_select_maps(env):
-    """Test that the select maps return the names of the constraint values."""
-    env.expect.that_dict(os_select_map).contains_at_least({
-        str(Label("@platforms//os:linux")): "linux",
-        str(Label("@platforms//os:netbsd")): "netbsd",
-        str(Label("@platforms//os:osx")): "osx",
-        str(Label("@platforms//os:windows")): "windows",
-        "//conditions:default": "",
-    })
-    env.expect.that_dict(cpu_select_map).contains_at_least({
-        str(Label("@platforms//cpu:aarch64")): "aarch64",
-        str(Label("@platforms//cpu:x86_32")): "x86_32",
-        str(Label("@platforms//cpu:x86_64")): "x86_64",
-        "//conditions:default": "",
-    })
-
-_tests.append(_test_select_maps)
 
 def _test_platform_env(env):
     """Test the values that the analysis phase gets from the OS and the CPU."""
