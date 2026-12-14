@@ -16,7 +16,6 @@ load(
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
     "group_nodes",
-    "whl_extra_label",
 )
 load(":pep508_deps.bzl", "deps", "deps_cache", "parse_requires_dist")
 
@@ -56,9 +55,6 @@ def whl_library_deps_targets(
     * `pkg`, `[]`, `[<extra>]` and `whl`, which are created by this macro. The
       `[<extra>]` targets are created for all of the extras that are provided
       or requested and the `[]` target is always created.
-    * `_whl[]` and `_whl[<extra>]`, which are the wheels of the `[]` and
-      `[<extra>]` targets and their dependencies. The hub creates its `whl`
-      target from them.
     * `srcs`, which this macro wraps and which can be any target with
       `PyInfo`, e.g. a rule that installs the wheel to a directory in a build
       action.
@@ -84,7 +80,7 @@ def whl_library_deps_targets(
             created, and then there are no warnings about the requested
             extras that are not provided.
         extras: {type}`list[str]` The list of requested extras. The `pkg`
-            and `whl` targets include them, which is how the extras are used
+            target includes them, which is how the extras are used
             when there is no hub repository to select them, e.g. when using a
             vendored `requirements.bzl`. The `[<extra>]` targets are also
             created for the requested extras that the package does not
@@ -201,13 +197,14 @@ def whl_library_deps_targets(
         # point at the srcs targets so that the group implementation can use them. We don't
         # need any of the extra targets, so just create the aliases.
         aliases = aliases | {
-            targets.whl.name: targets.whl.actual,
+            targets.whl.name: repo_label(WHEEL_FILE),
         } | {
             lib.name: repo_label(PY_SRCS_LABEL)
             for lib in targets.libraries
         } | {
             lib.whl_name: repo_label(WHEEL_FILE)
             for lib in targets.libraries
+            if lib.whl_name
         }
 
     for alias, actual in aliases.items():
@@ -217,9 +214,10 @@ def whl_library_deps_targets(
             visibility = visibility,
         )
 
-    if py_library_label != PY_LIBRARY_PUBLIC_LABEL:
+    if label_tmpl:
         _legacy_members(
             libraries = targets.libraries,
+            whl = targets.whl.name,
             group = label_tmpl,
             visibility = visibility,
             native = native,
@@ -237,6 +235,7 @@ def whl_library_deps_targets(
         requires_dist = requires_dist,
         include = include,
         libraries = targets.libraries,
+        base = targets.whl.base,
         deps_with_extras = deps_with_extras,
         available_extras = _available_extras(hub_extras, nodes, py_library_label),
         deps_without_extras = deps_without_extras,
@@ -255,15 +254,28 @@ def whl_library_deps_targets(
     else:
         select_fn = select
 
-    if hasattr(native, "filegroup"):
-        _whl_filegroups(
-            libraries = targets.libraries,
-            package_deps = package_deps,
-            settings = settings,
-            whl = repo_label(WHEEL_FILE),
-            label = lambda dep: _pkg_label(dep_template, dep, WHEEL_FILE_PUBLIC_LABEL, whl_extra_label),
-            select = select_fn,
-            native = native,
+    # In the legacy mode the group library uses the wheels of each of its
+    # members, so the extras that are members have a target with their wheels.
+    for name, whl_name, visibility in [
+        (WHEEL_FILE_PUBLIC_LABEL, targets.whl.name, targets.whl.visibility),
+    ] + [
+        (lib.name, lib.whl_name, lib.visibility)
+        for lib in targets.libraries
+        if lib.whl_name
+    ] if hasattr(native, "filegroup") else []:
+        # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
+        # The transitive dependencies are available via the `data` attribute.
+        native.filegroup(
+            name = whl_name,
+            srcs = [repo_label(WHEEL_FILE)],
+            data = _deps(
+                deps = [],
+                package_deps = package_deps[name],
+                settings = settings,
+                label = lambda dep: dep_template.format(name = dep.partition("[")[0], target = WHEEL_FILE_PUBLIC_LABEL),
+                select = select_fn,
+            ),
+            visibility = visibility,
         )
 
     if hasattr(rules, "py_library"):
@@ -272,7 +284,7 @@ def whl_library_deps_targets(
             package_deps = package_deps,
             settings = settings,
             srcs = repo_label(PY_SRCS_LABEL),
-            label = lambda dep: _pkg_label(dep_template, dep, PY_LIBRARY_PUBLIC_LABEL, extra_label),
+            label = lambda dep: _pkg_label(dep_template, dep),
             select = select_fn,
             tags = tags,
             rules = rules,
@@ -291,11 +303,6 @@ def whl_library_deps_targets(
         warn = lambda msg: rules.warn(msg),
     )
     _pkg(targets.pkg, targets.pkg.visibility, pkg_deprecation, repo_label(PY_SRCS_LABEL), tags, native, rules)
-    native.alias(
-        name = targets.whl.name,
-        actual = targets.whl.actual,
-        visibility = targets.whl.visibility,
-    )
 
 def _pkg(pkg, visibility, deprecation, srcs, tags, native, rules):
     if not deprecation:
@@ -361,20 +368,17 @@ def _extras_targets(
     # in the hub, then none of the targets depend on the packages of the
     # group and the hub adds the group library to them.
     is_legacy = py_library_label != PY_LIBRARY_PUBLIC_LABEL
+    is_base_member = is_legacy and "" in members
 
     def _library(target, extras, member = ""):
         is_member = member in members
         impl = "_" if is_legacy and is_member and target != py_library_label else ""
-        if target == py_library_label:
-            public = (PY_LIBRARY_PUBLIC_LABEL, WHEEL_FILE_PUBLIC_LABEL)
-        elif impl:
-            public = (target, WHEEL_FILE_IMPL_LABEL + target)
-        else:
-            public = None
         return struct(
             name = impl + target,
-            whl_name = whl_file_label if target == py_library_label else impl + WHEEL_FILE_IMPL_LABEL + target,
-            public = public,
+            # The public target of a member in the legacy mode.
+            public = PY_LIBRARY_PUBLIC_LABEL if target == py_library_label else (target if impl else None),
+            # The group library uses the wheels of the extras that are members.
+            whl_name = "_" + WHEEL_FILE_IMPL_LABEL + target if impl else None,
             extras = [e for e in extras if provides_extra == None or e in provided_extras],
             excludes = nodes.keys() if is_member or (members and not is_legacy) else [],
             visibility = impl_vis if is_member or not is_legacy else visibility,
@@ -384,16 +388,14 @@ def _extras_targets(
     # The target of the requested extras is the first one, so that the names of
     # the settings do not depend on the other extras.
     requested = extra_label(",".join(requested_extras))
-    if is_legacy and "" in members:
+    if is_base_member:
         # The member is only usable through the group library, so `[]` is
         # the same as `pkg` and includes the requested extras.
         requested = py_library_label
         pkg = struct(name = extra_label(""), actual = ":" + PY_LIBRARY_PUBLIC_LABEL, visibility = visibility)
-        whl = struct(name = whl_extra_label(""), actual = ":" + WHEEL_FILE_PUBLIC_LABEL, visibility = visibility)
     else:
         pkg_vis = visibility if is_legacy else impl_vis
         pkg = struct(name = PY_LIBRARY_PUBLIC_LABEL, actual = ":" + requested, visibility = pkg_vis)
-        whl = struct(name = WHEEL_FILE_PUBLIC_LABEL, actual = ":" + WHEEL_FILE_IMPL_LABEL + requested, visibility = pkg_vis)
 
     libraries = [_library(requested, requested_extras, member = requested[1:-1] if requested != py_library_label else "")]
     for extra in sorted(provided_extras.keys() + unknown_extras):
@@ -402,6 +404,13 @@ def _extras_targets(
     if requested not in (extra_label(""), py_library_label):
         libraries.append(_library(extra_label(""), []))
 
+    # The wheels are of the package without extras, which is the same as `pkg`
+    # for a member in the legacy mode.
+    whl = struct(
+        name = whl_file_label if is_base_member else WHEEL_FILE_PUBLIC_LABEL,
+        base = requested if is_base_member else extra_label(""),
+        visibility = visibility if is_legacy and not is_base_member else impl_vis,
+    )
     return struct(libraries = libraries, requested = requested, pkg = pkg, whl = whl)
 
 def _warn_unknown_extras(name, unknown_extras, dep_template, tags, warn):
@@ -508,33 +517,30 @@ def _available_extras(hub_extras, nodes, py_library_label):
         ]
     return available
 
-def _legacy_members(*, libraries, group, visibility, native, rules):
+def _legacy_members(*, libraries, whl, group, visibility, native, rules):
     # In the legacy mode the public targets of the members are the group
     # library together with the target of the member, because a member with
     # a marker is not in the group library on all of the platforms.
     for lib in libraries:
-        if not lib.public:
-            continue
-        pkg, whl = lib.public
-        if hasattr(rules, "py_library"):
+        if lib.public and hasattr(rules, "py_library"):
             rules.py_library(
-                name = pkg,
+                name = lib.public,
                 deps = [":" + lib.name, group.format(PY_LIBRARY_PUBLIC_LABEL)],
                 visibility = visibility,
             )
-        if hasattr(native, "filegroup"):
-            # The wheel of the package is the only default output, the group
-            # library only has the wheels of the members as `data`. The
-            # targets are also `data`, because a `filegroup` does not forward
-            # the `data` runfiles of its `srcs` without
-            # `--incompatible_filegroup_runfiles_for_data`.
-            wheels = [":" + lib.whl_name, group.format(WHEEL_FILE_PUBLIC_LABEL)]
-            native.filegroup(
-                name = whl,
-                srcs = wheels,
-                data = wheels,
-                visibility = visibility,
-            )
+    if whl == WHEEL_FILE_IMPL_LABEL and hasattr(native, "filegroup"):
+        # The wheel of the package is the only default output, the group
+        # library only has the wheels of the members as `data`. The targets
+        # are also `data`, because a `filegroup` does not forward the `data`
+        # runfiles of its `srcs` without
+        # `--incompatible_filegroup_runfiles_for_data`.
+        wheels = [":" + whl, group.format(WHEEL_FILE_PUBLIC_LABEL)]
+        native.filegroup(
+            name = WHEEL_FILE_PUBLIC_LABEL,
+            srcs = wheels,
+            data = wheels,
+            visibility = visibility,
+        )
 
 def _py_libraries(*, libraries, package_deps, settings, srcs, label, select, tags, rules):
     for lib in libraries:
@@ -565,12 +571,24 @@ def _parse_requires_dist(
         requires_dist,
         include,
         libraries,
+        base,
         deps_with_extras,
         available_extras,
         deps_without_extras):
     reqs = parse_requires_dist(requires_dist)
     cache = deps_cache(include)
-    return {
+
+    # The wheels of a dependency are the same with and without its extras, so
+    # the `whl` target does not need to tell them apart.
+    lib = [lib for lib in libraries if lib.name == base][0]
+    whl = {WHEEL_FILE_PUBLIC_LABEL: deps(
+        name = normalize_name(name),
+        reqs = reqs,
+        cache = cache,
+        excludes = lib.excludes,
+        extras = lib.extras,
+    )}
+    return whl | {
         lib.name: deps(
             name = normalize_name(name),
             reqs = reqs,
@@ -614,31 +632,14 @@ def _config_settings(package_deps, rules, **kwargs):
             )
     return settings
 
-def _pkg_label(dep_template, dep, target, extra_target):
+def _pkg_label(dep_template, dep):
     # The dependencies on the extras are returned as `foo[bar]` and the ones
     # that need the package without extras as `foo[]`.
     dep_name, _, extra = dep.partition("[")
     return dep_template.format(
         name = dep_name,
-        target = extra_target(extra.rstrip("]")) if extra else target,
+        target = extra_label(extra.rstrip("]")) if extra else PY_LIBRARY_PUBLIC_LABEL,
     )
-
-def _whl_filegroups(*, libraries, package_deps, settings, whl, label, select, native):
-    for lib in libraries:
-        # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
-        # The transitive dependencies are available via the `data` attribute.
-        native.filegroup(
-            name = lib.whl_name,
-            srcs = [whl],
-            data = _deps(
-                deps = [],
-                package_deps = package_deps[lib.name],
-                settings = settings,
-                label = label,
-                select = select,
-            ),
-            visibility = lib.visibility,
-        )
 
 def _deps(deps, package_deps, settings, label, select):
     deps = [] + deps + [label(d) for d in sorted(package_deps.deps)]

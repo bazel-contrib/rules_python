@@ -480,11 +480,12 @@ def _test_legacy_dependency_on_an_extra_member(env):
     expect_cycle(env, build_graph(packages = packages, lock = lock, legacy = True))
 
     # The package that depends on an extra that is a member gets the whole
-    # group, also through the targets with the wheels.
+    # group. The `whl` target only has the wheels of the dependencies without
+    # their extras.
     graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a[x]", "b[y]"]}, legacy = True)
     expect_no_cycle(env, graph)
-    for target in ["pkg", "whl"]:
-        expect_closure(env, graph, "user", {"linux": ["a", "b", "user"]}, target = target)
+    expect_closure(env, graph, "user", {"linux": ["a", "b", "user"]}, target = "pkg")
+    expect_closure(env, graph, "user", {"linux": ["a", "user"]}, target = "whl")
 
 _tests.append(_test_legacy_dependency_on_an_extra_member)
 
@@ -512,13 +513,8 @@ def _test_extras(env):
     })
     env.expect.that_collection(graph.warnings).contains_exactly([])
 
-    # The `whl` target has the wheels of the extras that are locked for the
-    # platform.
-    expect_closure(env, graph, "a", {
-        "linux": ["a", "b"],
-        "osx": ["a", "b", "c"],
-        "windows": ["a"],
-    }, target = "whl")
+    # The `whl` target has the wheels of the package without extras.
+    expect_closure(env, graph, "a", {"linux": ["a"], "osx": ["a"], "windows": ["a"]}, target = "whl")
 
     # The targets of the extras are the package without extras on the
     # platforms that the extra is not locked for.
