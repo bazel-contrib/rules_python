@@ -420,6 +420,60 @@ def _test_requested_extras(env):
 
 _tests.append(_test_requested_extras)
 
+def _test_requested_extras_multiple(env):
+    alias_calls = []
+    py_library_calls = []
+    filegroup_calls = []
+
+    # This is `foo[extra1,extra2]` in the lock file.
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "foo",
+        dep_template = "@pip_{name}//:{target}",
+        requires_dist = [
+            "base",
+            "dep1; extra == 'extra1'",
+            "dep2; extra == 'extra2'",
+            "dep3; extra == 'extra3'",
+        ],
+        provides_extra = ["extra1", "extra2", "extra3"],
+        extras = ["extra2", "extra1"],
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
+            alias = lambda **kwargs: alias_calls.append(kwargs),
+        ),
+        rules = struct(
+            py_library = lambda **kwargs: py_library_calls.append(kwargs),
+            env_marker_setting = lambda **kwargs: None,
+            warn = lambda msg: None,
+        ),
+    )
+
+    # The `pkg` target has the dependencies of all of the requested extras,
+    # the `[]` target has none of them and each `[<extra>]` target has the
+    # dependencies of the package and of that extra only.
+    env.expect.that_collection(alias_calls).contains_exactly([])
+    env.expect.that_collection([
+        (c["name"], c["deps"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("pkg", ["srcs", "@pip_base//:pkg", "@pip_dep1//:pkg", "@pip_dep2//:pkg"]),
+        ("[]", ["srcs", "@pip_base//:pkg"]),
+        ("[extra1]", ["srcs", "@pip_base//:pkg", "@pip_dep1//:pkg"]),
+        ("[extra2]", ["srcs", "@pip_base//:pkg", "@pip_dep2//:pkg"]),
+        ("[extra3]", ["srcs", "@pip_base//:pkg", "@pip_dep3//:pkg"]),
+    ])
+    env.expect.that_collection([
+        (c["name"], c["data"])
+        for c in filegroup_calls
+    ]).contains_exactly([
+        ("whl", ["@pip_base//:whl", "@pip_dep1//:whl", "@pip_dep2//:whl"]),
+    ])
+
+_tests.append(_test_requested_extras_multiple)
+
 def _test_requested_extras_not_known(env):
     alias_calls = []
     warnings = []
