@@ -95,7 +95,7 @@ def _test_simple(env):
 _tests.append(_test_simple)
 
 def _test_index_order_does_not_depend_on_cache(env):
-    """The first index in the declared order wins, even if a later one is cached."""
+    """The first declared index wins, even if a later one is cached."""
 
     def read_simpleapi(url, parse_index, **kwargs):
         _ = kwargs  # buildifier: disable=unused-variable

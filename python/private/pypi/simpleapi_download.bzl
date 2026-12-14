@@ -87,17 +87,16 @@ def simpleapi_download(
     }
 
     read_simpleapi = read_simpleapi or _read_simpleapi
-    read = lambda urls, versions, parse_index = False, allow_fail = False: _read_pages(
+    read = lambda urls, versions, **kwargs: _read_pages(
         ctx,
         urls = urls,
         versions = versions,
-        parse_index = parse_index,
-        allow_fail = allow_fail,
         read_simpleapi = read_simpleapi,
         cache = cache,
         get_auth = get_auth,
         attr = attr,
         block = not parallel_download,
+        **kwargs
     )
 
     # The index URLs may be templates, which are stored as is in the facts,
@@ -198,8 +197,8 @@ def _read_pages(
         urls,
         versions,
         read_simpleapi,
-        block,
-        allow_fail,
+        parse_index = False,
+        allow_fail = False,
         **kwargs):
     """Read the pages in parallel and return the output of each that succeeded.
 
@@ -210,7 +209,7 @@ def _read_pages(
             `read_simpleapi` for each key. The pages of the other keys are
             not stored as facts.
         read_simpleapi: the function to read the Simple API.
-        block: {type}`bool` whether to download one page at a time.
+        parse_index: {type}`bool` whether the pages are index root pages.
         allow_fail: {type}`bool` whether a page that fails to download is
             left out instead of failing the evaluation.
         **kwargs: passed to `read_simpleapi`.
@@ -227,12 +226,12 @@ def _read_pages(
             ctx = ctx,
             url = url,
             versions = versions.get(key),
-            block = block,
+            parse_index = parse_index,
             **kwargs
         )
 
-    # If we use `block` == False, then this second loop collects the results
-    # that were being downloaded in parallel.
+    # With `block = False`, this second loop collects the results that were
+    # being downloaded in parallel.
     pages = {}
     for key, result in results.items():
         if hasattr(result, "wait"):
