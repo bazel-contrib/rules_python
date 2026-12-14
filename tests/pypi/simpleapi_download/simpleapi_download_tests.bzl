@@ -693,6 +693,21 @@ def _test_locked_hubs_with_different_indexes(env):
 
 _tests.append(_test_locked_hubs_with_different_indexes)
 
+def _test_locked_empty_index_root(env):
+    """An index root page without packages does not stop the evaluation."""
+    pages = dict(_INDEXES)
+    pages[_EXTRA + "/"] = ""
+    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
+
+    contents = _download_locked(
+        mctx,
+        {"foo": {"1.0": sorted([_FOO_SDIST, _FOO_WHL])}},
+    )
+
+    env.expect.that_dict(contents).contains_exactly({"foo": _FOO_1_0})
+
+_tests.append(_test_locked_empty_index_root)
+
 _BAR_WHL = "sha256:" + "e" * 64
 
 # The locked files of `foo==1.0` are split between the indexes and `bar` is

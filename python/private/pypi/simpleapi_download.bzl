@@ -255,6 +255,10 @@ def _find_indexes(
     # inserted before downloads, so its order depends on what is cached.
     for index_url in index_urls:
         result = results[index_url]
+        if not result.success:
+            # A failed read has no output, the package is not on this index.
+            continue
+
         for pkg in sources:
             if result.output.get(pkg):
                 found_on_index.setdefault(pkg, []).append(index_url)
@@ -630,12 +634,11 @@ def _read_index_result(ctx, *, result, output, cache, cache_key, parse_index):
 
     content = ctx.read(output)
 
+    # An index root page without packages is a successful read with an empty
+    # result, so that the other indexes are still searched.
     output = parse_simpleapi_html(content = content, parse_index = parse_index)
-    if output:
-        cache.setdefault(cache_key, output)
-        return struct(success = True, output = output)
-    else:
-        return struct(success = False)
+    cache.setdefault(cache_key, output)
+    return struct(success = True, output = output)
 
 def _with_index_url(index_url, values):
     if not values:
