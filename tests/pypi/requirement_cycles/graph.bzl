@@ -390,7 +390,6 @@ def _whl_library(
         # The extras are passed to the whl repositories.
         extras = list(extras),
         include = all_locked.keys(),
-        deps_without_extras = graph.deps_without_extras,
         dep_template = dep_template,
         group_name = group_name,
         group_deps = groups.get(group_name, []),
@@ -455,7 +454,7 @@ def _group_libraries(graph, *, package, repo_prefix, groups):
 # creating targets: the real macros that it calls get mocked `native` and
 # `rules` structs, which record the targets in the graph.
 # buildifier: disable=unnamed-macro
-def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_without_extras = False):
+def build_graph(*, packages, lock = None, groups = {}, legacy = False):
     """Create the targets of the packages and return their dependencies.
 
     Args:
@@ -472,9 +471,6 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_with
         legacy: {type}`bool` create the targets like the vendored
             `requirements.bzl` does, where there is no hub repository and a
             whl repository per package.
-        deps_without_extras: {type}`bool` create the targets like the hub of
-            a `uv.lock` file does, where the dependencies that are written
-            without extras use the packages without extras.
 
     Returns:
         A struct with the graph to be used with the functions in this file.
@@ -502,7 +498,6 @@ def build_graph(*, packages, lock = None, groups = {}, legacy = False, deps_with
         locked = locked,
         # bool: whether the graph models legacy vendored repos without a hub.
         legacy = legacy,
-        deps_without_extras = deps_without_extras,
     )
 
     all_locked = {}
@@ -833,9 +828,7 @@ def installed(graph, name, platform):
     The package is installed with the extras that are locked for it on the
     platform. Like in the hub repository, the dependencies of a package are
     the locked packages with their locked extras, the extras in the
-    `Requires-Dist` are not used. If the graph is created with
-    `deps_without_extras`, the dependencies that are written without extras
-    are installed without extras.
+    `Requires-Dist` are not used.
 
     Args:
         graph: the value returned by `build_graph`.
@@ -848,49 +841,23 @@ def installed(graph, name, platform):
     locked = graph.locked[platform]
     env = PLATFORMS[platform].env
     name = normalize_name(name)
-
-    # The packages and whether they are installed with their locked extras.
-    seen = {(name, True): None}
-    queue = [(name, True)]
-    for _ in range(2 * len(locked) + 1):
+    seen = {name: None}
+    queue = [name]
+    for _ in range(len(locked) + 1):
         next_queue = []
-        for node, with_extras in queue:
+        for node in queue:
             pkg = graph.versions[node][locked[node].version]
-            extras = list(locked[node].extras) if with_extras else []
-
-            # The package may request its own extras, which the targets
-            # resolve, e.g. `a[x]; extra != "never"`.
-            extras = _self_extras(pkg, node, env, extras)
             for line in pkg.requires_dist:
                 req = requirement(line)
-                if req.name_ == node or req.name_ not in locked:
+                if req.name_ in seen or req.name_ not in locked:
                     continue
-                if req.marker and not _any_extra(req.marker, env, extras):
+                if req.marker and not _any_extra(req.marker, env, locked[node].extras):
                     continue
-                dep = (req.name_, bool(req.extras) or not graph.deps_without_extras)
-                if dep not in seen:
-                    seen[dep] = None
-                    next_queue.append(dep)
+                seen[req.name_] = None
+                next_queue.append(req.name_)
         queue = next_queue
 
-    return sorted({node: None for node, _ in seen})
-
-def _self_extras(pkg, name, env, extras):
-    """Return the extras together with the extras that they request from the package."""
-    extras = {e: None for e in extras}
-    reqs = [requirement(line) for line in pkg.requires_dist]
-    for _ in range(len(reqs) + 1):
-        found = {}
-        for req in reqs:
-            if req.name_ != name:
-                continue
-            if req.marker and not _any_extra(req.marker, env, list(extras)):
-                continue
-            found.update({e: None for e in req.extras if e not in extras})
-        if not found:
-            break
-        extras.update(found)
-    return list(extras)
+    return sorted(seen)
 
 def _any_extra(marker, env, extras):
     """Return whether the marker holds for any of the extras.

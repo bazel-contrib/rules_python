@@ -32,7 +32,6 @@ def whl_library_deps_targets(
         provides_extra = None,
         extras = [],
         include = [],
-        deps_without_extras = False,
         group_deps = [],
         group_name = None,
         dep_template,
@@ -45,16 +44,6 @@ def whl_library_deps_targets(
             warn = _warn,
         )):
     """Create all of the whl_library targets.
-
-    The hub repositories point to the following targets of a whl repository,
-    so anything that is used instead of a whl repository needs to have them:
-    * `pkg`, `[]`, `[<extra>]` and `whl`, which are created by this macro. The
-      `[<extra>]` targets are created for all of the extras that are provided
-      or requested and the `[]` target is always created.
-    * `srcs`, which this macro wraps and which can be any target with
-      `PyInfo`, e.g. a rule that installs the wheel to a directory in a build
-      action.
-    * `whl_file`, `data`, `dist_info` and `extracted_whl_files`.
 
     Args:
         name: {type}`str` The wheel filename
@@ -80,13 +69,6 @@ def whl_library_deps_targets(
             because an unknown extra has no dependencies. A warning is
             printed for them, like `pip` does.
         include: {type}`list[str]` The list of packages to include.
-        deps_without_extras: {type}`bool` Use the `[]` targets for the
-            dependencies that are written without extras in `requires_dist`,
-            e.g. `Requires-Dist: bar` is a dependency on the `[]` target of
-            `bar`. This needs `dep_template` to point to a hub repository,
-            which is where the value comes from. Without it the `pkg`
-            targets of the dependencies are used, which include all of the
-            extras from their requirement lines.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         tags: {type}`list[str]` The tags set on the targets.
@@ -191,8 +173,6 @@ def whl_library_deps_targets(
         requires_dist = requires_dist,
         include = include,
         libraries = targets.libraries,
-        requested = targets.requested,
-        deps_without_extras = deps_without_extras,
     )
 
     settings = _config_settings(
@@ -216,7 +196,7 @@ def whl_library_deps_targets(
             srcs = [repo_label(WHEEL_FILE)],
             data = _deps(
                 deps = [],
-                package_deps = package_deps[WHEEL_FILE_PUBLIC_LABEL],
+                package_deps = package_deps[targets.requested],
                 settings = settings,
                 label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL),
                 select = select_fn,
@@ -230,7 +210,7 @@ def whl_library_deps_targets(
             package_deps = package_deps,
             settings = settings,
             srcs = repo_label(PY_SRCS_LABEL),
-            label = lambda dep: _pkg_label(dep_template, dep),
+            label = lambda dep: dep_template.format(name = dep, target = PY_LIBRARY_PUBLIC_LABEL),
             select = select_fn,
             tags = tags,
             rules = rules,
@@ -338,30 +318,16 @@ def _parse_requires_dist(
         name,
         requires_dist,
         include,
-        libraries,
-        requested,
-        deps_without_extras):
+        libraries):
     reqs = parse_requires_dist(requires_dist)
     cache = deps_cache(include)
-
-    # The wheels of a dependency are the same with and without its extras, so
-    # the `whl` target does not need to tell them apart.
-    lib = [lib for lib in libraries if lib.name == requested][0]
-    whl = {WHEEL_FILE_PUBLIC_LABEL: deps(
-        name = normalize_name(name),
-        reqs = reqs,
-        cache = cache,
-        excludes = lib.excludes,
-        extras = lib.extras,
-    )}
-    return whl | {
+    return {
         lib.name: deps(
             name = normalize_name(name),
             reqs = reqs,
             cache = cache,
             excludes = lib.excludes,
             extras = lib.extras,
-            empty_extras = deps_without_extras,
         )
         for lib in libraries
     }
@@ -395,15 +361,6 @@ def _config_settings(package_deps, rules, **kwargs):
                 **kwargs
             )
     return settings
-
-def _pkg_label(dep_template, dep):
-    # The dependencies without extras are returned as `foo[]`, if they need to
-    # use the package without extras.
-    dep_name, bracket, _ = dep.partition("[")
-    return dep_template.format(
-        name = dep_name,
-        target = extra_label("") if bracket else PY_LIBRARY_PUBLIC_LABEL,
-    )
 
 def _deps(deps, package_deps, settings, label, select):
     deps = [] + deps + [label(d) for d in sorted(package_deps.deps)]
