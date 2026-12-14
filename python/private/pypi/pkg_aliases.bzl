@@ -387,7 +387,6 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_m
             actual = actual,
             all_extras = _all_extras(extras_by_setting, group_extras),
             target = _target,
-            extras_by_setting = extras_by_setting,
             group_name = group_name,
             group_extras = group_extras,
             group_markers = group_markers,
@@ -481,7 +480,7 @@ def _group_wheels(*, actual, group_name, is_member, marker, native, select):
     public = _select({setting: [group] + whl for setting, whl in wheels.items()})
     native.filegroup(name = WHEEL_FILE_PUBLIC_LABEL, srcs = public, data = public)
 
-def _group_targets(*, actual, all_extras, target, extras_by_setting, group_name, group_extras, group_markers, rules, select, select_or_default):
+def _group_targets(*, actual, all_extras, target, group_name, group_extras, group_markers, rules, select, select_or_default):
     """Create the `pkg`, `[]` and `[<extra>]` targets of a package in a group.
 
     The targets of the package in the whl repositories do not depend on any
