@@ -198,7 +198,7 @@ def whl_library_deps_targets(
                 deps = [],
                 package_deps = package_deps[targets.requested],
                 settings = settings,
-                tmpl = dep_template.format(name = "{}", target = WHEEL_FILE_PUBLIC_LABEL),
+                label = lambda dep: dep_template.format(name = dep, target = WHEEL_FILE_PUBLIC_LABEL),
                 select = select_fn,
             ),
             visibility = impl_vis,
@@ -210,7 +210,7 @@ def whl_library_deps_targets(
             package_deps = package_deps,
             settings = settings,
             srcs = repo_label(PY_SRCS_LABEL),
-            tmpl = dep_template.format(name = "{}", target = PY_LIBRARY_PUBLIC_LABEL),
+            label = lambda dep: dep_template.format(name = dep, target = PY_LIBRARY_PUBLIC_LABEL),
             select = select_fn,
             tags = tags,
             rules = rules,
@@ -339,7 +339,7 @@ def _config_settings(package_deps, rules, **kwargs):
             )
     return settings
 
-def _py_libraries(*, libraries, package_deps, settings, srcs, tmpl, select, tags, rules):
+def _py_libraries(*, libraries, package_deps, settings, srcs, label, select, tags, rules):
     for lib in libraries:
         rules.py_library(
             name = lib.name,
@@ -352,7 +352,7 @@ def _py_libraries(*, libraries, package_deps, settings, srcs, tmpl, select, tags
                 deps = [srcs],
                 package_deps = package_deps[lib.name],
                 settings = settings,
-                tmpl = tmpl,
+                label = label,
                 select = select,
             ),
             # Disable precompilation on this wrapper target to prevent duplicate
@@ -362,12 +362,12 @@ def _py_libraries(*, libraries, package_deps, settings, srcs, tmpl, select, tags
             visibility = lib.visibility,
         )
 
-def _deps(deps, package_deps, settings, tmpl, select):
-    deps = [] + deps + [tmpl.format(d) for d in sorted(package_deps.deps)]
+def _deps(deps, package_deps, settings, label, select):
+    deps = [] + deps + [label(d) for d in sorted(package_deps.deps)]
 
     for dep, expression in package_deps.deps_select.items():
         deps = deps + select({
-            ":is_{}_true".format(settings[(dep, expression)]): [tmpl.format(dep)],
+            ":is_{}_true".format(settings[(dep, expression)]): [label(dep)],
             "//conditions:default": [],
         })
 
