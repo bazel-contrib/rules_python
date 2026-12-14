@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Downloads the cross-built release artifacts of a commit from Buildkite.
 
-BazelCI's "release artifacts: Ubuntu" task cross-builds them for every commit
-of main and the release branches and uploads them as artifacts of its job;
-see upload_cross_built.sh. The rules-python-python pipeline is public, so its
-build data and artifacts can be read without a Buildkite token.
+The release artifacts job of .buildkite/pipeline.py cross-builds them in the
+bazel-contrib organization's shared Buildkite pipeline and uploads them as
+artifacts of the job; see cross_build.sh. The pipeline is public, so its build
+data and artifacts can be read without a Buildkite token.
 
 This finds the commit's Buildkite builds through the commit's GitHub statuses,
 keeps those that Buildkite says ran for the commit on main or a release branch
@@ -30,13 +30,14 @@ import urllib.request
 from pathlib import Path
 
 _BUILDKITE = "https://buildkite.com"
-_PIPELINE = "bazel/rules-python-python"
+# The bazel-contrib pipeline that runs .buildkite/pipeline.py.
+_PIPELINE = "bazel-contrib/rules-python"
 _GITHUB_STATUSES = (
     "https://api.github.com/repos/bazel-contrib/rules_python/commits/{}/statuses"
 )
 _BUILD_URL = re.compile(rf"^{_BUILDKITE}/{_PIPELINE}/builds/(\d+)$")
-# BazelCI appends the platform to the task's name, e.g. "... on :ubuntu: ...".
-_JOB_NAME_PREFIX = "release artifacts: Ubuntu on "
+# The key of the job in .buildkite/pipeline.py.
+_JOB_KEY = "release-artifacts"
 _RELEASE_BRANCH = re.compile(r"^(main|release/\d+\.\d+)$")
 
 
@@ -83,7 +84,7 @@ def _trusted_build(number: int, commit: str, allow_pull_requests: bool) -> dict 
 def _release_job(number: int) -> dict | None:
     jobs = _get_json(f"{_BUILDKITE}/{_PIPELINE}/builds/{number}/data/jobs.json")
     for job in jobs["records"]:
-        if (job.get("name") or "").startswith(_JOB_NAME_PREFIX):
+        if job.get("step_key") == _JOB_KEY:
             return job
     return None
 
@@ -149,7 +150,7 @@ def main() -> int:
 
     files = {}
     for artifact in artifacts:
-        # upload_cross_built.sh uploads release-artifacts/<file>.
+        # cross_build.sh uploads release-artifacts/<file>.
         name = Path(artifact["path"]).name
         # The URL redirects to the file in the storage bucket.
         data = _get(f"{_BUILDKITE}{artifact['url']}")

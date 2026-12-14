@@ -3,7 +3,7 @@
 # triple TRIPLE: that Linux files are statically linked, that Linux and Windows
 # files are for the right CPU, and that macOS files don't require a newer macOS
 # than users may have. TRIPLE "cross" checks the files of
-# cross_built_artifacts instead; see upload_cross_built.sh.
+# cross_built_artifacts instead; see cross_build.sh.
 #
 # Usage: dev/release_artifacts/verify.sh TRIPLE
 set -euo pipefail

@@ -61,9 +61,9 @@ cross_compiled_files(
 # i686-pc-windows-msvc, cross-built from Linux x86_64 in one build, with gnullvm
 # instead of MSVC for Windows, and also for s390x glibc; see
 # dev/platforms/cross. Needs
-# --config=release_cross. BazelCI's "release artifacts" task builds it and runs
-# upload_cross_built.sh. hermetic-llvm has no 32-bit Windows target, so the
-# release workflow still builds i686-pc-windows-msvc on Windows.
+# --config=release_cross. The release artifacts job of .buildkite/pipeline.py
+# builds it with cross_build.sh. hermetic-llvm has no 32-bit Windows target, so
+# the release workflow still builds i686-pc-windows-msvc on Windows.
 cross_compiled_files(
     name = "cross_built_artifacts",
     src = ":artifacts_for_release",
@@ -149,8 +149,15 @@ exports_files([
     "generate_artifacts_manifest.py",
 ])
 
-# For the test that the release workflow builds each platform once.
+# For the test that the release workflow builds each platform once, and the
+# test of the Buildkite pipeline.
 exports_files(
-    ["BUILD.bazel"],
-    visibility = ["//tests/workflows:__pkg__"],
+    [
+        "BUILD.bazel",
+        "cross_build.sh",
+    ],
+    visibility = [
+        "//.buildkite:__pkg__",
+        "//tests/workflows:__pkg__",
+    ],
 )

@@ -20,10 +20,10 @@ def _load_workflow(filename: str = "release_build_artifacts.yaml") -> dict:
 
 
 def test_every_dev_platform_is_built_once():
-    """Each platform in dev/platforms is either cross-built by BazelCI or built
-    by one matrix job, and not both.
+    """Each platform in dev/platforms is either cross-built on Buildkite or
+    built by one matrix job, and not both.
 
-    Otherwise, a platform isn't released or is released twice. BazelCI builds
+    Otherwise, a platform isn't released or is released twice. Buildkite builds
     cross_built_artifacts in dev/release_artifacts/BUILD.bazel, with gnullvm
     instead of MSVC for Windows.
     """
@@ -56,7 +56,7 @@ def test_every_dev_platform_is_built_once():
         cross_built.add(platform.replace("-gnullvm", "-msvc"))
 
     # Sets, so that failures list the triples that differ.
-    assert not cross_built & set(triples), "Built by both BazelCI and the matrix"
+    assert not cross_built & set(triples), "Built by both Buildkite and the matrix"
     # cross_built_artifacts also builds platforms beyond dev/platforms, e.g.
     # s390x glibc.
     assert set(platforms) <= cross_built | set(triples)

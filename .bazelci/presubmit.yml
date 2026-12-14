@@ -265,20 +265,6 @@ tasks:
     test_flags:
       <<: *reusable_config_test_flags
       ? "--keep_going"
-  # Cross-builds the release artifacts for macOS, Windows and Linux in one
-  # build and uploads them as artifacts of this job, which the release workflow
-  # downloads; see dev/release_artifacts/upload_cross_built.sh.
-  release_artifacts_ubuntu:
-    name: "release artifacts: Ubuntu"
-    platform: ubuntu2204
-    build_targets:
-      - "//dev/release_artifacts:cross_built_artifacts"
-    build_flags:
-      ? "--config=ci"
-      ? "--config=release_cross"
-      ? "--verbose_failures"
-    post_shell_commands:
-      - "dev/release_artifacts/upload_cross_built.sh"
   ubuntu_workspace:
     <<: *reusable_config
     <<: *common_workspace_flags

@@ -1,9 +1,9 @@
 # Builds all deliverables for a release without publishing them:
 # - `//dev/release_artifacts:artifacts_for_release` for the platforms that
-#   python-build-standalone supports. BazelCI's "release artifacts: Ubuntu"
-#   task cross-builds them from Linux for every commit of main and the release
-#   branches; for releases, the download job downloads the files of the ref's
-#   commit from there; see dev/release_artifacts/download_from_buildkite.py.
+#   python-build-standalone supports. The release artifacts job of
+#   .buildkite/pipeline.py cross-builds them from Linux on Buildkite; for
+#   releases, the download job downloads the files of the ref's commit from
+#   there; see dev/release_artifacts/download_from_buildkite.py.
 #   Only i686-pc-windows-msvc, which the hermetic toolchain doesn't target,
 #   is built here; see dev/release_artifacts/build.sh.
 # - `SHA256SUMS`, `artifacts_manifest.json`, and `artifacts_manifest.bzl` for
@@ -42,7 +42,7 @@ jobs:
       # failure.
       fail-fast: false
       matrix:
-        # The platforms that BazelCI doesn't cross-build; see
+        # The platforms that Buildkite doesn't cross-build; see
         # cross_built_artifacts in dev/release_artifacts/BUILD.bazel.
         include:
           # Cross-compiled; see dev/platforms/BUILD.bazel and
@@ -95,13 +95,13 @@ jobs:
 
   download:
     name: Download cross-built artifacts
-    # Only for releases: BazelCI only builds the release artifacts of pull
+    # Only for releases: Buildkite only builds the release artifacts of pull
     # requests in untrusted builds, which the download rejects.
     if: inputs.ref != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    # The download waits for BazelCI to finish building the commit.
+    # The download waits for Buildkite to finish building the commit.
     timeout-minutes: 90
     steps:
       - name: Checkout
