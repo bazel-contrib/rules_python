@@ -49,7 +49,7 @@ def _test_whl_library_deps_targets(env):
 
     env.expect.that_collection(filegroup_calls).contains_exactly([
         {
-            "name": "whl",
+            "name": "_whl[]",
             # NOTE @aignas 2026-07-25: depending on the brackets position one may get different
             # results in the expectation.
             "srcs": ["whl_file"],
@@ -67,7 +67,7 @@ def _test_whl_library_deps_targets(env):
     py_library_call = py_library_calls[0]
 
     env.expect.that_dict(py_library_call).contains_exactly({
-        "name": "pkg",
+        "name": "[]",
         "srcs": ["srcs"],
         "deps": ["srcs", "@pypi//bar:pkg"] + select({
             ":is_include_bar_baz_true": ["@pypi//bar_baz:pkg"],
@@ -121,12 +121,12 @@ def _test_whl_library_deps_targets_no_deps(env):
     # to the srcs targets and no other targets should be created.
     env.expect.that_collection(alias_calls).contains_exactly([
         {
-            "name": "pkg",
+            "name": "[]",
             "actual": "srcs",
             "visibility": ["//visibility:public"],
         },
         {
-            "name": "whl",
+            "name": "_whl[]",
             "actual": "whl_file",
             "visibility": ["//visibility:public"],
         },
@@ -141,13 +141,13 @@ def _test_whl_library_deps_targets_no_deps(env):
             "visibility": ["//visibility:public"],
         },
         {
-            "name": "[]",
-            "actual": ":pkg",
+            "name": "pkg",
+            "actual": ":[]",
             "visibility": ["//visibility:public"],
         },
         {
-            "name": "_whl[]",
-            "actual": ":whl",
+            "name": "whl",
+            "actual": ":_whl[]",
             "visibility": ["//visibility:public"],
         },
     ])  # buildifier: @unsorted-dict-items
@@ -196,7 +196,7 @@ def _test_extras(env):
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs", "@pypi//bar:pkg"]),
+        ("[]", ["srcs", "@pypi//bar:pkg"]),
         ("[all]", ["srcs", "@pypi//bar:pkg", "@pypi//grpc:pkg"]),
         ("[async]", ["srcs", "@pypi//bar:pkg", "@pypi//uvloop:pkg"] + select({
             ":is_include_aiohttp_true": ["@pypi//aiohttp:pkg"],
@@ -208,7 +208,7 @@ def _test_extras(env):
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("whl", ["@pypi//bar:whl"]),
+        ("_whl[]", ["@pypi//bar:whl"]),
         # The wheels of each extra for the hub to select.
         ("_whl[all]", ["@pypi//bar:whl", "@pypi//grpc:whl"]),
         ("_whl[async]", ["@pypi//bar:whl", "@pypi//uvloop:whl"] + select({
@@ -267,14 +267,14 @@ def _test_unknown_extras_in_hub(env):
         (c["name"], c["actual"])
         for c in alias_calls
     ]).contains_exactly([
-        ("[]", ":pkg"),
-        ("_whl[]", ":whl"),
+        ("pkg", ":[]"),
+        ("whl", ":_whl[]"),
     ])
     env.expect.that_collection([
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs", "@pypi//bar:pkg"]),
+        ("[]", ["srcs", "@pypi//bar:pkg"]),
         ("[async]", ["srcs", "@pypi//bar:pkg"]),
         ("[grpc]", ["srcs", "@pypi//bar:pkg", "@pypi//grpc:pkg"]),
         ("[nope]", ["srcs", "@pypi//bar:pkg"]),
@@ -313,12 +313,12 @@ def _test_unknown_extras_in_hub_no_deps(env):
         (c["name"], c["actual"])
         for c in alias_calls
     ]).contains_exactly([
-        ("whl", "whl_file"),
-        ("pkg", "srcs"),
+        ("_whl[]", "whl_file"),
+        ("[]", "srcs"),
         ("[nope]", "srcs"),
         ("_whl[nope]", "whl_file"),
-        ("[]", ":pkg"),
-        ("_whl[]", ":whl"),
+        ("pkg", ":[]"),
+        ("whl", ":_whl[]"),
     ])
     env.expect.that_collection(warnings).contains_exactly([
         "WARNING: @pypi: foo does not provide the extra 'nope'",
@@ -353,7 +353,7 @@ def _test_hub_extras_not_known(env):
     )
 
     # No extras are available, so there are no targets for them.
-    env.expect.that_collection([c["name"] for c in py_library_calls]).contains_exactly(["pkg"])
+    env.expect.that_collection([c["name"] for c in py_library_calls]).contains_exactly(["[]"])
 
 _tests.append(_test_hub_extras_not_known)
 
@@ -390,16 +390,23 @@ def _test_requested_extras(env):
         "WARNING: @pip_foo: Foo does not provide the extra 'nope'",
     ])
 
-    # The `pkg` target includes the requested extras, which is needed if there
-    # is no hub to select the extras, and the `[]` target is the package
-    # without extras. The requested extra that the package does not provide
-    # does not have any dependencies, just like in `pip`.
-    env.expect.that_collection(alias_calls).contains_exactly([])
+    # The `pkg` target is the alias to the target with the requested extras,
+    # which is needed if there is no hub to select the extras, and the `[]`
+    # target is the package without extras. The requested extra that the
+    # package does not provide does not have any dependencies, just like in
+    # `pip`.
+    env.expect.that_collection([
+        (c["name"], c["actual"])
+        for c in alias_calls
+    ]).contains_exactly([
+        ("pkg", ":[grpc,nope]"),
+        ("whl", ":_whl[grpc,nope]"),
+    ])
     env.expect.that_collection([
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs", "@pip_bar//:pkg", "@pip_grpc//:pkg"]),
+        ("[grpc,nope]", ["srcs", "@pip_bar//:pkg", "@pip_grpc//:pkg"]),
         ("[]", ["srcs", "@pip_bar//:pkg"]),
         ("[async]", ["srcs", "@pip_bar//:pkg", "@pip_uvloop//:pkg"]),
         ("[grpc]", ["srcs", "@pip_bar//:pkg", "@pip_grpc//:pkg"]),
@@ -411,7 +418,7 @@ def _test_requested_extras(env):
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("whl", ["@pip_bar//:whl", "@pip_grpc//:whl"]),
+        ("_whl[grpc,nope]", ["@pip_bar//:whl", "@pip_grpc//:whl"]),
         ("_whl[async]", ["@pip_bar//:whl", "@pip_uvloop//:whl"]),
         ("_whl[grpc]", ["@pip_bar//:whl", "@pip_grpc//:whl"]),
         ("_whl[nope]", ["@pip_bar//:whl"]),
@@ -454,12 +461,18 @@ def _test_requested_extras_multiple(env):
     # The `pkg` target has the dependencies of all of the requested extras,
     # the `[]` target has none of them and each `[<extra>]` target has the
     # dependencies of the package and of that extra only.
-    env.expect.that_collection(alias_calls).contains_exactly([])
+    env.expect.that_collection([
+        (c["name"], c["actual"])
+        for c in alias_calls
+    ]).contains_exactly([
+        ("pkg", ":[extra1,extra2]"),
+        ("whl", ":_whl[extra1,extra2]"),
+    ])
     env.expect.that_collection([
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs", "@pip_base//:pkg", "@pip_dep1//:pkg", "@pip_dep2//:pkg"]),
+        ("[extra1,extra2]", ["srcs", "@pip_base//:pkg", "@pip_dep1//:pkg", "@pip_dep2//:pkg"]),
         ("[]", ["srcs", "@pip_base//:pkg"]),
         ("[extra1]", ["srcs", "@pip_base//:pkg", "@pip_dep1//:pkg"]),
         ("[extra2]", ["srcs", "@pip_base//:pkg", "@pip_dep2//:pkg"]),
@@ -469,7 +482,7 @@ def _test_requested_extras_multiple(env):
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("whl", ["@pip_base//:whl", "@pip_dep1//:whl", "@pip_dep2//:whl"]),
+        ("_whl[extra1,extra2]", ["@pip_base//:whl", "@pip_dep1//:whl", "@pip_dep2//:whl"]),
         ("_whl[extra1]", ["@pip_base//:whl", "@pip_dep1//:whl"]),
         ("_whl[extra2]", ["@pip_base//:whl", "@pip_dep2//:whl"]),
         ("_whl[extra3]", ["@pip_base//:whl", "@pip_dep3//:whl"]),
@@ -544,7 +557,6 @@ def _test_requested_extra_not_provided_is_the_package(env):
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs", "@pip_bar//:pkg"]),
         ("[ghost]", ["srcs", "@pip_bar//:pkg"]),
         ("[]", ["srcs", "@pip_bar//:pkg"]),
     ])
@@ -578,12 +590,12 @@ def _test_requested_extras_no_deps(env):
         (c["name"], c["actual"])
         for c in alias_calls
     ]).contains_exactly([
-        ("whl", "whl_file"),
-        ("pkg", "srcs"),
+        ("_whl[]", "whl_file"),
+        ("[]", "srcs"),
         ("[nope]", "srcs"),
         ("_whl[nope]", "whl_file"),
-        ("[]", ":pkg"),
-        ("_whl[]", ":whl"),
+        ("pkg", ":[nope]"),
+        ("whl", ":_whl[nope]"),
     ])
     env.expect.that_collection(py_library_calls).contains_exactly([])
 
@@ -667,12 +679,17 @@ def _test_requested_extras_in_group(env):
     # the member, so none of them depend on the other members. Otherwise the
     # `[<extra>]` targets of two members would depend on each other.
     hub_only = ["@pypi//:__subpackages__"]
-    env.expect.that_collection(alias_calls).contains_exactly([])
+    env.expect.that_collection([
+        (c["name"], c["actual"], c["visibility"])
+        for c in alias_calls
+    ]).contains_exactly([
+        ("pkg", ":[a]", hub_only),
+        ("whl", ":_whl[a]", hub_only),
+    ])
     env.expect.that_collection([
         (c["name"], c["deps"], c["visibility"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs", "@pypi//baz:pkg", "@pypi//qux:pkg"], hub_only),
         ("[a]", ["srcs", "@pypi//baz:pkg", "@pypi//qux:pkg"], hub_only),
         ("[b]", ["srcs", "@pypi//qux:pkg"], hub_only),
         ("[]", ["srcs", "@pypi//qux:pkg"], hub_only),
@@ -681,7 +698,6 @@ def _test_requested_extras_in_group(env):
         (c["name"], c["data"], c["visibility"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("whl", ["@pypi//baz:whl", "@pypi//qux:whl"], hub_only),
         ("_whl[a]", ["@pypi//baz:whl", "@pypi//qux:whl"], hub_only),
         ("_whl[b]", ["@pypi//qux:whl"], hub_only),
         ("_whl[]", ["@pypi//qux:whl"], hub_only),
@@ -729,7 +745,7 @@ def _test_setting_names_are_unique_across_extras(env):
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs"] + select({
+        ("[]", ["srcs"] + select({
             ":is_include_foo_true": ["@pypi//foo:pkg"],
             "//conditions:default": [],
         }) + select({
@@ -791,7 +807,7 @@ def _test_deps_without_extras(env):
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("pkg", ["srcs", "@pypi//bar:[]", "@pypi//baz:pkg"] + qux),
+        ("[]", ["srcs", "@pypi//bar:[]", "@pypi//baz:pkg"] + qux),
         ("[a]", ["srcs", "@pypi//bar:[]", "@pypi//baz:pkg", "@pypi//other:[]"] + qux),
     ])
     env.expect.that_collection([
@@ -814,7 +830,7 @@ def _test_deps_without_extras(env):
         (c["name"], c["data"])
         for c in filegroup_calls
     ]).contains_exactly([
-        ("whl", ["@pypi//bar:_whl[]", "@pypi//baz:whl"] + qux_whl),
+        ("_whl[]", ["@pypi//bar:_whl[]", "@pypi//baz:whl"] + qux_whl),
         ("_whl[a]", ["@pypi//bar:_whl[]", "@pypi//baz:whl", "@pypi//other:_whl[]"] + qux_whl),
     ])
 
