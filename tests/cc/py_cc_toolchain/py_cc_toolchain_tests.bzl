@@ -153,6 +153,53 @@ def _test_custom_pep508_markers_impl(env, target):
 
 _tests.append(_test_custom_pep508_markers)
 
+def _test_windows_uppercase_platform_machine(name):
+    tests = []
+    for case_name, machine, want_tag in [
+        ("amd64", "AMD64", "win_amd64"),
+        ("arm64", "ARM64", "win_arm64"),
+    ]:
+        test_name = name + "_" + case_name
+        tests.append(test_name)
+        py_cc_toolchain(
+            name = test_name + "_subject",
+            headers = "//tests/support/cc_toolchains:py_headers",
+            platform_machine = machine,
+            python_version = "3.11",
+            sys_platform = "win32",
+            tags = ["manual"],
+        )
+        analysis_test(
+            name = test_name,
+            target = test_name + "_subject",
+            impl = _test_windows_uppercase_platform_machine_impl,
+            attr_values = {
+                "want_machine": machine,
+                "want_tag": want_tag,
+            },
+            attrs = {
+                "want_machine": attr.string(),
+                "want_tag": attr.string(),
+            },
+        )
+
+    native.test_suite(
+        name = name,
+        tests = tests,
+    )
+
+def _test_windows_uppercase_platform_machine_impl(env, target):
+    toolchain = PyCcToolchainInfoSubject.new(
+        target[platform_common.ToolchainInfo].py_cc_toolchain,
+        meta = env.expect.meta.derive(expr = "py_cc_toolchain_info"),
+    )
+    toolchain.sys_platform().equals("win32")
+    toolchain.platform_machine().equals(env.ctx.attr.want_machine)
+    toolchain.platform_tag().equals(env.ctx.attr.want_tag)
+    toolchain.soabi().equals("cp311-" + env.ctx.attr.want_tag)
+
+_tests.append(_test_windows_uppercase_platform_machine)
+
 def _test_libs_optional(name):
     py_cc_toolchain(
         name = name + "_subject",

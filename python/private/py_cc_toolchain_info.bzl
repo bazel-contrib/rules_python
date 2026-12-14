@@ -103,8 +103,8 @@ If available, information about C libraries, struct with fields:
         "platform_machine": """
 :type: str
 
-The {pep}`PEP 508` `platform_machine` marker
-value for the target architecture, e.g. 'x86_64', 'aarch64'.
+The target architecture name or {pep}`PEP 508` `platform_machine` marker value,
+e.g. 'x86_64', 'AMD64', 'aarch64', 'ARM64'.
 
 :::{versionadded} 2.3.0
 :::

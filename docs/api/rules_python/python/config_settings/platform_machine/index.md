@@ -16,6 +16,7 @@ The value does not only depend on the CPU, the same hardware has a different
 name on each OS. A target does not match the platforms that use a different
 value for the same CPU, e.g. `:aarch64` does not match macOS or Windows.
 
+<!-- LINT.IfChange(platform_machine_targets) -->
 The values on Linux, Android, the Apple OSes and Windows:
 
 | CPU | Linux, Android | Apple OSes | Windows |
@@ -226,3 +227,4 @@ Android, FreeBSD, Linux, NetBSD, OpenBSD and Windows.
 Matches the platforms with the `@platforms//cpu:x86_64` CPU, except for
 FreeBSD, NetBSD, OpenBSD and Windows.
 ::::
+<!-- LINT.ThenChange(//python/private/pypi/pep508_env.bzl:platform_machine_conditions) -->

@@ -63,24 +63,22 @@ def evaluate(marker, *, env, strict = True):
 
     # The parser decodes the escape sequences of the string literals, but the
     # serializer does not encode them back.
-    return pypackaging.markers.to_string(_map_comparisons(
+    return pypackaging.markers.to_string(_escape_string_literals(
         result,
-        _with_escaped_strings,
         max_depth = len(marker),
     ))
 
-def _map_comparisons(tree, fn, *, max_depth):
-    """Copy the parsed marker with a function applied to each comparison.
+def _escape_string_literals(tree, *, max_depth):
+    """Copy the parsed marker with string literals re-escaped.
 
     Args:
         tree: {type}`list[tuple | list | str]` the parsed marker.
-        fn: {type}`callable` it is called with a `(lhs, op, rhs)` comparison
-            tuple and returns the tuple to use instead.
         max_depth: {type}`int` the upper bound for the number of the
             parenthesized expressions in the marker.
 
     Returns:
-        {type}`list[tuple | list | str]` a copy of the parsed marker.
+        {type}`list[tuple | list | str]` a copy of the parsed marker with
+        string operands escaped.
     """
     result = []
 
@@ -97,7 +95,7 @@ def _map_comparisons(tree, fn, *, max_depth):
                 dst.append(nested)
                 todo.append((item, nested))
             elif types.is_tuple(item):
-                dst.append(fn(item))
+                dst.append(_with_escaped_strings(item))
             else:
                 dst.append(item)
 

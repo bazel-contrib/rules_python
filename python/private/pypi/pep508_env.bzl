@@ -37,6 +37,7 @@ _os_aliases = {
 #
 # The keys are the `@platforms//cpu` names and the values are what is used for
 # `platform_machine` if there is no OS specific value below.
+# LINT.IfChange(platform_machine_values)
 _platform_machine_values = {
     # keep-sorted start
     "aarch32": "aarch32",
@@ -68,12 +69,13 @@ _platform_machine_values = {
     "x86_64": "x86_64",
     # keep-sorted end
 }
+# LINT.ThenChange(:platform_machine_conditions)
 
 # The values by the CPU only. This is for `py_cc_toolchain`, where the value is
 # a part of the platform tag of the extension modules on Linux, e.g.
 # `x86_32-linux-gnu`, which should not change with the values of the markers.
 platform_machine_cpu_select_map = {
-    "@platforms//cpu:" + cpu: value
+    str(Label("@platforms//cpu:" + cpu)): value
     for cpu, value in _platform_machine_values.items()
 } | {
     _DEFAULT: "",
@@ -85,6 +87,7 @@ platform_machine_cpu_select_map = {
 #
 # The keys are the `@platforms//os` names and the `@platforms//cpu` names.
 
+# LINT.IfChange(platform_machine_os_values)
 # Apple silicon is `arm64`, the same as `uv` has for macOS and iOS.
 _APPLE_PLATFORM_MACHINE = {
     # keep-sorted start
@@ -152,6 +155,7 @@ _platform_machine_os_values = {
     },
     # keep-sorted end
 }
+# LINT.ThenChange(//tests/pypi/pep508/env_tests.bzl:platform_machine_oses)
 
 # When the `platform_machine` has each of the values: the `@platforms//cpu`
 # names that the value is used for by the `@platforms//os` name, where the
@@ -161,6 +165,7 @@ _platform_machine_os_values = {
 #
 # This is used to define the
 # `//python/config_settings/platform_machine:<value>` targets.
+# LINT.IfChange(platform_machine_conditions)
 platform_machine_conditions = {
     # keep-sorted start block=yes
     "AMD64": {"windows": ["x86_64"]},
@@ -266,6 +271,7 @@ platform_machine_conditions = {
     },
     # keep-sorted end
 }
+# LINT.ThenChange(//docs/api/rules_python/python/config_settings/platform_machine/index.md:platform_machine_targets)
 
 platform_machine_select_map = {
     str(Label("//python/config_settings/platform_machine:" + value)): value
@@ -280,7 +286,9 @@ platform_machine_select_map = {
 #
 # This is also used to define the
 # `//python/config_settings/platform_system:<value>` targets.
+# LINT.IfChange(platform_system_values)
 platform_system_values = {
+    # keep-sorted start
     # See https://peps.python.org/pep-0738/#platform
     "android": "Android",
     "freebsd": "FreeBSD",
@@ -292,14 +300,18 @@ platform_system_values = {
     "openbsd": "OpenBSD",
     "osx": "Darwin",  # NOTE: macos is an alias to osx, we handle it through _os_aliases
     "windows": "Windows",
+    # keep-sorted end
 }
+# LINT.ThenChange(//docs/api/rules_python/python/config_settings/platform_system/index.md:platform_system_targets)
 
 platform_system_select_map = {
-    str(Label("//python/config_settings/platform_system:" + py_system)): py_system
+    str(Label(
+        "//python/config_settings/platform_system:" + py_system,
+    )): py_system
     for py_system in platform_system_values.values()
 } | {
     # The value is empty string if it cannot be determined:
-    # https://docs.python.org/3/library/platform.html#platform.machine
+    # https://docs.python.org/3/library/platform.html#platform.system
     _DEFAULT: "",
 }
 
@@ -331,7 +343,9 @@ platform_system_select_map = {
 #
 # This is also used to define the
 # `//python/config_settings/sys_platform:<value>` targets.
+# LINT.IfChange(sys_platform_values)
 sys_platform_values = {
+    # keep-sorted start
     # These values are decided by the sys.platform docs.
     "android": "android",
     "emscripten": "emscripten",
@@ -346,13 +360,17 @@ sys_platform_values = {
     "osx": "darwin",  # NOTE: macos is an alias to osx, we handle it through _os_aliases
     "wasi": "wasi",
     "windows": "win32",
+    # keep-sorted end
 }
+# LINT.ThenChange(//docs/api/rules_python/python/config_settings/sys_platform/index.md:sys_platform_targets)
 
 # The labels are absolute, because `py_cc_toolchain` uses the map in the
 # repositories of the toolchains.
 sys_platform_select_map = {
     # These values are decided by the sys.platform docs.
-    str(Label("//python/config_settings/sys_platform:" + py_platform)): py_platform
+    str(Label(
+        "//python/config_settings/sys_platform:" + py_platform,
+    )): py_platform
     for py_platform in sys_platform_values.values()
 } | {
     # For lack of a better option, use empty string. No standard doc/spec

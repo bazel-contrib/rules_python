@@ -14,7 +14,11 @@
 
 """Fronting macro for the py_cc_toolchain rule."""
 
-load("//python/private/pypi:pep508_env.bzl", "platform_machine_cpu_select_map", "sys_platform_select_map")
+load(
+    "//python/private/pypi:pep508_env.bzl",
+    "platform_machine_cpu_select_map",
+    "sys_platform_select_map",
+)
 load(":py_cc_toolchain_rule.bzl", _py_cc_toolchain = "py_cc_toolchain")
 load(":util.bzl", "add_tag")
 

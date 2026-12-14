@@ -2,7 +2,11 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:parse_requirements.bzl", "host_platform")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:pip_repository.bzl", "PIP_PARSE_PLATFORMS", "host_env")  # buildifier: disable=bzl-visibility
+load(
+    "//python/private/pypi:pip_repository.bzl",  # buildifier: disable=bzl-visibility
+    "PIP_PARSE_PLATFORMS",
+    "host_env",
+)
 load("//python/private/pypi:requirements_files_by_platform.bzl", "requirements_files_by_platform")  # buildifier: disable=bzl-visibility
 
 _tests = []
@@ -42,7 +46,7 @@ def _test_host_env(env):
     # The keys are the values that Bazel reports for the host.
     got = {}
     for os_name, arch in [
-        # buildifier: keep sorted
+        # keep-sorted start
         ("freebsd", "amd64"),
         ("linux", "aarch64"),
         ("linux", "amd64"),
@@ -53,6 +57,7 @@ def _test_host_env(env):
         ("windows 11", "aarch64"),
         ("windows 11", "amd64"),
         ("windows server 2022", "x86"),
+        # keep-sorted end
     ]:
         host = host_env(
             struct(os = struct(name = os_name, arch = arch)),
@@ -66,7 +71,7 @@ def _test_host_env(env):
         )
 
     env.expect.that_dict(got).contains_exactly({
-        # buildifier: keep sorted
+        # keep-sorted start
         ("freebsd", "amd64"): ("amd64", "freebsd", "FreeBSD", "posix"),
         ("linux", "aarch64"): ("aarch64", "linux", "Linux", "posix"),
         ("linux", "amd64"): ("x86_64", "linux", "Linux", "posix"),
@@ -77,6 +82,7 @@ def _test_host_env(env):
         ("windows 11", "aarch64"): ("ARM64", "win32", "Windows", "nt"),
         ("windows 11", "amd64"): ("AMD64", "win32", "Windows", "nt"),
         ("windows server 2022", "x86"): ("x86", "win32", "Windows", "nt"),
+        # keep-sorted end
     })
 
 _tests.append(_test_host_env)

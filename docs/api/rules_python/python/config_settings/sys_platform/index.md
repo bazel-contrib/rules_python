@@ -20,6 +20,7 @@ package for the values that depend on the CPU.
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
 
+<!-- LINT.IfChange(sys_platform_targets) -->
 ::::{bzl:target} android
 
 Matches the platforms with the `@platforms//os:android` OS.
@@ -64,3 +65,4 @@ Matches the platforms with the `@platforms//os:wasi` OS.
 
 Matches the platforms with the `@platforms//os:windows` OS.
 ::::
+<!-- LINT.ThenChange(//python/private/pypi/pep508_env.bzl:sys_platform_values) -->

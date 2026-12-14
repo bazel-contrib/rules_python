@@ -2,18 +2,18 @@
 
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load("//python:versions.bzl", "PLATFORMS")
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
 load(
+    "//python/private/pypi:env_marker_info.bzl",  # buildifier: disable=bzl-visibility
+    "EnvMarkerInfo",
+)
+load(
     "//python/private/pypi:pep508_env.bzl",  # buildifier: disable=bzl-visibility
-    "os_name_select_map",
-    "platform_machine_select_map",
-    "platform_system_select_map",
-    "sys_platform_select_map",
     pep508_env = "env",
 )
 
+_basic_tests = []
 _tests = []
 
 # The settings that select the variant of the toolchain distribution, which do
@@ -59,7 +59,7 @@ def _test_all_toolchain_platforms_have_pip_platforms(env):
             "<missing pip platform for {}>".format(want),
         )
 
-_tests.append(_test_all_toolchain_platforms_have_pip_platforms)
+_basic_tests.append(_test_all_toolchain_platforms_have_pip_platforms)
 
 def _test_pip_platforms_are_unique(env):
     seen = {}
@@ -70,22 +70,7 @@ def _test_pip_platforms_are_unique(env):
         ).that_str(seen.get(key, name)).equals(name)
         seen[key] = name
 
-_tests.append(_test_pip_platforms_are_unique)
-
-def _marker_env_impl(ctx):
-    _ = ctx  # @unused
-    return []
-
-# The values of the env markers in the analysis phase.
-_marker_env = rule(
-    implementation = _marker_env_impl,
-    attrs = {
-        "os_name": attr.string(),
-        "platform_machine": attr.string(),
-        "platform_system": attr.string(),
-        "sys_platform": attr.string(),
-    },
-)
+_basic_tests.append(_test_pip_platforms_are_unique)
 
 def _test_marker_env_is_the_same_in_both_phases(name):
     """Verify the env of the repository phase and the analysis phase.
@@ -94,17 +79,13 @@ def _test_marker_env_is_the_same_in_both_phases(name):
     repository is created and the markers of the dependencies are evaluated
     with the values that are selected for the target platform when building.
     """
-    _marker_env(
-        name = name + "_subject",
-        os_name = select(os_name_select_map),
-        platform_machine = select(platform_machine_select_map),
-        platform_system = select(platform_system_select_map),
-        sys_platform = select(sys_platform_select_map),
-    )
-
     tests = []
     for platform_name, platform in default_platforms().items():
-        if platform_name.endswith("_freethreaded") or platform_name.endswith("_musl"):
+        is_variant = (
+            platform_name.endswith("_freethreaded") or
+            platform_name.endswith("_musl")
+        )
+        if is_variant:
             # The same OS and CPU as of the platform without the suffix.
             continue
 
@@ -117,6 +98,7 @@ def _test_marker_env_is_the_same_in_both_phases(name):
                 for setting in platform["config_settings"]
                 if setting.startswith("@platforms//")
             ],
+            tags = ["manual"],
         )
         want = pep508_env(
             os = platform["os_name"],
@@ -124,7 +106,7 @@ def _test_marker_env_is_the_same_in_both_phases(name):
         )
         analysis_test(
             name = test_name,
-            target = name + "_subject",
+            target = "//python/config_settings:_pip_env_marker_default_config",
             impl = _test_marker_env_is_the_same_in_both_phases_impl,
             config_settings = {
                 "//command_line_option:platforms": [
@@ -149,13 +131,15 @@ def _test_marker_env_is_the_same_in_both_phases(name):
 
     native.test_suite(name = name, tests = tests)
 
+_tests.append(_test_marker_env_is_the_same_in_both_phases)
+
 def _test_marker_env_is_the_same_in_both_phases_impl(env, target):
-    attrs = target[TestingAspectInfo].attrs
+    actual_env = target[EnvMarkerInfo].env
     env.expect.that_dict({
-        "os_name": attrs.os_name,
-        "platform_machine": attrs.platform_machine,
-        "platform_system": attrs.platform_system,
-        "sys_platform": attrs.sys_platform,
+        "os_name": actual_env["os_name"],
+        "platform_machine": actual_env["platform_machine"],
+        "platform_system": actual_env["platform_system"],
+        "sys_platform": actual_env["sys_platform"],
     }).contains_exactly(env.ctx.attr.want)
 
 def default_platforms_test_suite(name):
@@ -166,6 +150,6 @@ def default_platforms_test_suite(name):
     """
     test_suite(
         name = name,
-        basic_tests = _tests,
-        tests = [_test_marker_env_is_the_same_in_both_phases],
+        basic_tests = _basic_tests,
+        tests = _tests,
     )

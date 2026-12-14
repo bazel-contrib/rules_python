@@ -74,6 +74,13 @@ def _get_python_interpreter_attr(rctx):
     else:
         return "python3"
 
+_BUILD_FILE_CONTENTS = """\
+package(default_visibility = ["//visibility:public"])
+
+# Ensure the `requirements.bzl` source can be accessed by stardoc, since users load() from it
+exports_files(["requirements.bzl"])
+"""
+
 def host_env(rctx, *, python_version):
     """Return the env to evaluate the markers with for the host platform.
 
@@ -93,13 +100,6 @@ def host_env(rctx, *, python_version):
         arch = repo_utils.get_platforms_cpu_name(rctx),
         python_version = python_version,
     )
-
-_BUILD_FILE_CONTENTS = """\
-package(default_visibility = ["//visibility:public"])
-
-# Ensure the `requirements.bzl` source can be accessed by stardoc, since users load() from it
-exports_files(["requirements.bzl"])
-"""
 
 def _pip_repository_impl(rctx):
     logger = repo_utils.logger(rctx)

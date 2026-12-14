@@ -13,12 +13,15 @@
 # limitations under the License.
 """Tests for construction of Python version matching config settings."""
 
-load("@bazel_skylib//lib:types.bzl", "types")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
 
 _tests = []
+
+# The marker of `greenlet` in the metadata of `sqlalchemy`, which relies on
+# `arm64` and `aarch64` being different values.
+_GREENLET_MARKER = "platform_machine == 'aarch64' or (platform_machine == 'ppc64le' or (platform_machine == 'x86_64' or (platform_machine == 'amd64' or (platform_machine == 'AMD64' or (platform_machine == 'win32' or platform_machine == 'WIN32')))))"
 
 def _check_evaluate(env, expr, expected, values, strict = True):
     env.expect.where(
@@ -229,23 +232,22 @@ def _evaluate_partial_can_be_evaluated_again(env):
 
 _tests.append(_evaluate_partial_can_be_evaluated_again)
 
-# The marker of `greenlet` in the metadata of `sqlalchemy`, which relies on
-# `arm64` and `aarch64` being different values.
-_GREENLET = "platform_machine == 'aarch64' or (platform_machine == 'ppc64le' or (platform_machine == 'x86_64' or (platform_machine == 'amd64' or (platform_machine == 'AMD64' or (platform_machine == 'win32' or platform_machine == 'WIN32')))))"
-
 def _evaluate_platform_machine(env):
     # The values are compared as they are and the env has what Python reports
     # on the platform, so the results are the same as on the platform itself.
     # The full table is pinned by the env tests.
     for (os, cpu), tests in {
-        # buildifier: @unsorted-dict-items
+        ("freebsd", "x86_64"): {
+            "platform_machine == 'amd64'": True,
+            "platform_machine == 'x86_64'": False,
+        },
         ("linux", "aarch64"): {
-            _GREENLET: True,
+            _GREENLET_MARKER: True,
             "platform_machine == 'aarch64'": True,
             "platform_machine == 'arm64'": False,
         },
         ("osx", "aarch64"): {
-            _GREENLET: False,
+            _GREENLET_MARKER: False,
             "platform_machine == 'aarch64'": False,
             "platform_machine == 'arm64'": True,
         },
@@ -254,11 +256,7 @@ def _evaluate_platform_machine(env):
             "platform_machine == 'x86_64'": False,
             "sys_platform == 'win32' and platform_machine == 'AMD64'": True,
         },
-        ("freebsd", "x86_64"): {
-            "platform_machine == 'amd64'": True,
-            "platform_machine == 'x86_64'": False,
-        },
-    }.items():  # buildifier: @unsorted-dict-items
+    }.items():
         values = pep508_env(
             os = os,
             arch = cpu,
@@ -314,24 +312,59 @@ _tests.append(_evaluate_platform_machine_in_env)
 def _evaluate_platform_machine_partial(env):
     # Nothing is assumed about the machine if it is not in the env, the
     # comparison is left to be evaluated later.
-    for input, want in {
-        "platform_machine != 'AMD64' and extra == 'foo'": 'platform_machine != "AMD64"',
-        "platform_machine == 'aarch64' or extra == 'bar'": 'platform_machine == "aarch64"',
-        "platform_machine == 'arm64' and extra == 'bar'": False,
-        "platform_machine in 'AMD64 ARM64' and sys_platform == 'win32'": 'platform_machine in "AMD64 ARM64" and sys_platform == "win32"',
-    }.items():
-        got = evaluate(input, env = {"extra": "foo"}, strict = False)
-        env.expect.where(expression = input).that_str(str(got)).equals(str(want))
+    platforms = [
+        ("linux", "aarch64"),
+        ("osx", "aarch64"),
+        ("windows", "x86_64"),
+    ]
+    partial_env = {"extra": "foo"}
+
+    string_cases = {
+        "platform_machine != 'AMD64' and extra == 'foo'": (
+            'platform_machine != "AMD64"'
+        ),
+        "platform_machine == 'aarch64' or extra == 'bar'": (
+            'platform_machine == "aarch64"'
+        ),
+        "platform_machine in 'AMD64 ARM64' and sys_platform == 'win32'": (
+            'platform_machine in "AMD64 ARM64" and sys_platform == "win32"'
+        ),
+    }
+    for expr, want in string_cases.items():
+        got = evaluate(expr, env = partial_env, strict = False)
+        env.expect.where(expression = expr).that_str(got).equals(want)
 
         # What is left evaluates the same as the marker itself.
-        for os, cpu in [("linux", "aarch64"), ("osx", "aarch64"), ("windows", "x86_64")]:
-            values = pep508_env(os = os, arch = cpu, python_version = "3.2", extra = "foo")
+        for os, cpu in platforms:
+            values = pep508_env(
+                os = os,
+                arch = cpu,
+                python_version = "3.2",
+                extra = "foo",
+            )
             _check_evaluate(
                 env,
-                got if types.is_string(got) else input,
-                evaluate(input, env = values),
+                got,
+                evaluate(expr, env = values),
                 values,
             )
+
+    bool_cases = {
+        "platform_machine == 'arm64' and extra == 'bar'": False,
+    }
+    for expr, want in bool_cases.items():
+        got = evaluate(expr, env = partial_env, strict = False)
+        env.expect.where(expression = expr).that_bool(got).equals(want)
+
+        # Full evaluation must agree with the short-circuited boolean result.
+        for os, cpu in platforms:
+            values = pep508_env(
+                os = os,
+                arch = cpu,
+                python_version = "3.2",
+                extra = "foo",
+            )
+            _check_evaluate(env, expr, got, values)
 
 _tests.append(_evaluate_platform_machine_partial)
 
