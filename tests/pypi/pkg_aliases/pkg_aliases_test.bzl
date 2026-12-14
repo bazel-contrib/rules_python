@@ -421,7 +421,7 @@ def _test_group_aliases(env):
         },
         {
             "name": "pkg",
-            "actual": "//_groups:my_group_pkg",
+            "actual": ":[]",
         },
         {
             "name": "whl",
@@ -471,7 +471,7 @@ def _test_group_aliases_no_match(env):
     # members, so the whole group is incompatible if one of the members has
     # no wheel for a platform of the hub.
     env.expect.that_dict(got).contains_at_least({
-        "pkg": "//_groups:my_group_pkg",
+        "pkg": ":[]",
         "whl": "//_groups:my_group_whl",
         "_pkg": {
             "//_config:is_cp311_linux_x86_64": "@repo//:[]",
@@ -791,27 +791,28 @@ _EXTRAS_CASES = {
             "osx_aarch64": ("repo", ["c"]),
             "windows_x86_64": ("repo", []),
         })),
-        aliases = {},
-        libraries = {
-            "pkg": {_LINUX: [":[a]", ":[b]"], _OSX: [":[c]"], _WINDOWS: [":[]"], "//conditions:default": [":[]"]},
+        # `pkg` is the target of the requested extras on each platform and
+        # the target of two or more extras combines them.
+        aliases = {
+            "pkg": {_LINUX: ":[a,b]", _OSX: ":[c]", _WINDOWS: ":[]", "//conditions:default": ":[]"},
         },
+        libraries = {"[a,b]": [":[a]", ":[b]"]},
     ),
     "single_repo": struct(
-        # This is how `WORKSPACE` uses a single repo for each package, which
-        # gets the extras, so its `pkg` target has all of them.
+        # This is how `WORKSPACE` uses a single repo for each package.
         kwargs = dict(actual = "repo", extras = ["b", "a"]),
-        aliases = {"pkg": "@repo//:pkg", "[]": "@repo//:[]", "[a]": "@repo//:[a]", "[b]": "@repo//:[b]"},
-        libraries = {},
+        aliases = {"pkg": ":[a,b]", "[]": "@repo//:[]", "[a]": "@repo//:[a]", "[b]": "@repo//:[b]"},
+        libraries = {"[a,b]": [":[a]", ":[b]"]},
     ),
     "single_repo_group": struct(
         # The targets of the repo do not depend on the other members of the
         # group, so the group library is added to the targets of the extras.
         kwargs = dict(actual = "repo", extras = ["b", "a"], group_name = "group"),
-        aliases = {"_pkg": "@repo//:[]", "[]": _GROUP},
+        aliases = {"_pkg": "@repo//:[]", "[]": _GROUP, "pkg": ":[a,b]"},
         libraries = {
             "[a]": [_GROUP, "@repo//:[a]"],
             "[b]": [_GROUP, "@repo//:[b]"],
-            "pkg": [":[a]", ":[b]"],
+            "[a,b]": [":[a]", ":[b]"],
         },
     ),
     "group": struct(
@@ -826,7 +827,7 @@ _EXTRAS_CASES = {
             group_name = "group",
         ),
         aliases = {
-            "pkg": {_LINUX: ":[bar]", _OSX: _GROUP, "//conditions:default": _GROUP},
+            "pkg": {_LINUX: ":[bar]", _OSX: ":[]", "//conditions:default": ":[]"},
             "[]": _GROUP,
             "_pkg": {_LINUX: "@repo//:[]", _OSX: "@repo//:[]", "//conditions:default": _NO_MATCH},
         },
