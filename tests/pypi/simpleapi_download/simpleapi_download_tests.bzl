@@ -446,7 +446,8 @@ def _download_locked(
         sources,
         cache = None,
         index_url = _MAIN,
-        extra_index_urls = None):
+        extra_index_urls = None,
+        envsubst = None):
     if extra_index_urls == None:
         extra_index_urls = [_EXTRA]
     return simpleapi_download(
@@ -456,7 +457,7 @@ def _download_locked(
             index_url = index_url,
             extra_index_urls = extra_index_urls,
             sources = sources,
-            envsubst = [],
+            envsubst = envsubst or [],
         ),
         cache = cache or pypi_cache(mctx = mctx),
         parallel_download = False,
@@ -750,6 +751,83 @@ def _test_locked_failed_supplementary_page(env):
     })
 
 _tests.append(_test_locked_failed_supplementary_page)
+
+def _test_locked_template_index_joins_resolved_url(env):
+    """The files of a template index are joined with the resolved URL.
+
+    The template is stored in the facts, so that the substituted values,
+    e.g. credentials, are not stored.
+    """
+    mirror = "https://mirror.example/simple"
+    pages = dict(_INDEXES)
+    pages[mirror + "/"] = _root_page("foo")
+    pages[mirror + "/foo/"] = _pkg_page(
+        ("/files/foo-1.0-py3-none-any.whl", _FOO_WHL),
+    )
+    sources = {"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])}}
+    want = {
+        "foo": struct(
+            index_url = _EXTRA + "/foo/",
+            sdists = {},
+            whls = {
+                _FOO_CPU_WHL: _foo_1_0(
+                    "../../files/foo-1.0+cpu-py3-none-any.whl",
+                    _FOO_CPU_WHL,
+                    "foo-1.0+cpu-py3-none-any.whl",
+                ),
+                _FOO_WHL: _foo_1_0(
+                    "https://mirror.example/files/foo-1.0-py3-none-any.whl",
+                    _FOO_WHL,
+                    "foo-1.0-py3-none-any.whl",
+                ),
+            },
+            hashes_by_version = {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])},
+            unselectable = {},
+        ),
+    }
+
+    mctx = mocks.mctx(
+        facts = {},
+        environ = {"MIRROR": mirror},
+        mock_downloads = pages,
+    )
+    cache = pypi_cache(mctx = mctx)
+    cold = _download_locked(
+        mctx,
+        sources,
+        cache = cache,
+        extra_index_urls = [_EXTRA, "$MIRROR"],
+        envsubst = ["MIRROR"],
+    )
+    facts = cache.get_facts()
+
+    env.expect.that_dict(cold).contains_exactly(want)
+    env.expect.that_dict(facts).contains_exactly({
+        "fact_version": "v4",
+        _key("foo==1.0", _FOO_CPU_WHL, _EXTRA): [
+            "../../files/foo-1.0+cpu-py3-none-any.whl",
+        ],
+        _key("foo==1.0", _FOO_WHL, "$MIRROR"): [
+            "/files/foo-1.0-py3-none-any.whl",
+        ],
+    })
+
+    # Any call to an index fails the test.
+    mctx = mocks.mctx(
+        facts = facts,
+        environ = {"MIRROR": mirror},
+        mock_downloads = {"*": _no_network},
+    )
+    warm = _download_locked(
+        mctx,
+        sources,
+        extra_index_urls = [_EXTRA, "$MIRROR"],
+        envsubst = ["MIRROR"],
+    )
+
+    env.expect.that_dict(warm).contains_exactly(want)
+
+_tests.append(_test_locked_template_index_joins_resolved_url)
 
 _BAR_WHL = "sha256:" + "e" * 64
 

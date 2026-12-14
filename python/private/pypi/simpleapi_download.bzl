@@ -88,6 +88,12 @@ def simpleapi_download(
 
     read_simpleapi = read_simpleapi or _read_simpleapi
 
+    # The index URLs may be templates, which are stored as is in the facts,
+    # but the file URLs are joined with the resolved URLs.
+    resolve_url = lambda url: _normalize_url(
+        envsubst(url, attr.envsubst, ctx.getenv),
+    )
+
     # Ensure the value is not frozen
     index_urls = [] + (attr.extra_index_urls or [])
     if attr.index_url not in index_urls:
@@ -126,7 +132,13 @@ def simpleapi_download(
             unlocked[pkg] = versions
             continue
 
-        result = _from_locked_facts(pkg, versions, configured[pkg], cache)
+        result = _from_locked_facts(
+            pkg,
+            versions,
+            configured[pkg],
+            cache,
+            resolve_url = resolve_url,
+        )
         if result:
             contents[pkg] = result
         else:
@@ -174,7 +186,12 @@ def simpleapi_download(
     for pkg, output in pages.items():
         contents[pkg] = _with_index_url(dist_urls[pkg], output)
 
-    found = _resolve_locked(locked, locked_indexes, read_pages)
+    found = _resolve_locked(
+        locked,
+        locked_indexes,
+        read_pages,
+        resolve_url = resolve_url,
+    )
     for pkg, found_dists in found.items():
         contents[pkg] = _locked_result(
             pkg,
@@ -183,6 +200,7 @@ def simpleapi_download(
             found_dists,
             skipped = {},
             cache = cache,
+            resolve_url = resolve_url,
         )
 
     return contents
@@ -334,7 +352,7 @@ def _read_pages(
 
     return contents
 
-def _resolve_locked(sources, indexes, read_pages):
+def _resolve_locked(sources, indexes, read_pages, *, resolve_url):
     """Find each locked hash on the first index that serves it.
 
     The indexes are read in the declared order, and an index is read only
@@ -350,6 +368,8 @@ def _resolve_locked(sources, indexes, read_pages):
             package, see {obj}`_find_indexes`.
         read_pages: the function to read the package pages, see
             {obj}`_read_pages`.
+        resolve_url: the function to substitute the environment variables
+            in an index URL.
 
     Returns:
         {type}`dict[str, dict[str, struct]]` for each package, the locked
@@ -382,7 +402,7 @@ def _resolve_locked(sources, indexes, read_pages):
                 found[pkg],
                 sources[pkg],
                 index_url = index_by_pkg[pkg],
-                page_url = urls[pkg],
+                page_url = resolve_url(urls[pkg]),
                 page = page,
             )
 
@@ -404,7 +424,8 @@ def _find_hashes(found, versions, *, index_url, page_url, page):
             place.
         versions: {type}`dict[str, list[str]]` the locked hashes.
         index_url: {type}`str` the index URL of the page.
-        page_url: {type}`str` the URL of the package page.
+        page_url: {type}`str` the URL of the package page, with the
+            environment variables substituted.
         page: {type}`struct` the parsed package page.
     """
     for hashes in versions.values():
@@ -448,7 +469,7 @@ def _relative_url(page_url, url):
 
     return url
 
-def _from_locked_facts(pkg, versions, indexes, cache):
+def _from_locked_facts(pkg, versions, indexes, cache, *, resolve_url):
     """Return the package from the facts if every locked hash is in them.
 
     Args:
@@ -456,6 +477,7 @@ def _from_locked_facts(pkg, versions, indexes, cache):
         versions: {type}`dict[str, list[str]]` the locked hashes.
         indexes: {type}`list[str]` the configured indexes for the package.
         cache: {type}`struct` the `pypi_cache` instance.
+        resolve_url: see {obj}`_locked_result`.
 
     Returns:
         The same as {obj}`_locked_result` or `None` if a hash is missing.
@@ -484,9 +506,18 @@ def _from_locked_facts(pkg, versions, indexes, cache):
         found,
         skipped = skipped,
         cache = cache,
+        resolve_url = resolve_url,
     )
 
-def _locked_result(pkg, versions, indexes, found, *, skipped, cache):
+def _locked_result(
+        pkg,
+        versions,
+        indexes,
+        found,
+        *,
+        skipped,
+        cache,
+        resolve_url):
     """Build the package sources from the found locked hashes.
 
     The found hashes are stored as facts, so that the next evaluation does not
@@ -504,6 +535,10 @@ def _locked_result(pkg, versions, indexes, found, *, skipped, cache):
         skipped: {type}`dict[str, bool]` the hashes of the wheels that no
             configured platform can select, from the facts.
         cache: {type}`struct` the `pypi_cache` instance.
+        resolve_url: the function to substitute the environment variables
+            in an index URL. The URLs of the files from other indexes are
+            joined with the resolved package page, because a template is
+            not a valid base URL.
 
     Returns:
         {type}`struct` the same as the values of {obj}`simpleapi_download`.
@@ -545,7 +580,10 @@ def _locked_result(pkg, versions, indexes, found, *, skipped, cache):
         cache.set_locked(pkg, version, digest, locked)
         url = locked.url
         if locked.index_url != primary:
-            url = urllib.absolute_url(_page_url(locked.index_url, pkg), url)
+            url = urllib.absolute_url(
+                resolve_url(_page_url(locked.index_url, pkg)),
+                url,
+            )
 
         dist = struct(
             digest = digest,
