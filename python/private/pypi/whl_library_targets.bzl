@@ -32,7 +32,6 @@ def whl_library_targets(
         include = [],
         hub_extras = None,
         deps_with_extras = False,
-        deps_without_extras = False,
         pkg_deprecation = None,
         group_deps = [],
         group_name = None,
@@ -71,9 +70,6 @@ def whl_library_targets(
             each package that are requested in the hub.
         deps_with_extras: {type}`bool` Use the extras written in
             `requires_dist` for the dependencies.
-        deps_without_extras: {type}`bool` Use the `[]` targets for the
-            dependencies that are written without extras, see
-            {obj}`whl_library_deps_targets`.
         pkg_deprecation: {type}`str | None` The deprecation message of the
             `pkg` target, see {obj}`whl_library_deps_targets`.
         group_name: {type}`str | None` name of the dependency group (if any).
@@ -120,7 +116,6 @@ def whl_library_targets(
             include = include,  # only needed if requires_dist is present
             hub_extras = hub_extras,
             deps_with_extras = deps_with_extras,
-            deps_without_extras = deps_without_extras,
             pkg_deprecation = pkg_deprecation,
             repo = None,  # set aliases in the same repo
             aliases = {},

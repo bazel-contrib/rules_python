@@ -128,7 +128,6 @@ def deps(
         include = [],
         keep_extras = False,
         available_extras = None,
-        empty_extras = False,
         cache = None):
     """Get the dependencies from the RequiresDist of the wheel METADATA
 
@@ -150,12 +149,6 @@ def deps(
             not available is returned as a dependency on the package without
             that extra. All of the extras are available if it is `None`. Only
             used if `keep_extras` is set.
-        empty_extras: {type}`bool` return the dependencies on the packages
-            without extras as `foo[]`, so that the package without extras
-            can be used for them instead of the package with all of the
-            requested extras. These are the dependencies that are written
-            without extras and, if `keep_extras` is set, the ones that have
-            no available extras.
         cache: {type}`struct | None` the result of {obj}`deps_cache` to reuse
             across the calls with the same `reqs`. Its `include` is used
             instead of the `include` arg.
@@ -174,8 +167,6 @@ def deps(
         with a single extra, e.g. `foo[bar]`, if the dependency is requested
         with extras and `keep_extras` is set. A dependency with multiple
         extras, e.g. `foo[bar,baz]`, is returned as `foo[bar]` and `foo[baz]`.
-        A dependency on the package without extras is returned as `foo[]` if
-        `empty_extras` is set.
     """
     if not reqs:
         return struct(
@@ -232,13 +223,7 @@ def deps(
                 missing.append(dep)
 
         # Without any extras that can be used, depend on the package itself.
-        # If the extras of the requirement are not used at all, then it is
-        # the package with all of the requested extras.
-        if dep_names:
-            pass
-        elif empty_extras and (keep_extras or not req.extras):
-            dep_names = [req.name_ + "[]"]
-        else:
+        if not dep_names:
             dep_names = [req.name_]
 
         for dep in dep_names:
