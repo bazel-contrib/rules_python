@@ -281,8 +281,8 @@ file from `.agents/skills/review-code/`:
   - Omit option 8 when no local fixes remain to push.
 - When `Also fix trivial issues and push to PR` is selected:
   - Implement all `Fix directly and push to PR` issues locally.
-  - Verify with `buildifier` and relevant `bazel test --config=fast-tests`
-    targets.
+  - Verify with `pre-commit` hooks (see `.agents/rules/testing.md`) and
+    relevant `bazel test --config=fast-tests` targets.
   - Commit the fixes without amending existing PR commits.
   - Validate `<remote>` and `<branch>` fail-closed (rejecting `..`, leading
     `-`, `:`, control characters, and shell metacharacters) and push via
