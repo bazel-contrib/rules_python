@@ -1094,6 +1094,11 @@ roots, including development dependency groups. All recorded optional extras
 remain enabled, and their dependency markers are respected. Locks without
 workspace roots use package-level resolution markers.
 :::
+
+:::{versionchanged} VERSION_NEXT_PATCH
+Direct URL source distributions are supported, and files of `path` sources
+without a URL are ignored with a warning.
+:::
 """,
         ),
         "whl_modifications": attr.label_keyed_string_dict(
