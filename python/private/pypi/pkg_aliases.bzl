@@ -52,7 +52,6 @@ load(
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
-    "whl_extra_label",
 )
 load(":unavailable_package.bzl", "unavailable_package")
 load(":whl_library_deps_targets.bzl", "whl_library_deps_targets")
@@ -203,8 +202,13 @@ def pkg_aliases(
             rules = rules,
         )
 
-    # The `pkg` and `whl` targets are created by `_extras_targets` below.
-    target_names = {
+    # The `pkg` targets are created by `_extras_targets` below and the `whl`
+    # target of the whl repository has the wheels of the package without
+    # extras on all of the platforms, see `_group_wheels` for the groups.
+    target_names = {} if requires_dist or group_name else {
+        WHEEL_FILE_PUBLIC_LABEL: WHEEL_FILE_PUBLIC_LABEL,
+    }
+    target_names = target_names | {
         DATA_LABEL: DATA_LABEL,
         DIST_INFO_LABEL: DIST_INFO_LABEL,
         EXTRACTED_WHEEL_FILES: EXTRACTED_WHEEL_FILES,
@@ -305,7 +309,17 @@ def pkg_aliases(
                 visibility = ["//visibility:private"],
             )
 
-    # The libraries and the wheels have the same targets for the extras.
+    if group_name:
+        _group_wheels(
+            actual = actual,
+            group_name = group_name,
+            is_member = "" in group_extras,
+            marker = group_markers.get(""),
+            native = _native,
+            select = select,
+        )
+
+    # The targets of the libraries of the package and its extras.
     kinds = [
         struct(
             public = PY_LIBRARY_PUBLIC_LABEL,
@@ -327,26 +341,6 @@ def pkg_aliases(
                 # The target that the sources come from handles the precompiling.
                 precompile = "disabled",
             ),
-        ),
-        struct(
-            public = WHEEL_FILE_PUBLIC_LABEL,
-            impl = WHEEL_FILE_IMPL_LABEL,
-            extra_label = whl_extra_label,
-            member_label = lambda extra: WHEEL_FILE_IMPL_LABEL + "_member" + extra_label(extra),
-            # The targets are also `data` to forward their runfiles, see
-            # `combine`.
-            library = lambda name, deps, visibility: _native.filegroup(
-                name = name,
-                srcs = deps,
-                data = deps,
-                visibility = visibility,
-            ),
-            # The wheel of the package is the same file in all of the
-            # targets, so it is the only default output unless the wheels of
-            # a group are added. The targets are also `data`, because a
-            # `filegroup` does not forward the `data` runfiles of its `srcs`
-            # without `--incompatible_filegroup_runfiles_for_data`.
-            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps),
         ),
     ]
     for kind in kinds:
@@ -518,6 +512,48 @@ def _extras_targets(
         # Some platforms request more than one extra, so we need to combine
         # the targets.
         kind.combine(kind.public, _select(targets))
+
+def _group_wheels(*, actual, group_name, is_member, marker, native, select):
+    """Create the `whl` targets of a package in a group.
+
+    The `whl` target of the whl repositories has the wheels of the package
+    without extras, so only the package without extras is a member for the
+    wheels. Like for the libraries, the group has the wheel on the platforms
+    where the marker of the member matches, and the whole group is
+    incompatible on the platforms that the package has no wheel for, see
+    `_group_targets`.
+    """
+    if types.is_string(actual):
+        actual = {_DEFAULT: actual}
+
+    def _select(values):
+        return values[_DEFAULT] if values.keys() == [_DEFAULT] else select(values)
+
+    wheels = {
+        setting: [repo if repo in _LOCAL_TARGETS else "@{}//:{}".format(repo, WHEEL_FILE_PUBLIC_LABEL)]
+        for setting, repo in actual.items()
+    }
+
+    # The targets are also `data`, because a `filegroup` does not forward the
+    # `data` runfiles of its `srcs` without
+    # `--incompatible_filegroup_runfiles_for_data`.
+    member = WHEEL_FILE_IMPL_LABEL + "_member" + extra_label("")
+    members = []
+    if is_member:
+        native.filegroup(name = member, srcs = _select(wheels), data = _select(wheels), visibility = ["//visibility:private"])
+        members = [":" + member]
+        if marker:
+            members = select({
+                ":is_{}_true".format(_member_setting("")): members,
+                _DEFAULT: [],
+            })
+    native.filegroup(name = WHEEL_FILE_IMPL_LABEL, srcs = members, data = members, visibility = ["//_groups:__subpackages__"])
+
+    # The wheel of the package is the default output, so that `$(location)`
+    # works, and the group library has the wheels of the other members.
+    group = "//_groups:{}_{}".format(group_name, WHEEL_FILE_PUBLIC_LABEL)
+    public = _select({setting: [group] + whl for setting, whl in wheels.items()})
+    native.filegroup(name = WHEEL_FILE_PUBLIC_LABEL, srcs = public, data = public)
 
 def _group_targets(
         *,
