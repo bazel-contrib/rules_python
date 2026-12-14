@@ -439,10 +439,10 @@ def _from_locked_facts(pkg, versions, indexes, cache):
                 skipped[digest] = True
                 continue
 
-            dist = cache.get_locked(pkg, version, digest)
-
-            # Ignore the facts from an index that is no longer configured.
-            if not dist or dist.index_url not in indexes:
+            # The facts from an index that is no longer configured are not
+            # read.
+            dist = cache.get_locked(pkg, version, digest, indexes)
+            if not dist:
                 return None
 
             found[digest] = dist

@@ -402,6 +402,10 @@ _FOO_SDIST = "sha256:" + "b" * 64
 _FOO_CPU_WHL = "sha256:" + "c" * 64
 _FOO_NEW_WHL = "sha256:" + "d" * 64
 
+def _key(pkg_version, digest, index_url):
+    """Return the fact key of a locked hash served by an index."""
+    return "{}@{}@{}".format(pkg_version, digest, index_url)
+
 def _root_page(*names):
     return "\n".join([
         '<a href="/simple/{0}/">{0}</a>'.format(name)
@@ -437,13 +441,20 @@ _INDEXES = {
 def _no_network(*args):
     fail("Unexpected download: {}".format(args[1]))
 
-def _download_locked(mctx, sources, cache = None):
+def _download_locked(
+        mctx,
+        sources,
+        cache = None,
+        index_url = _MAIN,
+        extra_index_urls = None):
+    if extra_index_urls == None:
+        extra_index_urls = [_EXTRA]
     return simpleapi_download(
         ctx = mctx,
         attr = struct(
             index_url_overrides = {},
-            index_url = _MAIN,
-            extra_index_urls = [_EXTRA],
+            index_url = index_url,
+            extra_index_urls = extra_index_urls,
             sources = sources,
             envsubst = [],
         ),
@@ -485,8 +496,10 @@ _FOO_1_0 = struct(
 
 _FOO_1_0_FACTS = {
     "fact_version": "v4",
-    "foo==1.0@" + _FOO_SDIST: [_MAIN, "https://files.example/foo-1.0.tar.gz"],
-    "foo==1.0@" + _FOO_WHL: [_MAIN, "../../files/foo-1.0-py3-none-any.whl"],
+    _key("foo==1.0", _FOO_SDIST, _MAIN): [
+        "https://files.example/foo-1.0.tar.gz",
+    ],
+    _key("foo==1.0", _FOO_WHL, _MAIN): ["../../files/foo-1.0-py3-none-any.whl"],
 }
 
 def _test_locked_skips_index_without_hash(env):
@@ -542,11 +555,12 @@ def _test_locked_merges_indexes(env):
     })
     env.expect.that_dict(cache.get_facts()).contains_exactly({
         "fact_version": "v4",
-        "foo==1.0@" + _FOO_CPU_WHL: [
-            _EXTRA,
+        _key("foo==1.0", _FOO_CPU_WHL, _EXTRA): [
             "../../files/foo-1.0+cpu-py3-none-any.whl",
         ],
-        "foo==1.0@" + _FOO_WHL: [_MAIN, "../../files/foo-1.0-py3-none-any.whl"],
+        _key("foo==1.0", _FOO_WHL, _MAIN): [
+            "../../files/foo-1.0-py3-none-any.whl",
+        ],
     })
 
 _tests.append(_test_locked_merges_indexes)
@@ -604,8 +618,7 @@ def _test_locked_relock_refetches(env):
     })
     env.expect.that_dict(cache.get_facts()).contains_exactly({
         "fact_version": "v4",
-        "foo==1.1@" + _FOO_NEW_WHL: [
-            _MAIN,
+        _key("foo==1.1", _FOO_NEW_WHL, _MAIN): [
             "https://files.example/foo-1.1-py3-none-any.whl",
         ],
     })
@@ -615,7 +628,10 @@ _tests.append(_test_locked_relock_refetches)
 def _test_locked_ignores_unconfigured_index(env):
     """The facts from an index that is no longer configured are refetched."""
     facts = dict(_FOO_1_0_FACTS)
-    facts["foo==1.0@" + _FOO_WHL] = ["https://old.example/simple", "foo.whl"]
+    facts.pop(_key("foo==1.0", _FOO_WHL, _MAIN))
+    facts[_key("foo==1.0", _FOO_WHL, "https://old.example/simple")] = [
+        "foo.whl",
+    ]
     mctx = mocks.mctx(facts = facts, mock_downloads = _INDEXES)
     cache = pypi_cache(mctx = mctx)
 
@@ -629,6 +645,53 @@ def _test_locked_ignores_unconfigured_index(env):
     env.expect.that_dict(cache.get_facts()).contains_exactly(_FOO_1_0_FACTS)
 
 _tests.append(_test_locked_ignores_unconfigured_index)
+
+def _test_locked_hubs_with_different_indexes(env):
+    """Hubs that serve the same hash from different indexes keep their facts."""
+    mirror = "https://mirror.example/simple"
+    pages = dict(_INDEXES)
+    pages[mirror + "/foo/"] = _pkg_page(
+        ("../../files/foo-1.0-py3-none-any.whl", _FOO_WHL),
+    )
+    sources = {"foo": {"1.0": [_FOO_WHL]}}
+
+    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
+    cache = pypi_cache(mctx = mctx)
+    for index_url in [_MAIN, mirror]:
+        _download_locked(
+            mctx,
+            sources,
+            cache = cache,
+            index_url = index_url,
+            extra_index_urls = [],
+        )
+    facts = cache.get_facts()
+
+    env.expect.that_dict(facts).contains_exactly({
+        "fact_version": "v4",
+        _key("foo==1.0", _FOO_WHL, _MAIN): [
+            "../../files/foo-1.0-py3-none-any.whl",
+        ],
+        _key("foo==1.0", _FOO_WHL, mirror): [
+            "../../files/foo-1.0-py3-none-any.whl",
+        ],
+    })
+
+    # Any call to an index fails the test.
+    mctx = mocks.mctx(facts = facts, mock_downloads = {"*": _no_network})
+    cache = pypi_cache(mctx = mctx)
+    for index_url in [_MAIN, mirror]:
+        _download_locked(
+            mctx,
+            sources,
+            cache = cache,
+            index_url = index_url,
+            extra_index_urls = [],
+        )
+
+    env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
+
+_tests.append(_test_locked_hubs_with_different_indexes)
 
 _BAR_WHL = "sha256:" + "e" * 64
 
@@ -698,17 +761,14 @@ def _test_locked_split_across_indexes_reads_only_facts(env):
         ),
     })
     env.expect.that_dict(facts).contains_exactly({
-        "bar==2.0@" + _BAR_WHL: [
-            _MAIN,
+        _key("bar==2.0", _BAR_WHL, _MAIN): [
             "https://files.example/bar-2.0-py3-none-any.whl",
         ],
         "fact_version": "v4",
-        "foo==1.0@" + _FOO_SDIST: [
-            _MAIN,
+        _key("foo==1.0", _FOO_SDIST, _MAIN): [
             "https://files.example/foo-1.0.tar.gz",
         ],
-        "foo==1.0@" + _FOO_WHL: [
-            _EXTRA,
+        _key("foo==1.0", _FOO_WHL, _EXTRA): [
             "../../files/foo-1.0-py3-none-any.whl",
         ],
     })
@@ -777,8 +837,8 @@ _BAZ_SDIST_DIST = _baz_dist(_BAZ_SDIST, "baz-1.0.tar.gz", "baz-1.0.tar.gz")
 
 _BAZ_LINUX_FACTS = {
     "baz==1.0": [_BAZ_WIN_WHL],
-    "baz==1.0@" + _BAZ_LINUX_WHL: [_MAIN, "/files/" + _BAZ_LINUX_FILENAME],
-    "baz==1.0@" + _BAZ_SDIST: [_MAIN, "baz-1.0.tar.gz"],
+    _key("baz==1.0", _BAZ_LINUX_WHL, _MAIN): ["/files/" + _BAZ_LINUX_FILENAME],
+    _key("baz==1.0", _BAZ_SDIST, _MAIN): ["baz-1.0.tar.gz"],
     "fact_version": "v4",
     "wheel_filter": ["cpython|3.13|none,abi3,cp313|any,manylinux_*_x86_64"],
 }
@@ -860,9 +920,11 @@ def _test_locked_wheel_filter_change_refetches(env):
         ),
     })
     env.expect.that_dict(cache.get_facts()).contains_exactly({
-        "baz==1.0@" + _BAZ_LINUX_WHL: [_MAIN, "/files/" + _BAZ_LINUX_FILENAME],
-        "baz==1.0@" + _BAZ_SDIST: [_MAIN, "baz-1.0.tar.gz"],
-        "baz==1.0@" + _BAZ_WIN_WHL: [_MAIN, "/files/" + _BAZ_WIN_FILENAME],
+        _key("baz==1.0", _BAZ_LINUX_WHL, _MAIN): [
+            "/files/" + _BAZ_LINUX_FILENAME,
+        ],
+        _key("baz==1.0", _BAZ_SDIST, _MAIN): ["baz-1.0.tar.gz"],
+        _key("baz==1.0", _BAZ_WIN_WHL, _MAIN): ["/files/" + _BAZ_WIN_FILENAME],
         "fact_version": "v4",
     })
 
@@ -871,9 +933,11 @@ _tests.append(_test_locked_wheel_filter_change_refetches)
 def _test_locked_stored_wheel_becomes_unselectable(env):
     """A stored wheel that the platforms no longer select is skipped offline."""
     facts = {
-        "baz==1.0@" + _BAZ_LINUX_WHL: [_MAIN, "/files/" + _BAZ_LINUX_FILENAME],
-        "baz==1.0@" + _BAZ_SDIST: [_MAIN, "baz-1.0.tar.gz"],
-        "baz==1.0@" + _BAZ_WIN_WHL: [_MAIN, "/files/" + _BAZ_WIN_FILENAME],
+        _key("baz==1.0", _BAZ_LINUX_WHL, _MAIN): [
+            "/files/" + _BAZ_LINUX_FILENAME,
+        ],
+        _key("baz==1.0", _BAZ_SDIST, _MAIN): ["baz-1.0.tar.gz"],
+        _key("baz==1.0", _BAZ_WIN_WHL, _MAIN): ["/files/" + _BAZ_WIN_FILENAME],
         "fact_version": "v4",
     }
     mctx = mocks.mctx(facts = facts, mock_downloads = {"*": _no_network})

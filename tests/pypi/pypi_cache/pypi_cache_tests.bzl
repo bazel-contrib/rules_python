@@ -842,12 +842,10 @@ def _test_pypi_cache_locked_round_trip(env):
 
     env.expect.that_dict(cache.get_facts()).contains_exactly({
         "fact_version": "v4",
-        "pkg==1.0.0@sha256:plain": [
-            "https://{PYPI_INDEX_URL}",
+        "pkg==1.0.0@sha256:plain@https://{PYPI_INDEX_URL}": [
             "https://pypi.org/files/pkg-1.0.0-py3-none-any.whl",
         ],
-        "pkg==1.0.0@sha256:renamed_yanked": [
-            "https://extra.example/simple",
+        "pkg==1.0.0@sha256:renamed_yanked@https://extra.example/simple": [
             "../../files/download?id=1",
             "pkg-1.0.0.tar.gz",
             "Security | issue",
@@ -855,15 +853,26 @@ def _test_pypi_cache_locked_round_trip(env):
     })
 
     # A new evaluation reads the same values from the lockfile.
+    indexes = ["https://{PYPI_INDEX_URL}", "https://extra.example/simple"]
     cache = pypi_cache(mctx = mocks.mctx(facts = cache.get_facts()))
     for digest, dist in dists.items():
-        got = cache.get_locked("pkg", "1.0.0", digest)
+        got = cache.get_locked("pkg", "1.0.0", digest, indexes)
         env.expect.that_str(repr(got)).equals(repr(dist))
 
     # Not persisted until it is set again.
     env.expect.that_dict(cache.get_facts()).contains_exactly({})
     env.expect.that_str(
-        repr(cache.get_locked("pkg", "1.0.1", "sha256:plain")),
+        repr(cache.get_locked("pkg", "1.0.1", "sha256:plain", indexes)),
+    ).equals("None")
+
+    # The facts of an index that is not configured are not read.
+    env.expect.that_str(
+        repr(cache.get_locked(
+            "pkg",
+            "1.0.0",
+            "sha256:plain",
+            ["https://extra.example/simple"],
+        )),
     ).equals("None")
 
 _tests.append(_test_pypi_cache_locked_round_trip)
@@ -872,11 +881,16 @@ def _test_pypi_cache_locked_ignores_old_facts_version(env):
     """Verifies that locked hashes from an older storage version are ignored."""
     cache = pypi_cache(mctx = mocks.mctx(facts = {
         "fact_version": "v3",
-        "pkg==1.0.0@sha256:plain": ["https://{PYPI_INDEX_URL}", "pkg.whl"],
+        "pkg==1.0.0@sha256:plain@https://{PYPI_INDEX_URL}": ["pkg.whl"],
     }))
 
     env.expect.that_str(
-        repr(cache.get_locked("pkg", "1.0.0", "sha256:plain")),
+        repr(cache.get_locked(
+            "pkg",
+            "1.0.0",
+            "sha256:plain",
+            ["https://{PYPI_INDEX_URL}"],
+        )),
     ).equals("None")
 
 _tests.append(_test_pypi_cache_locked_ignores_old_facts_version)
@@ -885,14 +899,20 @@ def _test_pypi_cache_locked_ignores_malformed_entries(env):
     """Verifies that a locked hash with a malformed value counts as absent."""
     cache = pypi_cache(mctx = mocks.mctx(facts = {
         "fact_version": "v4",
-        "pkg==1.0.0@sha256:a": "https://{PYPI_INDEX_URL}|pkg.whl",
-        "pkg==1.0.0@sha256:b": ["https://{PYPI_INDEX_URL}"],
-        "pkg==1.0.0@sha256:c": ["https://{PYPI_INDEX_URL}", 1],
+        "pkg==1.0.0@sha256:a@https://{PYPI_INDEX_URL}": "pkg.whl",
+        "pkg==1.0.0@sha256:b@https://{PYPI_INDEX_URL}": [],
+        "pkg==1.0.0@sha256:c@https://{PYPI_INDEX_URL}": ["pkg.whl", 1],
+        "pkg==1.0.0@sha256:d@https://{PYPI_INDEX_URL}": ["a", "b", "c", "d"],
     }))
 
-    for digest in ["sha256:a", "sha256:b", "sha256:c"]:
+    for digest in ["sha256:a", "sha256:b", "sha256:c", "sha256:d"]:
         env.expect.that_str(
-            repr(cache.get_locked("pkg", "1.0.0", digest)),
+            repr(cache.get_locked(
+                "pkg",
+                "1.0.0",
+                digest,
+                ["https://{PYPI_INDEX_URL}"],
+            )),
         ).equals("None")
 
 _tests.append(_test_pypi_cache_locked_ignores_malformed_entries)

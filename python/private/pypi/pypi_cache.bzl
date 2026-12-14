@@ -25,8 +25,8 @@ load(":version_from_filename.bzl", "version_from_filename")
 #      string with only the information that cannot be derived from the URL:
 #      `<digest>[|<filename>[|<yanked>]]`.
 # v4: distributions for requirements with hashes are keyed by
-#      `<distribution>==<version>@<digest>` and map to
-#      `[<index_url>, <url>[, <filename>[, <yanked>]]]`. The locked wheels
+#      `<distribution>==<version>@<digest>@<index_url>` and map to
+#      `[<url>[, <filename>[, <yanked>]]]`. The locked wheels
 #      that no configured platform can select are listed under
 #      `<distribution>==<version>` for the `wheel_filter` platforms.
 _FACT_VERSION = "v4"
@@ -61,11 +61,8 @@ def pypi_cache(mctx = None, store = None, wheel_platforms = None):
         setdefault = lambda key, parsed_result: _pypi_cache_setdefault(self, key, parsed_result),
         get = lambda key: _pypi_cache_get(self, key),
         get_facts = lambda: _pypi_cache_get_facts(self),
-        get_locked = lambda pkg, version, digest: _pypi_cache_get_locked(
-            self,
-            pkg,
-            version,
-            digest,
+        get_locked = lambda pkg, version, digest, indexes: (
+            _pypi_cache_get_locked(self, pkg, version, digest, indexes)
         ),
         set_locked = lambda pkg, version, digest, dist: _pypi_cache_set_locked(
             self,
@@ -149,14 +146,19 @@ def _pypi_cache_get(self, key):
 
     return cached
 
-def _pypi_cache_get_locked(self, pkg, version, digest):
+def _pypi_cache_get_locked(self, pkg, version, digest, indexes):
     """Return the distribution that serves a locked hash from the facts.
+
+    The facts are stored per index, so that the hubs that use different
+    indexes do not overwrite each other's facts.
 
     Args:
         self: {type}`struct` The self of this implementation.
         pkg: {type}`str` The normalized package name.
         version: {type}`str` The locked version.
         digest: {type}`str` The locked `<algo>:<digest>` hash.
+        indexes: {type}`list[str]` The configured indexes, in the declared
+            order. The facts of the first index that has the hash are used.
 
     Returns:
         {type}`struct | None` with `index_url`, `url`, `filename` and `yanked`
@@ -165,12 +167,18 @@ def _pypi_cache_get_locked(self, pkg, version, digest):
     if not self._facts:
         return None
 
-    entry = self._facts.get_entry(_locked_fact_key(pkg, version, digest))
-    if not _is_locked_entry(entry):
-        # Defensive: the facts come from a user-editable lockfile.
-        return None
+    for index_url in indexes:
+        entry = self._facts.get_entry(
+            _locked_fact_key(pkg, version, digest, index_url),
+        )
+        if not _is_locked_entry(entry):
+            # Not stored for this index. Defensive: the facts come from a
+            # user-editable lockfile, so a malformed value counts as absent.
+            continue
 
-    return _decode_locked_entry(entry)
+        return _decode_locked_entry(index_url, entry)
+
+    return None
 
 def _pypi_cache_set_locked(self, pkg, version, digest, dist):
     """Store the distribution that serves a locked hash as a fact.
@@ -187,7 +195,7 @@ def _pypi_cache_set_locked(self, pkg, version, digest, dist):
         return
 
     self._facts.set_entry(
-        _locked_fact_key(pkg, version, digest),
+        _locked_fact_key(pkg, version, digest, dist.index_url),
         _encode_locked_entry(dist),
     )
 
@@ -574,8 +582,9 @@ def _store_facts(facts, fact_version, index_url, value):
       },
 
       # For requirements with hashes, e.g.
-      # `foo==1.0@sha256:deadbeef`, see `_encode_locked_entry`
-      "<distribution>==<version>@<digest>": ["<index_url>", "<url>"],
+      # `foo==1.0@sha256:deadbeef@https://pypi.org/simple`, see
+      # `_encode_locked_entry`
+      "<distribution>==<version>@<digest>@<index_url>": ["<url>"],
 
       # The locked wheels that no `wheel_filter` platform can select.
       "<distribution>==<version>": ["<digest>"],
@@ -702,22 +711,26 @@ def _decode_dist_entry(entry, url):
 
     return filename, digest, yanked
 
-def _locked_fact_key(pkg, version, digest):
-    """Return the fact key for a locked hash.
+def _locked_fact_key(pkg, version, digest, index_url):
+    """Return the fact key for a locked hash served by an index.
 
-    The key is `<distribution>==<version>@<digest>`, so that the lockfile
-    entries are grouped by the package name. The `==` keeps it distinct from
-    the other keys.
+    The key is `<distribution>==<version>@<digest>@<index_url>`, so that the
+    lockfile entries are grouped by the package name. The `==` keeps it
+    distinct from the other keys. The index is part of the key, so that the
+    hubs that serve the same hash from different indexes keep their own
+    entries.
 
     Args:
         pkg: {type}`str` The normalized package name.
         version: {type}`str` The locked version.
         digest: {type}`str` The locked `<algo>:<digest>` hash.
+        index_url: {type}`str` The index that serves the hash.
 
     Returns:
-        {type}`str` The fact key, e.g. `foo==1.0@sha256:deadbeef`.
+        {type}`str` The fact key, e.g.
+        `foo==1.0@sha256:deadbeef@https://pypi.org/simple`.
     """
-    return "{}=={}@{}".format(pkg, version, digest)
+    return "{}=={}@{}@{}".format(pkg, version, digest, index_url)
 
 def _skipped_fact_key(pkg, version):
     """Return the fact key for the locked wheels that are not stored.
@@ -734,11 +747,11 @@ def _skipped_fact_key(pkg, version):
 def _encode_locked_entry(dist):
     """Encode the distribution that serves a locked hash.
 
-    The format is `[<index_url>, <url>[, <filename>[, <yanked>]]]`. The
-    filename is stored only if it is not the URL basename or if the
-    distribution is yanked, in which case it may be empty. See
-    {obj}`_encode_dist_entry` for the same rules. The URL may be relative to
-    the package page on the index.
+    The format is `[<url>[, <filename>[, <yanked>]]]`, the index is in the
+    key, see {obj}`_locked_fact_key`. The filename is stored only if it is
+    not the URL basename or if the distribution is yanked, in which case it
+    may be empty. See {obj}`_encode_dist_entry` for the same rules. The URL
+    may be relative to the package page on the index.
 
     Args:
         dist: {type}`struct` with `index_url`, `url`, `filename` and `yanked`.
@@ -746,7 +759,7 @@ def _encode_locked_entry(dist):
     Returns:
         {type}`list[str]` The compact representation of the distribution.
     """
-    entry = [dist.index_url, dist.url]
+    entry = [dist.url]
     _, _, default_filename = dist.url.rpartition("/")
     filename = "" if dist.filename == default_filename else dist.filename
     if dist.yanked != None:
@@ -756,7 +769,7 @@ def _encode_locked_entry(dist):
     return entry
 
 def _is_locked_entry(entry):
-    if not types.is_list(entry) or len(entry) < 2 or len(entry) > 4:
+    if not types.is_list(entry) or len(entry) < 1 or len(entry) > 3:
         return False
 
     for value in entry:
@@ -765,19 +778,19 @@ def _is_locked_entry(entry):
 
     return True
 
-def _decode_locked_entry(entry):
+def _decode_locked_entry(index_url, entry):
     """Decode the distribution that serves a locked hash.
 
     Args:
+        index_url: {type}`str` The index from the fact key.
         entry: {type}`list[str]` The value created by
             {obj}`_encode_locked_entry`.
 
     Returns:
         {type}`struct` with `index_url`, `url`, `filename` and `yanked`.
     """
-    index_url = entry[0]
-    url = entry[1]
-    filename = entry[2] if len(entry) > 2 else ""
+    url = entry[0]
+    filename = entry[1] if len(entry) > 1 else ""
     if not filename:
         _, _, filename = url.rpartition("/")
 
@@ -785,5 +798,5 @@ def _decode_locked_entry(entry):
         index_url = index_url,
         url = url,
         filename = filename,
-        yanked = entry[3] if len(entry) > 3 else None,
+        yanked = entry[2] if len(entry) > 2 else None,
     )
