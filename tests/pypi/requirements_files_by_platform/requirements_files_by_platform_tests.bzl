@@ -155,7 +155,9 @@ def _test_prerelease_python_version(env):
             ],
             python_version = python_version,
         )
-        env.expect.where(python_version = python_version).that_dict(got).contains_exactly({
+        env.expect.where(
+            python_version = python_version,
+        ).that_dict(got).contains_exactly({
             "requirements_linux": [prefix + "_linux_x86_64"],
             "requirements_osx": [prefix + "_osx_aarch64"],
         })
