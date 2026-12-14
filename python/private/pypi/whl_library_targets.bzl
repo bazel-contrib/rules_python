@@ -33,6 +33,7 @@ def whl_library_targets(
         hub_extras = None,
         deps_with_extras = False,
         deps_without_extras = False,
+        pkg_deprecation = None,
         group_deps = [],
         group_name = None,
         dep_template = None,
@@ -73,6 +74,8 @@ def whl_library_targets(
         deps_without_extras: {type}`bool` Use the `[]` targets for the
             dependencies that are written without extras, see
             {obj}`whl_library_deps_targets`.
+        pkg_deprecation: {type}`str | None` The deprecation message of the
+            `pkg` target, see {obj}`whl_library_deps_targets`.
         group_name: {type}`str | None` name of the dependency group (if any).
         dep_template: {type}`str | None` The dep_template to use.
         data_exclude: {type}`list[str]` The globs for data attribute exclusion.
@@ -118,6 +121,7 @@ def whl_library_targets(
             hub_extras = hub_extras,
             deps_with_extras = deps_with_extras,
             deps_without_extras = deps_without_extras,
+            pkg_deprecation = pkg_deprecation,
             repo = None,  # set aliases in the same repo
             aliases = {},
             **kwargs
