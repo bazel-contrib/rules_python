@@ -198,6 +198,8 @@ def pkg_aliases(
             # so all of the extras of the dependencies are expected to be.
             deps_with_extras = True,
             visibility = ["//visibility:public"],
+            # Only `whl` is public, the targets of the extras are internal.
+            whl_visibility = ["//:__subpackages__"],
             native = _native,
             rules = rules,
         )
@@ -309,6 +311,7 @@ def pkg_aliases(
         struct(
             public = PY_LIBRARY_PUBLIC_LABEL,
             label = extra_label,
+            attrs = {},
             member_label = lambda extra: "_" + extra_label(extra),
             library = lambda name, deps, visibility: rules.py_library(name = name, deps = deps, visibility = visibility),
             combine = lambda name, deps: _py_library(rules, name, deps),
@@ -317,11 +320,13 @@ def pkg_aliases(
             public = WHEEL_FILE_PUBLIC_LABEL,
             label = whl_extra_label,
             member_label = lambda extra: WHEEL_FILE_IMPL_LABEL + "_member" + extra_label(extra),
+            # Only `whl` is public, the targets of the extras are internal.
+            attrs = {"visibility": ["//visibility:private"]},
             # The targets are also `data`, because a `filegroup` does not
             # forward the `data` runfiles of its `srcs` without
             # `--incompatible_filegroup_runfiles_for_data`.
             library = lambda name, deps, visibility: _native.filegroup(name = name, srcs = deps, data = deps, visibility = visibility),
-            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps),
+            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps, visibility = ["//visibility:private"]),
         ),
     ]
     for kind in kinds:
@@ -402,7 +407,7 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_m
         )
     else:
         for extra in [""] + _all_extras(extras_by_setting):
-            native.alias(name = kind.label(extra), actual = _select({s: _target(s, repo, extra) for s, repo in actual.items()}))
+            native.alias(name = kind.label(extra), actual = _select({s: _target(s, repo, extra) for s, repo in actual.items()}), **kind.attrs)
 
     _pkg(
         settings = actual.keys(),

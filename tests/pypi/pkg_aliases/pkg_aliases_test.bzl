@@ -478,6 +478,7 @@ def _test_group_aliases(env):
         "_[]": ["//visibility:private"],
         "_pkg": ["//_groups:__subpackages__"],
         "_whl": ["//_groups:__subpackages__"],
+        "_whl[]": ["//visibility:private"],
         "_whl_member[]": ["//visibility:private"],
     })
     env.expect.that_dict(got.settings).contains_exactly({})
@@ -1044,6 +1045,36 @@ def _test_no_whl_pkg_references(env):
     env.expect.that_collection(labels).contains("@repo//:[a]")
 
 _tests.append(_test_no_whl_pkg_references)
+
+def _test_wheels_of_the_extras_are_private(env):
+    got = {}
+
+    def _record(*, name, visibility = None, **_):
+        if name.startswith("_whl"):
+            got[name] = visibility
+
+    for group_name in [None, "group"]:
+        pkg_aliases(
+            name = "foo",
+            actual = _extras_actual({
+                "linux_x86_64": ("repo", ["a", "b"]),
+                "osx_aarch64": ("repo", ["a"]),
+            }),
+            group_name = group_name,
+            native = struct(alias = _record, filegroup = _record),
+            rules = struct(py_library = lambda **_: None),
+            select = lambda value, no_match_error = None: value,
+        )
+
+    # Only `whl` is the public target with the wheels, the group library is
+    # the only other user of the implementation target.
+    env.expect.that_dict(got).contains_exactly({
+        name: ["//_groups:__subpackages__"] if name == "_whl" else ["//visibility:private"]
+        for name in got
+    })
+    env.expect.that_collection(got.keys()).contains_at_least(["_whl[a]", "_whl[a,b]", "_whl[]"])
+
+_tests.append(_test_wheels_of_the_extras_are_private)
 
 def pkg_aliases_test_suite(name):
     """Create the test suite.
