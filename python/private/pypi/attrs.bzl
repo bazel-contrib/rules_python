@@ -14,6 +14,8 @@
 
 "common attributes for whl_library and pip_repository"
 
+load("//python/private:envvars.bzl", "envvars")
+
 ATTRS = {
     "add_libdir_to_library_search_path": attr.bool(
         default = False,
@@ -39,6 +41,11 @@ and py_test targets must specify either `legacy_create_init=False` or the global
 `--incompatible_default_to_explicit_init_py` to prevent `__init__.py` being automatically generated in every directory.
 
 This option is required to support some packages which cannot handle the conversion to pkg-util style.
+
+:::{versionchanged} VERSION_NEXT_PATCH
+Namespace conversion recognizes `__init__.pyc` as the package initializer
+when it is explicitly included in wheel data.
+:::
             """,
     ),
     "environment": attr.string_dict(
@@ -134,7 +141,7 @@ def use_isolated(ctx, attr):
     use_isolated = attr.isolated
 
     # The environment variable will take precedence over the attribute
-    isolated_env = ctx.getenv("RULES_PYTHON_PIP_ISOLATED", None)
+    isolated_env = ctx.getenv(envvars.PIP_ISOLATED, None)
     if isolated_env != None:
         if isolated_env.lower() in ("0", "false"):
             use_isolated = False

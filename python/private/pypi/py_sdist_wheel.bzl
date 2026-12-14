@@ -19,7 +19,6 @@ load(
     "PY_CC_TOOLCHAIN_TYPE",
     "TARGET_TOOLCHAIN_TYPE",
 )
-load("//python/private:version.bzl", "version")
 load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
 
 BOOTSTRAP_BUILD_PACKAGES = {
@@ -77,6 +76,12 @@ Additional build-time Python package dependencies (PEP 517 `build-system.require
 evaluated in the `exec` configuration. To satisfy version constraints that conflict
 with the default bootstrap packages (e.g. `setuptools<70`), add the pinned package
 to `build_deps`; it takes precedence.
+
+The bootstrap packages (`pip`, `setuptools`, `wheel`, `packaging`, etc.) are
+pinned in `_RULE_DEPS` in `python/private/pypi/deps.bzl`. Installed wheels
+(e.g. from a pip hub) and `site-packages` import roots in `build_deps` come
+before them on `PYTHONPATH`; other import roots (e.g. a first-party
+`py_library`) come after them and cannot shadow a bootstrap package.
 """,
     ),
     "builder": lambda: attrb.Label(
@@ -259,7 +264,7 @@ def _py_sdist_wheel_impl(ctx):
     else:
         parsed_dist, parsed_ver = "", ""
     dist = normalize_name(ctx.attr.distribution) if ctx.attr.distribution else parsed_dist
-    ver = version.normalize(ctx.attr.version) if ctx.attr.version else parsed_ver
+    ver = pypackaging.version.to_string(pypackaging.version.parse(ctx.attr.version)) if ctx.attr.version else parsed_ver
 
     whldir_name, whl_file_name = _resolve_sdist_output_names(ctx.attr.name)
     out_wheel_dir = ctx.actions.declare_directory(whldir_name)
@@ -478,6 +483,15 @@ When Bazel C++ (`cc_toolchain`) and Python C (`py_cc_toolchain`) toolchains are
 resolved, the default builder uses them hermetically instead of relying on an
 ambient host compiler (`use_default_shell_env`). It only supports building
 wheels compatible with the host platform.
+:::
+
+:::{warning}
+When no Bazel C/C++ toolchain is resolved, C extensions fall back to the host
+compiler (`use_default_shell_env = True`). In that fallback mode, the host
+compiler, libc, and environment are not part of the action key, so a remote
+cache may share outputs between hosts with different toolchains. Configure a
+hermetic C/C++ toolchain, or use a separate remote cache per host toolchain
+(e.g. `--remote_instance_name`) or `--noremote_upload_local_results`.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE

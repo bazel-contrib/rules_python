@@ -16,6 +16,7 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "subjects")
+load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:extension.bzl", "build_config", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:platform.bzl", _plat = "platform")  # buildifier: disable=bzl-visibility
@@ -478,7 +479,7 @@ def _test_name_collision_with_env(env):
             ),
             os_name = "linux",
             arch_name = "x86_64",
-            environ = {"RULES_PYTHON_PYPI_HUB_RESERVED": "1"},
+            environ = {envvars.PYPI_HUB_RESERVED: "1"},
         ),
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",
@@ -524,7 +525,7 @@ def _test_default_hub_precedence(env):
             ),
             os_name = "linux",
             arch_name = "x86_64",
-            environ = {"RULES_PYTHON_PYPI_HUB_RESERVED": "1"},
+            environ = {envvars.PYPI_HUB_RESERVED: "1"},
         ),
         available_interpreters = {
             "python_3_15_host": "unit_test_interpreter_target",

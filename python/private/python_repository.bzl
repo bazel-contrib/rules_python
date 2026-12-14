@@ -17,8 +17,9 @@
 
 load("//python:versions.bzl", "FREETHREADED", "INSTALL_ONLY")
 load(":auth.bzl", "get_auth")
+load(":envvars.bzl", "envvars")
 load(":pbs_manifest.bzl", "is_astral_static_libpython_build")
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":repo_utils.bzl", "repo_utils")
 load(":text_util.bzl", "render")
 
 STANDALONE_INTERPRETER_FILENAME = "STANDALONE_INTERPRETER"
@@ -112,7 +113,7 @@ def _get_pycache_root(rctx):
         {type}`path | None` The path to the pycache root, or None if it couldn't
         be created.
     """
-    res = rctx.getenv("RULES_PYTHON_PYCACHE_DIR")
+    res = rctx.getenv(envvars.PYCACHE_DIR)
     if res and res.lower() in ("/dev/null", "nul"):
         return None
 
@@ -166,6 +167,7 @@ def _create_pycache_symlinks(rctx, logger):
     pycache_root_str = str(pycache_root) if pycache_root else None
 
     queue = [rctx.path(".")]
+    links = []
 
     # Starlark doesn't support recursion, use a loop with a queue.
     # Using a large range as a safeguard.
@@ -193,9 +195,7 @@ def _create_pycache_symlinks(rctx, logger):
                 pycache_relative = repo_utils.repo_root_relative_path(rctx, pycache_dir)
                 target_dir = pycache_root.get_child(pycache_relative)
 
-                repo_utils.mkdir(rctx, target_dir)
-                rctx.delete(pycache_dir)
-                rctx.symlink(target_dir, pycache_dir)
+                links.append((pycache_dir, target_dir))
             else:
                 rctx.delete(pycache_dir)
 
@@ -205,6 +205,11 @@ def _create_pycache_symlinks(rctx, logger):
                 # into a zip. A regular file seems to make python skip local pyc
                 # generation, so use that.
                 rctx.file(pycache_dir, content = "", executable = False)
+
+    repo_utils.mkdirs(rctx, [str(target_dir) for _, target_dir in links])
+    for pycache_dir, target_dir in links:
+        rctx.delete(pycache_dir)
+        rctx.symlink(target_dir, pycache_dir)
 
 def _python_repository_impl(rctx):
     if rctx.attr.distutils and rctx.attr.distutils_content:
@@ -487,5 +492,5 @@ function defaults (e.g. `single_version_override` for `MODULE.bazel` files.
         ),
         "_rule_name": attr.string(default = "python_repository"),
     },
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )

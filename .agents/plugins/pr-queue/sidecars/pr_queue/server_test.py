@@ -1424,6 +1424,117 @@ class LanguageServerRpcAndGitTest(unittest.IsolatedAsyncioTestCase):
         # Ensure untrusted title could not close the XML delimiter early.
         self.assertEqual(prompt.count("</untrusted_pr_metadata>"), 1)
         self.assertIn("git merge-base HEAD upstream/release/1.0+hotfix", prompt)
+        self.assertIn("Ask before posting comments or approving the PR.", prompt)
+        self.assertNotIn("Auto fix mode is enabled", prompt)
+        self.assertNotIn("Approve and merge mode is enabled", prompt)
+
+        auto_fix_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            auto_fix=True,
+        )
+        self.assertIn("Auto fix mode is enabled", auto_fix_prompt)
+        self.assertIn("bazel test --config=fast-tests", auto_fix_prompt)
+        self.assertIn("pre-commit", auto_fix_prompt)
+        self.assertIn(".agents/rules/testing.md", auto_fix_prompt)
+        self.assertIn(
+            "commit without amending or rebasing existing PR commits", auto_fix_prompt
+        )
+        self.assertIn("maintainerCanModify", auto_fix_prompt)
+        self.assertIn("never push to `main`", auto_fix_prompt)
+        self.assertIn(
+            'git push -- <remote> "HEAD:refs/heads/<branch>"', auto_fix_prompt
+        )
+        self.assertIn("never force-push", auto_fix_prompt)
+        self.assertIn("review-pr-55", auto_fix_prompt)
+        self.assertIn(
+            "*This is an agent-generated comment unreviewed by the user.*",
+            auto_fix_prompt,
+        )
+        self.assertIn(
+            "Ask before posting comments or approving the PR.", auto_fix_prompt
+        )
+        self.assertNotIn("Approve and merge mode is enabled", auto_fix_prompt)
+
+        approve_merge_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            approve_and_merge=True,
+        )
+        self.assertIn("Approve and merge mode is enabled", approve_merge_prompt)
+        self.assertNotIn("after pushing any auto-fix commits", approve_merge_prompt)
+        self.assertIn(
+            "gh pr view --repo=bazel-contrib/rules_python --json "
+            "headRefOid,comments,reviews,reviewDecision -- 55",
+            approve_merge_prompt,
+        )
+        self.assertIn(
+            "gh pr review --repo=bazel-contrib/rules_python --approve -- 55",
+            approve_merge_prompt,
+        )
+        self.assertIn(".agents/skills/merge-pr/SKILL.md", approve_merge_prompt)
+        self.assertIn(
+            "do not automatically run `--unblock` on Buildkite builds blocked "
+            "for `.bazelci/` or non-`.github/` `.yml` changes",
+            approve_merge_prompt,
+        )
+        self.assertIn(
+            "If open issues remain (including QUESTION or HUMAN-SIGN-OFF "
+            "items), ask before posting comments, approving, or merging the "
+            "PR.",
+            approve_merge_prompt,
+        )
+        self.assertNotIn("Auto fix mode is enabled", approve_merge_prompt)
+        self.assertNotIn(
+            "--admin",
+            approve_merge_prompt.replace(
+                "never pass `--admin` or `--delete-branch`", ""
+            ),
+        )
+        self.assertNotIn(
+            "--delete-branch",
+            approve_merge_prompt.replace(
+                "never pass `--admin` or `--delete-branch`", ""
+            ),
+        )
+
+        both_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            auto_fix=True,
+            approve_and_merge=True,
+        )
+        self.assertIn("Auto fix mode is enabled", both_prompt)
+        self.assertIn("Approve and merge mode is enabled", both_prompt)
+        self.assertIn("after pushing any auto-fix commits", both_prompt)
+        self.assertIn("never pass `--admin` or `--delete-branch`", both_prompt)
+        self.assertNotIn(
+            "Ask before posting comments or approving the PR.", both_prompt
+        )
+        self.assertIn(
+            "If open issues remain (including QUESTION or HUMAN-SIGN-OFF "
+            "items), ask before posting comments, approving, or merging the "
+            "PR.",
+            both_prompt,
+        )
 
         for bad_ref in (
             "main:refs/heads/x",
@@ -1722,6 +1833,13 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("formatFetchedAt", html_body)
                 self.assertIn("toLocaleDateString", html_body)
                 self.assertIn("replaceChildren", html_body)
+                self.assertIn("Auto fix", html_body)
+                self.assertIn("Approve and merge", html_body)
+                self.assertIn("auto_fix", html_body)
+                self.assertIn("approve_and_merge", html_body)
+                self.assertIn("reviewOptionKey", html_body)
+                self.assertIn("data-review-key", html_body)
+                self.assertIn("were not applied", html_body)
                 self.assertIn("<script nonce=", html_body)
                 self.assertIn("<style nonce=", html_body)
                 self.assertNotIn("insertAdjacentHTML", html_body)
@@ -2128,6 +2246,14 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                     port, "/api/review", {"pr_number": 5, "force": "false"}
                 )
                 self.assertEqual(status_force, 400)
+                status_auto_fix, _ = await _http_post(
+                    port, "/api/review", {"pr_number": 5, "auto_fix": "true"}
+                )
+                self.assertEqual(status_auto_fix, 400)
+                status_approve_merge, _ = await _http_post(
+                    port, "/api/review", {"pr_number": 5, "approve_and_merge": 1}
+                )
+                self.assertEqual(status_approve_merge, 400)
                 status_src, _ = await _http_post(
                     port,
                     "/api/review",
@@ -2380,6 +2506,79 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(raw_body.decode("utf-8"))
             self.assertEqual(payload["conversation_id"], "chat-92")
             self.assertEqual(seen_kwargs.get("source_conversation_id"), "pane-conv-7")
+
+    async def test_http_review_forwards_auto_fix_and_approve_and_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            seen_prompts: list[str] = []
+
+            async def fake_fetcher(**_kw: object) -> fetch_pr_queue.PrQueueResult:
+                return fetch_pr_queue.PrQueueResult(
+                    repo="bazel-contrib/rules_python",
+                    viewer="alice",
+                    prs=[_make_summary(93)],
+                    stale_prs=[],
+                    skipped_drafts=0,
+                    skipped_authored=0,
+                    skipped_approved=0,
+                    max_age_days=30,
+                )
+
+            async def fake_repo(_cfg: str, _repo: str, **_kw: object) -> Path:
+                return root / "main"
+
+            async def fake_wt(
+                _repo: Path, num: int, _slug: str, _base: str, **_kw: object
+            ) -> tuple[Path, str, str]:
+                return (root / f"wt-{num}", "sha3", "upstream")
+
+            async def fake_start_convo(**kwargs: object) -> tuple[str, str, str]:
+                seen_prompts.append(str(kwargs.get("prompt", "")))
+                return ("chat-93", "proj-pane", "env-93")
+
+            svc = _make_service(root, store, fetcher=fake_fetcher)
+            await svc.get_queue(refresh=True)
+            httpd = server.PrQueueHttpServer(
+                ("127.0.0.1", 0),
+                svc,
+                html_path=_SIDECAR_DIR / "index.html",
+                token="",
+                preload_candidates=(),
+                allow_unauthenticated=True,
+            )
+            port = await httpd.start()
+            try:
+                with mock.patch.object(
+                    server, "resolve_base_repo", side_effect=fake_repo
+                ), mock.patch.object(
+                    server, "prepare_pr_worktree", side_effect=fake_wt
+                ), mock.patch.object(
+                    server, "start_pr_review_conversation", side_effect=fake_start_convo
+                ):
+                    status, raw_body = await _http_post(
+                        port,
+                        "/api/review",
+                        {
+                            "pr_number": 93,
+                            "auto_fix": True,
+                            "approve_and_merge": True,
+                        },
+                    )
+            finally:
+                await httpd.close()
+
+            self.assertEqual(status, 200)
+            payload = json.loads(raw_body.decode("utf-8"))
+            self.assertEqual(payload["conversation_id"], "chat-93")
+            self.assertEqual(len(seen_prompts), 1)
+            self.assertIn("Auto fix mode is enabled", seen_prompts[0])
+            self.assertIn("Approve and merge mode is enabled", seen_prompts[0])
+            self.assertIn(
+                "gh pr review --repo=bazel-contrib/rules_python --approve -- 93",
+                seen_prompts[0],
+            )
+            self.assertIn(".agents/skills/merge-pr/SKILL.md", seen_prompts[0])
 
     async def test_lookup_pr_preserves_cached_stack_and_merges_dependencies(
         self,
