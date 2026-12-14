@@ -33,7 +33,6 @@ def whl_library_deps_targets(
         extras = [],
         include = [],
         hub_extras = None,
-        deps_without_extras = False,
         pkg_deprecation = None,
         group_deps = [],
         group_name = None,
@@ -89,13 +88,6 @@ def whl_library_deps_targets(
             `packages` value of the hub `config.bzl`. The `[<extra>]` targets
             are created for the extras of this package, because the hub has
             aliases to them.
-        deps_without_extras: {type}`bool` Use the `[]` targets for the
-            dependencies that are written without extras in `requires_dist`,
-            e.g. `Requires-Dist: bar` is a dependency on the `[]` target of
-            `bar`. This needs `dep_template` to point to a hub repository,
-            which is where the value comes from. Without it the `pkg`
-            targets of the dependencies are used, which include all of the
-            extras from their requirement lines.
         pkg_deprecation: {type}`str | None` The deprecation message of the
             `pkg` target. A hub passes no extras to its whl repositories, so
             their `pkg` is the package without extras and the users should
@@ -209,7 +201,6 @@ def whl_library_deps_targets(
         include = include,
         libraries = targets.libraries,
         base = targets.base,
-        deps_without_extras = deps_without_extras,
     )
 
     settings = _config_settings(
@@ -247,7 +238,7 @@ def whl_library_deps_targets(
             package_deps = package_deps,
             settings = settings,
             srcs = repo_label(PY_SRCS_LABEL),
-            label = lambda dep: _pkg_label(dep_template, dep),
+            label = lambda dep: dep_template.format(name = dep, target = PY_LIBRARY_PUBLIC_LABEL),
             select = select_fn,
             tags = tags,
             rules = rules,
@@ -379,8 +370,7 @@ def _parse_requires_dist(
         requires_dist,
         include,
         libraries,
-        base,
-        deps_without_extras):
+        base):
     reqs = parse_requires_dist(requires_dist)
     cache = deps_cache(include)
 
@@ -401,7 +391,6 @@ def _parse_requires_dist(
             cache = cache,
             excludes = lib.excludes,
             extras = lib.extras,
-            empty_extras = deps_without_extras,
         )
         for lib in libraries
     }
@@ -435,15 +424,6 @@ def _config_settings(package_deps, rules, **kwargs):
                 **kwargs
             )
     return settings
-
-def _pkg_label(dep_template, dep):
-    # The dependencies without extras are returned as `foo[]`, if they need to
-    # use the package without extras.
-    dep_name, bracket, _ = dep.partition("[")
-    return dep_template.format(
-        name = dep_name,
-        target = extra_label("") if bracket else PY_LIBRARY_PUBLIC_LABEL,
-    )
 
 def _deps(deps, package_deps, settings, label, select):
     deps = [] + deps + [label(d) for d in sorted(package_deps.deps)]

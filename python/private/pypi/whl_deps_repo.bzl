@@ -16,13 +16,9 @@ repository and must define:
   packages in the hub mapped to the extras that the lock file has for them.
   The dependencies on the packages that are not in it are dropped. A `None`
   value means that no extras are available.
-* `deps_without_extras`: {type}`bool` whether the dependencies that are
-  written without extras in the wheel `METADATA` use the `[]` targets of the
-  packages instead of the `pkg` targets.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-The file must define `deps_without_extras` and the values of `packages` are
-the extras of the packages.
+The values of `packages` are the extras of the packages.
 :::
 """,
     ),

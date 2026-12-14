@@ -52,7 +52,6 @@ _CONFIG_REPO_TEMPLATE = """"{name}__config"
         name = "{name}__config",
         repo_prefix = "{name}_",
         groups = all_requirement_groups,
-        deps_without_extras = {deps_without_extras},
         whl_map = {{
             p: ""
             for p in all_whl_requirements_by_package
@@ -276,10 +275,6 @@ def _pip_repository_impl(rctx):
             "config.bzl",
             rctx.attr._config_template,
             substitutions = {
-                # The `uv.lock` file records the extras that each dependency
-                # is requested with, so only the dependencies with extras
-                # need the `pkg` targets, which include all of them.
-                "%%DEPS_WITHOUT_EXTRAS%%": repr(bool(rctx.attr.uv_lock)),
                 # The extras of each package that are requested in the hub
                 # for the spoke repositories to create the targets for them.
                 "%%PACKAGES%%": render.dict({
@@ -290,11 +285,7 @@ def _pip_repository_impl(rctx):
         )
         config_repo_template = repr(rctx.attr.name)
     else:
-        config_repo_template = _CONFIG_REPO_TEMPLATE.format(
-            name = rctx.attr.name,
-            # The same as in the `config.bzl` of the hub above.
-            deps_without_extras = repr(bool(rctx.attr.uv_lock)),
-        )
+        config_repo_template = _CONFIG_REPO_TEMPLATE.format(name = rctx.attr.name)
 
     rctx.template("requirements.bzl", rctx.attr._template, substitutions = {
         "%%ALL_DATA_REQUIREMENTS%%": render.list([
