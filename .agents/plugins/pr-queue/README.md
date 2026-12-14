@@ -17,7 +17,10 @@ requests with buttons to launch manual code reviews in isolated Git worktrees.
   missing number is an issue), matching review chats, and launch actions.
 - Clicking a PR review button creates or updates a dedicated Git worktree at the
   PR head commit and starts a new conversation running
-  `.agents/skills/review-code/SKILL.md`.
+  `.agents/skills/review-code/SKILL.md`. Optional unchecked-by-default
+  checkboxes next to the button enable auto-fix mode (fixing and pushing found
+  issues) and approve-and-merge mode (approving the PR and running
+  `.agents/skills/merge-pr/SKILL.md` once no open issues remain).
 
 ## Requirements
 

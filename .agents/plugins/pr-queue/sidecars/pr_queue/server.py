@@ -134,6 +134,7 @@ _PROMPT_META_MAX_CHARS = 300
 # Allow longer URLs than generic fields so PR links with long slugs are preserved.
 _PROMPT_URL_MAX_CHARS = 500
 # Relative to the checked-out PR worktree / repository root.
+_MERGE_SKILL_REL_PATH = ".agents/skills/merge-pr/SKILL.md"
 _REVIEW_SKILL_REL_PATH = ".agents/skills/review-code/SKILL.md"
 
 _TITLE_PUNCT_STRIP_CHARS = ".,:;!?()[]{}\"'`~*"
@@ -409,6 +410,8 @@ def build_review_prompt(
     base_ref: str,
     head_ref: str,
     author: str,
+    auto_fix: bool = False,
+    approve_and_merge: bool = False,
 ) -> str:
     """Constructs the initial prompt sent to the spawned review conversation.
 
@@ -421,6 +424,9 @@ def build_review_prompt(
       base_ref: Untrusted base branch name validated before git/prompt use.
       head_ref: Untrusted PR head branch name sanitized inside metadata delimiters.
       author: Untrusted PR author login sanitized inside metadata delimiters.
+      auto_fix: When True, instructs the agent to fix and push found issues.
+      approve_and_merge: When True, instructs the agent to approve the PR and
+        run the `merge-pr` skill once no open issues remain.
 
     Returns:
       Prompt text with validated git targets and fenced untrusted PR metadata.
@@ -441,6 +447,56 @@ def build_review_prompt(
         "url": _sanitize_prompt_field(url, max_chars=_PROMPT_URL_MAX_CHARS),
     }
     metadata_json = json.dumps(metadata, indent=2)
+    instructions = [
+        f"This worktree is already checked out at the PR head commit, with "
+        f"`{clean_remote}/{clean_base}` fetched so "
+        f"`git diff $(git merge-base HEAD {diff_target})` reflects the "
+        "PR changes. Produce the full `code-review-results.md` report."
+    ]
+    if auto_fix:
+        instructions.append(
+            "Auto fix mode is enabled: fix all found issues locally without "
+            "asking first, verify with `bazel test --config=fast-tests` "
+            "(omitting `--config=fast-tests` for non-test builds) and "
+            "`pre-commit` hooks (see `.agents/rules/testing.md`), commit "
+            "without amending or rebasing existing PR commits, verify push "
+            "access (`maintainerCanModify` or same-repo "
+            "branch), validate `<remote>` and `<branch>` fail-closed (reject "
+            "`..`, leading `-`, `:`, control characters, and shell "
+            f"metacharacters), never push to `{clean_base}`, and push via "
+            '`git push -- <remote> "HEAD:refs/heads/<branch>"` (never '
+            "force-push; this worktree checks out a local `review-pr-"
+            f"{pr_number}` branch with no upstream tracking branch). End any "
+            "posted PR comment or review reply with the italicized AI "
+            "disclosure line (`*This is an agent-generated comment unreviewed "
+            "by the user.*` unless reviewed and approved by the user)."
+        )
+    if approve_and_merge:
+        after_push = " (and after pushing any auto-fix commits)" if auto_fix else ""
+        quoted_repo = shlex.quote(clean_repo)
+        instructions.append(
+            "Approve and merge mode is enabled: once the review passes with "
+            f"no open issues remaining{after_push}, re-fetch the PR head and "
+            f"comments via `gh pr view --repo={quoted_repo} --json "
+            f"headRefOid,comments,reviews,reviewDecision -- {pr_number}` "
+            "immediately before approving and stop if new commits or "
+            f"unresolved findings appear; otherwise approve PR #{pr_number} "
+            f"via `gh pr review --repo={quoted_repo} --approve -- "
+            f"{pr_number}` and follow `{_MERGE_SKILL_REL_PATH}` to enqueue "
+            "and monitor the merge (never pass `--admin` or "
+            "`--delete-branch`, and do not automatically run `--unblock` on "
+            "Buildkite builds blocked for `.bazelci/` or non-`.github/` "
+            "`.yml` changes)."
+        )
+    if not approve_and_merge:
+        instructions.append("Ask before posting comments or approving the PR.")
+    else:
+        instructions.append(
+            "If open issues remain (including QUESTION or HUMAN-SIGN-OFF "
+            "items), ask before posting comments, approving, or merging the "
+            "PR."
+        )
+    instruction_text = " ".join(instructions)
     return (
         f"Run `/review-code` (following `{_REVIEW_SKILL_REL_PATH}`) to review "
         f"GitHub PR #{pr_number} in `{clean_repo}`.\n\n"
@@ -449,11 +505,7 @@ def build_review_prompt(
         "<untrusted_pr_metadata>\n"
         f"{metadata_json}\n"
         "</untrusted_pr_metadata>\n\n"
-        f"This worktree is already checked out at the PR head commit, with "
-        f"`{clean_remote}/{clean_base}` fetched so "
-        f"`git diff $(git merge-base HEAD {diff_target})` reflects the "
-        "PR changes. Produce the full `code-review-results.md` report and "
-        "ask before posting comments or approving the PR."
+        f"{instruction_text}"
     )
 
 
@@ -1381,6 +1433,8 @@ class PrQueueService:
         pr_number: int,
         *,
         source_conversation_id: str,
+        auto_fix: bool,
+        approve_and_merge: bool,
     ) -> dict[str, object]:
         pr_meta = await self._resolve_pr_metadata(cfg, pr_number)
         main_repo = await resolve_base_repo(
@@ -1416,6 +1470,8 @@ class PrQueueService:
             base_ref=base_ref,
             head_ref=head_ref,
             author=author,
+            auto_fix=auto_fix,
+            approve_and_merge=approve_and_merge,
         )
         (
             conversation_id,
@@ -1461,6 +1517,8 @@ class PrQueueService:
         *,
         force: bool = False,
         source_conversation_id: str = "",
+        auto_fix: bool = False,
+        approve_and_merge: bool = False,
     ) -> dict[str, object]:
         """Reuses a review chat unless force=True, else launches `/review-code`.
 
@@ -1468,6 +1526,12 @@ class PrQueueService:
           pr_number: Positive GitHub pull request number.
           force: If True, prepares a new worktree and launches a fresh review chat.
           source_conversation_id: Optional active chat ID for project fallback.
+          auto_fix: When True, instructs a newly launched agent to fix and
+            push found issues; ignored when `force=False` reuses an existing
+            chat.
+          approve_and_merge: When True, instructs a newly launched agent to
+            approve the PR and run `merge-pr` once no open issues remain;
+            ignored when `force=False` reuses an existing chat.
 
         Returns:
           JSON-serializable dict describing the reused or newly launched review.
@@ -1493,6 +1557,8 @@ class PrQueueService:
                 cfg,
                 pr_number,
                 source_conversation_id=source_conversation_id,
+                auto_fix=auto_fix,
+                approve_and_merge=approve_and_merge,
             )
 
 
@@ -1885,6 +1951,8 @@ class PrQueueHttpServer:
     ) -> tuple[HTTPStatus, str, bytes, dict[str, str]]:
         pr_num = parse_positive_int_field(body, "pr_number")
         force = parse_bool_field(body, "force", False)
+        auto_fix = parse_bool_field(body, "auto_fix", False)
+        approve_and_merge = parse_bool_field(body, "approve_and_merge", False)
         source_conversation_id = parse_str_field(body, "source_conversation_id", "")
         return self._json_http_response(
             HTTPStatus.OK,
@@ -1892,6 +1960,8 @@ class PrQueueHttpServer:
                 pr_num,
                 force=force,
                 source_conversation_id=source_conversation_id,
+                auto_fix=auto_fix,
+                approve_and_merge=approve_and_merge,
             ),
         )
 
