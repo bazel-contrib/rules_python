@@ -1,7 +1,7 @@
 # Builds all deliverables for a release without publishing them:
 # - `//dev/release_artifacts:artifacts_for_release` for the platforms that
 #   python-build-standalone supports. The release artifacts job of
-#   .buildkite/pipeline.py cross-builds them from Linux on Buildkite; for
+#   dev/buildkite/pipeline.py cross-builds them from Linux on Buildkite; for
 #   releases, the download job downloads the files of the ref's commit from
 #   there; see dev/release_artifacts/download_from_buildkite.py.
 #   Only i686-pc-windows-msvc, which the hermetic toolchain doesn't target,
@@ -10,7 +10,9 @@
 #   the built platform binaries.
 # - The release source archive (`rules_python-<ref>.tar.gz`) and
 #   `release_notes.txt`.
-# - The `bazel_runfiles` wheel (`//python/runfiles:wheel.dist`).
+# - The `bazel_runfiles` wheel (`//python/runfiles:wheel.dist`), which the
+#   same Buildkite job builds; for releases, the download job downloads it.
+#   It's only checked: publish_pypi.yaml builds the published wheel.
 name: "Release: Build Artifacts"
 
 on:
@@ -122,6 +124,7 @@ jobs:
           dev/release_artifacts/download_from_buildkite.py
           --commit "$(git rev-parse HEAD)"
           --out-dir release-artifacts
+          --wheel-dir release-wheel
 
       - name: Upload artifacts
         if: hashFiles('dev/platforms/cross/BUILD.bazel') != ''
@@ -131,48 +134,12 @@ jobs:
           path: release-artifacts/*
           if-no-files-found: error
 
-  build_wheel:
-    name: Build wheel
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-
-      - name: Setup Bazel
-        uses: ./.github/actions/setup-bazel
-        with:
-          buildbuddy_api_key: >-
-            ${{ github.event_name == 'pull_request'
-            && secrets.BUILDBUDDY_CAS_ONLY_KEY
-            || (github.event_name != 'pull_request' && secrets.BUILDBUDDY_READ_WRITE_KEY)
-            || '' }}
-
-      - name: Build runfiles wheel
-        env:
-          INPUT_REF: ${{ inputs.ref }}
-        # ${INPUT_REF:+...} expands to the --stamp and --embed_label flags only
-        # when INPUT_REF is non-empty (release builds, not CI builds).
-        run: >-
-          bazel build
-          ${INPUT_REF:+--stamp "--embed_label=$INPUT_REF"}
-          //python/runfiles:wheel.dist
-          //python/runfiles:wheel.publish
-          //tools/publish:twine
-
-      - name: Check runfiles wheel
-        run: bazel-bin/tools/publish/twine check bazel-bin/python/runfiles/dist/*.whl
-
       - name: Upload runfiles wheel
+        if: hashFiles('dev/platforms/cross/BUILD.bazel') != ''
         uses: actions/upload-artifact@v7
         with:
           name: release-wheel
-          path: bazel-bin/python/runfiles/dist/*.whl
+          path: release-wheel/*.whl
           if-no-files-found: error
 
   package:

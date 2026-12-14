@@ -64,6 +64,12 @@ def test_every_dev_platform_is_built_once():
 
     download = workflow["jobs"]["download"]
     assert download["if"] == "inputs.ref != ''"
+    # The Buildkite job also builds the wheel; see dev/release_artifacts/cross_build.sh.
+    assert "build_wheel" not in workflow["jobs"]
+    run = "\n".join(step.get("run", "") for step in download["steps"])
+    assert "--wheel-dir release-wheel" in run
+    uploads = [step.get("with", {}).get("name") for step in download["steps"]]
+    assert "release-wheel" in uploads
     assert set(workflow["jobs"]["package"]["needs"]) == {"build", "download"}
 
 
@@ -110,7 +116,7 @@ def test_build_jobs_use_buildbuddy_rbe():
     """Verifies that build jobs pass BuildBuddy keys to setup-bazel."""
     workflow = _load_workflow()
 
-    for job_name in ("build", "build_wheel"):
+    for job_name in ("build",):
         job = workflow["jobs"][job_name]
         steps = job["steps"]
         setup_steps = [s for s in steps if s.get("name") == "Setup Bazel"]

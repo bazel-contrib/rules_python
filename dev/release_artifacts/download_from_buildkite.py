@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Downloads the cross-built release artifacts of a commit from Buildkite.
 
-The release artifacts job of .buildkite/pipeline.py cross-builds them in the
+The release artifacts job of dev/buildkite/pipeline.py cross-builds them in the
 bazel-contrib organization's shared Buildkite pipeline and uploads them as
 artifacts of the job; see cross_build.sh. The pipeline is public, so its build
 data and artifacts can be read without a Buildkite token.
@@ -12,11 +12,12 @@ keeps those that Buildkite says ran for the commit on main or a release branch
 its files. It checks each file against the SHA-256 that Buildkite recorded
 when the job uploaded it, so a file changed later in the storage bucket, which
 untrusted jobs can also write to, is rejected, and checks that the files match
-the job's SHA256SUMS.
+the job's SHA256SUMS. It writes the runfiles wheel to WHEEL_DIR and the other
+files to OUT_DIR.
 
 The GitHub API calls use the GITHUB_TOKEN environment variable if it's set.
 
-Usage: download_from_buildkite.py --commit SHA --out-dir OUT_DIR
+Usage: download_from_buildkite.py --commit SHA --out-dir OUT_DIR --wheel-dir WHEEL_DIR
 """
 
 import argparse
@@ -30,13 +31,13 @@ import urllib.request
 from pathlib import Path
 
 _BUILDKITE = "https://buildkite.com"
-# The bazel-contrib pipeline that runs .buildkite/pipeline.py.
+# The bazel-contrib pipeline that runs dev/buildkite/pipeline.py.
 _PIPELINE = "bazel-contrib/rules-python"
 _GITHUB_STATUSES = (
     "https://api.github.com/repos/bazel-contrib/rules_python/commits/{}/statuses"
 )
 _BUILD_URL = re.compile(rf"^{_BUILDKITE}/{_PIPELINE}/builds/(\d+)$")
-# The key of the job in .buildkite/pipeline.py.
+# The key of the job in dev/buildkite/pipeline.py.
 _JOB_KEY = "release-artifacts"
 _RELEASE_BRANCH = re.compile(r"^(main|release/\d+\.\d+)$")
 
@@ -124,6 +125,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--commit", required=True, help="The full commit SHA.")
     parser.add_argument("--out-dir", required=True, type=Path)
+    parser.add_argument("--wheel-dir", required=True, type=Path)
     parser.add_argument(
         "--build",
         type=int,
@@ -173,14 +175,23 @@ def main() -> int:
         )
         return 1
 
+    if not any(name.endswith(".whl") for name in files):
+        print(f"::error::{_BUILDKITE}{job['path']} has no wheel artifact")
+        return 1
+
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    args.wheel_dir.mkdir(parents=True, exist_ok=True)
     for name, data in sorted(files.items()):
         if hashlib.sha256(data).hexdigest() != expected[name]:
             print(f"::error::{name} doesn't match its SHA256SUMS entry")
             return 1
-        path = args.out_dir / name
-        path.write_bytes(data)
-        path.chmod(0o755)
+        if name.endswith(".whl"):
+            path = args.wheel_dir / name
+            path.write_bytes(data)
+        else:
+            path = args.out_dir / name
+            path.write_bytes(data)
+            path.chmod(0o755)
         print(f"  {name} ({len(data)} bytes)")
     return 0
 
