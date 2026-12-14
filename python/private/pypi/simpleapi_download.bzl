@@ -137,10 +137,11 @@ def simpleapi_download(
 
     ctx.report_progress("Fetch package lists from PyPI index")
 
-    read_pages = lambda urls, versions: _read_pages(
+    read_pages = lambda urls, versions, allow_fail = False: _read_pages(
         ctx,
         urls = urls,
         versions = versions,
+        allow_fail = allow_fail,
         read_simpleapi = read_simpleapi,
         cache = cache,
         get_auth = get_auth,
@@ -271,7 +272,15 @@ def _page_url(index_url, pkg):
         pkg.replace("_", "-"),  # Use the official normalization for URLs
     ))
 
-def _read_pages(ctx, *, urls, versions, read_simpleapi, block, **kwargs):
+def _read_pages(
+        ctx,
+        *,
+        urls,
+        versions,
+        read_simpleapi,
+        block,
+        allow_fail,
+        **kwargs):
     """Read the package pages in parallel.
 
     Args:
@@ -281,13 +290,19 @@ def _read_pages(ctx, *, urls, versions, read_simpleapi, block, **kwargs):
             for each package. The pages of the other packages are not stored.
         read_simpleapi: the function to read the Simple API.
         block: {type}`bool` whether to download one page at a time.
+        allow_fail: {type}`bool` whether a page that fails to download is
+            left out instead of failing the evaluation.
         **kwargs: passed to `read_simpleapi`.
 
     Returns:
-        {type}`dict[str, struct]` the parsed package page for each package.
+        {type}`dict[str, struct]` the parsed package page for each package
+        that was read.
     """
+    if allow_fail:
+        kwargs["allow_fail"] = True
+
     downloads = {}
-    contents = {}
+    results = {}
     for pkg, url in urls.items():
         result = read_simpleapi(
             ctx = ctx,
@@ -301,13 +316,21 @@ def _read_pages(ctx, *, urls, versions, read_simpleapi, block, **kwargs):
             # We will process it in a separate loop:
             downloads[pkg] = result
         else:
-            contents[pkg] = result.output
+            results[pkg] = result
 
     for pkg, d in downloads.items():
         # If we use `block` == False, then we need to have a second loop that
         # is collecting all of the results as they were being downloaded in
         # parallel.
-        contents[pkg] = d.wait().output
+        results[pkg] = d.wait()
+
+    contents = {}
+    for pkg, result in results.items():
+        if not result.success:
+            # A failed read has no output.
+            continue
+
+        contents[pkg] = result.output
 
     return contents
 
@@ -315,7 +338,10 @@ def _resolve_locked(sources, indexes, read_pages):
     """Find each locked hash on the first index that serves it.
 
     The indexes are read in the declared order, and an index is read only
-    for the packages that still have hashes that were not found.
+    for the packages that still have hashes that were not found. A package
+    page that fails to download on a later index serves no hashes, so that
+    the hashes found on the earlier indexes are kept. The hashes that are
+    not found are not stored as facts, so the next evaluation retries them.
 
     Args:
         sources: {type}`dict[str, dict[str, list[str]]]` the locked hashes for
@@ -351,7 +377,7 @@ def _resolve_locked(sources, indexes, read_pages):
 
         # Read the pages without storing them as facts, the found
         # distributions are stored by hash instead.
-        for pkg, page in read_pages(urls, {}).items():
+        for pkg, page in read_pages(urls, {}, allow_fail = i > 0).items():
             _find_hashes(
                 found[pkg],
                 sources[pkg],

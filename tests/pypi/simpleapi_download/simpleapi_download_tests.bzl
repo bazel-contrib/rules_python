@@ -708,6 +708,49 @@ def _test_locked_empty_index_root(env):
 
 _tests.append(_test_locked_empty_index_root)
 
+def _test_locked_failed_supplementary_page(env):
+    """A package page that fails on a later index serves no hashes.
+
+    The hashes found on the earlier indexes are kept and the missing hash is
+    not stored, so that the next evaluation retries it.
+    """
+    pages = dict(_INDEXES)
+
+    # The main index lists `foo`, but its package page fails.
+    pages.pop(_MAIN + "/foo/")
+    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
+    cache = pypi_cache(mctx = mctx)
+
+    contents = _download_locked(
+        mctx,
+        {"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])}},
+        cache = cache,
+    )
+
+    env.expect.that_dict(contents).contains_exactly({
+        "foo": struct(
+            index_url = _EXTRA + "/foo/",
+            sdists = {},
+            whls = {
+                _FOO_CPU_WHL: _foo_1_0(
+                    "../../files/foo-1.0+cpu-py3-none-any.whl",
+                    _FOO_CPU_WHL,
+                    "foo-1.0+cpu-py3-none-any.whl",
+                ),
+            },
+            hashes_by_version = {"1.0": [_FOO_CPU_WHL]},
+            unselectable = {},
+        ),
+    })
+    env.expect.that_dict(cache.get_facts()).contains_exactly({
+        "fact_version": "v4",
+        _key("foo==1.0", _FOO_CPU_WHL, _EXTRA): [
+            "../../files/foo-1.0+cpu-py3-none-any.whl",
+        ],
+    })
+
+_tests.append(_test_locked_failed_supplementary_page)
+
 _BAR_WHL = "sha256:" + "e" * 64
 
 # The locked files of `foo==1.0` are split between the indexes and `bar` is
