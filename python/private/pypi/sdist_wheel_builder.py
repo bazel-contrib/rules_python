@@ -225,15 +225,27 @@ def _populate_scratch_bin_dir(
     build_python: str,
     bin_dirs: list[Path],
     python_paths: list[str],
+    *,
+    is_windows: bool | None = None,
 ) -> None:
     """Create a tool bin directory containing python3/python and build_deps console scripts."""
     scratch_bin_dir.mkdir(parents=True, exist_ok=True)
     build_py_abs = Path(build_python).absolute()
+    if is_windows is None:
+        is_windows = sys.platform == "win32"
 
-    for link_name in ("python3", "python"):
+    alias_names = (
+        ("python.exe", "pythonw.exe", "python3.exe", "python", "python3")
+        if is_windows
+        else ("python3", "python")
+    )
+    for link_name in alias_names:
         dest = scratch_bin_dir / link_name
         if not dest.exists() and not dest.is_symlink():
-            dest.symlink_to(build_py_abs)
+            try:
+                dest.symlink_to(build_py_abs)
+            except OSError:
+                shutil.copy2(build_py_abs, dest)
 
     for bd_abs in bin_dirs:
         for item in sorted(bd_abs.iterdir()):
@@ -243,31 +255,85 @@ def _populate_scratch_bin_dir(
             if dest.exists():
                 continue
             shutil.copy2(item, dest)
+            # Avoid external `dirname` in copied POSIX sh launchers when PATH is
+            # restricted under a hermetic C++ toolchain.
+            if not is_windows:
+                try:
+                    raw = dest.read_bytes()
+                except OSError:
+                    raw = b""
+                if raw.startswith(b"#!/bin/sh") and b'$(dirname "$0")' in raw:
+                    dest.write_bytes(
+                        raw.replace(
+                            b'$(dirname "$0")',
+                            str(scratch_bin_dir).encode("utf-8"),
+                        )
+                    )
             os.chmod(dest, os.stat(dest).st_mode | 0o755)
 
     for dist in importlib.metadata.distributions(path=python_paths):
         for ep in dist.entry_points:
             if ep.group not in ("console_scripts", "gui_scripts"):
                 continue
-            dest = scratch_bin_dir / ep.name
-            if dest.exists():
-                continue
             module_name, sep, attr_name = (
                 ep.value.partition("[")[0].strip().partition(":")
             )
             if not sep or not module_name or not attr_name:
                 continue
-            with open(dest, "w", encoding="utf-8", newline="\n") as f:
-                f.write(
-                    "#!/bin/sh\n"
-                    '\'\'\'exec\' "$(dirname "$0")/python3" "$0" "$@"\n'
-                    "' '''\n"
-                    f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
-                    "if __name__ == '__main__':\n"
-                    "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
-                    f"    sys.exit({attr_name.strip()}())\n"
-                )
-            os.chmod(dest, 0o755)
+            if is_windows:
+                bat_dest = scratch_bin_dir / f"{ep.name}.bat"
+                py_dest = scratch_bin_dir / f"{ep.name}-script.py"
+                if bat_dest.exists():
+                    continue
+                with open(py_dest, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(
+                        f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
+                        "if __name__ == '__main__':\n"
+                        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+                        f"    sys.exit({attr_name.strip()}())\n"
+                    )
+                with open(bat_dest, "w", encoding="utf-8", newline="\r\n") as f:
+                    f.write(
+                        f'@echo off\n"%~dp0python.exe" "%~dp0{ep.name}-script.py" %*\n'
+                    )
+            else:
+                dest = scratch_bin_dir / ep.name
+                if dest.exists():
+                    continue
+                with open(dest, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(
+                        "#!/bin/sh\n"
+                        f"'''exec' {shlex.quote(str(build_py_abs))} \"$0\" \"$@\"\n"
+                        "' '''\n"
+                        f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
+                        "if __name__ == '__main__':\n"
+                        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+                        f"    sys.exit({attr_name.strip()}())\n"
+                    )
+                os.chmod(dest, 0o755)
+
+
+def _build_ldshared(
+    compiler_bin: str,
+    base_recipe: str | None,
+    *,
+    is_darwin: bool,
+) -> str:
+    """Build LDSHARED/LDCXXSHARED preserving platform extension-link flags."""
+    quoted_compiler = shlex.quote(compiler_bin)
+    if base_recipe:
+        parts = shlex.split(base_recipe)
+        flags = parts[1:] if len(parts) > 1 else []
+    else:
+        flags = []
+    if is_darwin:
+        if "-bundle" not in flags and "-shared" not in flags:
+            flags.insert(0, "-bundle")
+        if "-undefined" not in flags:
+            flags.extend(["-undefined", "dynamic_lookup"])
+    elif "-shared" not in flags:
+        flags.insert(0, "-shared")
+    return " ".join([quoted_compiler, *(shlex.quote(f) for f in flags)])
 
 
 def _get_macos_sysroot_cflag() -> str:
@@ -557,12 +623,22 @@ def main() -> None:
         cc_bin = _resolve_tool(prefix, args.cc) if not is_cross else ""
         cxx_bin = _resolve_tool(prefix, args.cxx) if not is_cross else ""
         ar_bin = _resolve_tool(prefix, args.ar) if not is_cross else ""
+        is_darwin = sys.platform == "darwin"
         if cc_bin:
             env["CC"] = cc_bin
-            env["LDSHARED"] = f"{cc_bin} -shared"
+            env["LDSHARED"] = _build_ldshared(
+                cc_bin,
+                sysconfig.get_config_var("LDSHARED"),
+                is_darwin=is_darwin,
+            )
         if cxx_bin:
             env["CXX"] = cxx_bin
-            env["LDCXXSHARED"] = f"{cxx_bin} -shared"
+            env["LDCXXSHARED"] = _build_ldshared(
+                cxx_bin,
+                sysconfig.get_config_var("LDCXXSHARED")
+                or sysconfig.get_config_var("LDSHARED"),
+                is_darwin=is_darwin,
+            )
         if ar_bin:
             env["AR"] = ar_bin
         if not is_cross and args.sysroot:
