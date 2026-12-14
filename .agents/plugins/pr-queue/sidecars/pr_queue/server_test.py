@@ -1441,7 +1441,8 @@ class LanguageServerRpcAndGitTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn("Auto fix mode is enabled", auto_fix_prompt)
         self.assertIn("bazel test --config=fast-tests", auto_fix_prompt)
-        self.assertIn("buildifier", auto_fix_prompt)
+        self.assertIn("pre-commit", auto_fix_prompt)
+        self.assertIn(".agents/rules/testing.md", auto_fix_prompt)
         self.assertIn(
             "commit without amending or rebasing existing PR commits", auto_fix_prompt
         )
