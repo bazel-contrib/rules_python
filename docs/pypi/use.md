@@ -95,9 +95,9 @@ py_library(
 )
 ```
 
-There are no targets for combinations of extras, because each `[extra]` target
-already includes the package. The `requirement` helper accepts at most one
-extra. To request more than one extra, depend on the target of each extra:
+Each `[extra]` target already includes the package, so to request more than
+one extra, depend on the target of each extra. The `requirement` helper
+accepts at most one extra:
 
 ```starlark
 py_library(
@@ -116,10 +116,9 @@ platforms, for example `foo[bar]` on Linux and `foo[baz]` on macOS, then
 `@pypi//foo` includes only the extras requested for the target platform and
 `@pypi//foo:[bar]` on macOS is the same as `@pypi//foo:[]`.
 
-If the lock file requests two or more extras for a package on a platform, then
-`@pypi//foo` is a `py_library` that depends on the targets of the extras
-instead of an alias. It does not have the `pypi_name` and `pypi_version` tags,
-only the targets in the whl repositories have them.
+`@pypi//foo` is an alias to the target of the extras requested on the
+platform. If the lock file requests two or more extras, then that is a
+target like `@pypi//foo:[a,b]`, which depends on the targets of the extras.
 
 The dependencies of the packages use the extras written in the wheel
 `METADATA`, so if `foo` depends on `bar[socks]`, then `@pypi//foo` depends on

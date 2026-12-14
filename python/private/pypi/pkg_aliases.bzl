@@ -387,7 +387,6 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_m
             actual = actual,
             all_extras = _all_extras(extras_by_setting, group_extras),
             target = _target,
-            extras_by_setting = extras_by_setting,
             group_name = group_name,
             group_extras = group_extras,
             group_markers = group_markers,
@@ -395,36 +394,39 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, group_extras, group_m
             select = select,
             select_or_default = _select,
         )
-        return
-
-    for extra in [""] + _all_extras(extras_by_setting):
-        native.alias(name = extra_label(extra), actual = _select({s: _target(s, repo, extra) for s, repo in actual.items()}))
+    else:
+        for extra in [""] + _all_extras(extras_by_setting):
+            native.alias(name = extra_label(extra), actual = _select({s: _target(s, repo, extra) for s, repo in actual.items()}))
 
     _pkg(
         settings = actual.keys(),
-        # The extras are passed to a single repo, so its `pkg` has them.
-        single_repo_pkg = "@{}//:{}".format(single_repo, PY_LIBRARY_PUBLIC_LABEL) if single_repo else None,
         extras_by_setting = extras_by_setting,
         native = native,
         rules = rules,
         select = _select,
     )
 
-def _pkg(*, settings, single_repo_pkg, extras_by_setting, native, rules, select):
-    """Create `pkg` from the targets of the requested extras on each platform."""
-    targets = {
-        s: sorted([":" + extra_label(e) for e in extras_by_setting.get(s, ()) or [""]])
-        for s in settings
-    }
-    unique = {t[0]: None for t in targets.values()}
-    if len(unique) == 1 and all([len(t) == 1 for t in targets.values()]):
-        native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0])
-    elif all([len(t) == 1 for t in targets.values()]):
-        native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = select({s: t[0] for s, t in targets.items()}))
-    elif single_repo_pkg:
-        native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = single_repo_pkg)
-    else:
-        _py_library(rules, PY_LIBRARY_PUBLIC_LABEL, select(targets))
+def _requested_label(extras):
+    # The target of the requested extras, like in the whl repositories.
+    return extra_label(",".join(sorted(extras)))
+
+def _pkg(*, settings, extras_by_setting, native, rules, select):
+    """Alias `pkg` to the target of the requested extras on each platform.
+
+    The target of two or more extras, e.g. `[a,b]`, combines the targets of
+    the extras.
+    """
+    targets = {s: ":" + _requested_label(extras_by_setting.get(s, ())) for s in settings}
+    combined = {}
+    for s in settings:
+        extras = sorted(extras_by_setting.get(s, ()))
+        if len(extras) > 1:
+            combined[_requested_label(extras)] = [":" + extra_label(e) for e in extras]
+    for name, deps in combined.items():
+        _py_library(rules, name, deps)
+
+    unique = {t: None for t in targets.values()}
+    native.alias(name = PY_LIBRARY_PUBLIC_LABEL, actual = unique.keys()[0] if len(unique) == 1 else select(targets))
 
 def _py_library(rules, name, deps):
     rules.py_library(
@@ -478,7 +480,7 @@ def _group_wheels(*, actual, group_name, is_member, marker, native, select):
     public = _select({setting: [group] + whl for setting, whl in wheels.items()})
     native.filegroup(name = WHEEL_FILE_PUBLIC_LABEL, srcs = public, data = public)
 
-def _group_targets(*, actual, all_extras, target, extras_by_setting, group_name, group_extras, group_markers, rules, select, select_or_default):
+def _group_targets(*, actual, all_extras, target, group_name, group_extras, group_markers, rules, select, select_or_default):
     """Create the `pkg`, `[]` and `[<extra>]` targets of a package in a group.
 
     The targets of the package in the whl repositories do not depend on any
@@ -515,10 +517,6 @@ def _group_targets(*, actual, all_extras, target, extras_by_setting, group_name,
     targets = {
         extra_label(extra): {s: [group, target(s, repo, extra)] for s, repo in actual.items()}
         for extra in [""] + all_extras
-    }
-    targets[PY_LIBRARY_PUBLIC_LABEL] = {
-        s: [group] + sorted([target(s, repo, e) for e in extras_by_setting.get(s, ()) or [""]])
-        for s, repo in actual.items()
     }
     for name, deps in targets.items():
         _py_library(rules, name, select_or_default(deps))

@@ -450,6 +450,7 @@ def _test_group_aliases(env):
         "dist_info": "@repo//:dist_info",
         "extracted_whl_files": "@repo//:extracted_whl_files",
         "foo": ":pkg",
+        "pkg": ":[]",
         "srcs": "@repo//:srcs",
         "whl_file": "@repo//:whl_file",
     })
@@ -459,7 +460,6 @@ def _test_group_aliases(env):
     # the whl repository together with the group library.
     want = {
         "[]": ["//_groups:my_group_pkg", "@repo//:[]"],
-        "pkg": ["//_groups:my_group_pkg", "@repo//:[]"],
         "_[]": ["@repo//:[]"],
         "_pkg": [":_[]"],
     }
@@ -785,17 +785,18 @@ _EXTRAS_CASES = {
             "osx_aarch64": ("repo", ["c"]),
             "windows_x86_64": ("repo", []),
         })),
-        aliases = {},
-        libraries = {
-            "pkg": {_LINUX: [":[a]", ":[b]"], _OSX: [":[c]"], _WINDOWS: [":[]"], "//conditions:default": [":[]"]},
+        # `pkg` is the target of the requested extras on each platform and
+        # the target of two or more extras combines them.
+        aliases = {
+            "pkg": {_LINUX: ":[a,b]", _OSX: ":[c]", _WINDOWS: ":[]", "//conditions:default": ":[]"},
         },
+        libraries = {"[a,b]": [":[a]", ":[b]"]},
     ),
     "single_repo": struct(
-        # This is how `WORKSPACE` uses a single repo for each package, which
-        # gets the extras, so its `pkg` target has all of them.
+        # This is how `WORKSPACE` uses a single repo for each package.
         kwargs = dict(actual = "repo", extras = ["b", "a"]),
-        aliases = {"pkg": "@repo//:pkg", "[]": "@repo//:[]", "[a]": "@repo//:[a]", "[b]": "@repo//:[b]"},
-        libraries = {},
+        aliases = {"pkg": ":[a,b]", "[]": "@repo//:[]", "[a]": "@repo//:[a]", "[b]": "@repo//:[b]"},
+        libraries = {"[a,b]": [":[a]", ":[b]"]},
     ),
 }
 
@@ -867,6 +868,7 @@ def _test_extras_aliases_group(env):
             _OSX: [group, "@repo//:[]"],
             "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
+        "[bar,baz]": [":[bar]", ":[baz]"],
         "[bar]": [{
             _LINUX: [group, "@repo//:[bar]"],
             _OSX: [group, "@repo//:[]"],
@@ -874,11 +876,6 @@ def _test_extras_aliases_group(env):
         }],
         "[baz]": [{
             _LINUX: [group, "@repo//:[baz]"],
-            _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
-        }],
-        "pkg": [{
-            _LINUX: [group, "@repo//:[bar]", "@repo//:[baz]"],
             _OSX: [group, "@repo//:[]"],
             "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
@@ -890,6 +887,9 @@ def _test_extras_aliases_group(env):
         "_pkg": [":_[]"],
     }
     env.expect.that_dict(got.libraries).contains_exactly(want)
+    env.expect.that_collection(got.aliases["pkg"]).contains_exactly([
+        {_LINUX: ":[bar,baz]", _OSX: ":[]", "//conditions:default": ":[]"},
+    ])
 
     _expect_wheels(env, got, "group")
 
@@ -931,11 +931,6 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
             _OSX: [group, "@repo//:[]"],
             "//conditions:default": [group, "_no_wheel_for_current_config_error"],
         }],
-        "pkg": [{
-            _LINUX: [group, "@repo//:[bar]"],
-            _OSX: [group, "@repo//:[]"],
-            "//conditions:default": [group, "_no_wheel_for_current_config_error"],
-        }],
         "_[bar]": [{
             _LINUX: ["@repo//:[bar]"],
             _OSX: ["@repo//:[]"],
@@ -955,6 +950,9 @@ def _test_extras_aliases_group_with_extras_and_markers(env):
         ],
     }
     env.expect.that_dict(got.libraries).contains_exactly(want)
+    env.expect.that_collection(got.aliases["pkg"]).contains_exactly([
+        {_LINUX: ":[bar]", _OSX: ":[]", "//conditions:default": ":[]"},
+    ])
 
     _expect_wheels(env, got, "group")
 
