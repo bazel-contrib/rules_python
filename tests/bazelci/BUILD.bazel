@@ -9,13 +9,3 @@ pytest_test(
         "//python/runfiles",
     ],
 )
-
-pytest_test(
-    name = "run_sequential_test",
-    srcs = ["run_sequential_test.py"],
-    data = ["//.bazelci:run_sequential_py"],
-    deps = [
-        "//python/runfiles",
-        "@pypi//pyyaml",
-    ],
-)

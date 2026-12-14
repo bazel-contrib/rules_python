@@ -3,9 +3,3 @@ filegroup(
     srcs = ["presubmit.yml"],
     visibility = ["//:__subpackages__"],
 )
-
-filegroup(
-    name = "run_sequential_py",
-    srcs = ["run_sequential.py"],
-    visibility = ["//tests/bazelci:__pkg__"],
-)
