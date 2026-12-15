@@ -19,7 +19,8 @@ load("//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("//python/cc:py_cc_toolchain.bzl", "py_cc_toolchain")
 load("//python/private:config_settings.bzl", "is_python_version_at_least")
 load(":py_exec_tools_toolchain.bzl", "py_exec_tools_toolchain")
-load(":toolchain_types.bzl", "EXEC_TOOLS_TOOLCHAIN_TYPE", "PY_CC_TOOLCHAIN_TYPE", "TARGET_TOOLCHAIN_TYPE")
+load(":python_toolchain_type.bzl", "TARGET_TOOLCHAIN_TYPE_ACTUAL")
+load(":toolchain_types.bzl", "EXEC_TOOLS_TOOLCHAIN_TYPE", "PY_CC_TOOLCHAIN_TYPE")
 
 _IS_EXEC_TOOLCHAIN_ENABLED = Label("//python/config_settings:is_exec_tools_toolchain_enabled")
 
@@ -85,7 +86,7 @@ def define_runtime_env_toolchain(name):
     native.toolchain(
         name = name,
         toolchain = ":_runtime_env_py_runtime_pair",
-        toolchain_type = TARGET_TOOLCHAIN_TYPE,
+        toolchain_type = TARGET_TOOLCHAIN_TYPE_ACTUAL,
         visibility = ["//visibility:public"],
     )
 

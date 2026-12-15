@@ -67,7 +67,7 @@ def _generate_platforms():
     platforms = {
         "aarch64-apple-darwin": platform_info(
             compatible_with = [
-                "@platforms//os:macos",
+                "@platforms//os:osx",
                 "@platforms//cpu:aarch64",
             ],
             os_name = MACOS_NAME,
@@ -94,7 +94,7 @@ def _generate_platforms():
         ),
         "arm64e-apple-darwin": platform_info(
             compatible_with = [
-                "@platforms//os:macos",
+                "@platforms//os:osx",
                 "@platforms//cpu:arm64e",
             ],
             os_name = MACOS_NAME,
@@ -165,7 +165,7 @@ def _generate_platforms():
         ),
         "x86_64-apple-darwin": platform_info(
             compatible_with = [
-                "@platforms//os:macos",
+                "@platforms//os:osx",
                 "@platforms//cpu:x86_64",
             ],
             os_name = MACOS_NAME,

@@ -52,7 +52,7 @@ def _cpu_constraint(triple: str) -> str:
 
 def _os_constraint(triple: str) -> str:
     if triple.endswith("-apple-darwin"):
-        return "@platforms//os:macos"
+        return "@platforms//os:osx"
     if "-pc-windows-" in triple:
         return "@platforms//os:windows"
     if "-linux-" in triple:

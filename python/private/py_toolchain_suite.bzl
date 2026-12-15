@@ -16,12 +16,12 @@
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
+load(":python_toolchain_type.bzl", "TARGET_TOOLCHAIN_TYPE_ACTUAL")
 load(":text_util.bzl", "render")
 load(
     ":toolchain_types.bzl",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
     "PY_CC_TOOLCHAIN_TYPE",
-    "TARGET_TOOLCHAIN_TYPE",
 )
 
 _IS_EXEC_TOOLCHAIN_ENABLED = Label("//python/config_settings:is_exec_tools_toolchain_enabled")
@@ -78,7 +78,7 @@ def _internal_toolchain_suite(
         toolchain = "@{runtime_repo_name}//:python_runtimes".format(
             runtime_repo_name = runtime_repo_name,
         ),
-        toolchain_type = TARGET_TOOLCHAIN_TYPE,
+        toolchain_type = TARGET_TOOLCHAIN_TYPE_ACTUAL,
         target_settings = target_settings,
         target_compatible_with = target_compatible_with,
         exec_compatible_with = exec_compatible_with,
@@ -101,16 +101,7 @@ def _internal_toolchain_suite(
             runtime_repo_name = runtime_repo_name,
         ),
         toolchain_type = EXEC_TOOLS_TOOLCHAIN_TYPE,
-        target_settings = select({
-            _IS_EXEC_TOOLCHAIN_ENABLED: target_settings,
-            # Whatever the default is, it has to map to a `config_setting`
-            # that will never match. Since the default branch is only taken if
-            # _IS_EXEC_TOOLCHAIN_ENABLED is false, then it will never match
-            # when later evaluated during toolchain resolution.
-            # Note that @platforms//:incompatible can't be used here because
-            # the RHS must be a `config_setting`.
-            "//conditions:default": [_IS_EXEC_TOOLCHAIN_ENABLED],
-        }),
+        target_settings = [_IS_EXEC_TOOLCHAIN_ENABLED] + target_settings,
         exec_compatible_with = target_compatible_with,
     )
 

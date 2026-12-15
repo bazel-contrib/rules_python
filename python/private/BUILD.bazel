@@ -750,6 +750,7 @@ bzl_library(
     name = "py_toolchain_suite",
     srcs = ["py_toolchain_suite.bzl"],
     deps = [
+        ":python_toolchain_type",
         ":text_util",
         ":toolchain_types",
         "@bazel_skylib//lib:selects",
@@ -911,6 +912,7 @@ bzl_library(
     deps = [
         ":config_settings",
         ":py_exec_tools_toolchain",
+        ":python_toolchain_type",
         ":toolchain_types",
         "//python:py_runtime",
         "//python:py_runtime_pair",

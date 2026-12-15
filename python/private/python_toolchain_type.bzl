@@ -1,6 +1,13 @@
-"""Helper macro for defining the Python toolchain type target."""
+"""Helper macro and label for the Python toolchain type target."""
 
 load("@rules_python_internal//:rules_python_config.bzl", "config")
+
+# The `toolchain_type` target itself. `//python:toolchain_type` is an alias of
+# it on some Bazel versions, and `toolchain()` declarations that name an alias
+# are analyzed once per configuration.
+TARGET_TOOLCHAIN_TYPE_ACTUAL = (
+    Label("//python:toolchain_type") if config.toolchain_type_in_rules_python else Label("@bazel_tools//tools/python:toolchain_type")
+)
 
 def python_toolchain_type(name, **kwargs):
     """Defines the Python toolchain type target or aliases `@bazel_tools`.

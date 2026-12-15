@@ -60,7 +60,7 @@ def test_generate_artifacts_manifest(tmp_path: Path):
                 {
                     "exec_compatible_with": [
                         "@platforms//cpu:aarch64",
-                        "@platforms//os:macos",
+                        "@platforms//os:osx",
                     ],
                     "name": "shrubbery_aarch64_apple_darwin",
                     "sha256": mac_sha,

@@ -1,0 +1,3 @@
+load(":toolchain_constraints_tests.bzl", "toolchain_constraints_test_suite")
+
+toolchain_constraints_test_suite(name = "toolchain_constraints_tests")
