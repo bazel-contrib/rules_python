@@ -52,6 +52,12 @@ description: >-
   * `ruff-format`
   * `keep-sorted`
   * `ifttt-lint`
+* When running `buildifier` directly, always pass `--lint=warn` (or
+  `--lint=fix`) together with `--warnings=all` (e.g.,
+  `buildifier --lint=warn --warnings=all --mode=check -- <paths...>`) so local
+  checks match `.pre-commit-config.yaml` and `.bazelci/presubmit.yml`. Linting
+  defaults to `off` (so `--warnings=all` alone has no effect), and default
+  warnings omit checks such as `unsorted-dict-items`.
 * Run `ifttt-lint-diff` on committed ref ranges using `--hook-stage pre-push`
   with `--from-ref` and `--to-ref` (it is not in the default `pre-commit`
   stage, ignores `--files`, and silently skips without ref-range flags):

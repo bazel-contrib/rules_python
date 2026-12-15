@@ -43,6 +43,13 @@ description: rules_python-specific Bzlmod, PyPI, and rule usage invariants
   internal non-`python/` packages (such as `crates/**` and `tools/**`) load
   repo-internal `/private/` helpers like
   `//python/private:distribution_filegroup.bzl`.
+* **Normalize Requirements with `to_pep508()` Before `pypackaging`**: Always
+  pass requirement strings through `to_pep508()`
+  (`//python/private/pypi:pep508_requirement.bzl`) before calling
+  `pypackaging.requirements.parse()`. Raw `pip` requirement lines such as
+  `name @ url; marker` (no whitespace before `;`) or lines with
+  `requirements.txt` options (`--hash=...`) fail to parse or silently absorb
+  markers into `req.url` without normalization.
 
 ## WORKSPACE & Bzlmod Parity
 * **Extend Existing Rules Over Adding Parallel Rules**: When bringing a Bzlmod
