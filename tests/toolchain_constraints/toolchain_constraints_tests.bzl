@@ -1,12 +1,13 @@
-"""Tests that toolchain constraints name real `constraint_value` targets."""
+"""Tests that the `PLATFORMS` constraints avoid known `@platforms` aliases."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python:versions.bzl", "PLATFORMS")  # buildifier: disable=bzl-visibility
+load("//python:versions.bzl", "PLATFORMS")
 
 _tests = []
 
 # Aliases in `@platforms` that make a `toolchain()` declaration depend on the
-# configuration, so Bazel analyzes it once per configuration.
+# configuration, so bazelbuild/bazel#31301 cannot analyze it once for all
+# configurations.
 _ALIASES = [
     str(Label(alias))
     for alias in [
