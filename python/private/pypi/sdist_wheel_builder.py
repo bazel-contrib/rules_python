@@ -263,12 +263,7 @@ def _populate_scratch_bin_dir(
                 except OSError:
                     raw = b""
                 if raw.startswith(b"#!/bin/sh") and b'$(dirname "$0")' in raw:
-                    dest.write_bytes(
-                        raw.replace(
-                            b'$(dirname "$0")',
-                            str(scratch_bin_dir).encode("utf-8"),
-                        )
-                    )
+                    dest.write_bytes(raw.replace(b'$(dirname "$0")', b"${0%/*}"))
             os.chmod(dest, os.stat(dest).st_mode | 0o755)
 
     for dist in importlib.metadata.distributions(path=python_paths):
@@ -373,6 +368,12 @@ def _absolutize_flag(prefix: Path, flag: str) -> str:
                 and (prefix / p[2:]).exists()
             ):
                 new_parts.append("-L" + str((prefix / p[2:]).absolute()))
+            elif p.startswith("-") and "=" in p:
+                key, _, rel = p.partition("=")
+                if "/" in rel and not os.path.isabs(rel) and (prefix / rel).exists():
+                    new_parts.append(f"{key}={str((prefix / rel).absolute())}")
+                else:
+                    new_parts.append(p)
             elif (
                 p
                 and not p.startswith("-")
@@ -401,6 +402,19 @@ def _absolutize_flag(prefix: Path, flag: str) -> str:
     ):
         return str((prefix / flag).absolute())
     return flag
+
+
+def _absolutize_flags(prefix: Path, flags: list[str]) -> list[str]:
+    """Absolutize execroot-relative paths in a flag sequence, keeping macro operands intact."""
+    out: list[str] = []
+    prev = ""
+    for flag in flags:
+        if prev in ("-D", "-U"):
+            out.append(flag)
+        else:
+            out.append(_absolutize_flag(prefix, flag))
+        prev = flag
+    return out
 
 
 def _sanitize_compile_flags(flags: list[str], ldflags: list[str]) -> list[str]:
@@ -632,7 +646,7 @@ def main() -> None:
         ):
             if raw_flags:
                 resolved = " ".join(
-                    shlex.quote(_absolutize_flag(prefix, f)) for f in raw_flags
+                    shlex.quote(f) for f in _absolutize_flags(prefix, raw_flags)
                 )
                 env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
 

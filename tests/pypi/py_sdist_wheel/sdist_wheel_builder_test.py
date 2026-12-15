@@ -279,9 +279,23 @@ class SdistWheelBuilderTest(unittest.TestCase):
             self.assertEqual(
                 sdist_wheel_builder._absolutize_flag(
                     prefix,
-                    "-Wl,-Lexternal/toolchain/lib,external/toolchain/libfoo.a,-rpath,$ORIGIN",
+                    "-Wl,-Lexternal/toolchain/lib,external/toolchain/libfoo.a,--version-script=external/toolchain/libfoo.a,-rpath,$ORIGIN",
                 ),
-                f"-Wl,-L{lib_dir.absolute()},{static_lib.absolute()},-rpath,$ORIGIN",
+                f"-Wl,-L{lib_dir.absolute()},{static_lib.absolute()},--version-script={static_lib.absolute()},-rpath,$ORIGIN",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flags(
+                    prefix,
+                    ["-D", "external", "-U", "external", "-I", "external"],
+                ),
+                [
+                    "-D",
+                    "external",
+                    "-U",
+                    "external",
+                    "-I",
+                    str((prefix / "external").absolute()),
+                ],
             )
             self.assertEqual(
                 sdist_wheel_builder._absolutize_flag(
@@ -397,10 +411,9 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 [str(sp)],
                 is_windows=False,
             )
-            self.assertNotIn(
-                "dirname",
-                (posix_bin / "copied-cli").read_text(encoding="utf-8"),
-            )
+            copied_text = (posix_bin / "copied-cli").read_text(encoding="utf-8")
+            self.assertNotIn("dirname", copied_text)
+            self.assertIn("${0%/*}", copied_text)
             self.assertNotIn(
                 "dirname",
                 (posix_bin / "demo-cli").read_text(encoding="utf-8"),
