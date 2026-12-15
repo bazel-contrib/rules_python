@@ -62,6 +62,19 @@ class VenvSitePackagesLibraryTest(unittest.TestCase):
         m = self.assert_imported_from_venv("nested_with_pth")
         self.assertEqual(m.WHOAMI, "nested_with_pth")
 
+    def test_vendored_dist_info_does_not_name_the_vendoring_package(self):
+        # dist_info_vendorer carries vendored_dist-0.1.0.dist-info below its own
+        # package and vendored_dist-0.2.0.dist-info outside its import root.
+        # Naming it after either would keep that vendored version and drop the
+        # real vendored_dist 2.0.0 from the venv.
+        m = self.assert_imported_from_venv("dist_info_vendorer")
+        self.assertEqual(m.WHOAMI, "dist_info_vendorer")
+        m = self.assert_imported_from_venv("vendored_dist")
+        self.assertEqual(m.WHOAMI, "vendored_dist")
+        self.assert_venv_path_exists(
+            self.site_packages.relative_to(self.venv) / "vendored_dist-2.0.0.dist-info"
+        )
+
     def test_data_is_included(self):
         self.assert_imported_from_venv("simple")
         module = importlib.import_module("simple")  # noqa: F841

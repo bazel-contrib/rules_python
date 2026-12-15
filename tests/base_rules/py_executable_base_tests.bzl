@@ -13,6 +13,7 @@
 # limitations under the License.
 """Tests common to py_binary and py_test (executable rules)."""
 
+load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
 load("@rules_python//python:py_runtime_info.bzl", RulesPythonPyRuntimeInfo = "PyRuntimeInfo")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
@@ -24,11 +25,19 @@ load("//python:py_library.bzl", "py_library")
 load("//python/private:common.bzl", "maybe_builtin_build_python_zip")  # buildifier: disable=bzl-visibility
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private:reexports.bzl", "BuiltinPyRuntimeInfo")  # buildifier: disable=bzl-visibility
+load("//python/private:toolchain_types.bzl", "CC_TOOLCHAIN_TYPE")  # buildifier: disable=bzl-visibility
 load("//tests/base_rules:base_tests.bzl", "create_base_tests")
 load("//tests/base_rules:util.bzl", "WINDOWS_ATTR", pt_util = "util")
 load("//tests/support:py_executable_info_subject.bzl", "PyExecutableInfoSubject")
 load("//tests/support:support.bzl", "CC_TOOLCHAIN", "CROSSTOOL_TOP")
 load("//tests/support/platforms:platforms.bzl", "platform_targets")
+
+def _failing_cc_toolchain_impl(_ctx):
+    fail("py_binary/py_test must not depend on the C++ toolchain")
+
+_failing_cc_toolchain = rule(
+    implementation = _failing_cc_toolchain_impl,
+)
 
 _tests = []
 
@@ -761,6 +770,62 @@ def _test_main_module_bootstrap_script_impl(env, target):
     )
 
 _tests.append(_test_main_module_bootstrap_script)
+
+def _test_no_cc_toolchain_dependency(name, config):
+    rt_util.helper_target(
+        native.constraint_setting,
+        name = name + "_constraint_setting",
+    )
+    rt_util.helper_target(
+        native.constraint_value,
+        name = name + "_constraint_value",
+        constraint_setting = ":" + name + "_constraint_setting",
+    )
+    rt_util.helper_target(
+        native.platform,
+        name = name + "_platform",
+        constraint_values = HOST_CONSTRAINTS + [":" + name + "_constraint_value"],
+    )
+    rt_util.helper_target(
+        _failing_cc_toolchain,
+        name = name + "_cc_toolchain_impl",
+    )
+    rt_util.helper_target(
+        native.toolchain,
+        name = name + "_cc_toolchain",
+        target_compatible_with = [":" + name + "_constraint_value"],
+        toolchain = ":" + name + "_cc_toolchain_impl",
+        toolchain_type = CC_TOOLCHAIN_TYPE,
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_no_cc_toolchain_dependency_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                str(native.package_relative_label(":" + name + "_platform")),
+            ],
+            "//command_line_option:extra_toolchains": [
+                CC_TOOLCHAIN,
+                str(native.package_relative_label(":" + name + "_cc_toolchain")),
+            ],
+            "//command_line_option:platforms": [
+                str(native.package_relative_label(":" + name + "_platform")),
+            ],
+        },
+    )
+
+def _test_no_cc_toolchain_dependency_impl(env, target):
+    env.expect.that_target(target).has_provider(PyInfo)
+
+_tests.append(_test_no_cc_toolchain_dependency)
 
 def _test_py_runtime_info_provided(name, config):
     rt_util.helper_target(
