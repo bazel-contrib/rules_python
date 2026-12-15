@@ -53,8 +53,20 @@ def _detect_host_os() -> str:
     return sys.platform
 
 
+_WINDOWS_SYSCONFIG_PLATFORMS = {
+    "win-amd64": "x86_64",
+    "win-arm64": "aarch64",
+    "win-arm32": "arm",
+    "win32": "x86_32",
+}
+
+
 def _detect_host_cpu() -> str:
     machine = platform.machine().lower()
+    if not machine and os.name == "nt":
+        # Bazel's Windows action environment strips PROCESSOR_ARCHITECTURE,
+        # so platform.machine() returns "" whenever WMI lookup fails.
+        return _WINDOWS_SYSCONFIG_PLATFORMS.get(sysconfig.get_platform(), "")
     if machine in ("x86_64", "amd64"):
         return "x86_64"
     if machine in ("aarch64", "arm64", "arm64e"):
