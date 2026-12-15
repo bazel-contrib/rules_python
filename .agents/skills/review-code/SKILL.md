@@ -58,7 +58,8 @@ file from `.agents/skills/review-code/`:
    - Prompt file:
      `.agents/skills/review-code/review-pr-standards-prompt.md`
    - Run when: Always (cross-cutting).
-   - Focus: Audits PR titles and descriptions against Conventional Commits
+   - Focus: Audits PR titles and descriptions (plus pre-PR commit messages,
+     ignoring commit history once a PR exists) against Conventional Commits
      formatting, PR update rules in `CONTRIBUTING.md`, and open questions or
      "TODO / Things we could do" items in the PR description (ensuring the
      `"do not merge"` label is applied when open questions exist).
@@ -408,6 +409,9 @@ posting comments, filter out noise:
     Keep unresolved maintainer requests in `## Open Issues` with
     `Action: Wait for author (already requested)` so approve-and-merge stays
     blocked without posting duplicate comments.
-13. Preserve Documented Rule Findings: Keep every sub-agent finding backed by
+13. Pre-PR Commit History Only: Drop any sub-agent findings flagging `#<issue>`
+    references or non-Conventional-Commit titles in branch commit history when
+    reviewing an existing PR; commit-message checks apply only pre-PR.
+14. Preserve Documented Rule Findings: Keep every sub-agent finding backed by
     `.agents/rules/` or `AGENTS.md` in `## Open Issues`, regardless of `NIT`
     severity or legacy patterns in existing files.
