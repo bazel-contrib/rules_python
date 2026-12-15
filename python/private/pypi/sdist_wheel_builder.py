@@ -352,9 +352,6 @@ def _get_macos_sysroot_cflag() -> str:
     return ""
 
 
-_REDACTED_MACRO_PREFIXES = ("-D__DATE__=", "-D__TIMESTAMP__=", "-D__TIME__=")
-
-
 def _absolutize_flag(prefix: Path, flag: str) -> str:
     """Turn execroot-relative paths in a compiler/linker flag into absolute paths."""
     if flag.startswith("-Wl,"):
@@ -399,13 +396,12 @@ def _absolutize_flag(prefix: Path, flag: str) -> str:
 
 
 def _sanitize_compile_flags(flags: list[str], ldflags: list[str]) -> list[str]:
-    """Strip redacted date/time macros and prefer link-action resource-dir."""
-    out = [f for f in flags if not f.startswith(_REDACTED_MACRO_PREFIXES)]
+    """Prefer the link-action resource-dir when present."""
     link_resource_dirs = [f for f in ldflags if f.startswith("-resource-dir=")]
     if not link_resource_dirs:
-        return out
+        return list(flags)
     return [
-        link_resource_dirs[-1] if f.startswith("-resource-dir=") else f for f in out
+        link_resource_dirs[-1] if f.startswith("-resource-dir=") else f for f in flags
     ]
 
 

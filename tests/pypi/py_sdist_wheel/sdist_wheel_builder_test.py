@@ -278,7 +278,13 @@ class SdistWheelBuilderTest(unittest.TestCase):
             )
             self.assertEqual(
                 sanitized,
-                ["-O2", "-resource-dir=external/llvm/resource"],
+                [
+                    "-O2",
+                    '-D__DATE__="redacted"',
+                    '-D__TIMESTAMP__="redacted"',
+                    '-D__TIME__="redacted"',
+                    "-resource-dir=external/llvm/resource",
+                ],
             )
 
     def test_build_ldshared_preserves_platform_flags(self):
