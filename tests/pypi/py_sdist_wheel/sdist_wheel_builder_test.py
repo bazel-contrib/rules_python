@@ -266,6 +266,52 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 "-O2",
             )
 
+            lib_dir = prefix / "external/toolchain/lib"
+            lib_dir.mkdir(parents=True)
+            static_lib = prefix / "external/toolchain/libfoo.a"
+            static_lib.write_bytes(b"")
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flag(
+                    prefix, "-Lexternal/toolchain/lib"
+                ),
+                f"-L{lib_dir.absolute()}",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flag(
+                    prefix,
+                    "-Wl,-Lexternal/toolchain/lib,external/toolchain/libfoo.a,-rpath,$ORIGIN",
+                ),
+                f"-Wl,-L{lib_dir.absolute()},{static_lib.absolute()},-rpath,$ORIGIN",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flag(
+                    prefix, "--gcc-toolchain=external/toolchain/lib"
+                ),
+                f"--gcc-toolchain={lib_dir.absolute()}",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flag(
+                    prefix, "external/toolchain/libfoo.a"
+                ),
+                str(static_lib.absolute()),
+            )
+
+            self.assertEqual(sdist_wheel_builder._resolve_tool(prefix, ""), "")
+            self.assertEqual(
+                sdist_wheel_builder._resolve_tool(prefix, "/usr/bin/gcc"),
+                "/usr/bin/gcc",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._resolve_tool(
+                    prefix, "external/toolchain/libfoo.a"
+                ),
+                str(static_lib.absolute()),
+            )
+            self.assertEqual(
+                sdist_wheel_builder._resolve_tool(prefix, "nonexistent/tool"),
+                "nonexistent/tool",
+            )
+
             sanitized = sdist_wheel_builder._sanitize_compile_flags(
                 [
                     "-O2",
