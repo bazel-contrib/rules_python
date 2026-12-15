@@ -1,7 +1,6 @@
 """Helper rule to build a target under an alternate Bazel platform for testing."""
 
-def _platform_transition_impl(settings, attr):
-    _ = settings
+def _platform_transition_impl(_settings, attr):
     return {
         "//command_line_option:platforms": [str(attr.target_platform)],
     }
