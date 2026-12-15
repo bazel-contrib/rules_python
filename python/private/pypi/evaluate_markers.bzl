@@ -22,13 +22,17 @@ def evaluate_markers(*, requirements, platforms):
 
     Args:
         requirements: {type}`dict[str, list[str]]` of the requirement file lines to evaluate.
-        platforms: {type}`dict[str, dict[str, str]]` The environments that we for each requirement
-            file to evaluate. The keys between the platforms and requirements should be shared.
+        platforms: {type}`dict[str, struct]` The platforms with the
+            `prepared_env` to evaluate each requirement file against. The keys
+            between the platforms and requirements should be shared.
 
     Returns:
         dict of string lists with target platforms
     """
     ret = {}
+
+    # The parsed markers, so that each marker is parsed once.
+    markers = {}
     for req_string, platform_strings in requirements.items():
         req = requirement(req_string)
         for platform_str in platform_strings:
@@ -36,7 +40,7 @@ def evaluate_markers(*, requirements, platforms):
             if not plat:
                 fail("Please define platform: '{}'".format(platform_str))
 
-            if evaluate(req.marker, env = plat.env):
+            if evaluate(req.marker, env = plat.prepared_env, cache = markers):
                 ret.setdefault(req_string, []).append(platform_str)
 
     return ret

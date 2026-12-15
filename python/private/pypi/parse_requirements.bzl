@@ -576,8 +576,10 @@ def _parse_requirements_from_req_files(
     index_url = None
     extra_index_urls = []
 
-    # The same lines are used on many platforms, so parse them once.
+    # The same lines and markers are used on many platforms, so parse them
+    # once.
     parsed_reqs = {}
+    markers = {}
     for file, plats in requirements_by_platform.items():
         logger.trace(lambda: "Using {} for {}".format(file, plats))
         contents = ctx.read(file)
@@ -615,9 +617,11 @@ def _parse_requirements_from_req_files(
             plat_reqs = []
             for entry in parse_result.requirements:
                 marker = parsed_reqs[entry[1]].marker
-                if not marker or (
-                    plat_env and evaluate(marker, env = plat_env.env)
-                ):
+                if not marker or (plat_env and evaluate(
+                    marker,
+                    env = plat_env.prepared_env,
+                    cache = markers,
+                )):
                     plat_reqs.append(entry)
             requirements[plat] = plat_reqs
 

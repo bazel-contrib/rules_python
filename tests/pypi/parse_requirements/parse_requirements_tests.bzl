@@ -19,6 +19,7 @@ load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visib
 load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:parse_requirements.bzl", "select_requirement", _parse_requirements = "parse_requirements")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_evaluate.bzl", "prepare")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:mocks.bzl", "mocks")
 
 def _mock_ctx():
@@ -135,11 +136,15 @@ bar==0.0.1 --hash=sha256:deadb00f
 
 _tests = []
 
+def _platform(*, env, **kwargs):
+    """Create a platform struct with the env prepared for the evaluation."""
+    return struct(env = env, prepared_env = prepare(env), **kwargs)
+
 def _make_platforms(platform_names):
     """Create minimal platform structs for testing, matching py3-none-any wheels."""
     platforms = {}
     for name in platform_names:
-        platforms[name] = struct(
+        platforms[name] = _platform(
             env = pep508_env(python_version = "3.11.0", os = "linux", arch = "x86_64"),
             whl_abi_tags = ["none"],
             whl_platform_tags = ["any"],
@@ -512,12 +517,12 @@ def _test_env_marker_resolution(env):
             "requirements_marker": ["cp311_linux_super_exotic", "cp311_windows_x86_64"],
         },
         platforms = {
-            "cp311_linux_super_exotic": struct(
+            "cp311_linux_super_exotic": _platform(
                 env = pep508_env(os = "linux", arch = "x86_64", python_version = "3.11.0"),
                 whl_abi_tags = [],
                 whl_platform_tags = [],
             ),
-            "cp311_windows_x86_64": struct(
+            "cp311_windows_x86_64": _platform(
                 env = pep508_env(os = "windows", arch = "x86_64", python_version = "3.11.0"),
                 whl_abi_tags = [],
                 whl_platform_tags = [],
@@ -733,7 +738,7 @@ def _test_overlapping_shas_with_index_results(env):
             "requirements_osx": ["cp39_osx_x86_64"],
         },
         platforms = {
-            "cp39_linux_x86_64": struct(
+            "cp39_linux_x86_64": _platform(
                 env = pep508_env(
                     python_version = "3.9.0",
                     os = "linux",
@@ -742,7 +747,7 @@ def _test_overlapping_shas_with_index_results(env):
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["any"],
             ),
-            "cp39_osx_x86_64": struct(
+            "cp39_osx_x86_64": _platform(
                 env = pep508_env(
                     python_version = "3.9.0",
                     os = "osx",
@@ -821,7 +826,7 @@ def _test_non_sha256_hash_matching(env):
             "requirements_sha512": ["cp311_linux_x86_64"],
         },
         platforms = {
-            "cp311_linux_x86_64": struct(
+            "cp311_linux_x86_64": _platform(
                 env = pep508_env(
                     python_version = "3.11.0",
                     os = "linux",
@@ -880,7 +885,7 @@ def _test_get_index_urls_different_versions(env):
             ],
         },
         platforms = {
-            "cp310_linux_x86_64": struct(
+            "cp310_linux_x86_64": _platform(
                 env = pep508_env(
                     python_version = "3.10.0",
                     os = "linux",
@@ -889,7 +894,7 @@ def _test_get_index_urls_different_versions(env):
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["any"],
             ),
-            "cp39_linux_x86_64": struct(
+            "cp39_linux_x86_64": _platform(
                 env = pep508_env(
                     python_version = "3.9.0",
                     os = "linux",
@@ -991,7 +996,7 @@ def _test_get_index_urls_cross_platform(env):
             "requirements_windows": [],
         },
         platforms = {
-            "cp39_osx_x86_64": struct(
+            "cp39_osx_x86_64": _platform(
                 env = pep508_env(
                     python_version = "3.9.0",
                     os = "osx",
@@ -1026,7 +1031,7 @@ def _test_get_index_urls_single_py_version(env):
             ],
         },
         platforms = {
-            "cp310_linux_x86_64": struct(
+            "cp310_linux_x86_64": _platform(
                 env = pep508_env(
                     python_version = "3.10.0",
                     os = "linux",
@@ -1088,7 +1093,7 @@ def _test_get_index_urls_all_versions(env):
             "requirements_multi_version": ["cp39_linux_x86_64"],
         },
         platforms = {
-            "cp39_linux_x86_64": struct(
+            "cp39_linux_x86_64": _platform(
                 env = pep508_env(
                     python_version = "3.9.0",
                     os = "linux",
@@ -1894,7 +1899,7 @@ def _test_uv_lock_wheel_dedup_single_version(env):
     got = parse_requirements(
         uv_lock = "uv_lock_foo_multi_wheel_dedup",
         platforms = {
-            "cp39_linux_x86_64": struct(
+            "cp39_linux_x86_64": _platform(
                 env = pep508_env(python_version = "3.9.0", os = "linux", arch = "x86_64"),
                 whl_abi_tags = ["none", "abi3", "cp39"],
                 whl_platform_tags = ["any", "linux_x86_64", "manylinux_*_x86_64"],
@@ -1935,12 +1940,12 @@ def _test_uv_lock_wheel_dedup_resolution_markers(env):
     got = parse_requirements(
         uv_lock = "uv_lock_foo_resolution_markers_dedup",
         platforms = {
-            "cp39_linux_x86_64": struct(
+            "cp39_linux_x86_64": _platform(
                 env = pep508_env(python_version = "3.9.0", os = "linux", arch = "x86_64"),
                 whl_abi_tags = ["none", "abi3", "cp39"],
                 whl_platform_tags = ["any", "linux_x86_64", "manylinux_*_x86_64"],
             ),
-            "cp39_osx_aarch64": struct(
+            "cp39_osx_aarch64": _platform(
                 env = pep508_env(python_version = "3.9.0", os = "osx", arch = "aarch64"),
                 whl_abi_tags = ["none", "abi3", "cp39"],
                 whl_platform_tags = ["any", "macosx_*_arm64"],
@@ -2025,7 +2030,7 @@ def _uv_graph_package(name, version = "0.0.1", **kwargs):
 
 def _uv_platform(os, arch, whl_platform_tags, python_version = "3.11.0"):
     major, minor = python_version.split(".")[:2]
-    return struct(
+    return _platform(
         env = pep508_env(python_version = python_version, os = os, arch = arch),
         whl_abi_tags = ["none", "abi3", "cp{}{}".format(major, minor)],
         whl_platform_tags = ["any"] + whl_platform_tags,
