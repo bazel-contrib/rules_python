@@ -34,24 +34,19 @@ def prepare(env):
             {obj}`evaluate`.
 
     Returns:
-        {type}`struct` an opaque value to pass to {obj}`evaluate` as `env`.
+        {type}`struct` an opaque value to pass to {obj}`evaluate_prepared`.
     """
     return pypackaging.markers.prepare_environment(env)
 
-def evaluate(marker, *, env, strict = True, cache = None):
+def evaluate(marker, *, env, strict = True):
     """Evaluate the marker against a given env.
 
     Args:
         marker: {type}`str` The string marker to evaluate.
-        env: {type}`dict[str, str | list[str]] | struct` The environment to
-            evaluate the marker against or the value returned by
-            {obj}`prepare` for it. The values of `extras` and
+        env: {type}`dict[str, str | list[str]]` The environment to evaluate
+            the marker against. The values of `extras` and
             `dependency_groups` are lists of names.
-        strict: {type}`bool` A setting to not fail on missing values in the
-            env. A prepared env can only be evaluated strictly.
-        cache: {type}`dict[str, list] | None` The parsed markers by the
-            marker string, it is modified in place, so that each marker is
-            parsed once when evaluating many markers.
+        strict: {type}`bool` A setting to not fail on missing values in the env.
 
     Returns:
         The {type}`bool | str` If the marker is compatible with the given env.
@@ -59,21 +54,7 @@ def evaluate(marker, *, env, strict = True, cache = None):
         marker could not be evaluated and it will represent the remaining
         expression.
     """
-    tree = None
-    if cache != None:
-        tree = cache.get(marker)
-    if tree == None:
-        tree = pypackaging.markers.parse(marker)
-        if cache != None:
-            cache[marker] = tree
-
-    if not types.is_dict(env):
-        # The env was prepared by `prepare`, which only the strict evaluation
-        # supports.
-        if not strict:
-            fail("The partial evaluation needs a dict env, got a prepared one")
-        return pypackaging.markers.evaluate_prepared(tree, env)
-
+    tree = pypackaging.markers.parse(marker)
     if strict:
         return pypackaging.markers.evaluate(tree, env)
 
@@ -82,3 +63,26 @@ def evaluate(marker, *, env, strict = True, cache = None):
         return result
 
     return pypackaging.markers.to_string(result)
+
+def evaluate_prepared(marker, *, prepared, cache = None):
+    """Evaluate the marker against a prepared env.
+
+    Args:
+        marker: {type}`str` The string marker to evaluate.
+        prepared: {type}`struct` The env returned by {obj}`prepare`.
+        cache: {type}`dict[str, list] | None` The parsed markers by the
+            marker string, it is modified in place, so that each marker is
+            parsed once when evaluating many markers.
+
+    Returns:
+        {type}`bool` If the marker is compatible with the env.
+    """
+    if cache == None:
+        tree = pypackaging.markers.parse(marker)
+    elif marker in cache:
+        tree = cache[marker]
+    else:
+        tree = pypackaging.markers.parse(marker)
+        cache[marker] = tree
+
+    return pypackaging.markers.evaluate_prepared(tree, prepared)

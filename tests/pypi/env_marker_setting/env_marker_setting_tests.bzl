@@ -6,7 +6,7 @@ load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:env_marker_info.bzl", "EnvMarkerInfo")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:env_marker_setting.bzl", "env_marker_setting")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_evaluate.bzl", "evaluate_prepared")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:prepared_env_marker_info.bzl", "PreparedEnvMarkerInfo")  # buildifier: disable=bzl-visibility
 
 def _custom_env_markers_impl(ctx):
@@ -77,7 +77,7 @@ def _test_prepared_env_marker_impl(env, target):
         env.expect.where(
             expression = expression,
         ).that_bool(
-            evaluate(expression, env = info.prepared),
+            evaluate_prepared(expression, prepared = info.prepared),
         ).equals(expected)
 
 _tests.append(_test_prepared_env_marker)

@@ -15,7 +15,7 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:pep508_evaluate.bzl", "evaluate", "prepare")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_evaluate.bzl", "evaluate", "evaluate_prepared", "prepare")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -40,7 +40,7 @@ def _check_evaluate(env, expr, expected, values, strict = True):
             values = values,
             prepared = True,
         ).that_bool(
-            evaluate(expr, env = prepare(values), cache = cache),
+            evaluate_prepared(expr, prepared = prepare(values), cache = cache),
         ).equals(expected)
 
 def _evaluate_non_version_env_tests(env):

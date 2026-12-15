@@ -33,7 +33,7 @@ load(":argparse.bzl", "argparse")
 load(":hash.bzl", "hash")
 load(":index_sources.bzl", "index_sources")
 load(":parse_requirements_txt.bzl", "parse_requirements_txt")
-load(":pep508_evaluate.bzl", "evaluate")
+load(":pep508_evaluate.bzl", "evaluate", "evaluate_prepared")
 load(":pep508_requirement.bzl", "requirement")
 load(":select_whl.bzl", "select_whl")
 
@@ -617,9 +617,9 @@ def _parse_requirements_from_req_files(
             plat_reqs = []
             for entry in parse_result.requirements:
                 marker = parsed_reqs[entry[1]].marker
-                if not marker or (plat_env and evaluate(
+                if not marker or (plat_env and evaluate_prepared(
                     marker,
-                    env = plat_env.prepared_env,
+                    prepared = plat_env.prepared_env,
                     cache = markers,
                 )):
                     plat_reqs.append(entry)

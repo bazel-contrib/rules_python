@@ -1,7 +1,7 @@
 """Implement a flag for matching the dependency specifiers at analysis time."""
 
 load("//python/private:common_labels.bzl", "labels")
-load(":pep508_evaluate.bzl", "evaluate")
+load(":pep508_evaluate.bzl", "evaluate_prepared")
 load(":prepared_env_marker_info.bzl", "PreparedEnvMarkerInfo")
 
 # Use capitals to hint its not an actual boolean type.
@@ -36,7 +36,7 @@ def env_marker_setting(*, name, expression, **kwargs):
 
 def _env_marker_setting_impl(ctx):
     info = ctx.attr._prepared_env_marker[PreparedEnvMarkerInfo]
-    if evaluate(ctx.attr.expression, env = info.prepared):
+    if evaluate_prepared(ctx.attr.expression, prepared = info.prepared):
         value = _ENV_MARKER_TRUE
     else:
         value = _ENV_MARKER_FALSE
