@@ -579,7 +579,7 @@ def _parse_requirements_from_req_files(
     # The same lines and markers are used on many platforms, so parse them
     # once.
     parsed_reqs = {}
-    markers = {}
+    parsed_markers = {}
     for file, plats in requirements_by_platform.items():
         logger.trace(lambda: "Using {} for {}".format(file, plats))
         contents = ctx.read(file)
@@ -620,7 +620,7 @@ def _parse_requirements_from_req_files(
                 if not marker or (plat_env and evaluate_prepared(
                     marker,
                     prepared = plat_env.prepared_env,
-                    cache = markers,
+                    cache = parsed_markers,
                 )):
                     plat_reqs.append(entry)
             requirements[plat] = plat_reqs

@@ -139,6 +139,8 @@ def _pip_repository_impl(rctx):
         platforms = {
             p: struct(
                 env = marker_env,
+                # struct: the `env` prepared by `pep508_evaluate.prepare` for
+                # the strict evaluation of many markers.
                 prepared_env = prepared_marker_env,
                 # The tags are used to select the wheels from the `uv.lock` file.
                 whl_abi_tags = [

@@ -15,9 +15,11 @@
 """Evaluate the PEP 508 environment markers.
 
 The parsing and the evaluation is done by `pypackaging.bzl`, this module adds
-a single function for the full and the partial evaluation. The latter is used
-to evaluate what is known when the repositories are created (e.g. the `extra`)
-and to leave the rest for the analysis phase.
+`evaluate` for the full and the partial evaluation. The latter is used to
+evaluate what is known when the repositories are created (e.g. the `extra`)
+and to leave the rest for the analysis phase. `prepare` and
+`evaluate_prepared` evaluate many markers against the same env, which is
+prepared once.
 
 The values are compared as they are, the same as `packaging` and `uv` do it,
 e.g. `arm64` and `aarch64` are not the same `platform_machine`.
@@ -70,19 +72,16 @@ def evaluate_prepared(marker, *, prepared, cache = None):
     Args:
         marker: {type}`str` The string marker to evaluate.
         prepared: {type}`struct` The env returned by {obj}`prepare`.
-        cache: {type}`dict[str, list] | None` The parsed markers by the
-            marker string, it is modified in place, so that each marker is
-            parsed once when evaluating many markers.
+        cache: {type}`dict[str, list[tuple | list | str]] | None` The parsed
+            marker trees by the marker string, it is modified in place, so
+            that each marker is parsed once when evaluating many markers.
 
     Returns:
         {type}`bool` If the marker is compatible with the env.
     """
     if cache == None:
-        tree = pypackaging.markers.parse(marker)
-    elif marker in cache:
-        tree = cache[marker]
-    else:
-        tree = pypackaging.markers.parse(marker)
-        cache[marker] = tree
+        cache = {}
+    if marker not in cache:
+        cache[marker] = pypackaging.markers.parse(marker)
 
-    return pypackaging.markers.evaluate_prepared(tree, prepared)
+    return pypackaging.markers.evaluate_prepared(cache[marker], prepared)

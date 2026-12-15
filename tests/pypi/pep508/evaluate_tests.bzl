@@ -33,14 +33,18 @@ def _check_evaluate(env, expr, expected, values, strict = True):
 
     # The prepared env and the parsed markers from the cache give the same
     # result.
-    cache = {}
+    parsed_markers = {}
     for _ in range(2):
         env.expect.where(
             expression = expr,
             values = values,
             prepared = True,
         ).that_bool(
-            evaluate_prepared(expr, prepared = prepare(values), cache = cache),
+            evaluate_prepared(
+                expr,
+                prepared = prepare(values),
+                cache = parsed_markers,
+            ),
         ).equals(expected)
 
 def _evaluate_non_version_env_tests(env):
@@ -402,7 +406,13 @@ _tests.append(_evaluate_set_values)
 def _evaluate_partial_set_values(env):
     # A missing value is not evaluated in non-strict mode, so the callers
     # need to set the values to an empty list if there are none.
-    _check_evaluate(env, "'dev' in dependency_groups", '"dev" in dependency_groups', {}, strict = False)
+    _check_evaluate(
+        env,
+        "'dev' in dependency_groups",
+        '"dev" in dependency_groups',
+        {},
+        strict = False,
+    )
 
 _tests.append(_evaluate_partial_set_values)
 

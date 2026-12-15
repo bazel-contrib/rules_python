@@ -9,10 +9,11 @@ The env is computed and prepared once per configuration, so that every
 """,
     fields = {
         "env": """
-:type: dict[str, str]
+:type: dict[str, str | list[str]]
 
 The values of the environment markers, with the values from the toolchain and
-the defaults for the missing values.
+the defaults for the missing values. It is kept for the tests and debugging,
+the evaluation uses `prepared`.
 """,
         "prepared": """
 :type: struct

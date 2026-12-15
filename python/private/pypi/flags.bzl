@@ -75,7 +75,7 @@ def _env_marker_config_impl(ctx):
     env["platform_release"] = platform_release
 
     # NOTE: We intentionally do not call set_missing_env_defaults() here because
-    # `env_marker_setting()` computes missing values using the toolchain.
+    # `prepared_env_marker()` computes missing values using the toolchain.
     return [EnvMarkerInfo(env = env)]
 
 _env_marker_config = rule(

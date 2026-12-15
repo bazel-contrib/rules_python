@@ -461,10 +461,15 @@ def _item_condition(item):
 
     var = lhs.value
     value = rhs.value
+
+    # The versions are parsed without the surrounding whitespace, but the
+    # line breaks would be rendered as they are, which cannot be parsed again.
     if (
         var not in _VERSION_VARIABLES or
         op not in _VERSION_OPERATORS or
-        "*" in value
+        "*" in value or
+        "\n" in value or
+        "\r" in value
     ):
         return _condition(opaque = (pypackaging.markers.to_string([item]),))
 
