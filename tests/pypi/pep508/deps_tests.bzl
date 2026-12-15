@@ -493,6 +493,32 @@ def test_self_extras_implied_conditions_are_dropped(env):
 
 _tests.append(test_self_extras_implied_conditions_are_dropped)
 
+def test_self_extras_with_escaped_strings(env):
+    """The markers with the escape sequences are simplified like the others.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'a' and python_version >= '3.10' and platform_release != 'a\\\\b'",
+            "foo[b]; extra == 'a' and python_version >= '3.12' and platform_release != 'a\\\\b' and os_name == 'nt'",
+            "b_dep; extra == 'b'",
+            "c_dep; extra == 'a' and python_version >= '3.9' and platform_release != 'a\\nb'",
+        ],
+        extras = ["a"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        # The implied alternative is dropped
+        "b_dep": "python_version >= \"3.10\" and platform_release != \"a\\\\b\"",
+        "c_dep": "python_version >= \"3.9\" and platform_release != \"a\\nb\"",
+    })
+
+_tests.append(test_self_extras_with_escaped_strings)
+
 def test_self_extras_with_mixed_markers(env):
     got = deps(
         "foo",

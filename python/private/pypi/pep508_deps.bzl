@@ -60,17 +60,6 @@ _RELEASE_VARIABLES = [
     # keep-sorted end
 ]
 
-# The characters that are written as escape sequences in the string literals.
-# The markers containing them are kept as they are written.
-_MARKER_ESCAPE_CHARS = [
-    # keep-sorted start
-    "\000",
-    "\\",
-    "\n",
-    "\r",
-    # keep-sorted end
-]
-
 _ALWAYS = struct(
     # dict[str, struct]: version variable name to its `_interval` struct.
     intervals = {},
@@ -419,12 +408,6 @@ def _parse_condition(marker):
         the marker never holds.
     """
     opaque = _condition(opaque = (marker,), text = marker)
-
-    # The markers with the escape sequences in the string literals are kept
-    # as they are written.
-    for c in _MARKER_ESCAPE_CHARS:
-        if c in marker:
-            return opaque
 
     tree = pypackaging.markers.parse(marker)
     for _ in range(len(marker)):
