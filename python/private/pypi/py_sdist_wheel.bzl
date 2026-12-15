@@ -112,9 +112,10 @@ flags to the wheel build.
         default = {},
         doc = """
 Environment variables to set during the PEP 517 wheel build action. When a
-Bazel C++ toolchain is resolved, the default builder uses it hermetically
-(`use_default_shell_env = False`); otherwise it falls back to the host system
-toolchain (`use_default_shell_env = True`).
+Bazel C++ toolchain is resolved, `CC`, `CXX`, `AR`, `LDSHARED`, `LDCXXSHARED`,
+`CFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `CPPFLAGS` are populated from it; set
+`use_default_shell_env = False` to drop the inherited host shell environment
+for fully hermetic / RBE builds.
 """,
     ),
     "pre_build_patch_strips": lambda: attrb.IntList(
@@ -136,6 +137,14 @@ Note that git-formatted patches with `a/` and `b/` path prefixes require strip `
         doc = """
 The source distribution archive (`.tar.gz` per PEP 625, "Filename of a Source
 Distribution", or legacy `.zip` as accepted by upstream `packaging`).
+""",
+    ),
+    "use_default_shell_env": lambda: attrb.Bool(
+        default = True,
+        doc = """
+Whether the build action inherits the default shell environment (e.g. host
+`PATH` for tools such as `cargo`, `cmake`, `make`, or `git`). Set to `False`
+for fully hermetic / RBE builds when a hermetic C/C++ toolchain is configured.
 """,
     ),
     "version": lambda: attrb.String(
@@ -464,7 +473,7 @@ def _py_sdist_wheel_impl(ctx):
         outputs = [out_wheel_dir, out_wheel_file],
         mnemonic = "PySdistWheelBuild",
         progress_message = "Building wheel from sdist {} into %{{output}}".format(ctx.file.sdist.basename),
-        use_default_shell_env = not bool(cc_toolchain),
+        use_default_shell_env = ctx.attr.use_default_shell_env,
     )
 
     return [
@@ -497,18 +506,20 @@ Produces both:
 
 :::{note}
 When Bazel C++ (`cc_toolchain`) and Python C (`py_cc_toolchain`) toolchains are
-resolved, the default builder uses them hermetically instead of relying on an
-ambient host compiler (`use_default_shell_env`). It only supports building
-wheels compatible with the host platform.
+resolved, the default builder uses them for compiling C/C++ extensions. Set
+`use_default_shell_env = False` to disable inheriting the host shell
+environment for fully hermetic builds. It only supports building wheels
+compatible with the host platform.
 :::
 
 :::{warning}
-When no Bazel C/C++ toolchain is resolved, C extensions fall back to the host
-compiler (`use_default_shell_env = True`). In that fallback mode, the host
-compiler, libc, and environment are not part of the action key, so a remote
-cache may share outputs between hosts with different toolchains. Configure a
-hermetic C/C++ toolchain, or use a separate remote cache per host toolchain
-(e.g. `--remote_instance_name`) or `--noremote_upload_local_results`.
+When no Bazel C/C++ toolchain is resolved (or when `use_default_shell_env` is
+`True` and an sdist invokes ambient host tools), the host compiler, libc, and
+environment are not part of the action key, so a remote cache may share outputs
+between hosts with different toolchains. Configure a hermetic C/C++ toolchain
+with `use_default_shell_env = False`, or use a separate remote cache per host
+toolchain (e.g. `--remote_instance_name`) or
+`--noremote_upload_local_results`.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE
