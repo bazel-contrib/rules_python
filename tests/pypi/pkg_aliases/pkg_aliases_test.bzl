@@ -574,6 +574,7 @@ def _test_deps_and_aliases_integration(env):
         {
             "name": "pkg",
             "actual": ":[]",
+            "tags": [],
             "visibility": ["//:__subpackages__"],
         },
         {

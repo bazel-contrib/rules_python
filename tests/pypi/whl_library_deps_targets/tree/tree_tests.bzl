@@ -76,9 +76,12 @@ def _test_venv_symlinks_are_preserved_impl(env, targets):
     # is linked to the venv in the same way as when depending on `srcs`.
     for target in [targets.base, targets.extra_a, targets.extra_b, targets.pkg]:
         info = target[PyInfo]
-        env.expect.that_collection(info.venv_symlinks.to_list()).contains_exactly(want)
+        env.expect.that_collection(
+            info.venv_symlinks.to_list(),
+        ).contains_exactly(want)
         env.expect.that_collection(info.imports.to_list()).contains_exactly([])
-        env.expect.that_depset_of_files(target[DefaultInfo].files).contains_exactly([
+        files = target[DefaultInfo].files
+        env.expect.that_depset_of_files(files).contains_exactly([
             f.short_path
             for f in targets.srcs[DefaultInfo].files.to_list()
         ])

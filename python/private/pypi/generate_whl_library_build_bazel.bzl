@@ -16,6 +16,12 @@
 
 load("//python/private:text_util.bzl", "render")
 
+def _render_provides_extra(extras):
+    # `None` means that the extras that the package provides are not known.
+    if extras == None:
+        return "None"
+    return render.list(extras)
+
 _RENDER = {
     "copy_executables": render.dict,
     "copy_files": render.dict,
@@ -25,8 +31,7 @@ _RENDER = {
     "extras": render.list,
     "group_deps": render.list,
     "include": str,
-    # `None` means that the extras that the package provides are not known.
-    "provides_extra": lambda extras: "None" if extras == None else render.list(extras),
+    "provides_extra": _render_provides_extra,
     "repo": lambda maybe_label: repr(str(maybe_label)),
     "requires_dist": render.list,
     "srcs_exclude": render.list,

@@ -77,11 +77,13 @@ metadata versions do not have the `Provides-Extra` fields.
 When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
 wheels. Their `pkg` targets include the extras from the lock file and they
-have the `[]` target and the `[extra]` targets for the extras used in the lock
-file and for all of the extras that the package provides.
+have the `[]` target and the `[<extra>]` targets for the extras used in the
+lock file and for all of the extras that the package provides. The `[]` target
+is not available for the packages in the `experimental_requirement_cycles`
+groups, because their `pkg` targets point to the group library.
 
 :::{versionadded} VERSION_NEXT_FEATURE
-The `[]` and `[extra]` targets were added.
+The `[]` and `[<extra>]` targets were added to the whl repositories.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE

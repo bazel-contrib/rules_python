@@ -6,6 +6,9 @@ load("//tests/support/mocks:mocks.bzl", "mocks")
 
 _tests = []
 
+def _recorder(calls):
+    return lambda **kwargs: calls.append(kwargs)
+
 def _test_whl_library_deps_targets(env):
     filegroup_calls = []
     py_library_calls = []
@@ -138,6 +141,7 @@ def _test_whl_library_deps_targets_no_deps(env):
         {
             "name": "pkg",
             "actual": ":[]",
+            "tags": [],
             "visibility": ["//visibility:public"],
         },
     ])  # buildifier: @unsorted-dict-items
@@ -174,7 +178,7 @@ def _test_extras(env):
         ),
         rules = struct(
             py_library = lambda **kwargs: py_library_calls.append(kwargs),
-            env_marker_setting = lambda **kwargs: env_marker_setting_calls.append(kwargs),
+            env_marker_setting = _recorder(env_marker_setting_calls),
         ),
     )
 
@@ -319,7 +323,12 @@ def _test_requested_extras_multiple(env):
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("[extra1,extra2]", ["srcs", "@pip_base//:pkg", "@pip_dep1//:pkg", "@pip_dep2//:pkg"]),
+        ("[extra1,extra2]", [
+            "srcs",
+            "@pip_base//:pkg",
+            "@pip_dep1//:pkg",
+            "@pip_dep2//:pkg",
+        ]),
         ("[]", ["srcs", "@pip_base//:pkg"]),
         ("[extra1]", ["srcs", "@pip_base//:pkg", "@pip_dep1//:pkg"]),
         ("[extra2]", ["srcs", "@pip_base//:pkg", "@pip_dep2//:pkg"]),
@@ -359,7 +368,10 @@ def _test_requested_extras_not_known(env):
 
     # The target is still created, but there is no warning.
     env.expect.that_collection(warnings).contains_exactly([])
-    env.expect.that_collection([c["name"] for c in alias_calls]).contains_exactly([
+    env.expect.that_collection([
+        c["name"]
+        for c in alias_calls
+    ]).contains_exactly([
         "whl",
         "pkg",
         "[nope]",
@@ -467,22 +479,28 @@ def _test_requested_extras_in_group_legacy(env):
 
     # The implementation target of the member includes the requested extras
     # and so does the group library that is built from it. The member can only
-    # be used through the group library, so `[]` is the same as `pkg` and also
-    # includes the requested extras.
+    # be used through the group library, so there is no `[]` target.
     env.expect.that_collection([
         (c["name"], c["actual"], c["visibility"])
         for c in alias_calls
     ]).contains_exactly([
         ("pkg", "@pip__config//_groups:group_pkg", ["//visibility:public"]),
         ("whl", "@pip__config//_groups:group_whl", ["//visibility:public"]),
-        ("[]", ":pkg", ["//visibility:public"]),
     ])
     env.expect.that_collection([
         (c["name"], c["deps"], c["visibility"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("_pkg", ["srcs", "@pip_baz//:pkg", "@pip_qux//:pkg"], ["@pip__config//_groups:__pkg__"]),
-        ("[a]", ["srcs", "@pip_bar//:pkg", "@pip_baz//:pkg", "@pip_qux//:pkg"], ["//visibility:public"]),
+        (
+            "_pkg",
+            ["srcs", "@pip_baz//:pkg", "@pip_qux//:pkg"],
+            ["@pip__config//_groups:__pkg__"],
+        ),
+        (
+            "[a]",
+            ["srcs", "@pip_bar//:pkg", "@pip_baz//:pkg", "@pip_qux//:pkg"],
+            ["//visibility:public"],
+        ),
     ])
 
 _tests.append(_test_requested_extras_in_group_legacy)
@@ -496,7 +514,12 @@ def _test_requested_extras_in_group(env):
         name = "foo-0-py3-none-any.whl",
         metadata_name = "foo",
         dep_template = "@pypi//{name}:{target}",
-        requires_dist = ["qux", "bar", "bar; extra == 'a'", "baz; extra == 'a'"],
+        requires_dist = [
+            "qux",
+            "bar",
+            "bar; extra == 'a'",
+            "baz; extra == 'a'",
+        ],
         provides_extra = ["a", "b"],
         extras = ["a"],
         group_name = "group",
@@ -564,7 +587,7 @@ def _test_setting_names_are_unique_across_extras(env):
         ),
         rules = struct(
             py_library = lambda **kwargs: py_library_calls.append(kwargs),
-            env_marker_setting = lambda **kwargs: env_marker_setting_calls.append(kwargs),
+            env_marker_setting = _recorder(env_marker_setting_calls),
         ),
     )
 
