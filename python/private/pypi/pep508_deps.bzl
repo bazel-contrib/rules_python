@@ -60,9 +60,8 @@ _RELEASE_VARIABLES = [
     # keep-sorted end
 ]
 
-# LINT.IfChange(marker_escapes)
-# The characters whose escape sequences `pypackaging.markers.to_string` does
-# not re-encode; markers containing them are kept as they are written.
+# The characters that are written as escape sequences in the string literals.
+# The markers containing them are kept as they are written.
 _MARKER_ESCAPE_CHARS = [
     # keep-sorted start
     "\000",
@@ -71,7 +70,6 @@ _MARKER_ESCAPE_CHARS = [
     "\r",
     # keep-sorted end
 ]
-# LINT.ThenChange(//python/private/pypi/pep508_evaluate.bzl:marker_escapes)
 
 _ALWAYS = struct(
     # dict[str, struct]: version variable name to its `_interval` struct.
@@ -422,8 +420,8 @@ def _parse_condition(marker):
     """
     opaque = _condition(opaque = (marker,), text = marker)
 
-    # The serializer does not encode the escape sequences of the string
-    # literals, so such markers are kept as they are written.
+    # The markers with the escape sequences in the string literals are kept
+    # as they are written.
     for c in _MARKER_ESCAPE_CHARS:
         if c in marker:
             return opaque

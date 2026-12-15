@@ -569,7 +569,7 @@ def test_self_extras_marker_with_both_quotes(env):
 
     env.expect.that_collection(got.deps).contains_exactly([])
     env.expect.that_dict(got.deps_select).contains_exactly({
-        "b_dep": "platform_release == '\\x27\"'",
+        "b_dep": "platform_release == \"'\\x22\"",
     })
     for platform_release, want in {
         "'\"": True,
