@@ -1,5 +1,6 @@
 """Compute the env for the environment markers of the target configuration."""
 
+load("@pypackaging.bzl", "pypackaging")
 load("//python/private:common_labels.bzl", "labels")
 load("//python/private:toolchain_types.bzl", "TARGET_TOOLCHAIN_TYPE")
 load(":env_marker_info.bzl", "EnvMarkerInfo")
@@ -20,7 +21,9 @@ def _prepared_env_marker_impl(ctx):
                 major = version_info.major,
                 minor = version_info.minor,
             )
-            full_version = _format_full_version(version_info)
+            full_version = pypackaging.markers.format_full_version(
+                version_info,
+            )
             env["python_full_version"] = full_version
             env["implementation_version"] = full_version
         else:
@@ -68,32 +71,3 @@ evaluation once, so that every `env_marker_setting` reuses them.
         TARGET_TOOLCHAIN_TYPE,
     ],
 )
-
-def _format_full_version(info):
-    """Format the full python interpreter version.
-
-    Adapted from spec code at:
-    https://packaging.python.org/en/latest/specifications/dependency-specifiers/#environment-markers
-
-    Args:
-        info: The provider from the Python runtime.
-
-    Returns:
-        a {type}`str` with the version
-    """
-    kind = info.releaselevel
-    if kind == "final":
-        kind = ""
-        serial = ""
-    else:
-        kind = kind[0] if kind else ""
-        serial = str(info.serial) if info.serial else ""
-
-    return "{major}.{minor}.{micro}{kind}{serial}".format(
-        v = info,
-        major = info.major,
-        minor = info.minor,
-        micro = info.micro,
-        kind = kind,
-        serial = serial,
-    )

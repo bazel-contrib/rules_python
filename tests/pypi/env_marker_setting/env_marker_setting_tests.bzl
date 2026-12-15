@@ -3,6 +3,8 @@
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
+load("//python:py_runtime.bzl", "py_runtime")
+load("//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:env_marker_info.bzl", "EnvMarkerInfo")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:env_marker_setting.bzl", "env_marker_setting")  # buildifier: disable=bzl-visibility
@@ -81,6 +83,83 @@ def _test_prepared_env_marker_impl(env, target):
         ).equals(expected)
 
 _tests.append(_test_prepared_env_marker)
+
+def _test_full_version_from_toolchain(name):
+    # The `interpreter_version_info` of the runtime and the expected
+    # `python_full_version`.
+    cases = {
+        "alpha_serial_0": ({
+            "major": "3",
+            "micro": "0",
+            "minor": "15",
+            "releaselevel": "alpha",
+            "serial": "0",
+        }, "3.15.0a0"),
+        "candidate": ({
+            "major": "3",
+            "micro": "0",
+            "minor": "15",
+            "releaselevel": "candidate",
+            "serial": "1",
+        }, "3.15.0rc1"),
+        "final": ({
+            "major": "3",
+            "micro": "2",
+            "minor": "15",
+            "releaselevel": "final",
+            "serial": "0",
+        }, "3.15.2"),
+        "no_micro": ({
+            "major": "3",
+            "minor": "15",
+        }, "3.15.0"),
+    }
+
+    tests = []
+    for case_name, (version_info, expected) in cases.items():
+        test_name = name + "_" + case_name
+        tests.append(test_name)
+        py_runtime(
+            name = test_name + "_runtime",
+            interpreter_path = "/fake/python3",
+            interpreter_version_info = version_info,
+        )
+        py_runtime_pair(
+            name = test_name + "_runtime_pair",
+            py3_runtime = test_name + "_runtime",
+        )
+        native.toolchain(
+            name = test_name + "_toolchain",
+            toolchain = test_name + "_runtime_pair",
+            toolchain_type = "//python:toolchain_type",
+        )
+        analysis_test(
+            name = test_name,
+            impl = _test_full_version_from_toolchain_impl,
+            target = labels.PIP_ENV_MARKER_PREPARED,
+            config_settings = {
+                labels.EXTRA_TOOLCHAINS: [
+                    str(Label(test_name + "_toolchain")),
+                ],
+            },
+            attr_values = {"expected": expected},
+            attrs = {"expected": attr.string()},
+        )
+    native.test_suite(
+        name = name,
+        tests = tests,
+    )
+
+def _test_full_version_from_toolchain_impl(env, target):
+    info = target[PreparedEnvMarkerInfo]
+    expected = env.ctx.attr.expected
+    env.expect.that_dict(info.env).contains_at_least({
+        "implementation_version": expected,
+        "python_full_version": expected,
+        "python_version": "3.15",
+    })
+
+_tests.append(_test_full_version_from_toolchain)
 
 def _test_expr(name):
     def impl(env, target):

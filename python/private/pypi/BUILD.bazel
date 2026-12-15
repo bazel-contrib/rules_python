@@ -808,6 +808,7 @@ bzl_library(
         ":prepared_env_marker_info",
         "//python/private:common_labels",
         "//python/private:toolchain_types",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
