@@ -16,12 +16,12 @@
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
-load(":python_toolchain_type.bzl", "TARGET_TOOLCHAIN_TYPE_ACTUAL")
 load(":text_util.bzl", "render")
 load(
     ":toolchain_types.bzl",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
     "PY_CC_TOOLCHAIN_TYPE",
+    "TARGET_TOOLCHAIN_TYPE",
 )
 
 _IS_EXEC_TOOLCHAIN_ENABLED = Label("//python/config_settings:is_exec_tools_toolchain_enabled")
@@ -78,7 +78,7 @@ def _internal_toolchain_suite(
         toolchain = "@{runtime_repo_name}//:python_runtimes".format(
             runtime_repo_name = runtime_repo_name,
         ),
-        toolchain_type = TARGET_TOOLCHAIN_TYPE_ACTUAL,
+        toolchain_type = TARGET_TOOLCHAIN_TYPE,
         target_settings = target_settings,
         target_compatible_with = target_compatible_with,
         exec_compatible_with = exec_compatible_with,
