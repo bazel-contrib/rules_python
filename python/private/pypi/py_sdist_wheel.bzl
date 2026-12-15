@@ -378,8 +378,14 @@ def _py_sdist_wheel_impl(ctx):
             action_name = ACTION_NAMES.cpp_compile,
         )
         use_pic = (
-            cc_common.is_enabled(feature_configuration = feature_config, feature_name = "pic") or
-            cc_common.is_enabled(feature_configuration = feature_config, feature_name = "supports_pic")
+            cc_common.is_enabled(
+                feature_configuration = feature_config,
+                feature_name = "pic",
+            ) or
+            cc_common.is_enabled(
+                feature_configuration = feature_config,
+                feature_name = "supports_pic",
+            )
         )
         compile_vars = cc_common.create_compile_variables(
             cc_toolchain = cc_toolchain,
