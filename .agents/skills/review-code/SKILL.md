@@ -263,10 +263,12 @@ file from `.agents/skills/review-code/`:
   concise summary with the overall verdict and a clickable markdown link to
   `code-review-results.md` in the response.
 - If reviewing a PR belonging to another user and at least one open issue
-  remains in `## Open Issues` after the Anti-Noise Gate, prompt the user via a
-  single multi-select (`is_multi_select: true`) `ask_question` question
-  (including a clickable `[code-review-results.md](file:///...)` link in the
-  `question` prompt text) with the following options:
+  remains in `## Open Issues` after the Anti-Noise Gate, prompt the user via
+  `ask_question` (including a clickable `[code-review-results.md](file:///...)`
+  link in the `question` prompt text). Include a targeted single-select
+  question for each open `[HUMAN-SIGN-OFF]` item or PR title/description
+  discrepancy, plus a multi-select (`is_multi_select: true`) action question
+  with the following options:
   1. Post non-draft comments
   2. Post draft comments
   3. Also fix trivial issues and push to PR
@@ -275,10 +277,12 @@ file from `.agents/skills/review-code/`:
   6. Also merge PR
   7. Also fix all issues
   8. Also push fixes to PR
+  9. Also resolve completed review threads
   - Omit options 1–2 when no `Post comment` issues remain.
   - Omit option 3 when no `Fix directly and push to PR` issues remain.
   - Omit option 7 when no local fixes remain to implement.
   - Omit option 8 when no local fixes remain to push.
+  - Omit option 9 when no unresolved completed review threads exist on the PR.
 - When `Also fix trivial issues and push to PR` is selected:
   - Implement all `Fix directly and push to PR` issues locally.
   - Verify with `pre-commit` hooks (see `.agents/rules/testing.md`) and
@@ -292,6 +296,16 @@ file from `.agents/skills/review-code/`:
 - When fixing and pushing open issues that already had non-draft review comments
   posted, reply to each fixed review thread with the commit SHA (and disclosure
   line) without resolving the thread unless explicitly instructed.
+- When resolving completed review threads is selected:
+  - Re-fetch unresolved threads on the target PR after `ask_question` returns
+    and skip any thread with new replies or unverified fixes.
+  - Validate each thread ID fail-closed against the target PR (rejecting
+    whitespace, quotes, control characters, and leading `-` or `@`) and pass
+    IDs via `gh api graphql --raw-field` (`-f`) variables rather than string
+    interpolation or `--field` (`-F`).
+  - Call `resolveReviewThread` for each verified thread, batching at most 4
+    mutations per request to avoid GitHub `502 Bad Gateway` timeouts (see
+    `.agents/rules/pr.md`).
 - If reviewing or re-reviewing a PR belonging to another user and the verdict is
   `PASS` (0 open issues and 0 net-new candidate comments) while the PR is not
   yet approved by the user, prompt the user via `ask_question` (including a
@@ -301,8 +315,12 @@ file from `.agents/skills/review-code/`:
   2. Approve and merge PR
   3. Do nothing
   4. Re-review
+  - When unresolved completed review threads remain on the PR, also offer an
+    opt-in choice to resolve them (handled by the `resolveReviewThread` rules
+    above).
 - When `Also merge PR` or `Approve and merge PR` is selected:
-  - Finish any selected local fixes and pushes first.
+  - Finish any selected local fixes, pushes, confirmed PR title or description
+    updates, and `resolveReviewThread` calls first.
   - Re-fetch `headRefOid`, `comments`, `reviews`, and `reviewDecision` via
     `gh pr view`; stop if unexpected commits or new unresolved findings appear.
   - Approve the PR if not already approved by the user.
