@@ -7,12 +7,16 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 py_binary(
     name = "generator",
     srcs = ["generator.py"],
+    # Not `explicit_init_py`: it needs a newer rules_python, see #4208.
+    legacy_create_init = 0,
     visibility = ["//visibility:public"],
 )
 
 py_binary(
     name = "merger",
     srcs = ["merger.py"],
+    # Not `explicit_init_py`: it needs a newer rules_python, see #4208.
+    legacy_create_init = 0,
     visibility = ["//visibility:public"],
 )
 

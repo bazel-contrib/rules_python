@@ -1,5 +1,9 @@
 common --deleted_packages=examples/bzlmod_build_file_generation
 common --deleted_packages=examples/bzlmod_build_file_generation/runfiles
+
+# Fail on the rules_python deprecation warnings of this workspace in CI.
+common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1
+
 import %workspace%/downloader_cfg.bazelrc
 common --experimental_downloader_config=downloader_config.cfg
 

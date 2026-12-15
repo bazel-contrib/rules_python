@@ -34,3 +34,6 @@ common:fast-tests --test_tag_filters=-large,-enormous,-integration-test
 build --config=pyrefly
 build:pyrefly --aspects=//tests/support/pyrefly:pyrefly.bzl%pyrefly_aspect
 build:pyrefly --output_groups=+pyrefly
+
+# Fail on the rules_python deprecation warnings of this workspace in CI.
+common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1

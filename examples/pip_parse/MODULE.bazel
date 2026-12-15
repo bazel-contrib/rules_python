@@ -40,9 +40,12 @@ pip.parse(
             "sphinxcontrib-applehelp",
         ],
     },
-    hub_name = "pypi",
+    hub_name = "pypi_deps",
     # We need to use the same version here as in the `python.toolchain` call.
     python_version = "3.14.0",
     uv_lock = "//:uv.lock",
 )
+
+# The unified `@pypi` hub routes the packages to the `pypi_deps` hub.
+pip.default(default_hub = "pypi_deps")
 use_repo(pip, "pypi")

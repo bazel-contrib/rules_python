@@ -41,6 +41,12 @@ def py_repositories(transition_settings = []):
     maybe(
         internal_config_repo,
         name = "rules_python_internal",
+        # The rules_python targets, e.g. the `py_console_script_binary`
+        # generator, do not need the implicit `__init__.py` files, like with
+        # `explicit_init_py` in its MODULE.bazel.
+        explicit_init_py_modules = {
+            Label("//:MODULE.bazel").repo_name: "True",
+        },
         transition_settings = transition_settings,
     )
     maybe(

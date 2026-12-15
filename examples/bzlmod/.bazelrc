@@ -24,4 +24,8 @@ test --test_output=errors --enable_runfiles
 # Windows requires these for multi-python support:
 build --enable_runfiles
 common:bazel7.x --incompatible_python_disallow_native_rules
+
+# Fail on the rules_python deprecation warnings of this workspace in CI.
+common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1
+
 import %workspace%/../downloader_cfg.bazelrc

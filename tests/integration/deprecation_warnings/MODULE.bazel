@@ -1,0 +1,14 @@
+module(name = "module_under_test")
+
+bazel_dep(name = "rules_python", version = "0.0.0")
+local_path_override(
+    module_name = "rules_python",
+    path = "../../..",
+)
+
+# A dependency with the same deprecated usage, to check that it only warns.
+bazel_dep(name = "dep", version = "0.0.0")
+local_path_override(
+    module_name = "dep",
+    path = "dep",
+)

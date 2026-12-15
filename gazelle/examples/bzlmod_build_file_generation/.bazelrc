@@ -15,5 +15,8 @@ common:bazel7.x --incompatible_python_disallow_native_rules
 # and the bazel_dep version of rules_python is used.
 common --override_module=rules_python=../../../
 
+# Fail on the rules_python deprecation warnings of this workspace in CI.
+common --repo_env=RULES_PYTHON_FAIL_ON_DEPRECATION=1
+
 import %workspace%/../../downloader_cfg.bazelrc
 common --experimental_downloader_config=../../downloader_config.cfg
