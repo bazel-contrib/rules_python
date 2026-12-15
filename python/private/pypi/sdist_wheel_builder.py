@@ -352,6 +352,14 @@ def _get_macos_sysroot_cflag() -> str:
     return ""
 
 
+def _resolve_tool(prefix: Path, raw: str) -> str:
+    """Resolve an execroot-relative tool path to an absolute path when it exists."""
+    if not raw or os.path.isabs(raw):
+        return raw
+    candidate = (prefix / raw).absolute()
+    return str(candidate) if candidate.exists() else raw
+
+
 def _absolutize_flag(prefix: Path, flag: str) -> str:
     """Turn execroot-relative paths in a compiler/linker flag into absolute paths."""
     if flag.startswith("-Wl,"):
@@ -559,12 +567,6 @@ def main() -> None:
                 (prefix / Path(raw_path)).absolute(),
                 strip=int(raw_strip),
             )
-
-        def _resolve_tool(prefix: Path, raw: str) -> str:
-            if not raw or os.path.isabs(raw):
-                return raw
-            candidate = (prefix / raw).absolute()
-            return str(candidate) if candidate.exists() else raw
 
         env = dict(orig_env)
         env["PYTHONHASHSEED"] = "0"
