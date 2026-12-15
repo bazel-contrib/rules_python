@@ -26,15 +26,32 @@ e.g. `arm64` and `aarch64` are not the same `platform_machine`.
 load("@bazel_skylib//lib:types.bzl", "types")
 load("@pypackaging.bzl", "pypackaging")
 
-def evaluate(marker, *, env, strict = True):
+def prepare(env):
+    """Prepare an env to evaluate many markers against it.
+
+    Args:
+        env: {type}`dict[str, str | list[str]]` The environment, see
+            {obj}`evaluate`.
+
+    Returns:
+        {type}`struct` an opaque value to pass to {obj}`evaluate` as `env`.
+    """
+    return pypackaging.markers.prepare_environment(env)
+
+def evaluate(marker, *, env, strict = True, cache = None):
     """Evaluate the marker against a given env.
 
     Args:
         marker: {type}`str` The string marker to evaluate.
-        env: {type}`dict[str, str | list[str]]` The environment to evaluate
-            the marker against. The values of `extras` and
+        env: {type}`dict[str, str | list[str]] | struct` The environment to
+            evaluate the marker against or the value returned by
+            {obj}`prepare` for it. The values of `extras` and
             `dependency_groups` are lists of names.
-        strict: {type}`bool` A setting to not fail on missing values in the env.
+        strict: {type}`bool` A setting to not fail on missing values in the
+            env. A prepared env can only be evaluated strictly.
+        cache: {type}`dict[str, list] | None` The parsed markers by the
+            marker string, it is modified in place, so that each marker is
+            parsed once when evaluating many markers.
 
     Returns:
         The {type}`bool | str` If the marker is compatible with the given env.
@@ -42,7 +59,21 @@ def evaluate(marker, *, env, strict = True):
         marker could not be evaluated and it will represent the remaining
         expression.
     """
-    tree = pypackaging.markers.parse(marker)
+    tree = None
+    if cache != None:
+        tree = cache.get(marker)
+    if tree == None:
+        tree = pypackaging.markers.parse(marker)
+        if cache != None:
+            cache[marker] = tree
+
+    if not types.is_dict(env):
+        # The env was prepared by `prepare`, which only the strict evaluation
+        # supports.
+        if not strict:
+            fail("The partial evaluation needs a dict env, got a prepared one")
+        return pypackaging.markers.evaluate_prepared(tree, env)
+
     if strict:
         return pypackaging.markers.evaluate(tree, env)
 
