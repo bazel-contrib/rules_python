@@ -38,7 +38,8 @@ py_reconfig_test(
     venvs_site_packages = "yes",
     deps = [
         ":closer_lib",
-        # Listed before vendored_dist, so its mislabelled entries would be seen first.
+        # Listed before vendored_dist, so its mislabelled entries would be seen
+        # first.
         "//tests/venv_site_packages_libs/dist_info_vendorer",
         "//tests/venv_site_packages_libs/nested_with_pth",
         "//tests/venv_site_packages_libs/nspkg_alpha",

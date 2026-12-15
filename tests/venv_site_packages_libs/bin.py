@@ -64,8 +64,9 @@ class VenvSitePackagesLibraryTest(unittest.TestCase):
 
     def test_vendored_dist_info_does_not_name_the_vendoring_package(self):
         # dist_info_vendorer carries vendored_dist-0.1.0.dist-info below its own
-        # package. Naming it after that would keep "vendored_dist 0.1.0" and drop
-        # the real vendored_dist 2.0.0 from the venv.
+        # package and vendored_dist-0.2.0.dist-info outside its import root.
+        # Naming it after either would keep that vendored version and drop the
+        # real vendored_dist 2.0.0 from the venv.
         m = self.assert_imported_from_venv("dist_info_vendorer")
         self.assertEqual(m.WHOAMI, "dist_info_vendorer")
         m = self.assert_imported_from_venv("vendored_dist")

@@ -229,8 +229,8 @@ def get_package_and_version(ctx, data_files, site_packages_root):
     If the package comes from PyPI then it will have a `.dist-info` as part of `data`, which
     allows us to get the name of the package and its version.
 
-    Only the `.dist-info` directly under `site_packages_root` counts. Some wheels
-    vendor other distributions' metadata deeper down (e.g. `py` vendors
+    Only the `.dist-info` directly under `site_packages_root` counts. Some
+    wheels vendor other distributions' metadata deeper down (e.g. `py` vendors
     `iniconfig`, `ray` vendors `idna`), and other metadata can sit outside the
     import root; neither names this library.
 
@@ -256,8 +256,10 @@ def get_package_and_version(ctx, data_files, site_packages_root):
         if not d.dirname.endswith(".dist-info"):
             continue
 
-        _, _, repo_rel_path = runfiles_root_path(ctx, d.short_path).partition("/")
-        if paths.dirname(paths.dirname(repo_rel_path)) == site_packages_root:
+        rf_root_path = runfiles_root_path(ctx, d.short_path)
+        _, _, repo_rel_path = rf_root_path.partition("/")
+        dist_info_root = paths.dirname(paths.dirname(repo_rel_path))
+        if paths.normalize(dist_info_root) == site_packages_root:
             dist_info_metadata = d
 
     if not dist_info_metadata:

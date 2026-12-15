@@ -11,7 +11,10 @@ py_library(
     srcs = glob(["site-packages/**/*.py"]),
     data = glob(
         ["**/*"],
-        exclude = ["site-packages/**/*.py"],
+        exclude = [
+            "BUILD.bazel",
+            "site-packages/**/*.py",
+        ],
     ),
     experimental_venvs_site_packages = "//python/config_settings:venvs_site_packages",
     imports = ["site-packages"],
