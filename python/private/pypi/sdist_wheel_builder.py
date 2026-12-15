@@ -640,11 +640,11 @@ def main() -> None:
         if args.target_python_includes:
             for inc in args.target_python_includes:
                 inc_abs = str((prefix / inc).absolute())
-                cppflags.append(f"-I{inc_abs}")
+                cppflags.append(f"-isystem {shlex.quote(inc_abs)}")
         else:
             include_dir = sysconfig.get_path("include") or ""
             if include_dir and os.path.isdir(include_dir):
-                cppflags.append(f"-isystem {include_dir}")
+                cppflags.append(f"-isystem {shlex.quote(include_dir)}")
         sysroot_flag = _get_macos_sysroot_cflag()
         if (
             sysroot_flag
