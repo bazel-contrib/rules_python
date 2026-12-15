@@ -664,7 +664,7 @@ def _parse_requirements_from_req_files(
 
     index_urls = {}
     if get_index_urls:
-        distributions = {}
+        versions_by_distribution = {}
         unhashed = {}
         for entries in all_files_parsed.values():
             for entry in entries:
@@ -673,7 +673,7 @@ def _parse_requirements_from_req_files(
                 if srcs.url:
                     continue
                 name = normalize_name(name)
-                versions = distributions.setdefault(name, {})
+                versions = versions_by_distribution.setdefault(name, {})
                 hashes = versions.setdefault(srcs.version, {})
                 for h in srcs.hashes:
                     hashes[h] = None
@@ -681,14 +681,13 @@ def _parse_requirements_from_req_files(
                     unhashed[name] = True
 
         # A package is looked up by hash only if all of its lines have hashes.
-        locked = {}
-        for name, versions in distributions.items():
+        distributions = {}
+        for name, versions in versions_by_distribution.items():
             is_locked = name not in unhashed
-            locked[name] = {
+            distributions[name] = {
                 version: sorted(hashes) if is_locked else []
                 for version, hashes in sorted(versions.items())
             }
-        distributions = locked
 
         index_urls = get_index_urls(
             ctx,

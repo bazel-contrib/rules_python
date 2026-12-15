@@ -889,9 +889,18 @@ def _test_pypi_cache_locked_round_trip(env):
     indexes = ["https://{PYPI_INDEX_URL}", "https://extra.example/simple"]
     cache = pypi_cache(mctx = mocks.mctx(facts = facts))
     got = cache.get_locked("pkg", dists.keys() + ["sha256:other"], indexes)
-    env.expect.that_str(repr(got)).equals(repr(dists))
+    env.expect.that_dict(got).contains_exactly(dists)
     env.expect.that_dict(
         cache.get_locked("pkg", dists.keys(), indexes[1:]),
+    ).keys().contains_exactly(["sha256:renamed_yanked"])
+
+    # Malformed non-string entries (e.g. from a botched lockfile merge) are
+    # skipped instead of failing evaluation.
+    malformed_facts = dict(facts)
+    malformed_facts["pkg@sha256:plain@https://{PYPI_INDEX_URL}"] = {"bad": 1}
+    cache = pypi_cache(mctx = mocks.mctx(facts = malformed_facts))
+    env.expect.that_dict(
+        cache.get_locked("pkg", dists.keys(), indexes),
     ).keys().contains_exactly(["sha256:renamed_yanked"])
 
     facts["fact_version"] = "v3"

@@ -8,6 +8,7 @@ In the future the same will be used to:
 - Store PyPI index query results as facts in the MODULE.bazel.lock file
 """
 
+load("@bazel_skylib//lib:types.bzl", "types")
 load(":version_from_filename.bzl", "version_from_filename")
 
 # This value should be changed whenever the storage format changes.
@@ -23,8 +24,9 @@ load(":version_from_filename.bzl", "version_from_filename")
 #      `<digest>[|<filename>[|<yanked>]]`.
 # v4: distributions for requirements with hashes are keyed by
 #      `<distribution>@<digest>@<index_url>` and map to
-#      `<url>[|<filename>[|<yanked>]]`. The packages that are not on an index
-#      map to `""` in the index URL facts.
+#      `<url>[|<filename>[|<yanked>]]`, where `<url>` may be relative to the
+#      package page on `<index_url>` or its host origin. Packages that are not
+#      on an index map to `""` in the index URL facts.
 _FACT_VERSION = "v4"
 
 def pypi_cache(mctx = None, store = None):
@@ -50,12 +52,16 @@ def pypi_cache(mctx = None, store = None):
         setdefault = lambda key, parsed_result: _pypi_cache_setdefault(self, key, parsed_result),
         get = lambda key: _pypi_cache_get(self, key),
         get_facts = lambda: _pypi_cache_get_facts(self),
+        # Callable[[str, list[str], list[str]], dict[str, struct]]: read
+        # stored locked-hash distribution facts for a package.
         get_locked = lambda pkg, digests, indexes: _pypi_cache_get_locked(
             self,
             pkg,
             digests,
             indexes,
         ),
+        # Callable[[str, str, struct], None]: persist a locked-hash
+        # distribution fact for a package.
         set_locked = lambda pkg, digest, dist: _pypi_cache_set_locked(
             self,
             pkg,
@@ -133,8 +139,9 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
             first index that has a hash are used.
 
     Returns:
-        {type}`dict[str, struct]` the `index_url`, `url`, `filename` and
-        `yanked` of each stored hash.
+        {type}`dict[str, struct]` mapping each stored digest to a struct with
+        `index_url`, `url` (absolute, or relative to the package page on
+        `index_url` or its host origin), `filename`, and `yanked`.
     """
     if not self._facts:
         return {}
@@ -148,17 +155,19 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
         for index_url in indexes:
             key = _locked_fact_key(pkg, digest, index_url)
             entry = self._facts.facts.get(key) or known.get(key)
-            if not entry:
+            if not entry or not types.is_string(entry):
                 continue
 
-            filename, url, yanked = _decode_dist_entry(
-                entry,
-                entry.partition("|")[0],
-            )
+            filename, url, yanked = _decode_locked_entry(entry)
             found[digest] = struct(
+                # str: configured index URL template that serves this hash.
                 index_url = index_url,
+                # str: file URL, absolute or relative to the package page on
+                # `index_url` or its host origin.
                 url = url,
+                # str: distribution filename.
                 filename = filename,
+                # str | None: yank reason if yanked, else None.
                 yanked = yanked,
             )
             break
@@ -166,7 +175,16 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
     return found
 
 def _pypi_cache_set_locked(self, pkg, digest, dist):
-    """Store the facts of a locked hash, see {obj}`_pypi_cache_get_locked`."""
+    """Store the facts of a locked hash.
+
+    Args:
+        self: {type}`struct` The self of this implementation.
+        pkg: {type}`str` The normalized package name.
+        digest: {type}`str` The locked `<algo>:<digest>` hash.
+        dist: {type}`struct` Distribution details with `index_url` (index URL
+            template), `url` (absolute, or relative to the package page on
+            `index_url` or its host origin), `filename`, and `yanked`.
+    """
     if not self._facts:
         return
 
@@ -387,7 +405,8 @@ def _store_facts(facts, fact_version, index_url, value):
       },
 
       # For requirements with hashes, stored by `_pypi_cache_set_locked`,
-      # e.g. `foo@sha256:deadbeef@https://pypi.org/simple`
+      # e.g. `foo@sha256:deadbeef@https://pypi.org/simple`. `<url>` may be
+      # relative to the package page on `<index_url>` or its host origin.
       "<distribution>@<digest>@<index_url>": "<url>[|<filename>[|<yanked>]]",
     }
     ```
@@ -452,24 +471,27 @@ def _dist_fact_key(index_url):
     root_url, _, distribution = index_url.rstrip("/").rpartition("/")
     return distribution + "@" + root_url.rstrip("/")
 
-def _encode_dist_entry(digest, dist):
+def _encode_dist_entry(value, dist):
     """Encode a distribution into a compact string.
 
-    The format is `<digest>[|<filename>[|<yanked>]]`. Only the digest is
-    stored if the filename can be derived from the URL and the distribution
-    is not yanked, which is the common case. Otherwise the optional fields are
-    appended in a fixed order so that reading the value back is unambiguous:
+    The format is `<value>[|<filename>[|<yanked>]]`, where `<value>` is
+    `<digest>` for unlocked package-page facts and `<url>` for locked hash
+    facts. Only `<value>` is stored if the filename can be derived from the URL
+    and the distribution is not yanked, which is the common case. Otherwise the
+    optional fields are appended in a fixed order so reading the value back is
+    unambiguous:
 
-    * `<digest>` - the filename is the URL basename and it is not yanked.
-    * `<digest>|<filename>` - the filename differs from the URL basename.
-    * `<digest>||<yanked>` - the filename is the URL basename and it is yanked.
-    * `<digest>|<filename>|<yanked>` - both differ.
+    * `<value>` - the filename is the URL basename and it is not yanked.
+    * `<value>|<filename>` - the filename differs from the URL basename.
+    * `<value>||<yanked>` - the filename is the URL basename and it is yanked.
+    * `<value>|<filename>|<yanked>` - both differ.
 
     The yank reason is the last field, so it may itself contain `|`. An empty
     yank reason is still distinct from not being yanked.
 
     Args:
-        digest: {type}`str` The canonical `<algo>:<digest>` value.
+        value: {type}`str` The leading value (`<algo>:<digest>` for unlocked
+            package-page facts or the distribution URL for locked hash facts).
         dist: {type}`struct` The distribution struct to encode.
 
     Returns:
@@ -480,33 +502,72 @@ def _encode_dist_entry(digest, dist):
     is_yanked = dist.yanked != None
 
     if is_yanked:
-        return "|".join([digest, dist.filename if has_diff else "", dist.yanked])
+        return "|".join([value, dist.filename if has_diff else "", dist.yanked])
     elif has_diff:
-        return digest + "|" + dist.filename
+        return value + "|" + dist.filename
     else:
-        return digest
+        return value
 
-def _decode_dist_entry(entry, url):
-    """Decode a distribution from its compact string representation.
+def _split_dist_entry(entry):
+    """Split a compact distribution entry into its raw fields.
 
     Args:
         entry: {type}`str` The compact representation created by
             `_encode_dist_entry`.
+
+    Returns:
+        A tuple of `(value, filename, yanked)` where `filename` is `""` when
+        omitted and `yanked` is `None` when not yanked.
+    """
+    parts = entry.split("|", 2)
+    value = parts[0]
+    filename = parts[1] if len(parts) > 1 else ""
+    yanked = parts[2] if len(parts) > 2 else None
+    return value, filename, yanked
+
+def _decode_dist_entry(entry, url):
+    """Decode an unlocked package-page distribution entry.
+
+    Args:
+        entry: {type}`str` The compact representation created by
+            `_encode_dist_entry` with a leading digest.
         url: {type}`str` The distribution URL, used to derive the default
             filename.
 
     Returns:
         A tuple of `(filename, digest, yanked)`.
     """
-    parts = entry.split("|", 2)
-    digest = parts[0]
-    filename = parts[1] if len(parts) > 1 else ""
-    yanked = parts[2] if len(parts) > 2 else None
-
+    digest, filename, yanked = _split_dist_entry(entry)
     if not filename:
         _, _, filename = url.rpartition("/")
 
     return filename, digest, yanked
 
+def _decode_locked_entry(entry):
+    """Decode a locked-hash distribution entry.
+
+    Args:
+        entry: {type}`str` The compact representation created by
+            `_encode_dist_entry` with a leading distribution URL.
+
+    Returns:
+        A tuple of `(filename, url, yanked)`.
+    """
+    url, filename, yanked = _split_dist_entry(entry)
+    if not filename:
+        _, _, filename = url.rpartition("/")
+
+    return filename, url, yanked
+
 def _locked_fact_key(pkg, digest, index_url):
+    """Return the fact key for a locked hash on an index.
+
+    Args:
+        pkg: {type}`str` The normalized package name.
+        digest: {type}`str` The locked `<algo>:<digest>` hash.
+        index_url: {type}`str` The configured index URL template.
+
+    Returns:
+        {type}`str` The fact key `<pkg>@<digest>@<index_url>`.
+    """
     return "{}@{}@{}".format(pkg, digest, index_url)

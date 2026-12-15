@@ -21,6 +21,54 @@ load("//tests/support/mocks:mocks.bzl", "mocks")
 
 _tests = []
 
+_MAIN = "https://main.example/simple"
+_EXTRA = "https://extra.example/simple"
+_MIRROR = "https://mirror.example/simple"
+_FOO_WHL = "sha256:" + "a" * 64
+_FOO_SDIST = "sha256:" + "b" * 64
+_FOO_CPU_WHL = "sha256:" + "c" * 64
+_FOO_NEW_WHL = "sha256:" + "d" * 64
+_BAR_WHL = "sha256:" + "e" * 64
+_CPU_URL = "../../files/foo-1.0+cpu-py3-none-any.whl"
+_SDIST_URL = "https://files.example/foo-1.0.tar.gz"
+_WHL_URL = "../../files/foo-1.0-py3-none-any.whl"
+_WHL_FILENAME = "foo-1.0-py3-none-any.whl"
+_SDIST_FACT = {"foo@{}@{}".format(_FOO_SDIST, _MAIN): _SDIST_URL}
+_WHL_FACT = {"foo@{}@{}".format(_FOO_WHL, _MAIN): _WHL_URL}
+
+# The extra index has `foo`, but only its `+cpu` wheel, like `torch` on the
+# PyTorch index in #4581. `bar` is only on the main index.
+_PAGES = {
+    _EXTRA + "/": '<a href="/simple/foo/">foo</a>',
+    _EXTRA + "/foo/": '<a href="{}#{}">foo-1.0+cpu-py3-none-any.whl</a>'.format(
+        _CPU_URL,
+        _FOO_CPU_WHL.replace(":", "="),
+    ),
+    _MAIN + "/": '<a href="/simple/bar/">bar</a><a href="/simple/foo/">foo</a>',
+    _MAIN + "/bar/": (
+        '<a href="https://files.example/bar-2.0-py3-none-any.whl#{}">' +
+        "bar-2.0-py3-none-any.whl</a>"
+    ).format(_BAR_WHL.replace(":", "=")),
+    _MAIN + "/foo/": "\n".join([
+        '<a href="{}#{}">{}</a>'.format(
+            _WHL_URL,
+            _FOO_WHL.replace(":", "="),
+            _WHL_FILENAME,
+        ),
+        '<a href="{}#{}">foo-1.0.tar.gz</a>'.format(
+            _SDIST_URL,
+            _FOO_SDIST.replace(":", "="),
+        ),
+        '<a href="https://files.example/foo-1.1-py3-none-any.whl#{}">foo-1.1-py3-none-any.whl</a>'.format(
+            _FOO_NEW_WHL.replace(":", "="),
+        ),
+    ]),
+    _MIRROR + "/": '<a href="/simple/foo/">foo</a>',
+    _MIRROR + "/foo/": (
+        '<a href="https://mirror.example/files/{}#{}">{}</a>'
+    ).format(_WHL_FILENAME, _FOO_WHL.replace(":", "="), _WHL_FILENAME),
+}
+
 def _unlocked(*names):
     """Request version 1.0 of each package without hashes."""
     return {name: {"1.0": []} for name in names}
@@ -98,7 +146,7 @@ def _test_index_order_does_not_depend_on_cache(env):
     """The first declared index wins, even if a later one is cached."""
 
     def read_simpleapi(url, parse_index, **kwargs):
-        _ = kwargs  # buildifier: disable=unused-variable
+        _ = kwargs  # @unused
         if parse_index:
             result = struct(success = True, output = {"foo": "/foo/"})
 
@@ -132,7 +180,6 @@ _tests.append(_test_index_order_does_not_depend_on_cache)
 
 def _test_index_overrides(env):
     calls = []
-    fails = []
 
     def read_simpleapi(ctx, *, url, versions, attr, cache, get_auth, block, parse_index):
         if parse_index:
@@ -174,10 +221,8 @@ def _test_index_overrides(env):
         cache = pypi_cache(),
         parallel_download = True,
         read_simpleapi = read_simpleapi,
-        _fail = fails.append,
     )
 
-    env.expect.that_collection(fails).contains_exactly([])
     env.expect.that_collection(calls).contains_exactly([
         "https://main.com/bar/",
         "https://main.com/ba-z/",
@@ -389,48 +434,6 @@ def _test_download_envsubst_url(env):
 
 _tests.append(_test_download_envsubst_url)
 
-_MAIN = "https://main.example/simple"
-_EXTRA = "https://extra.example/simple"
-_MIRROR = "https://mirror.example/simple"
-_FOO_WHL = "sha256:" + "a" * 64
-_FOO_SDIST = "sha256:" + "b" * 64
-_FOO_CPU_WHL = "sha256:" + "c" * 64
-_FOO_NEW_WHL = "sha256:" + "d" * 64
-_BAR_WHL = "sha256:" + "e" * 64
-
-def _pkg_page(*files):
-    links = []
-    for url, digest in files:
-        _, _, filename = url.rpartition("/")
-        links.append('<a href="{}#{}">{}</a>'.format(
-            url,
-            digest.replace(":", "="),
-            filename,
-        ))
-    return "\n".join(links)
-
-# The extra index has `foo`, but only its `+cpu` wheel, like `torch` on the
-# PyTorch index in #4581. `bar` is only on the main index.
-_PAGES = {
-    _EXTRA + "/": '<a href="/simple/foo/">foo</a>',
-    _EXTRA + "/foo/": _pkg_page(
-        ("../../files/foo-1.0+cpu-py3-none-any.whl", _FOO_CPU_WHL),
-    ),
-    _MAIN + "/": '<a href="/simple/bar/">bar</a><a href="/simple/foo/">foo</a>',
-    _MAIN + "/bar/": _pkg_page(
-        ("https://files.example/bar-2.0-py3-none-any.whl", _BAR_WHL),
-    ),
-    _MAIN + "/foo/": _pkg_page(
-        ("../../files/foo-1.0-py3-none-any.whl", _FOO_WHL),
-        ("https://files.example/foo-1.0.tar.gz", _FOO_SDIST),
-        ("https://files.example/foo-1.1-py3-none-any.whl", _FOO_NEW_WHL),
-    ),
-    _MIRROR + "/": '<a href="/simple/foo/">foo</a>',
-    _MIRROR + "/foo/": _pkg_page(
-        ("https://mirror.example/files/foo-1.0-py3-none-any.whl", _FOO_WHL),
-    ),
-}
-
 def _no_network(*args):
     fail("Unexpected download: {}".format(args[1]))
 
@@ -459,19 +462,25 @@ def _run(env, sources, want, want_facts, pages = _PAGES, facts = {}, **kwargs):
         )
         cache = pypi_cache(mctx = mctx)
         got = _download(mctx, sources, cache, **kwargs)
-        if want != None:
-            env.expect.that_dict(got).contains_exactly(want)
+        env.expect.that_dict(got).contains_exactly(want)
         env.expect.that_dict(cache.get_facts()).contains_exactly(want_facts)
         facts = want_facts
 
 def _dist(digest, url, version = "1.0"):
     return struct(
+        # str: canonical `<algo>:<digest>` hash.
         digest = digest,
+        # str: distribution filename derived from `url`.
         filename = url.rpartition("/")[2],
+        # str: package version string.
         version = version,
+        # str: PEP 658 metadata URL.
         metadata_url = "",
+        # str: PEP 658 metadata sha256.
         metadata_sha256 = "",
+        # str: distribution URL, absolute or relative to the package page.
         url = url,
+        # str | None: yank reason if yanked, else None.
         yanked = None,
     )
 
@@ -487,20 +496,27 @@ def _sources(index_url, *dists):
         hashes_by_version.setdefault(d.version, []).append(d.digest)
 
     return struct(
+        # str: package page URL on the primary index.
         index_url = index_url,
+        # dict[str, struct]: mapping from digest to sdist distribution struct.
         sdists = sdists,
+        # dict[str, struct]: mapping from digest to wheel distribution struct.
         whls = whls,
+        # dict[str, list[str]]: mapping from version to sorted digests.
         hashes_by_version = {
             v: sorted(digests)
             for v, digests in hashes_by_version.items()
         },
     )
 
-_CPU = _dist(_FOO_CPU_WHL, "../../files/foo-1.0+cpu-py3-none-any.whl")
-_SDIST = _dist(_FOO_SDIST, "https://files.example/foo-1.0.tar.gz")
-_WHL = _dist(_FOO_WHL, "../../files/foo-1.0-py3-none-any.whl")
-_SDIST_FACT = {"foo@{}@{}".format(_FOO_SDIST, _MAIN): _SDIST.url}
-_WHL_FACT = {"foo@{}@{}".format(_FOO_WHL, _MAIN): _WHL.url}
+def _cpu_dist():
+    return _dist(_FOO_CPU_WHL, _CPU_URL)
+
+def _sdist():
+    return _dist(_FOO_SDIST, _SDIST_URL)
+
+def _whl_dist():
+    return _dist(_FOO_WHL, _WHL_URL)
 
 def _facts(*facts):
     result = {"fact_version": "v4"}
@@ -528,9 +544,9 @@ def _test_locked_reads_only_facts(env):
             )),
             "foo": _sources(
                 _EXTRA + "/foo/",
-                _CPU,
-                _SDIST,
-                _dist(_FOO_WHL, "https://main.example/files/" + _WHL.filename),
+                _cpu_dist(),
+                _sdist(),
+                _dist(_FOO_WHL, "https://main.example/files/" + _WHL_FILENAME),
             ),
         },
         want_facts = _facts(
@@ -538,7 +554,7 @@ def _test_locked_reads_only_facts(env):
                 "bar@{}@{}".format(_BAR_WHL, _MAIN): (
                     "https://files.example/bar-2.0-py3-none-any.whl"
                 ),
-                "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU.url,
+                "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,
             },
             _SDIST_FACT,
             _WHL_FACT,
@@ -570,7 +586,7 @@ def _test_locked_refetches_missing_facts(env):
         {"foo": {"1.0": [_FOO_WHL]}},
         facts = _facts({"foo@{}@https://old/simple".format(_FOO_WHL): "x"}),
         extra = [],
-        want = {"foo": _sources(_MAIN + "/foo/", _WHL)},
+        want = {"foo": _sources(_MAIN + "/foo/", _whl_dist())},
         want_facts = _facts(_WHL_FACT),
     )
 
@@ -587,7 +603,7 @@ def _test_locked_hubs_with_different_indexes(env):
             _download(mctx, sources, cache, index_url = index_url, extra = [])
 
         facts = _facts(_WHL_FACT, {
-            "foo@{}@{}".format(_FOO_WHL, _MIRROR): "/files/" + _WHL.filename,
+            "foo@{}@{}".format(_FOO_WHL, _MIRROR): "/files/" + _WHL_FILENAME,
         })
         env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
 
@@ -601,7 +617,7 @@ def _test_locked_empty_index_root(env):
         env,
         {"foo": {"1.0": sorted([_FOO_SDIST, _FOO_WHL])}},
         pages = pages,
-        want = {"foo": _sources(_MAIN + "/foo/", _SDIST, _WHL)},
+        want = {"foo": _sources(_MAIN + "/foo/", _sdist(), _whl_dist())},
         want_facts = _facts(_SDIST_FACT, _WHL_FACT),
     )
 
@@ -619,10 +635,10 @@ def _test_locked_failed_later_page(env):
     got = _download(mctx, {"foo": {"1.0": [_FOO_CPU_WHL, _FOO_WHL]}}, cache)
 
     env.expect.that_dict(got).contains_exactly({
-        "foo": _sources(_EXTRA + "/foo/", _CPU),
+        "foo": _sources(_EXTRA + "/foo/", _cpu_dist()),
     })
     env.expect.that_dict(cache.get_facts()).contains_exactly(_facts({
-        "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU.url,
+        "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,
     }))
 
 _tests.append(_test_locked_failed_later_page)
@@ -639,12 +655,12 @@ def _test_locked_template_index(env):
         extra = [_EXTRA, "$MIRROR"],
         want = {"foo": _sources(
             _EXTRA + "/foo/",
-            _CPU,
-            _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL.filename),
+            _cpu_dist(),
+            _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL_FILENAME),
         )},
         want_facts = _facts({
-            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL.filename,
-            "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU.url,
+            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL_FILENAME,
+            "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,
         }),
     )
 
@@ -662,10 +678,10 @@ def _test_locked_template_primary_index(env):
         extra = [],
         want = {"foo": _sources(
             "$MIRROR/foo/",
-            _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL.filename),
+            _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL_FILENAME),
         )},
         want_facts = _facts({
-            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL.filename,
+            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL_FILENAME,
         }),
     )
 
@@ -680,7 +696,17 @@ def _test_unlocked_partial_extra_index_reads_only_facts(env):
     _run(
         env,
         {"bar": {"2.0": []}, "foo": {"1.0+cpu": []}},
-        want = None,
+        want = {
+            "bar": _sources(_MAIN + "/bar/", _dist(
+                _BAR_WHL,
+                "https://files.example/bar-2.0-py3-none-any.whl",
+                version = "2.0",
+            )),
+            "foo": _sources(
+                _EXTRA + "/foo/",
+                _dist(_FOO_CPU_WHL, _CPU_URL, version = "1.0+cpu"),
+            ),
+        },
         want_facts = {
             "bar@https://extra.example/simple/": "",
             "bar@https://main.example/simple": {
