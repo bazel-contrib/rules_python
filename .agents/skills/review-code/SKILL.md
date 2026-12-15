@@ -18,6 +18,8 @@ file from `.agents/skills/review-code/`:
 1. **Starlark / Bazel Sub-Agent** (`Role: "Starlark Code Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-starlark-prompt.md`
+   - Run when: `git diff` touches `*.bzl`, `BUILD`, `*.bazel`, `.bazelrc`, or
+     Starlark/Bazel rules.
    - Focus: Audits Starlark / Bazel changes (`*.bzl`, `BUILD`, `*.bazel` files)
      in `git diff` against `.agents/rules/bzl.md` and Starlark rules in
      `AGENTS.md`.
@@ -25,6 +27,8 @@ file from `.agents/skills/review-code/`:
 2. **Python Code Sub-Agent** (`Role: "Python Code Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-python-prompt.md`
+   - Run when: `git diff` touches `*.py` files or inline Python in scripts or
+     workflows.
    - Focus: Audits Python source, test, and inline script changes in `git diff`
      against `.agents/rules/python.md` and Python and pytest conventions in
      `AGENTS.md`.
@@ -32,23 +36,28 @@ file from `.agents/skills/review-code/`:
 3. **Documentation Sub-Agent** (`Role: "Documentation Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-docs-prompt.md`
+   - Run when: `git diff` touches `*.md` files, `docs/**`, or public `.bzl`
+     APIs.
    - Focus: Audits documentation (`.md`) changes and docs build targets against
      `.agents/rules/docs.md` and `AGENTS.md`.
 
 4. **Contribution Guidelines Sub-Agent** (`Role: "Contributing Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-contributing-prompt.md`
+   - Run when: Always (cross-cutting).
    - Focus: Audits changes, requirements updates, and version directives against
      `CONTRIBUTING.md`.
 
 5. **Project Conventions Sub-Agent** (`Role: "Project Conventions Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-agents-prompt.md`
+   - Run when: Always (cross-cutting).
    - Focus: Audits overall workspace compliance against `AGENTS.md`.
 
 6. **Pull Request Standards Sub-Agent** (`Role: "PR Standards Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-pr-standards-prompt.md`
+   - Run when: Always (cross-cutting).
    - Focus: Audits PR titles and descriptions against Conventional Commits
      formatting, PR update rules in `CONTRIBUTING.md`, and open questions or
      "TODO / Things we could do" items in the PR description (ensuring the
@@ -57,6 +66,7 @@ file from `.agents/skills/review-code/`:
 7. **GitHub Workflows Sub-Agent** (`Role: "GitHub Workflows Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-workflows-prompt.md`
+   - Run when: `git diff` touches `.github/**` or `tests/workflows/**`.
    - Focus: Audits workflow files (`.github/**`) and workflow tests against
      `.agents/rules/github_actions_workflows.md` (e.g. `chmod +x` executable
      permissions, shebangs, action and tool versions,
@@ -67,6 +77,7 @@ file from `.agents/skills/review-code/`:
 8. **`rules_python` Usage Sub-Agent** (`Role: "rules_python Usage Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-rules-python-prompt.md`
+   - Run when: Always (cross-cutting).
    - Focus: Audits changes against `.agents/rules/rules_python.md` (e.g.,
      `pip.dep()` declarations in `MODULE.bazel` and minimum Bazel version
      bounds).
@@ -74,6 +85,7 @@ file from `.agents/skills/review-code/`:
 9. **News Entry Sub-Agent** (`Role: "News Entry Auditor"`):
    - Prompt file:
      `.agents/skills/review-code/review-news-prompt.md`
+   - Run when: Always (cross-cutting).
    - Focus: Audits `news/` entries and user-visible changes in `git diff`
      against `.agents/rules/news.md` and
      `.agents/skills/create-news/SKILL.md`.
@@ -82,9 +94,10 @@ file from `.agents/skills/review-code/`:
     (`Role: "Code Style & Architecture Auditor"`):
     - Prompt file:
       `.agents/skills/review-code/review-code-style-prompt.md`
+    - Run when: `git diff` touches any listed code or config file.
     - Focus: Audits cross-language code style across code and config files
-      (`*.py`, `*.rs`, `*.sh`, `*.cc`, `*.h`, `*.go`, `*.bzl`, `*.bazel`,
-      `*.html`, `*.js`, `*.ts`, `*.css`, `*.yaml`, `*.yml`) against
+      (`*.py`, `*.rs`, `*.sh`, `*.cc`, `*.h`, `*.go`, `*.bzl`, `BUILD`,
+      `*.bazel`, `*.html`, `*.js`, `*.ts`, `*.css`, `*.yaml`, `*.yml`) against
       `.agents/rules/code-style.md` and `.agents/rules/web-ui.md`: file
       definition order, guard clauses, fail-closed `else`, single input form,
       no unrequested knobs/aliases, no speculative validation or defensive
@@ -95,6 +108,8 @@ file from `.agents/skills/review-code/`:
 11. Shell Script Sub-Agent (`Role: "Shell Script Auditor"`):
     - Prompt file:
       `.agents/skills/review-code/review-shell-prompt.md`
+    - Run when: `git diff` touches `*.sh`, git hooks, or inline shell scripts
+      (such as in workflows).
     - Focus: Audits `*.sh`, git hooks, and inline shell scripts against
       `.agents/rules/shell.md` and `.agents/rules/code-style.md` (long flags
       and commented short flags, direct shebang invocation, GNU `getopt --name`,
@@ -105,6 +120,7 @@ file from `.agents/skills/review-code/`:
     (`Role: "Justification & Exception Auditor"`):
     - Prompt file:
       `.agents/skills/review-code/review-justification-auditor-prompt.md`
+    - Run when: Always (cross-cutting).
     - Focus: Evaluates all stated or missing justifications for rule exceptions
       (such as `sys.path`/`ImportError` probing, lint/type/buildifier
       suppressions, custom timeouts/retries, or review replies claiming a rule
@@ -115,6 +131,8 @@ file from `.agents/skills/review-code/`:
 13. Rust Sub-Agent (`Role: "Rust Code Auditor"`):
     - Prompt file:
       `.agents/skills/review-code/review-rust-prompt.md`
+    - Run when: `git diff` touches `*.rs`, `crates/**`, `Cargo.*`, or
+      `rust_crates` entries in `MODULE.bazel`.
     - Focus: Audits Rust code (`*.rs`, `crates/**`) and crate dependencies in
       `MODULE.bazel` / `Cargo.*` against `.agents/rules/rust.md` (standard
       ecosystem crates over custom subsystems such as regex or ZIP handling,
@@ -144,7 +162,11 @@ file from `.agents/skills/review-code/`:
 - Have sub-agents run `git diff $(git merge-base HEAD upstream/main)` to audit
   committed and uncommitted branch changes without newer `upstream/main`
   commits.
-- Launch all domain sub-agents concurrently using `invoke_subagent`.
+- Launch every applicable domain sub-agent concurrently using
+  `invoke_subagent`, matching each checklist entry's `Run when` scope against
+  `git diff $(git merge-base HEAD upstream/main)`. Skip entries whose scope
+  does not match and list them as `no matching files changed` under
+  `Passing Domains`.
 - Pass candidate findings from the domain sub-agents through the
   `Comment Readability Sub-Agent` (`Role: "Comment Readability Editor"`, prompt
   `.agents/skills/review-code/review-comment-readability-prompt.md`) to
@@ -188,7 +210,8 @@ file from `.agents/skills/review-code/`:
     updated in working copy, or dismissed per reviewer).>
 
   ## Passing Domains
-  <Comma-separated list of audited domains with 0 issues>
+  <Comma-separated list of audited domains with 0 issues, plus skipped domains
+  noted as `no matching files changed`>
   ````
 - Omit verbatim code snippets from `Proposed Fix` when a concise prose
   instruction suffices:

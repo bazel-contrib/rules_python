@@ -94,6 +94,9 @@ Order definitions within a file as:
 * Use `LINT.IfChange(<name>)` and `LINT.ThenChange(<target>)` directives instead
   of plain `# Keep in sync` or `"Mirrors <file>"` prose comments when two
   implementations or config sections must stay synchronized.
+* Wrap long `LINT.ThenChange(...)` directives across consecutive comment lines
+  when targets fit within 80 columns; allow `LINT.IfChange(...)` and long
+  individual `//path:label` target tokens to exceed 80 columns.
 
 ## Bulk Logging
 * In bulk operations, log a single summary line on success; on failure, list
