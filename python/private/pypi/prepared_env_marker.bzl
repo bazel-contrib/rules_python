@@ -1,9 +1,9 @@
 """Compute the env for the environment markers of the target configuration."""
 
-load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//python/private:common_labels.bzl", "labels")
 load("//python/private:toolchain_types.bzl", "TARGET_TOOLCHAIN_TYPE")
 load(":env_marker_info.bzl", "EnvMarkerInfo")
+load(":flag_value.bzl", "flag_value")
 load(":pep508_env.bzl", "set_missing_env_defaults")
 load(":pep508_evaluate.bzl", "prepare")
 load(":prepared_env_marker_info.bzl", "PreparedEnvMarkerInfo")
@@ -24,10 +24,10 @@ def _prepared_env_marker_impl(ctx):
             env["python_full_version"] = full_version
             env["implementation_version"] = full_version
         else:
-            env["python_version"] = _get_flag(
+            env["python_version"] = flag_value(
                 ctx.attr._python_version_major_minor_flag,
             )
-            full_version = _get_flag(ctx.attr._python_full_version_flag)
+            full_version = flag_value(ctx.attr._python_full_version_flag)
             env["python_full_version"] = full_version
             env["implementation_version"] = full_version
 
@@ -97,10 +97,3 @@ def _format_full_version(info):
         kind = kind,
         serial = serial,
     )
-
-def _get_flag(t):
-    if config_common.FeatureFlagInfo in t:
-        return t[config_common.FeatureFlagInfo].value
-    if BuildSettingInfo in t:
-        return t[BuildSettingInfo].value
-    fail("Should not occur: {} does not have necessary providers")
