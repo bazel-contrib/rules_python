@@ -638,6 +638,10 @@ def main() -> None:
 
         cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
         if args.target_python_includes:
+            # Use -isystem so warnings inside Python.h don't fail -Werror builds.
+            # Note: GCC/Clang search -I before -isystem, so backends (e.g.
+            # setuptools) that pass -I for the exec interpreter's headers take
+            # precedence if a custom py_cc_toolchain provides different headers.
             for inc in args.target_python_includes:
                 inc_abs = str((prefix / inc).absolute())
                 cppflags.append(f"-isystem {shlex.quote(inc_abs)}")
