@@ -294,7 +294,7 @@ def _populate_scratch_bin_dir(
                     )
                 with open(bat_dest, "w", encoding="utf-8", newline="\r\n") as f:
                     f.write(
-                        f'@echo off\n"%~dp0python.exe" "%~dp0{ep.name}-script.py" %*\n'
+                        f'@echo off\n"{build_py_abs}" "%~dp0{ep.name}-script.py" %*\n'
                     )
             else:
                 dest = scratch_bin_dir / ep.name
@@ -687,6 +687,13 @@ def main() -> None:
 
         env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
         path_entries = [str(scratch_bin_dir)]
+        if sys.platform == "win32":
+            # Ensure Windows DLL loader can find runtime DLLs (python3*.dll,
+            # vcruntime*.dll) if interpreter aliases were copied rather than
+            # symlinked into scratch_bin_dir.
+            build_py_dir = str(Path(build_python).absolute().parent)
+            if build_py_dir not in path_entries:
+                path_entries.append(build_py_dir)
         for tool_bin in (cc_bin, cxx_bin, ar_bin):
             if tool_bin and os.path.isabs(tool_bin):
                 tool_dir = str(Path(tool_bin).parent)
