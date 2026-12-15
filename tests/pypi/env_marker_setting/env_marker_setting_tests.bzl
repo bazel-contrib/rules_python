@@ -6,6 +6,8 @@ load("@rules_testing//lib:util.bzl", "TestingAspectInfo")
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:env_marker_info.bzl", "EnvMarkerInfo")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:env_marker_setting.bzl", "env_marker_setting")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:prepared_env_marker_info.bzl", "PreparedEnvMarkerInfo")  # buildifier: disable=bzl-visibility
 
 def _custom_env_markers_impl(ctx):
     _ = ctx  # @unused
@@ -43,6 +45,43 @@ def _test_custom_env_markers(name):
 
 _tests.append(_test_custom_env_markers)
 
+def _test_prepared_env_marker(name):
+    _custom_env_markers(name = name + "_env")
+    analysis_test(
+        name = name,
+        impl = _test_prepared_env_marker_impl,
+        target = labels.PIP_ENV_MARKER_PREPARED,
+        config_settings = {
+            labels.PIP_ENV_MARKER_CONFIG: str(Label(name + "_env")),
+            labels.PYTHON_VERSION: "3.12",
+        },
+    )
+
+def _test_prepared_env_marker_impl(env, target):
+    info = target[PreparedEnvMarkerInfo]
+
+    # The custom config is completed with the toolchain values and the
+    # defaults.
+    env.expect.that_dict(info.env).contains_at_least({
+        "os_name": "testos",
+        "platform_python_implementation": "CPython",
+        "platform_release": "",
+        "platform_version": "0",
+        "python_version": "3.12",
+    })
+    for expression, expected in {
+        "os_name != 'testos'": False,
+        "os_name == 'testos'": True,
+        "python_version == '3.12'": True,
+    }.items():
+        env.expect.where(
+            expression = expression,
+        ).that_bool(
+            evaluate(expression, env = info.prepared),
+        ).equals(expected)
+
+_tests.append(_test_prepared_env_marker)
+
 def _test_expr(name):
     def impl(env, target):
         env.expect.where(
@@ -54,6 +93,20 @@ def _test_expr(name):
         )
 
     cases = {
+        "implementation_version_from_toolchain": {
+            "config_settings": {
+                labels.PYTHON_VERSION: "3.12.0",
+            },
+            "expected": "TRUE",
+            "expression": "implementation_version >= '3.12'",
+        },
+        "platform_python_implementation_default": {
+            "config_settings": {
+                labels.PYTHON_VERSION: "3.12.0",
+            },
+            "expected": "TRUE",
+            "expression": "platform_python_implementation == 'CPython'",
+        },
         "python_full_version_lt_negative": {
             "config_settings": {
                 labels.PYTHON_VERSION: "3.12.0",
