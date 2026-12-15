@@ -175,6 +175,8 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   accordance with `.editorconfig`.
   * **Long string literals**: Do not line-break long string literals (such as
     URLs or hashes) to fit line length limits; allow them to exceed the limit.
+  * **Tool pragmas**: Allow `# buildifier: disable=...` pragmas to exceed 80
+    columns when they cannot wrap.
   * **Long ternaries**: Use `if`/`else` statements when `a if cond else b`
     exceeds 80 columns (`buildifier` collapses multi-line ternaries).
 
