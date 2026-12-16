@@ -154,7 +154,7 @@ def test_create_zip_with_source_symlink_to_unpacked_file(tmp_path):
     configs_dir.mkdir()
     (configs_dir / "prod.json").write_text("prod")
     symlink_path = tmp_path / "config.json"
-    symlink_path.symlink_to("configs/prod.json")
+    symlink_path.symlink_to(symlink_target_path("configs/prod.json"))
     manifest_path.write_text(f"rf-file|0|config.json|{symlink_path}")
 
     create_zip(manifest_path, output_zip)
@@ -172,7 +172,7 @@ def test_create_zip_with_sandboxed_source_symlink_to_unpacked_file(tmp_path):
     (source_dir / "configs").mkdir(parents=True)
     (source_dir / "configs" / "prod.json").write_text("prod")
     source_symlink = source_dir / "config.json"
-    source_symlink.symlink_to("configs/prod.json")
+    source_symlink.symlink_to(symlink_target_path("configs/prod.json"))
 
     sandbox_dir = tmp_path / "sandbox"
     sandbox_dir.mkdir()
@@ -203,7 +203,7 @@ def test_create_zip_with_declared_symlink_to_unpacked_file(tmp_path):
             zf,
             "runfiles/my_ws/venv/bin/python",
             is_symlink_file=True,
-            target="../../outside/python3.14",
+            target=symlink_target_path("../../outside/python3.14"),
         )
 
 
