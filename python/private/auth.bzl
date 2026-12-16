@@ -67,7 +67,7 @@ AUTH_ATTRS = {
     ),
 }
 
-def get_auth(ctx, urls, ctx_attr = None):
+def get_auth(ctx, urls, ctx_attr = None, _use_netrc = use_netrc, _fail = fail):
     """Utility for retrieving netrc-based authentication parameters for repository download rules used in python_repository.
 
     Args:
@@ -79,6 +79,8 @@ def get_auth(ctx, urls, ctx_attr = None):
             if this is not specified, otherwise we will use the specified
             field. The module_ctx attributes are located in the tag classes
             so it cannot be retrieved from the context.
+        _use_netrc: the `use_netrc` function, for testing.
+        _fail: the `fail` function, for testing.
 
     Returns:
         dict: A map of authentication parameters by URL.
@@ -89,8 +91,19 @@ def get_auth(ctx, urls, ctx_attr = None):
     ctx_attr = ctx_attr or getattr(ctx, "attr", None)
     ctx_attr = struct(
         netrc = getattr(ctx_attr, "netrc", None),
-        auth_patterns = getattr(ctx_attr, "auth_patterns", ""),
+        # `use_netrc` needs a dict, e.g. it calls `.items()` on it since
+        # Bazel 2c7604e3e4.
+        auth_patterns = getattr(ctx_attr, "auth_patterns", None) or {},
     )
+
+    if type(ctx_attr.auth_patterns) != "dict":
+        # All the auth goes through here, so fail early with a clear error
+        # instead of somewhere inside of `use_netrc`.
+        _fail("'auth_patterns' must be a dict, got {}: {}".format(
+            type(ctx_attr.auth_patterns),
+            repr(ctx_attr.auth_patterns),
+        ))
+        return {}
 
     if ctx_attr.netrc:
         netrc = read_netrc(ctx, ctx_attr.netrc)
@@ -99,4 +112,4 @@ def get_auth(ctx, urls, ctx_attr = None):
     else:
         netrc = read_user_netrc(ctx)
 
-    return use_netrc(netrc, urls, ctx_attr.auth_patterns)
+    return _use_netrc(netrc, urls, ctx_attr.auth_patterns)
