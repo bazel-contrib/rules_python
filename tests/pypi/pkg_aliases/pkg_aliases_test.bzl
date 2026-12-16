@@ -569,18 +569,13 @@ def _test_deps_and_aliases_integration(env):
     # Use this function as it is used in pip_repository
     actual_aliases = []
     actual_env_marker_settings = []
-    actual_py_library = {}
+    actual_py_library = []
 
     # buildifier: disable=unsorted-dict-items
     want_aliases = [
         {
             "name": "foo",
             "actual": ":pkg",
-        },
-        {
-            "name": "pkg",
-            "actual": ":[]",
-            "visibility": ["//:__subpackages__"],
         },
         {
             "name": "data",
@@ -628,7 +623,7 @@ def _test_deps_and_aliases_integration(env):
         "name": "[]",
         "deps": ["srcs", "//bar:pkg"] + select({":is_include_baz_true": ["//baz:pkg"], "//conditions:default": []}),
         "srcs": ["srcs"],
-        "tags": [],
+        "tags": ["pypi_name=foo"],
         "visibility": ["//:__subpackages__"],
     }
 
@@ -646,12 +641,16 @@ def _test_deps_and_aliases_integration(env):
         rules = struct(
             whl_library_deps_targets = whl_library_deps_targets,
             env_marker_setting = lambda **kwargs: actual_env_marker_settings.append(kwargs),
-            py_library = lambda **kwargs: actual_py_library.update(kwargs),
+            py_library = lambda **kwargs: actual_py_library.append(kwargs),
         ),
     )
     env.expect.that_collection(actual_aliases).contains_exactly(want_aliases)
     env.expect.that_collection(actual_env_marker_settings).contains_exactly(want_settings)
-    env.expect.that_dict(actual_py_library).contains_at_least(want_library)
+    env.expect.that_collection([
+        c["name"]
+        for c in actual_py_library
+    ]).contains_exactly(["[]", "pkg"])
+    env.expect.that_dict(actual_py_library[0]).contains_at_least(want_library)
 
 _tests.append(_test_deps_and_aliases_integration)
 

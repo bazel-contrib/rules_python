@@ -105,7 +105,9 @@ def deps_cache(include = []):
     markers would be evaluated for each target.
 
     Args:
-        include: {type}`list[str]` the packages to include, see {obj}`deps`.
+        include: {type}`list[str]` the base package names (without extras)
+            to include, even when `keep_extras` is `True`. If empty, all
+            deps from `requires_dist` are included.
 
     Returns:
         {type}`struct` the cache to pass as `cache` to {obj}`deps`.
@@ -123,11 +125,10 @@ def deps(
         name,
         *,
         reqs,
+        cache,
         extras = [],
         excludes = [],
-        include = [],
-        keep_extras = False,
-        cache = None):
+        keep_extras = False):
     """Get the dependencies from the RequiresDist of the wheel METADATA
 
     Args:
@@ -136,15 +137,12 @@ def deps(
             file parsed by {obj}`parse_requires_dist`.
         excludes: {type}`list[str]` what dependencies should we exclude, e.g.
             `foo` or `foo[bar]`, in the same format as the returned values.
-        include: {type}`list[str]` normalized base package names (without
-            extras) to include, even when `keep_extras` is `True`. If empty,
-            all deps from `requires_dist` are included.
         extras: {type}`list[str]` the requested extras to generate targets for.
         keep_extras: {type}`bool` keep the extras of the dependencies, if
             `True`, the dependencies with extras are returned as `foo[bar]`.
-        cache: {type}`struct | None` the result of {obj}`deps_cache` to reuse
-            across the calls with the same `reqs`. Its `include` is used
-            instead of the `include` arg.
+        cache: {type}`struct` the result of {obj}`deps_cache` to reuse
+            across the calls with the same `reqs`. Its `include` selects the
+            packages to include.
 
     Returns:
         A struct with attributes:
@@ -166,8 +164,6 @@ def deps(
     deps = {}
     deps_select = {}
     name = normalize_name(name)
-    if cache == None:
-        cache = deps_cache(include)
     want_extras = _resolve_extras(name, reqs, extras, cache.markers)
     include = cache.include
     excludes = {group_member(x): None for x in excludes}
@@ -448,7 +444,11 @@ def _evaluate(req, extra, results):
 
     key = (req.marker, extra)
     if key not in results:
-        results[key] = evaluate(req.marker, env = {"extra": extra}, strict = False)
+        results[key] = evaluate(
+            req.marker,
+            env = {"extra": extra},
+            strict = False,
+        )
     result = results[key]
     if result == True:
         return _ALWAYS
