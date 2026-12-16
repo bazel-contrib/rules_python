@@ -1029,6 +1029,57 @@ simple==0.0.1 ; python_full_version < "3.15.11" --hash=sha256:deadbeef
 
 _tests.append(_test_python_version_with_patch_version_host_interpreters)
 
+def _test_python_version_host_interpreter_lookup(env):
+    for case, python_version, available_interpreters, want in [
+        (
+            "the X.Y interpreter is preferred",
+            "3.15",
+            ["python_3_15_host", "python_3_15_10_host"],
+            "python_3_15_host",
+        ),
+        (
+            "an X.Y.Z version has no fallback to other patches",
+            "3.15.18",
+            ["python_3_15_10_host"],
+            None,
+        ),
+        (
+            "the pre-releases are not used",
+            "3.15",
+            ["python_3_15_0rc1_host"],
+            None,
+        ),
+    ]:
+        builder = hub_builder(
+            env,
+            available_interpreters = {
+                name: "target_" + name
+                for name in available_interpreters
+            },
+            minor_mapping = {"3.15": "3.15.19"},
+        )
+        builder.pip_parse(
+            mocks.mctx(
+                mock_files = {"requirements.txt": "simple==0.0.1"},
+                os_name = "linux",
+                arch_name = "amd64",
+            ),
+            _parse(
+                hub_name = "pypi",
+                python_version = python_version,
+                requirements_lock = "requirements.txt",
+            ),
+        )
+        got = {
+            name: args["python_interpreter_target"]
+            for name, args in builder.build().actual.whl_libraries.items()
+        }
+        env.expect.where(case = case).that_collection(
+            got.values(),
+        ).contains_exactly(["target_" + want] if want else [])
+
+_tests.append(_test_python_version_host_interpreter_lookup)
+
 def _test_simple_with_markers(env):
     sub_tests = {
         ("osx", "aarch64"): "torch==2.4.1 --hash=sha256:deadbeef",

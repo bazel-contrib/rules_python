@@ -229,6 +229,14 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         # the default one for the `X.Y` version, so evaluate the markers for
         # its version.
         full_python_version = host_interpreter.full_python_version
+        self._logger.debug(lambda: (
+            "Using the '{name}' interpreter for pip python version " +
+            "'{version}' of hub '{hub}'."
+        ).format(
+            name = host_interpreter.name,
+            version = python_version,
+            hub = self.name,
+        ))
 
     _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
     self._platforms[python_version] = _platforms(
@@ -572,7 +580,8 @@ def _find_host_interpreter(
         return None
 
     # The toolchains may be pinned to `X.Y.Z` versions that are not the default
-    # one for the `X.Y` version, e.g. `3.12.3`. Use the latest one of them.
+    # one for the `X.Y` version, e.g. `3.12.3`. Use the newest one of them that
+    # runs on the host. The pre-releases, e.g. `3.15.0rc1`, are not used.
     prefix = "python_{}_".format(python_version.replace(".", "_"))
     suffix = "_host"
     found, found_patch = None, -1
