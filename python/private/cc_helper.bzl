@@ -13,11 +13,16 @@
 # limitations under the License.
 """PYTHON RULE IMPLEMENTATION ONLY: Do not use outside of the rule implementations and their tests.
 
-Adapter for accessing Bazel's internal cc_helper.
+Adapter for accessing `cc_helper`.
+
+It is the one of rules_cc where rules_cc has it (bzlmod) and Bazel's built-in
+one otherwise (WORKSPACE, which stays on an older rules_cc), because the C++
+rules are moving out of Bazel.
 
 These may change at any time and are closely coupled to the rule implementation.
 """
 
+load("@rules_python_internal//:cc_helper.bzl", _rules_cc_cc_helper = "cc_helper")
 load(":py_internal.bzl", "py_internal")
 
-cc_helper = getattr(py_internal, "cc_helper", None)
+cc_helper = _rules_cc_cc_helper or getattr(py_internal, "cc_helper", None)

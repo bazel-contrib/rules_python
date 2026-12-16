@@ -1554,7 +1554,10 @@ def _maybe_add_test_main_validation(ctx, main_py, output_groups):
         output_groups["_validation"] = depset([validation_output])
 
 def _get_build_info(ctx, cc_toolchain):
-    build_info_files = py_internal.cc_toolchain_build_info_files(cc_toolchain)
+    if hasattr(py_internal, "cc_toolchain_build_info_files"):
+        build_info_files = py_internal.cc_toolchain_build_info_files(cc_toolchain)
+    else:
+        build_info_files = cc_toolchain._build_info_files
     if cc_helper.is_stamping_enabled(ctx):
         # Makes the target depend on BUILD_INFO_KEY, which helps to discover stamped targets
         # See b/326620485 for more details.
@@ -1885,7 +1888,7 @@ def _get_native_deps_details(ctx, *, semantics, cc_details, is_test):
 
     # The regular cc_common.link API can't be used because several
     # args are private-use only; see # private comments
-    py_internal.link(
+    getattr(py_internal, "link", cc_common.link)(
         name = ctx.label.name,
         actions = ctx.actions,
         linking_contexts = [cc_info.linking_context],
@@ -1904,6 +1907,11 @@ def _get_native_deps_details(ctx, *, semantics, cc_details, is_test):
         runfiles = ctx.runfiles(files = [dso]),
     )
 
+def _linkstamp_file(linkstamp):
+    if hasattr(py_internal, "linkstamp_file"):
+        return py_internal.linkstamp_file(linkstamp)
+    return linkstamp.file()
+
 def _create_shared_native_deps_dso(
         ctx,
         *,
@@ -1913,7 +1921,7 @@ def _create_shared_native_deps_dso(
         requested_features,
         cc_toolchain):
     linkstamps = [
-        py_internal.linkstamp_file(linkstamp)
+        _linkstamp_file(linkstamp)
         for linker_input in cc_info.linking_context.linker_inputs.to_list()
         for linkstamp in linker_input.linkstamps
     ]

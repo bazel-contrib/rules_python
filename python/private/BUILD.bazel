@@ -344,7 +344,10 @@ bzl_library(
 bzl_library(
     name = "cc_helper",
     srcs = ["cc_helper.bzl"],
-    deps = [":py_internal"],
+    deps = [
+        ":py_internal",
+        "@rules_python_internal//:cc_helper",
+    ],
 )
 
 bzl_library(
