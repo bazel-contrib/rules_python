@@ -484,7 +484,12 @@ def _add_whl_library(self, *, python_version, whl, repo):
 
 ### end of setters, below we have various functions to implement the public methods
 
-def _set_get_index_urls(self, mctx, pip_attr, combined_envsubst, python_version):
+def _set_get_index_urls(
+        self,
+        mctx,
+        pip_attr,
+        combined_envsubst,
+        python_version):
     if "*" in pip_attr.simpleapi_skip:
         # The SimpleAPI is not used for any of the packages.
         return
@@ -512,6 +517,9 @@ def _set_get_index_urls(self, mctx, pip_attr, combined_envsubst, python_version)
             mctx.getenv,
         )
     default_extra_index_urls = pip_attr.experimental_extra_index_urls or []
+    is_default_public = (
+        resolved_index_url.rstrip("/") == _PUBLIC_INDEX_URL
+    )
 
     self._use_downloader.setdefault(python_version, {}).update({
         normalize_name(s): False
@@ -523,7 +531,7 @@ def _set_get_index_urls(self, mctx, pip_attr, combined_envsubst, python_version)
             index_url = _select_default_index(
                 index_url,
                 default_index_url,
-                is_default_public = resolved_index_url.rstrip("/") == _PUBLIC_INDEX_URL,
+                is_default_public = is_default_public,
             ),
             extra_index_urls = [
                 x.rstrip("/")

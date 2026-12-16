@@ -5,11 +5,13 @@ load("//python/private/pypi:patch_and_extract_whl.bzl", "to_purl")  # buildifier
 
 _tests = []
 
+_URL = "https://example.org/simple/foo/"
+
 def _test_purl_repository_url(env):
     template = "${PIP_INDEX_URL:-https://pypi.org/simple}/foo/"
     for index_url, environ, want in [
         ("", {}, None),
-        ("https://example.org/simple/foo/", {}, "https://example.org/simple/foo/"),
+        (_URL, {}, _URL),
         (template, {}, "https://pypi.org/simple/foo/"),
         (
             template,

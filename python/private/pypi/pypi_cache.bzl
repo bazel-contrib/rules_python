@@ -54,21 +54,25 @@ def pypi_cache(mctx = None, store = None):
         get_facts = lambda: _pypi_cache_get_facts(self),
         # Callable[[str, list[str], list[str]], dict[str, struct]]: read
         # stored locked-hash distribution facts for a package.
-        get_locked = lambda pkg, digests, indexes, fact_url = None: _pypi_cache_get_locked(
-            self,
-            pkg,
-            digests,
-            indexes,
-            fact_url = fact_url,
+        get_locked = lambda pkg, digests, indexes, fact_url = None: (
+            _pypi_cache_get_locked(
+                self,
+                pkg,
+                digests,
+                indexes,
+                fact_url = fact_url,
+            )
         ),
         # Callable[[str, str, struct], None]: persist a locked-hash
         # distribution fact for a package.
-        set_locked = lambda pkg, digest, dist, fact_url = None: _pypi_cache_set_locked(
-            self,
-            pkg,
-            digest,
-            dist,
-            fact_url = fact_url,
+        set_locked = lambda pkg, digest, dist, fact_url = None: (
+            _pypi_cache_set_locked(
+                self,
+                pkg,
+                digest,
+                dist,
+                fact_url = fact_url,
+            )
         ),
     )
 

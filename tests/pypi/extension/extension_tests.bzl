@@ -885,14 +885,15 @@ def _test_whl_extracted_once_for_python_versions(env):
 
     def mock_simpleapi_download(*_, attr, **_kwargs):
         digest = "sha256:deadbeef"
+        filename = "simple-0.0.1-py3-none-any.whl"
         return {
             "simple": struct(
                 whls = {
                     digest: struct(
                         yanked = None,
-                        filename = "simple-0.0.1-py3-none-any.whl",
+                        filename = filename,
                         digest = digest,
-                        url = "https://example.org/simple-0.0.1-py3-none-any.whl",
+                        url = "https://example.org/" + filename,
                     ),
                 },
                 sdists = {},

@@ -87,7 +87,12 @@ def _strip_empty_path_segments(url):
     else:
         return "{}{}{}".format(scheme, sep, stripped)
 
-def _resolved_absolute_url(index_url, candidate, *, envsubst = None, getenv = None):
+def _resolved_absolute_url(
+        index_url,
+        candidate,
+        *,
+        envsubst = None,
+        getenv = None):
     # The env vars are substituted first, because the relative candidates can
     # only be resolved against the actual URL and not against its template,
     # e.g. `${INDEX_URL:-https://pypi.org/simple}`.

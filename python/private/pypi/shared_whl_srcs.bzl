@@ -176,8 +176,8 @@ def _srcs_name(filename, srcs, whl_libraries, hub_whl_map):
     """Return a unique repository name for the extracted wheel.
 
     Wheels with the same filename but different integrity or args get a
-    numeric suffix in the order they are registered, and so do the wheels that would
-    be named like a `whl_library` or a hub repository.
+    numeric suffix in the order they are registered, and so do the wheels
+    that would be named like a `whl_library` or a hub repository.
     """
     parsed = parse_whl_name(filename)
 

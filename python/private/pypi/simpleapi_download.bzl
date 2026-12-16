@@ -389,7 +389,15 @@ def _relative_url(page_url, url):
 
     return url
 
-def _locked_result(pkg, hashes, indexes, found, *, cache, resolve_url, fact_url):
+def _locked_result(
+        pkg,
+        hashes,
+        indexes,
+        found,
+        *,
+        cache,
+        resolve_url,
+        fact_url):
     """Store the found locked hashes as facts and return the package sources.
 
     Args:
