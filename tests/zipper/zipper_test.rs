@@ -157,7 +157,46 @@ fn test_create_zip_with_source_symlink_marked_as_regular() {
 
     fs::write(
         &manifest_path,
-        format!("rf-file|0|bin/python|{}\n", symlink_path.display()),
+        format!(
+            "rf-file|0|bin/python|{}\nrf-file|0|bin/python3.14|{}\n",
+            symlink_path.display(),
+            target_path.display()
+        ),
+    )
+    .expect("manifest_path should be writable");
+
+    let opts = default_options(&manifest_path, &output_zip);
+    create_zip(&opts).expect("create_zip should succeed");
+
+    let entries = read_zip_entries(&output_zip);
+    let by_name: HashMap<String, ParsedZipEntry> =
+        entries.into_iter().map(|e| (e.name.clone(), e)).collect();
+
+    assert!(by_name["runfiles/my_ws/bin/python"].is_symlink);
+    assert_eq!(by_name["runfiles/my_ws/bin/python"].text(), "python3.14");
+    assert!(!by_name["runfiles/my_ws/bin/python3.14"].is_symlink);
+    assert_eq!(by_name["runfiles/my_ws/bin/python3.14"].text(), "python");
+}
+
+// Only the link is in the manifest, so a symlink would dangle once extracted:
+// store the content it points to instead.
+#[cfg(unix)]
+#[test]
+fn test_create_zip_with_source_symlink_to_unpacked_file() {
+    let tmp = TempDir::new("source_symlink_to_unpacked_file");
+    let manifest_path = tmp.path().join("manifest.txt");
+    let output_zip = tmp.path().join("output.zip");
+
+    let configs_dir = tmp.path().join("configs");
+    fs::create_dir_all(&configs_dir).expect("configs_dir should be creatable");
+    fs::write(configs_dir.join("prod.json"), b"prod").expect("prod.json should be writable");
+    let symlink_path = tmp.path().join("config.json");
+    std::os::unix::fs::symlink("configs/prod.json", &symlink_path)
+        .expect("symlink_path symlink should be creatable");
+
+    fs::write(
+        &manifest_path,
+        format!("rf-file|0|config.json|{}\n", symlink_path.display()),
     )
     .expect("manifest_path should be writable");
 
@@ -166,9 +205,74 @@ fn test_create_zip_with_source_symlink_marked_as_regular() {
 
     let entries = read_zip_entries(&output_zip);
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].name, "runfiles/my_ws/bin/python");
+    assert_eq!(entries[0].name, "runfiles/my_ws/config.json");
+    assert!(!entries[0].is_symlink);
+    assert_eq!(entries[0].text(), "prod");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_create_zip_with_sandboxed_source_symlink_to_unpacked_file() {
+    let tmp = TempDir::new("sandboxed_source_symlink_to_unpacked_file");
+    let manifest_path = tmp.path().join("manifest.txt");
+    let output_zip = tmp.path().join("output.zip");
+
+    let source_dir = tmp.path().join("source");
+    fs::create_dir_all(source_dir.join("configs")).expect("source_dir should be creatable");
+    fs::write(source_dir.join("configs").join("prod.json"), b"prod")
+        .expect("prod.json should be writable");
+    let source_symlink = source_dir.join("config.json");
+    std::os::unix::fs::symlink("configs/prod.json", &source_symlink)
+        .expect("source_symlink symlink should be creatable");
+
+    let sandbox_dir = tmp.path().join("sandbox");
+    fs::create_dir_all(&sandbox_dir).expect("sandbox_dir should be creatable");
+    let sandbox_symlink = sandbox_dir.join("config.json");
+    std::os::unix::fs::symlink(&source_symlink, &sandbox_symlink)
+        .expect("sandbox_symlink symlink should be creatable");
+
+    fs::write(
+        &manifest_path,
+        format!("rf-file|0|config.json|{}\n", sandbox_symlink.display()),
+    )
+    .expect("manifest_path should be writable");
+
+    let opts = default_options(&manifest_path, &output_zip);
+    create_zip(&opts).expect("create_zip should succeed");
+
+    let entries = read_zip_entries(&output_zip);
+    assert_eq!(entries.len(), 1);
+    assert!(!entries[0].is_symlink);
+    assert_eq!(entries[0].text(), "prod");
+}
+
+// A declared symlink (e.g. a venv entry) is kept even if its target is not in
+// the zip.
+#[cfg(unix)]
+#[test]
+fn test_create_zip_with_declared_symlink_to_unpacked_file() {
+    let tmp = TempDir::new("declared_symlink_to_unpacked_file");
+    let manifest_path = tmp.path().join("manifest.txt");
+    let output_zip = tmp.path().join("output.zip");
+
+    let symlink_path = tmp.path().join("python");
+    std::os::unix::fs::symlink("../../outside/python3.14", &symlink_path)
+        .expect("symlink_path symlink should be creatable");
+
+    fs::write(
+        &manifest_path,
+        format!("rf-file|1|venv/bin/python|{}\n", symlink_path.display()),
+    )
+    .expect("manifest_path should be writable");
+
+    let opts = default_options(&manifest_path, &output_zip);
+    create_zip(&opts).expect("create_zip should succeed");
+
+    let entries = read_zip_entries(&output_zip);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "runfiles/my_ws/venv/bin/python");
     assert!(entries[0].is_symlink);
-    assert_eq!(entries[0].text(), "python3.14");
+    assert_eq!(entries[0].text(), "../../outside/python3.14");
 }
 
 #[cfg(unix)]

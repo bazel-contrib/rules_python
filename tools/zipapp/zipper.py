@@ -270,6 +270,8 @@ def _write_entry(zf, entry, compress_type, seen, platform_pathsep, packed_zip_pa
         zi.compress_type = compress_type
         # Preserve permissions, otherwise execute is dropped.
         zi.external_attr = (st.st_mode & 0xFFFF) << 16
+        # Tell zipfile the size up front, so it uses ZIP64 for large files.
+        zi.file_size = st.st_size
         with open(content_path, "rb") as src, zf.open(zi, "w") as dst:
             shutil.copyfileobj(src, dst)
 

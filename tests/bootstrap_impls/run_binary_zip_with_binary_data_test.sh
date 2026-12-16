@@ -15,7 +15,11 @@ if [[ -z "$bin" ]]; then
   echo "Unable to locate test binary: $BIN_RLOCATION"
   exit 1
 fi
-actual=$($bin 2>&1)
+if ! actual=$($bin 2>&1); then
+  echo "the test binary failed:"
+  echo "$actual"
+  exit 1
+fi
 
 # The zip runs the data binary from its extracted runfiles, which requires the
 # venv of the data binary to be intact.

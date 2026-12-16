@@ -207,6 +207,24 @@ def test_create_zip_with_declared_symlink_to_unpacked_file(tmp_path):
         )
 
 
+def test_create_zip_with_file_above_zip64_limit(tmp_path, monkeypatch):
+    # Lower the limit instead of writing a file above 2 GiB: the zipper must
+    # tell `zipfile` the size up front, or it does not use ZIP64 for the entry
+    # and fails when the entry is closed.
+    monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 1024)
+    manifest_path = tmp_path / "manifest.txt"
+    output_zip = tmp_path / "output.zip"
+
+    big_file = tmp_path / "big.bin"
+    big_file.write_text("x" * 2048)
+    manifest_path.write_text(f"rf-file|0|big.bin|{big_file}")
+
+    create_zip(manifest_path, output_zip)
+
+    with zipfile.ZipFile(output_zip, "r") as zf:
+        assert_zip_file_content(zf, "runfiles/my_ws/big.bin", content="x" * 2048)
+
+
 def test_create_zip_with_sandboxed_source_symlink(tmp_path):
     manifest_path = tmp_path / "manifest.txt"
     output_zip = tmp_path / "output.zip"
