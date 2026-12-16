@@ -125,7 +125,14 @@ def test_create_zip_with_source_symlink_marked_as_regular(tmp_path):
     target_path.write_text("python")
     symlink_path = tmp_path / "python"
     symlink_path.symlink_to(target_path.name)
-    manifest_path.write_text(f"rf-file|0|bin/python|{symlink_path}")
+    manifest_path.write_text(
+        "\n".join(
+            [
+                f"rf-file|0|bin/python|{symlink_path}",
+                f"rf-file|0|bin/python3.14|{target_path}",
+            ]
+        )
+    )
 
     create_zip(manifest_path, output_zip)
 
@@ -134,8 +141,90 @@ def test_create_zip_with_source_symlink_marked_as_regular(tmp_path):
             zf,
             "runfiles/my_ws/bin/python",
             is_symlink_file=True,
-            target=target_path.name,
+            target="python3.14",
         )
+        assert_zip_file_content(zf, "runfiles/my_ws/bin/python3.14", content="python")
+
+
+def test_create_zip_with_source_symlink_to_unpacked_file(tmp_path):
+    # Only the link is in the manifest, so a symlink would dangle once
+    # extracted: store the content it points to instead.
+    manifest_path = tmp_path / "manifest.txt"
+    output_zip = tmp_path / "output.zip"
+
+    configs_dir = tmp_path / "configs"
+    configs_dir.mkdir()
+    (configs_dir / "prod.json").write_text("prod")
+    symlink_path = tmp_path / "config.json"
+    symlink_path.symlink_to(symlink_target_path("configs/prod.json"))
+    manifest_path.write_text(f"rf-file|0|config.json|{symlink_path}")
+
+    create_zip(manifest_path, output_zip)
+
+    with zipfile.ZipFile(output_zip, "r") as zf:
+        assert zf.namelist() == ["runfiles/my_ws/config.json"]
+        assert_zip_file_content(zf, "runfiles/my_ws/config.json", content="prod")
+
+
+def test_create_zip_with_sandboxed_source_symlink_to_unpacked_file(tmp_path):
+    manifest_path = tmp_path / "manifest.txt"
+    output_zip = tmp_path / "output.zip"
+
+    source_dir = tmp_path / "source"
+    (source_dir / "configs").mkdir(parents=True)
+    (source_dir / "configs" / "prod.json").write_text("prod")
+    source_symlink = source_dir / "config.json"
+    source_symlink.symlink_to(symlink_target_path("configs/prod.json"))
+
+    sandbox_dir = tmp_path / "sandbox"
+    sandbox_dir.mkdir()
+    sandbox_symlink = sandbox_dir / "config.json"
+    sandbox_symlink.symlink_to(source_symlink)
+    manifest_path.write_text(f"rf-file|0|config.json|{sandbox_symlink}")
+
+    create_zip(manifest_path, output_zip)
+
+    with zipfile.ZipFile(output_zip, "r") as zf:
+        assert_zip_file_content(zf, "runfiles/my_ws/config.json", content="prod")
+
+
+def test_create_zip_with_declared_symlink_to_unpacked_file(tmp_path):
+    # A declared symlink (e.g. a venv entry) is kept even if its target is not
+    # in the zip.
+    manifest_path = tmp_path / "manifest.txt"
+    output_zip = tmp_path / "output.zip"
+
+    symlink_path = tmp_path / "python"
+    symlink_path.symlink_to("../../outside/python3.14")
+    manifest_path.write_text(f"rf-file|1|venv/bin/python|{symlink_path}")
+
+    create_zip(manifest_path, output_zip)
+
+    with zipfile.ZipFile(output_zip, "r") as zf:
+        assert_zip_file_content(
+            zf,
+            "runfiles/my_ws/venv/bin/python",
+            is_symlink_file=True,
+            target=symlink_target_path("../../outside/python3.14"),
+        )
+
+
+def test_create_zip_with_file_above_zip64_limit(tmp_path, monkeypatch):
+    # Lower the limit instead of writing a file above 2 GiB: the zipper must
+    # tell `zipfile` the size up front, or it does not use ZIP64 for the entry
+    # and fails when the entry is closed.
+    monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 1024)
+    manifest_path = tmp_path / "manifest.txt"
+    output_zip = tmp_path / "output.zip"
+
+    big_file = tmp_path / "big.bin"
+    big_file.write_text("x" * 2048)
+    manifest_path.write_text(f"rf-file|0|big.bin|{big_file}")
+
+    create_zip(manifest_path, output_zip)
+
+    with zipfile.ZipFile(output_zip, "r") as zf:
+        assert_zip_file_content(zf, "runfiles/my_ws/big.bin", content="x" * 2048)
 
 
 def test_create_zip_with_sandboxed_source_symlink(tmp_path):
