@@ -469,7 +469,6 @@ bzl_library(
     deps = [
         ":parse_whl_name",
         ":pep508_requirement",
-        ":urllib",
         ":whl_archive",
         ":whl_deps_repo",
         "//python/private:normalize_name",

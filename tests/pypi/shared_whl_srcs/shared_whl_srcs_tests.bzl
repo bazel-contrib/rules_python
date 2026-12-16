@@ -86,14 +86,15 @@ def _test_shared_across_hubs(env):
 
 _tests.append(_test_shared_across_hubs)
 
-def _test_unique_by_url_and_integrity(env):
+def _test_unique_by_integrity(env):
     got = _shared({
         "a_312_foo": _whl(),
         "b_312_foo": _whl(integrity = "sha256-other"),
+        # The integrity identifies the file, so the URLs of the first
+        # registration are used for the same file from another index.
         "c_312_foo": _whl(
             urls = ["https://example.org/foo-0.0.1-py3-none-any.whl"],
         ),
-        # A relative URL is kept together with the unresolved index_url
         "d_312_foo": _whl(
             index_url = "${INDEX}/foo",
             urls = ["../../packages/foo-0.0.1-py3-none-any.whl"],
@@ -103,11 +104,14 @@ def _test_unique_by_url_and_integrity(env):
     env.expect.that_dict(_metadata_files(got.deps)).contains_exactly({
         "a_312_foo": "@whl_foo_0_0_1_py3_none_any//:metadata.json",
         "b_312_foo": "@whl_foo_0_0_1_py3_none_any_2//:metadata.json",
-        "c_312_foo": "@whl_foo_0_0_1_py3_none_any_3//:metadata.json",
-        "d_312_foo": "@whl_foo_0_0_1_py3_none_any_4//:metadata.json",
+        "c_312_foo": "@whl_foo_0_0_1_py3_none_any//:metadata.json",
+        "d_312_foo": "@whl_foo_0_0_1_py3_none_any//:metadata.json",
     })
+    env.expect.that_collection(
+        got.srcs["whl_foo_0_0_1_py3_none_any"]["urls"],
+    ).contains_exactly([_URL])
 
-_tests.append(_test_unique_by_url_and_integrity)
+_tests.append(_test_unique_by_integrity)
 
 def _test_unique_by_auth(env):
     # The wheel is downloaded with the auth args of the repo that extracts

@@ -9,7 +9,6 @@ repository.
 load("//python/private:normalize_name.bzl", "normalize_name")
 load(":parse_whl_name.bzl", "parse_whl_name")
 load(":pep508_requirement.bzl", "requirement")
-load(":urllib.bzl", "urllib")
 load(":whl_archive.bzl", "whl_archive_attrs")
 load(":whl_deps_repo.bzl", "whl_deps_attrs")
 
@@ -41,8 +40,9 @@ def shared_whl_srcs(whl_libraries, *, hub_whl_map, extra_aliases):
     """Split the whl_library repos into the extracted and deps repos.
 
     The wheels that are downloaded with the Bazel downloader are extracted once
-    for each unique URL, filename, integrity and extraction args combination.
-    The `index_url` is taken from the first registration of the wheel.
+    for each unique filename, integrity and extraction args combination. The
+    `urls` and the `index_url` are taken from the first registration of the
+    wheel.
 
     Args:
         whl_libraries: {type}`dict[str, dict[str, object]]` The `whl_library`
@@ -76,7 +76,7 @@ def shared_whl_srcs(whl_libraries, *, hub_whl_map, extra_aliases):
             continue
 
         srcs_args = _srcs_args(args)
-        key = _srcs_key(args, srcs_args)
+        key = _srcs_key(srcs_args)
         srcs_name = srcs_name_by_key.get(key)
         if srcs_name == None:
             srcs_name = _srcs_name(
@@ -125,27 +125,18 @@ def _is_shareable(args):
 
     return args.get("filename", "").endswith(".whl")
 
-def _srcs_key(args, srcs_args):
+def _srcs_key(srcs_args):
     """Return the key identifying the downloaded and extracted wheel.
 
-    The URLs are not resolved using `envsubst`, so that credentials do not end
-    up in the key. This means that the relative URLs cannot be resolved,
-    because the `index_url` may be a template, so they are kept together with
-    the `index_url` that they are relative to. The other args that only
-    influence the download are not part of the key, so the first registration
-    wins.
+    The filename and the integrity identify the file, so the URLs are not
+    part of the key, which also keeps the `_N` suffixes from depending on
+    the order that the hubs from different indexes are registered in.
     """
-    index_url = args.get("index_url", "")
-    urls = tuple([
-        url if urllib.is_absolute(url) else (index_url, url)
-        for url in args["urls"]
-    ])
-    extract_args = {
+    return json.encode({
         k: srcs_args[k]
         for k in sorted(srcs_args)
         if k not in _DOWNLOAD_ARGS
-    }
-    return (urls, json.encode(extract_args))
+    })
 
 def _srcs_args(args):
     """Return the args for the `whl_library` that only extracts the wheel."""
@@ -184,8 +175,8 @@ def _escape(value):
 def _srcs_name(filename, srcs, whl_libraries, hub_whl_map):
     """Return a unique repository name for the extracted wheel.
 
-    Wheels with the same filename but different URLs or integrity get a numeric
-    suffix in the order they are registered, and so do the wheels that would
+    Wheels with the same filename but different integrity or args get a
+    numeric suffix in the order they are registered, and so do the wheels that would
     be named like a `whl_library` or a hub repository.
     """
     parsed = parse_whl_name(filename)
