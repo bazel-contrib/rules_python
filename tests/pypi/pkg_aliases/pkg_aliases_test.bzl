@@ -41,7 +41,7 @@ def _test_legacy_aliases(env):
     # buildifier: disable=unsorted-dict-items
     want = {
         "foo": ":pkg",
-        "pkg": ":[]",
+        "pkg": "@repo//:[]",
         "[]": "@repo//:[]",
         "srcs": "@repo//:srcs",
         "whl_file": "@repo//:whl_file",
@@ -84,7 +84,12 @@ def _test_config_setting_aliases(env):
 
     # buildifier: disable=unsorted-dict-items
     want = {
-        "pkg": ":[]",
+        # The `pkg` target points to the targets of the whl repositories, like
+        # `[]`, and not to the `[]` alias.
+        "pkg": {
+            "//:my_config_setting": "@bar_baz_repo//:[]",
+            "//conditions:default": "_no_wheel_for_current_config_error",
+        },
         "[]": {
             "//:my_config_setting": "@bar_baz_repo//:[]",
             "//conditions:default": "_no_wheel_for_current_config_error",
@@ -354,7 +359,12 @@ def _test_multiplatform_whl_aliases(env):
 
     # buildifier: disable=unsorted-dict-items
     want = {
-        "pkg": ":[]",
+        "pkg": {
+            "//:my_config_setting": "@bzlmod_repo//:[]",
+            "//_config:is_cp39": "@version_repo//:[]",
+            "//_config:is_cp39_linux_x86_64": "@version_platform_repo//:[]",
+            "//conditions:default": "_no_wheel_for_current_config_error",
+        },
         "[]": {
             "//:my_config_setting": "@bzlmod_repo//:[]",
             "//_config:is_cp39": "@version_repo//:[]",
@@ -421,7 +431,7 @@ def _test_group_aliases(env):
         },
         {
             "name": "pkg",
-            "actual": ":[]",
+            "actual": "//_groups:my_group_pkg",
         },
         {
             "name": "whl",
@@ -471,7 +481,7 @@ def _test_group_aliases_no_match(env):
     # members, so the whole group is incompatible if one of the members has
     # no wheel for a platform of the hub.
     env.expect.that_dict(got).contains_at_least({
-        "pkg": ":[]",
+        "pkg": "//_groups:my_group_pkg",
         "whl": "//_groups:my_group_whl",
         "_pkg": {
             "//_config:is_cp311_linux_x86_64": "@repo//:[]",
@@ -775,7 +785,7 @@ _EXTRAS_CASES = {
             "windows_x86_64": ("other_repo", []),
         })),
         aliases = {
-            "pkg": {_LINUX: ":[bar]", _OSX: ":[baz]", _WINDOWS: ":[]", "//conditions:default": ":[]"},
+            "pkg": {_LINUX: "@repo//:[bar]", _OSX: "@repo//:[baz]", _WINDOWS: "@other_repo//:[]", "//conditions:default": _NO_MATCH},
             "[]": {_LINUX: "@repo//:[]", _OSX: "@repo//:[]", _WINDOWS: "@other_repo//:[]", "//conditions:default": _NO_MATCH},
             # The platforms that do not request the extra get the package
             # without extras.
@@ -790,28 +800,40 @@ _EXTRAS_CASES = {
             "osx_aarch64": ("repo", ["c"]),
             "windows_x86_64": ("repo", []),
         })),
-        # `pkg` is the target of the requested extras on each platform and
-        # the target of two or more extras combines them.
+        # `pkg` is a library that depends on the targets of the requested
+        # extras of the whl repositories, there is no `[a,b]` target.
         aliases = {
-            "pkg": {_LINUX: ":[a,b]", _OSX: ":[c]", _WINDOWS: ":[]", "//conditions:default": ":[]"},
+            "[a]": {_LINUX: "@repo//:[a]", _OSX: "@repo//:[]", _WINDOWS: "@repo//:[]", "//conditions:default": _NO_MATCH},
         },
-        libraries = {"[a,b]": [":[a]", ":[b]"]},
+        libraries = {"pkg": {
+            _LINUX: ["@repo//:[a]", "@repo//:[b]"],
+            _OSX: ["@repo//:[c]"],
+            _WINDOWS: ["@repo//:[]"],
+            "//conditions:default": [_NO_MATCH],
+        }},
     ),
     "single_repo": struct(
         # This is how `WORKSPACE` uses a single repo for each package.
         kwargs = dict(actual = "repo", extras = ["b", "a"]),
-        aliases = {"pkg": ":[a,b]", "[]": "@repo//:[]", "[a]": "@repo//:[a]", "[b]": "@repo//:[b]"},
-        libraries = {"[a,b]": [":[a]", ":[b]"]},
+        aliases = {"[]": "@repo//:[]", "[a]": "@repo//:[a]", "[b]": "@repo//:[b]"},
+        libraries = {"pkg": ["@repo//:[a]", "@repo//:[b]"]},
+    ),
+    "single_repo_one_extra": struct(
+        # `pkg` is the alias to the target of the whl repository.
+        kwargs = dict(actual = "repo", extras = ["a"]),
+        aliases = {"pkg": "@repo//:[a]", "[]": "@repo//:[]", "[a]": "@repo//:[a]"},
+        libraries = {},
     ),
     "single_repo_group": struct(
         # The targets of the repo do not depend on the other members of the
         # group, so the group library is added to the targets of the extras.
         kwargs = dict(actual = "repo", extras = ["b", "a"], group_name = "group"),
-        aliases = {"_pkg": "@repo//:[a,b]", "[]": _GROUP, "pkg": ":[a,b]"},
+        aliases = {"[]": _GROUP},
         libraries = {
+            "_pkg": ["@repo//:[a]", "@repo//:[b]"],
             "[a]": [_GROUP, "@repo//:[a]"],
             "[b]": [_GROUP, "@repo//:[b]"],
-            "[a,b]": [":[a]", ":[b]"],
+            "pkg": [":[a]", ":[b]"],
         },
     ),
     "group": struct(
@@ -826,7 +848,7 @@ _EXTRAS_CASES = {
             group_name = "group",
         ),
         aliases = {
-            "pkg": {_LINUX: ":[bar]", _OSX: ":[]", "//conditions:default": ":[]"},
+            "pkg": {_LINUX: ":[bar]", _OSX: _GROUP, "//conditions:default": _GROUP},
             "[]": _GROUP,
             "_pkg": {_LINUX: "@repo//:[bar]", _OSX: "@repo//:[]", "//conditions:default": _NO_MATCH},
         },
@@ -856,6 +878,20 @@ def _test_extras_targets(env):
         env.expect.where(case = name).that_dict(aliases).contains_at_least(case.aliases)
         env.expect.where(case = name).that_dict(libraries).contains_exactly(case.libraries)
         env.expect.where(case = name).that_collection(aliases.keys()).contains_none_of(case.libraries.keys())
+
+        # The aliases of the extras point to the targets of the whl
+        # repositories or to the libraries, so that there are no chains of
+        # aliases. The alias named after the package is the shorthand of
+        # `pkg`.
+        for alias, actual in aliases.items():
+            if alias == "foo":
+                continue
+            for target in actual.values() if type(actual) == type({}) else [actual]:
+                if target.startswith(":"):
+                    env.expect.where(
+                        case = name,
+                        alias = alias,
+                    ).that_collection(libraries.keys()).contains(target[1:])
 
         # Like in the whl repositories, the sources are the default outputs.
         for call in py_library_calls:
