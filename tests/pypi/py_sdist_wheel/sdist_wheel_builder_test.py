@@ -375,6 +375,14 @@ class SdistWheelBuilderTest(unittest.TestCase):
         self.assertEqual(
             sdist_wheel_builder._build_ldshared(
                 "/bazel/gcc",
+                "ccache gcc -pthread -shared",
+                is_darwin=False,
+            ),
+            "/bazel/gcc -pthread -shared",
+        )
+        self.assertEqual(
+            sdist_wheel_builder._build_ldshared(
+                "/bazel/gcc",
                 None,
                 is_darwin=False,
             ),
@@ -431,6 +439,10 @@ class SdistWheelBuilderTest(unittest.TestCase):
             self.assertTrue((win_bin / "pythonw.exe").exists())
             self.assertTrue((win_bin / "demo-cli.bat").is_file())
             self.assertTrue((win_bin / "demo-cli-script.py").is_file())
+            self.assertIn(
+                '"%~dpn0-script.py"',
+                (win_bin / "demo-cli.bat").read_text(encoding="utf-8"),
+            )
 
     def test_apply_unified_patch_carries_relocated_hunk_offset(self):
         patch_text = (

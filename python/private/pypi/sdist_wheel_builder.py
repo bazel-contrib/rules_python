@@ -288,9 +288,8 @@ def _populate_scratch_bin_dir(
                         f"    sys.exit({attr_name.strip()}())\n"
                     )
                 with open(bat_dest, "w", encoding="utf-8", newline="\r\n") as f:
-                    f.write(
-                        f'@echo off\n"{build_py_abs}" "%~dp0{ep.name}-script.py" %*\n'
-                    )
+                    escaped_py = str(build_py_abs).replace("%", "%%")
+                    f.write(f'@echo off\n"{escaped_py}" "%~dpn0-script.py" %*\n')
             else:
                 dest = scratch_bin_dir / ep.name
                 if dest.exists():
@@ -318,7 +317,11 @@ def _build_ldshared(
     quoted_compiler = shlex.quote(compiler_bin)
     if base_recipe:
         parts = shlex.split(base_recipe)
-        flags = parts[1:] if len(parts) > 1 else []
+        first_flag_idx = next(
+            (i for i, p in enumerate(parts) if p.startswith("-")),
+            len(parts),
+        )
+        flags = parts[first_flag_idx:]
     else:
         flags = []
     if is_darwin:
