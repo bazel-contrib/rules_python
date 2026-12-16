@@ -18,6 +18,10 @@ def _path_new(path, mock_files = None):
         _path = path,
     )
 
+def _path_str(x):
+    """Return the path string of a `string`, `Label` or mock path argument."""
+    return x._path if hasattr(x, "_path") else str(x)
+
 def _file_new(short_path, *, path = None, is_source = True, owner = None):
     """Create a mock File object.
 
@@ -115,7 +119,7 @@ def _fail_on_rules_python_file(x):
 def _mctx_read(self, x, watch = None):
     _ = watch  # @unused
     _fail_on_rules_python_file(x)
-    path_str = x._path if hasattr(x, "_path") else str(x)
+    path_str = _path_str(x)
     if path_str in self.mock_files:
         return self.mock_files[path_str]
     for k, v in self.mock_files.items():
@@ -125,20 +129,20 @@ def _mctx_read(self, x, watch = None):
 
 def _mctx_path(self, x):
     _fail_on_rules_python_file(x)
-    return _path_new(str(x), self.mock_files)
+    return _path_new(_path_str(x), self.mock_files)
 
 def _get_download_file_name(url, output = ""):
     """Compute the download file name.
 
     Args:
         url: {type}`string` The URL being downloaded.
-        output: {type}`string` The explicit output path, if any.
+        output: {type}`string | MockPath` The explicit output path, if any.
 
     Returns:
         {type}`string` The file name.
     """
     if output:
-        return str(output)
+        return _path_str(output)
     return str(url).split("?")[0].split("/")[-1]
 
 def _mctx_download(
@@ -277,7 +281,7 @@ def _mctx_new(
     return self
 
 def _rctx_read(self, x):
-    path_str = x._path if hasattr(x, "_path") else str(x)
+    path_str = _path_str(x)
     if path_str not in self.mock_files:
         fail("File not found in mock_files: " + path_str)
 
@@ -297,7 +301,7 @@ def _rctx_read(self, x):
     return val
 
 def _rctx_path(self, x):
-    return _path_new(str(x), self.mock_files)
+    return _path_new(_path_str(x), self.mock_files)
 
 def _rctx_file(self, path, content = "", executable = True, legacy_utf8 = True):
     _ = executable, legacy_utf8  # @unused

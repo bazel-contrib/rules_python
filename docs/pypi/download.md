@@ -464,10 +464,16 @@ This provides the following benefits:
 * Allow using transitions and targeting free-threaded and musl platforms more easily.
 * Avoids `pip` for wheel fetching and results in much faster dependency fetching.
 
-Similar to [uv](https://docs.astral.sh/uv/configuration/indexes/), one can override the index that
-is used for a single package. By default, we first search in the indexes specified by
-`--extra-index-url`, then we fall back to the `--index-url` setting unless there are overrides
-specified via {attr}`pip.parse.experimental_index_url_overrides`.
+Similar to [uv](https://docs.astral.sh/uv/configuration/indexes/), one can
+override the index used for a single package. By default, indexes from
+`--extra-index-url` are searched in declared order before falling back to
+`--index-url`, unless overridden via
+{attr}`pip.parse.experimental_index_url_overrides`. When every requirement line
+for a package includes `--hash`, each hash is resolved from the first index
+that serves it, so an index listing the package without that file is skipped.
+For packages without hashes, lookup stops at the first index listing the
+package. Resolved locked-hash URLs and per-index package misses are cached as
+`MODULE.bazel.lock` facts so subsequent evaluations avoid index calls.
 
 When using this feature during the `pip` extension evaluation you will see the accessed indexes similar to below:
 ```console
@@ -492,6 +498,12 @@ that by parsing the `whl` filename based on [PEP600], [PEP656] standards. This
 allows the user to configure the behaviour by using the following publicly
 available flags:
 * {obj}`--@rules_python//python/config_settings:py_linux_libc` for selecting the Linux libc variant.
+
+:::{versionchanged} VERSION_NEXT_PATCH
+Packages with `--hash` on every requirement line now resolve each hash across
+configured indexes in declared order and cache locked-hash URLs in
+`MODULE.bazel.lock` facts.
+:::
 
 [bazel_downloader]: https://bazel.build/rules/lib/builtins/repository_ctx#download
 [pep600]: https://peps.python.org/pep-0600/
