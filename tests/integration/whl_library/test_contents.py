@@ -118,9 +118,10 @@ class TestContents(unittest.TestCase):
         return label
 
     def test_whl_deps_ar_the_same(self):
-        for var, main_dep in {
-            "WHL_DEPS": "@whl_archive//:pkg",
-            "WHL_TARGET_DEPS": "@whl_deps_repo//:pkg",
+        for var, main_deps in {
+            # the requirement has no extras, so `pkg` depends on `[]`
+            "WHL_DEPS": ("@whl_archive//:pkg", "@whl_archive//:[]"),
+            "WHL_TARGET_DEPS": ("@whl_deps_repo//:pkg", "@whl_deps_repo//:[]"),
         }.items():
             self.assertEqual(
                 {
@@ -129,9 +130,7 @@ class TestContents(unittest.TestCase):
                     if not x.endswith("toolchain_type")
                 },
                 {
-                    main_dep,
-                    # `pkg` is an alias to the package without extras.
-                    main_dep.removesuffix(":pkg") + ":[]",
+                    *main_deps,
                     "//:certifi_pkg",
                     "//:charset_normalizer_pkg",
                     "//:idna_pkg",
