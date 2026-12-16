@@ -76,9 +76,11 @@ def parse_requirements(
             os, arch combinations.
         extra_pip_args (string list): Extra pip arguments to perform extra validations and to
             be joined with args found in files.
-        get_index_urls: Callable[[ctx, dict[str, list[str]]], dict], a callable to get all
-            of the distribution URLs from a PyPI index. Accepts ctx and
-            distribution names to query.
+        get_index_urls: Callable[[ctx, dict[str, dict[str, list[str]]]],
+            dict], a callable to get all of the distribution URLs from a PyPI
+            index. Accepts ctx and the versions of each distribution to query
+            with the `<algo>:<digest>` hashes from the requirement lines. The
+            hashes are empty if any line of the distribution has no hashes.
         extract_url_srcs: A boolean to enable extracting URLs from requirement
             lines to enable using bazel downloader.
         uv_lock: {type}`str | None` an optional label/file path to the uv.lock
@@ -666,17 +668,30 @@ def _parse_requirements_from_req_files(
 
     index_urls = {}
     if get_index_urls:
-        distributions = {}
+        versions_by_distribution = {}
+        unhashed = {}
         for entries in all_files_parsed.values():
             for entry in entries:
                 name, req_line = entry
                 srcs = index_sources(req_line)
                 if srcs.url:
                     continue
-                versions = distributions.setdefault(normalize_name(name), {})
-                versions[srcs.version] = None
+                name = normalize_name(name)
+                versions = versions_by_distribution.setdefault(name, {})
+                hashes = versions.setdefault(srcs.version, {})
+                for h in srcs.hashes:
+                    hashes[h] = None
+                if not srcs.hashes:
+                    unhashed[name] = True
 
-        distributions = {k: sorted(v.keys()) for k, v in distributions.items()}
+        # A package is looked up by hash only if all of its lines have hashes.
+        distributions = {}
+        for name, versions in versions_by_distribution.items():
+            is_locked = name not in unhashed
+            distributions[name] = {
+                version: sorted(hashes) if is_locked else []
+                for version, hashes in sorted(versions.items())
+            }
 
         index_urls = get_index_urls(
             ctx,

@@ -56,7 +56,7 @@ def py_repositories(transition_settings = []):
         toolchain_platform_keys = {},
         toolchain_python_versions = {},
         toolchain_set_python_version_constraints = {},
-        host_compatible_repo_names = [],
+        host_compatible_repo_platforms = {},
     )
     http_archive(
         name = "bazel_skylib",

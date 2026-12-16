@@ -55,6 +55,16 @@ def _detect_host_os() -> str:
 
 def _detect_host_cpu() -> str:
     machine = platform.machine().lower()
+    if not machine:
+        # On Windows, platform.machine() relies on the PROCESSOR_ARCHITECTURE
+        # environment variable, which Bazel's scrubbed action environment may
+        # omit. Fall back to sysconfig.get_platform(), which is compiled into
+        # the Python interpreter (e.g. "win-amd64", "win-arm64", "win32").
+        plat = sysconfig.get_platform().lower()
+        if plat == "win32":
+            machine = "x86_32"
+        elif "-" in plat:
+            machine = plat.rsplit("-", 1)[-1]
     if machine in ("x86_64", "amd64"):
         return "x86_64"
     if machine in ("aarch64", "arm64", "arm64e"):
