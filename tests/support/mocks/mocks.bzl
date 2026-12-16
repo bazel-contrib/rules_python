@@ -18,6 +18,10 @@ def _path_new(path, mock_files = None):
         _path = path,
     )
 
+def _path_str(x):
+    """Return the path string of a `string`, `Label` or mock path argument."""
+    return x._path if hasattr(x, "_path") else str(x)
+
 def _file_new(short_path, *, path = None, is_source = True, owner = None):
     """Create a mock File object.
 
@@ -115,7 +119,7 @@ def _fail_on_rules_python_file(x):
 def _mctx_read(self, x, watch = None):
     _ = watch  # @unused
     _fail_on_rules_python_file(x)
-    path_str = x._path if hasattr(x, "_path") else str(x)
+    path_str = _path_str(x)
     if path_str in self.mock_files:
         return self.mock_files[path_str]
     for k, v in self.mock_files.items():
@@ -125,20 +129,20 @@ def _mctx_read(self, x, watch = None):
 
 def _mctx_path(self, x):
     _fail_on_rules_python_file(x)
-    return _path_new(str(x), self.mock_files)
+    return _path_new(_path_str(x), self.mock_files)
 
 def _get_download_file_name(url, output = ""):
     """Compute the download file name.
 
     Args:
         url: {type}`string` The URL being downloaded.
-        output: {type}`string` The explicit output path, if any.
+        output: {type}`string | MockPath` The explicit output path, if any.
 
     Returns:
         {type}`string` The file name.
     """
     if output:
-        return str(output)
+        return _path_str(output)
     return str(url).split("?")[0].split("/")[-1]
 
 def _mctx_download(
@@ -277,7 +281,7 @@ def _mctx_new(
     return self
 
 def _rctx_read(self, x):
-    path_str = x._path if hasattr(x, "_path") else str(x)
+    path_str = _path_str(x)
     if path_str not in self.mock_files:
         fail("File not found in mock_files: " + path_str)
 
@@ -297,7 +301,7 @@ def _rctx_read(self, x):
     return val
 
 def _rctx_path(self, x):
-    return _path_new(str(x), self.mock_files)
+    return _path_new(_path_str(x), self.mock_files)
 
 def _rctx_file(self, path, content = "", executable = True, legacy_utf8 = True):
     _ = executable, legacy_utf8  # @unused
@@ -452,7 +456,18 @@ def _rctx_execute(
         custom_reporter,
     )  # @unused
     self.execute_calls.append(arguments)
-    return struct(return_code = 0, stdout = "", stderr = "")
+    if self.mock_execute_return_code_fn:
+        return_code = self.mock_execute_return_code_fn(arguments)
+    else:
+        return_code = 0
+    return struct(
+        # int: Exit status of the executed command.
+        return_code = return_code,
+        # str: Captured standard output.
+        stdout = "",
+        # str: Captured standard error.
+        stderr = "",
+    )
 
 def _rctx_symlink(self, target, link_name):
     self.mock_files[str(link_name)] = {"target": str(target), "type": "symlink"}
@@ -464,6 +479,7 @@ def _rctx_new(
         mock_which = None,
         mock_downloads = None,
         mock_extracts = None,
+        mock_execute_return_code_fn = None,
         os_name = "linux",
         arch_name = "x86_64"):
     """Create a mock repository_ctx object.
@@ -479,6 +495,8 @@ def _rctx_new(
             url to string or callable.
         mock_extracts: {type}`dict[string, dict[string, string]]` Dict mapping
             downloaded filename to a dict of extracted filename to content.
+        mock_execute_return_code_fn: {type}`callable | None` Called with the
+            `execute` arguments to get the return code; 0 if unset.
         os_name: {type}`string` The OS name.
         arch_name: {type}`string` The architecture name.
 
@@ -498,6 +516,9 @@ def _rctx_new(
         mock_which = mock_which,
         mock_downloads = mock_downloads,
         mock_extracts = mock_extracts,
+        # callable | None: Optional callback taking execute args and returning
+        # an int exit status.
+        mock_execute_return_code_fn = mock_execute_return_code_fn,
         execute_calls = [],
         report_progress_calls = [],
         attr = struct(**attr),

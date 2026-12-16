@@ -37,6 +37,23 @@ load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement")
 load(":select_whl.bzl", "select_whl")
 
+# The archive extensions that `pip` can unpack.
+_SDIST_EXTENSIONS = [
+    # keep-sorted start
+    ".tar",
+    ".tar.bz2",
+    ".tar.gz",
+    ".tar.lz",
+    ".tar.lzma",
+    ".tar.xz",
+    ".tbz",
+    ".tgz",
+    ".tlz",
+    ".txz",
+    ".zip",
+    # keep-sorted end
+]
+
 def parse_requirements(
         ctx,
         *,
@@ -59,9 +76,11 @@ def parse_requirements(
             os, arch combinations.
         extra_pip_args (string list): Extra pip arguments to perform extra validations and to
             be joined with args found in files.
-        get_index_urls: Callable[[ctx, dict[str, list[str]]], dict], a callable to get all
-            of the distribution URLs from a PyPI index. Accepts ctx and
-            distribution names to query.
+        get_index_urls: Callable[[ctx, dict[str, dict[str, list[str]]]],
+            dict], a callable to get all of the distribution URLs from a PyPI
+            index. Accepts ctx and the versions of each distribution to query
+            with the `<algo>:<digest>` hashes from the requirement lines. The
+            hashes are empty if any line of the distribution has no hashes.
         extract_url_srcs: A boolean to enable extracting URLs from requirement
             lines to enable using bazel downloader.
         uv_lock: {type}`str | None` an optional label/file path to the uv.lock
@@ -272,27 +291,57 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
 
         # Prepare candidates
         candidates = []
+        has_local_files = False
         for wheel in pkg.get("wheels", []):
+            if "url" not in wheel:
+                # uv records the `filename` for the wheel of a `path` source
+                # and the `path` for a wheel from a local index. Such a file
+                # is not downloadable and it is not known where it is
+                # relative to the lock file.
+                has_local_files = True
+                continue
             url = wheel["url"]
             _, _, filename = url.rpartition("/")
             candidates.append(struct(
                 filename = filename,
                 url = url,
                 digest = _parse_uv_lock_hash(wheel.get("hash", "")),
-                kind = "wheel",
+                requirement = "",
             ))
 
         sdist_struct = None
         sdist = pkg.get("sdist", None)
-        if sdist:
-            url = sdist["url"]
-            _, _, filename = url.rpartition("/")
+        if sdist and "url" in sdist:
+            sdist_url = sdist["url"]
+            _, _, sdist_filename = sdist_url.rpartition("/")
             sdist_struct = struct(
-                filename = filename,
-                url = url,
+                filename = sdist_filename,
+                url = sdist_url,
                 digest = _parse_uv_lock_hash(sdist.get("hash", "")),
-                kind = "sdist",
+                requirement = "",
             )
+        elif sdist and "url" in source:
+            # uv records only the hash for the sdist of a direct URL source,
+            # the URL is in the source itself.
+            sdist_url = source["url"]
+            sdist_digest = _parse_uv_lock_hash(sdist.get("hash", ""))
+            sdist_filename = _uv_lock_url_sdist_filename(
+                name,
+                version,
+                sdist_url,
+            )
+            sdist_struct = struct(
+                filename = sdist_filename,
+                # Without a filename it cannot be downloaded by Bazel, so
+                # leave it all to `pip`, the same as for a git source.
+                url = sdist_url if sdist_filename else "",
+                digest = sdist_digest if sdist_filename else "",
+                requirement = _uv_lock_url_requirement(source, sdist_digest),
+            )
+        elif sdist:
+            # uv records only the hash for the sdist of a `path` source and
+            # the `path` for an sdist from a local index.
+            has_local_files = True
 
         git_struct = None
         if pkg.get("source", {}).get("git"):
@@ -304,9 +353,18 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
                 filename = "",
                 url = "",
                 digest = "",
-                kind = "git",
                 requirement = _uv_lock_git_requirement(pkg["source"]["git"]),
             )
+
+        if has_local_files and not git_struct:
+            # NOTE: the files of a git source are not used, it is built from
+            # the requirement.
+            logger.warn(lambda: (
+                "uv.lock: the files of '{}' that have no URL are not " +
+                "supported yet, e.g. of a `path` source. They are ignored " +
+                "and the package may not be available in the hub. Support " +
+                "for the local wheels is planned."
+            ).format(name))
 
         plat_to_src = {}
         for p in pkg_platforms:
@@ -343,7 +401,7 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
         for key, val in src_to_plats.items():
             src = val.src
             plats = sorted(val.plats)
-            if src.kind == "git":
+            if src.requirement:
                 requirement_line = "{name}{extras} @ {requirement}".format(
                     name = name,
                     extras = extra_str,
@@ -393,6 +451,58 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
 
     logger.debug(lambda: "Parsed {} packages from uv.lock".format(len(ret)))
     return ret
+
+def _uv_lock_url_sdist_filename(name, version, url):
+    """Return the filename to download the sdist of a direct URL source to.
+
+    The URL can end with anything, e.g.
+    `https://github.com/org/foo/archive/<commit>.tar.gz`, so the file is named
+    as an sdist of the package, which is what the rest of the code expects.
+
+    Args:
+        name: {type}`str` the name of the package.
+        version: {type}`str` the version of the package.
+        url: {type}`str` the `source.url` value from uv.lock.
+
+    Returns:
+        {type}`str` the filename or an empty string if the URL does not end
+        with an archive extension that `pip` can unpack.
+    """
+    path, _, _ = url.partition("#")
+    path, _, _ = path.partition("?")
+    _, _, basename = path.rpartition("/")
+    basename = basename.lower()
+    for ext in _SDIST_EXTENSIONS:
+        if basename.endswith(ext):
+            return "{}-{}{}".format(normalize_name(name), version, ext)
+
+    return ""
+
+def _uv_lock_url_requirement(source, digest):
+    """Turn a uv.lock URL source into a pip direct reference.
+
+    A `foo==<version>` requirement is not enough to build the sdist: `pip`
+    prefers a wheel of the same version from the index if there is one, which
+    is not what is locked, e.g. if the URL is of a fork. The direct reference
+    with the hash makes `pip` build the locked file and nothing else.
+
+    Args:
+        source: {type}`dict[str, str]` the `source` of the package from
+            uv.lock, it has the `url` and optionally the `subdirectory` that
+            the package is in.
+        digest: {type}`str` the `<algo>:<hex digest>` of the sdist or an
+            empty string.
+
+    Returns:
+        {type}`str` the pip direct reference, without the `<name> @ ` prefix.
+    """
+    requirement, _, _ = source["url"].partition("#")
+    subdirectory = source.get("subdirectory")
+    if subdirectory:
+        requirement += "#subdirectory={}".format(subdirectory)
+    if digest:
+        requirement += " --hash={}".format(digest)
+    return requirement
 
 def _uv_lock_git_requirement(git_source):
     """Turn a uv.lock git source into a pip direct reference.
@@ -554,17 +664,30 @@ def _parse_requirements_from_req_files(
 
     index_urls = {}
     if get_index_urls:
-        distributions = {}
+        versions_by_distribution = {}
+        unhashed = {}
         for entries in all_files_parsed.values():
             for entry in entries:
                 name, req_line = entry
                 srcs = index_sources(req_line)
                 if srcs.url:
                     continue
-                versions = distributions.setdefault(normalize_name(name), {})
-                versions[srcs.version] = None
+                name = normalize_name(name)
+                versions = versions_by_distribution.setdefault(name, {})
+                hashes = versions.setdefault(srcs.version, {})
+                for h in srcs.hashes:
+                    hashes[h] = None
+                if not srcs.hashes:
+                    unhashed[name] = True
 
-        distributions = {k: sorted(v.keys()) for k, v in distributions.items()}
+        # A package is looked up by hash only if all of its lines have hashes.
+        distributions = {}
+        for name, versions in versions_by_distribution.items():
+            is_locked = name not in unhashed
+            distributions[name] = {
+                version: sorted(hashes) if is_locked else []
+                for version, hashes in sorted(versions.items())
+            }
 
         index_urls = get_index_urls(
             ctx,

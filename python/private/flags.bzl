@@ -276,6 +276,18 @@ FreeThreadedFlag = enum(
     NO = "no",
 )
 
+# Determines what happens with the targets of a PyPI package that has no wheel
+# for a configuration that its hub is configured for. The values are the same
+# as in rules_pycross.
+#
+# buildifier: disable=name-conventions
+UnavailablePackageModeFlag = FlagEnum(
+    # The targets are incompatible with the target platform.
+    INCOMPATIBLE = "incompatible",
+    # The targets are analysed, but building them fails.
+    FAIL_AT_EXECUTION = "fail_at_execution",
+)
+
 def _libc_flag_get_value(ctx):
     return ctx.attr._py_linux_libc_flag[BuildSettingInfo].value
 

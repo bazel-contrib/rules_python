@@ -41,6 +41,7 @@ def _impl(rctx):
         extra_hub_aliases = rctx.attr.extra_hub_aliases,
         requirement_cycles = rctx.attr.groups,
         platform_config_settings = rctx.attr.platform_config_settings,
+        target_platforms = rctx.attr.target_platforms,
     )
     for path, contents in aliases.items():
         rctx.file(path, contents)
@@ -113,6 +114,14 @@ the platforms.
         "repo_name": attr.string(
             mandatory = True,
             doc = "The apparent name of the repo. This is needed because in bzlmod, the name attribute becomes the canonical name.",
+        ),
+        "target_platforms": attr.string_list_dict(
+            doc = """
+The platforms that the hub is configured for by the Python version in the
+`X.Y` format. The targets of the packages that have no wheel for them are
+incompatible instead of failing the analysis.
+""",
+            mandatory = False,
         ),
         "whl_map": attr.string_dict(
             mandatory = True,

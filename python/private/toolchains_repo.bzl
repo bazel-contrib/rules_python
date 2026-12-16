@@ -30,9 +30,10 @@ load(
     "PLATFORMS",
     "WINDOWS_NAME",
 )
+load(":envvars.bzl", "envvars")
 load(":host_python_unavailable.bzl", "NO_HOST_RUNTIME_FILE")
 load(":pbs_manifest.bzl", "split_pbs_distribution")
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":repo_utils.bzl", "repo_utils")
 load(":text_util.bzl", "render")
 
 _SUITE_TEMPLATE = """
@@ -351,7 +352,7 @@ actions.""",
         ),
         "_rules_python_workspace": attr.label(default = Label("//:WORKSPACE")),
     },
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )
 
 def host_compatible_python_repo_impl(rctx):
@@ -654,10 +655,11 @@ def get_host_impl_repo_name(*, rctx, logger, python_version, os_name, cpu_name, 
         return meta.impl_repo_name
 
     if candidates:
-        env_var = "RULES_PYTHON_REPO_TOOLCHAIN_{}_{}_{}".format(
-            (python_version or candidates[0][1].python_version).replace(".", "_"),
-            os_name.upper(),
-            cpu_name.upper(),
+        version = python_version or candidates[0][1].python_version
+        env_var = envvars.REPO_TOOLCHAIN_TEMPLATE.format(
+            version = version.replace(".", "_"),
+            os = os_name.upper(),
+            arch = cpu_name.upper(),
         )
         candidate_names = [platform for platform, _ in candidates]
         preference = rctx.getenv(env_var)

@@ -77,7 +77,6 @@ load(
 )
 load(
     ":toolchain_types.bzl",
-    "CC_TOOLCHAIN_TYPE",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
     "LAUNCHER_MAKER_TOOLCHAIN_TYPE",
     "SHRUBBERY_TOOLCHAIN_TYPE",
@@ -1286,7 +1285,6 @@ def _get_cc_details_for_binary(ctx, extra_deps):
         cc_info_for_self_link = cc_info,
         cc_info_with_extra_link_time_libraries = None,
         extra_runfiles = ctx.runfiles(),
-        # Though the rules require the CcToolchain, it isn't actually used.
         cc_toolchain = None,
         feature_config = None,
     )
@@ -2370,7 +2368,6 @@ def create_executable_rule_builder(implementation, **kwargs):
         toolchains = [
             ruleb.ToolchainType(TOOLCHAIN_TYPE),
             ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = False),
-            ruleb.ToolchainType(CC_TOOLCHAIN_TYPE, mandatory = False),
             ruleb.ToolchainType(SHRUBBERY_TOOLCHAIN_TYPE, mandatory = False),
         ] + ([ruleb.ToolchainType(LAUNCHER_MAKER_TOOLCHAIN_TYPE)] if rp_config.bazel_9_or_later else []),
         cfg = dict(

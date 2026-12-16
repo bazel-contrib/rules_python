@@ -10,14 +10,20 @@ thresholds across `git diff`, comments, PR descriptions, and review replies:
    - Direct-execution environment probing (`ImportError` fallbacks or
      `sys.path` manipulation to run a script via raw `python3` outside Bazel
      when a binary target exists).
-   - Lint, type, or formatter suppressions (`# buildifier: disable=...` outside
-     authorized `/private/` loads in `tests/` or internal non-`python/` packages
-     such as `crates/` and `tools/` loading `distribution_filegroup.bzl`,
-     `#[expect(clippy::...)]` / `#[allow(clippy::...)]` outside authorized
-     `#[expect(clippy::expect_used)]` on author-time `static` values in
-     `.agents/rules/rust.md`, `# pyrefly: ignore[...]`, `# ruff: noqa`,
-     `# type: ignore`).
-   - Custom timeouts, retry counts, or payload/UI caps outside the conservative
+   - Lint, type, or formatter suppressions:
+     - `# buildifier: disable=...`, except authorized suppressions:
+       - `# buildifier: disable=bzl-visibility` on `/private/` loads in `tests/`
+         or internal non-`python/` packages (such as `crates/` and `tools/`
+         loading `distribution_filegroup.bzl`).
+       - `# buildifier: disable=name-conventions` on non-`Info` `provider()`
+         declarations and `UpperCamelCase` `enum()`/`FlagEnum()` objects in
+         `.agents/rules/starlark.md`.
+     - `#[expect(clippy::...)]` and `#[allow(clippy::...)]`, except authorized
+       `#[expect(clippy::expect_used)]` on author-time `static` values in
+       `.agents/rules/rust.md`.
+     - Python suppressions: `# pyrefly: ignore[...]`, `# ruff: noqa`, and
+       `# type: ignore`.
+   - Custom timeouts, retry counts, or resource/UI caps outside the conservative
      self-approvable criteria in `.agents/rules/code-style.md`.
    - Review thread replies claiming a rule or convention does not apply.
 3. Classify every exception into one of three outcomes:
