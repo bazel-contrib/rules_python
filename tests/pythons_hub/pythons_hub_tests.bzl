@@ -1,7 +1,7 @@
 """Tests for the rendering of the `pythons_hub` repository."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private:pythons_hub.bzl", "coverage_select")  # buildifier: disable=bzl-visibility
+load("//python/private:pythons_hub.bzl", "coverage_host_versions", "coverage_select")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -45,6 +45,27 @@ select(
 )""")
 
 _tests.append(_test_coverage_select)
+
+def _test_coverage_host_versions(env):
+    got = coverage_host_versions(
+        coverage_python_versions = ["3.11.9", "3.12.4", "3.13.1", "3.14.2"],
+        host_compatible_repo_platforms = {
+            # A custom toolchain name is not used for an `X.Y` version.
+            "my_python_host": ["linux_x86_64"],
+            # Not for this host.
+            "python_3_11_host": ["osx_aarch64"],
+            "python_3_12_host": ["linux_x86_64", "osx_aarch64"],
+            # A pinned `X.Y.Z` toolchain is used for its `X.Y` version.
+            "python_3_13_1_host": ["linux_x86_64"],
+        },
+        host_platform = "linux_x86_64",
+    )
+
+    # The `rules_python_coverage` pip hub skips the versions without a host
+    # interpreter, so they must not select its `coverage` package.
+    env.expect.that_collection(got).contains_exactly(["3.12.4", "3.13.1"])
+
+_tests.append(_test_coverage_host_versions)
 
 def pythons_hub_test_suite(name):
     """Create the test suite.

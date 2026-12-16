@@ -56,6 +56,24 @@ _COVERAGE_PYTHON_VERSIONS = [
 ]
 # LINT.ThenChange(//MODULE.bazel:coverage_python_versions)
 
+def uses_coverage_hub(full_python_version, *, register_coverage_tool):
+    """Return whether a toolchain uses `coverage` from the coverage pip hub.
+
+    The versions that the hub is not created for do not get the `coverage`
+    package, like the versions without the bundled wheels, instead of failing
+    the analysis.
+
+    Args:
+        full_python_version: {type}`str` the `X.Y.Z` version of the toolchain.
+        register_coverage_tool: {type}`bool` whether the toolchain is
+            configured with `configure_coverage_tool = True`.
+
+    Returns:
+        {type}`bool` whether the toolchain uses the `coverage` package.
+    """
+    major_minor, _, _ = full_python_version.rpartition(".")
+    return register_coverage_tool and major_minor in _COVERAGE_PYTHON_VERSIONS
+
 def parse_modules(
         *,
         module_ctx,
@@ -306,13 +324,9 @@ def _python_impl(module_ctx):
         if not register_result.impl_repos:
             continue
 
-        # The versions that the hub is not created for do not get the
-        # `coverage` package, like the versions without the bundled wheels
-        # before, instead of failing the analysis.
-        major_minor, _, _ = full_python_version.rpartition(".")
-        if (
-            kwargs["register_coverage_tool"] and
-            major_minor in _COVERAGE_PYTHON_VERSIONS
+        if uses_coverage_hub(
+            full_python_version,
+            register_coverage_tool = kwargs["register_coverage_tool"],
         ):
             coverage_python_versions.append(full_python_version)
 

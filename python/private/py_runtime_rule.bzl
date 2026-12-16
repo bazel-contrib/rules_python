@@ -187,7 +187,7 @@ def _py_runtime_impl(ctx):
         coverage_tool = coverage_tool,
         has_coverage_flag = (
             ctx.attr._has_coverage_flag[0][BuildSettingInfo].value or
-            SentinelInfo not in ctx.attr._toolchain_coverage
+            SentinelInfo not in ctx.attr._has_toolchain_coverage
         ),
         label = ctx.label,
     )
@@ -496,16 +496,16 @@ The {obj}`PyRuntimeInfo.zip_main_template` field.
                 cfg = _has_coverage_flag_transition,
                 default = _HAS_COVERAGE_FLAG,
             ),
+            # Whether the `coverage` package is added to the dependencies of
+            # the executables, see `python.toolchain.configure_coverage_tool`.
+            "_has_toolchain_coverage": attr.label(
+                default = "@pythons_hub//:has_coverage",
+            ),
             "_py_freethreaded_flag": attr.label(
                 default = labels.PY_FREETHREADED,
             ),
             "_python_version_flag": attr.label(
                 default = labels.PYTHON_VERSION,
-            ),
-            # Whether the `coverage` package is added to the dependencies of
-            # the executables, see `python.toolchain.configure_coverage_tool`.
-            "_toolchain_coverage": attr.label(
-                default = "@pythons_hub//:has_coverage",
             ),
         },
     ),

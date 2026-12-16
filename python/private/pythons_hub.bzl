@@ -16,6 +16,7 @@
 
 load("//python:versions.bzl", "PLATFORMS")
 load(":pbs_manifest.bzl", "parse_runtime_manifest")
+load(":repo_utils.bzl", "repo_utils")
 load(":runtimes_manifest.bzl", "MANIFEST_TEXT")
 load(":text_util.bzl", "render")
 load(":toolchains_repo.bzl", "toolchain_suites_content")
@@ -49,22 +50,39 @@ bzl_library(
 
 # The `coverage` package that is added to the dependencies of the executables
 # when coverage is collected, see `python.toolchain.configure_coverage_tool`.
+# Coverage collection is not supported on Windows, like with WORKSPACE.
 alias(
     name = "coverage",
-    actual = {coverage},
+    actual = select({{
+        "@platforms//os:windows": "@@{rules_python}//python/private:sentinel",
+        "//conditions:default": ":_coverage",
+    }}),
     # Not actually public. Only public because it's an implicit dependency of
     # the rules built via py_binary_rule_builder() / py_test_rule_builder().
     visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "_coverage",
+    actual = {coverage},
 )
 
 # Whether `:coverage` is set. Used by `py_runtime`, which cannot depend on
 # `:coverage`, because it would be a dependency cycle.
 alias(
     name = "has_coverage",
-    actual = {has_coverage},
+    actual = select({{
+        "@platforms//os:windows": "@@{rules_python}//python/private:sentinel",
+        "//conditions:default": ":_has_coverage_by_version",
+    }}),
     # Not actually public. Only public because it's an implicit dependency of
     # `py_runtime`.
     visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "_has_coverage_by_version",
+    actual = {has_coverage},
 )
 
 filegroup(name = "_has_coverage")
@@ -99,11 +117,12 @@ def coverage_select(
     conditions = {}
     for python_version in coverage_python_versions:
         major_minor, _, _ = python_version.rpartition(".")
+        setting_version = python_version
         if major_minor in minor_mapping:
-            python_version = major_minor
+            setting_version = major_minor
         conditions["@@{}//python/config_settings:is_python_{}".format(
             rules_python,
-            python_version,
+            setting_version,
         )] = actual
     if not conditions:
         return render.str(sentinel)
@@ -112,9 +131,58 @@ def coverage_select(
         dict(sorted(conditions.items())) | {"//conditions:default": sentinel},
     )
 
+def coverage_host_versions(
+        *,
+        coverage_python_versions,
+        host_compatible_repo_platforms,
+        host_platform):
+    """Return the Python versions that the `coverage` pip hub has.
+
+    The `rules_python_coverage` pip hub skips the `X.Y` versions that have no
+    host interpreter, so they must not select its `coverage` package, which
+    would fail the analysis. The interpreters are looked up like the pip hubs
+    do, i.e. by the `python_X_Y_host` and `python_X_Y_Z_host` names.
+
+    Args:
+        coverage_python_versions: {type}`list[str]` the full Python versions
+            that use the `coverage` package from the hub.
+        host_compatible_repo_platforms: {type}`dict[str, list[str]]` the host
+            interpreter repos and the `{os}_{arch}` platforms of each.
+        host_platform: {type}`str` the `{os}_{arch}` platform of the host.
+
+    Returns:
+        {type}`list[str]` the `coverage_python_versions` that have a host
+        interpreter.
+    """
+    host_versions = {}
+    for name, platforms in host_compatible_repo_platforms.items():
+        if host_platform not in platforms:
+            continue
+        if not (name.startswith("python_") and name.endswith("_host")):
+            continue
+        parts = name[len("python_"):-len("_host")].split("_")
+        if len(parts) in (2, 3):
+            host_versions["{}.{}".format(parts[0], parts[1])] = True
+
+    return [
+        python_version
+        for python_version in coverage_python_versions
+        if python_version.rpartition(".")[0] in host_versions
+    ]
+
 def _coverage_select(rctx, actual):
+    host_platform = repo_utils.platform_key(
+        repo_utils.get_platforms_os_name(rctx),
+        repo_utils.get_platforms_cpu_name(rctx),
+    )
     return coverage_select(
-        coverage_python_versions = rctx.attr.coverage_python_versions,
+        coverage_python_versions = coverage_host_versions(
+            coverage_python_versions = rctx.attr.coverage_python_versions,
+            host_compatible_repo_platforms = (
+                rctx.attr.host_compatible_repo_platforms
+            ),
+            host_platform = host_platform,
+        ),
         minor_mapping = rctx.attr.minor_mapping,
         actual = actual,
         rules_python = rctx.attr._rules_python_workspace.repo_name,

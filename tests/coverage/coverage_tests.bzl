@@ -5,8 +5,13 @@ load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
 load("//python:py_binary.bzl", "py_binary")
+load("//python:py_runtime.bzl", "py_runtime")
+load("//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
+load("//python/private:common.bzl", "maybe_builtin_build_python_zip")  # buildifier: disable=bzl-visibility
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
+load("//tests/support:support.bzl", "CC_TOOLCHAIN")
+load("//tests/support/platforms:platforms.bzl", "platform_targets")
 
 # The version that has `python.toolchain(configure_coverage_tool = True)` in
 # the `MODULE.bazel` file.
@@ -28,7 +33,9 @@ def _coverage_test(
         impl,
         python_version,
         collect_code_coverage = True,
-        coverage_flag = ""):
+        coverage_flag = "",
+        expect_failure = False,
+        extra_config_settings = {}):
     rt_util.helper_target(
         py_binary,
         name = name + "_subject",
@@ -44,7 +51,8 @@ def _coverage_test(
         name = name,
         impl = impl,
         target = name + "_subject",
-        config_settings = config_settings,
+        config_settings = config_settings | extra_config_settings,
+        expect_failure = expect_failure,
     )
 
 def _test_toolchain_coverage(name):
@@ -99,6 +107,91 @@ def _test_coverage_flag_takes_precedence_impl(env, target):
     runfiles.not_contains_predicate(_TOOLCHAIN_COVERAGE)
 
 _tests.append(_test_coverage_flag_takes_precedence)
+
+def _test_runtime_coverage_tool_takes_precedence(name):
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_coverage_tool",
+        srcs = [rt_util.empty_file(name + "_coverage_tool.py")],
+    )
+    rt_util.helper_target(
+        py_runtime,
+        name = name + "_runtime",
+        coverage_tool = name + "_coverage_tool",
+        interpreter_path = "/fake/python3",
+        python_version = "PY3",
+    )
+    rt_util.helper_target(
+        py_runtime_pair,
+        name = name + "_runtime_pair",
+        py3_runtime = name + "_runtime",
+    )
+    rt_util.helper_target(
+        native.toolchain,
+        name = name + "_toolchain",
+        toolchain = name + "_runtime_pair",
+        toolchain_type = "//python:toolchain_type",
+    )
+    _coverage_test(
+        name,
+        impl = _test_no_toolchain_coverage_impl,
+        python_version = _TOOLCHAIN_COVERAGE_VERSION,
+        extra_config_settings = {
+            "//command_line_option:extra_toolchains": [
+                str(native.package_relative_label(name + "_toolchain")),
+            ],
+        },
+    )
+
+def _test_no_toolchain_coverage_impl(env, target):
+    env.expect.that_target(target).runfiles().not_contains_predicate(
+        _TOOLCHAIN_COVERAGE,
+    )
+
+_tests.append(_test_runtime_coverage_tool_takes_precedence)
+
+def _test_no_toolchain_coverage_for_legacy_runtimes(name):
+    # The legacy runtimes use the bootstrap of Bazel, which can only run the
+    # `coverage_tool` of the runtime, and fail if `coverage` is a dependency.
+    _coverage_test(
+        name,
+        impl = _test_no_toolchain_coverage_impl,
+        python_version = _TOOLCHAIN_COVERAGE_VERSION,
+        extra_config_settings = {
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:extra_toolchains": [
+                str(Label("//tests/support:legacy_py_runtime_toolchain")),
+                CC_TOOLCHAIN,
+            ],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+            labels.BUILD_PYTHON_ZIP: False,
+        } | maybe_builtin_build_python_zip("false"),
+    )
+
+_tests.append(_test_no_toolchain_coverage_for_legacy_runtimes)
+
+def _test_no_toolchain_coverage_on_windows(name):
+    # Like with WORKSPACE, coverage collection is not supported on Windows.
+    _coverage_test(
+        name,
+        impl = _test_no_toolchain_coverage_impl,
+        python_version = _TOOLCHAIN_COVERAGE_VERSION,
+        extra_config_settings = {
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.WINDOWS_X86_64,
+            ],
+            "//command_line_option:extra_toolchains": [CC_TOOLCHAIN],
+            "//command_line_option:platforms": [
+                platform_targets.WINDOWS_X86_64,
+            ],
+        },
+    )
+
+_tests.append(_test_no_toolchain_coverage_on_windows)
 
 def coverage_test_suite(name):
     """Create the test suite.

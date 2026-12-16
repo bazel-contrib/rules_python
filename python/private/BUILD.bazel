@@ -861,6 +861,7 @@ bzl_library(
     srcs = ["pythons_hub.bzl"],
     deps = [
         ":pbs_manifest",
+        ":repo_utils",
         ":runtimes_manifest",
         ":text_util",
         ":toolchains_repo",
