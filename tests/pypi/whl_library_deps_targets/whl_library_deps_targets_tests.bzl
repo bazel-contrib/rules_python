@@ -10,6 +10,7 @@ def _recorder(calls):
     return lambda **kwargs: calls.append(kwargs)
 
 def _test_whl_library_deps_targets(env):
+    alias_calls = []
     filegroup_calls = []
     py_library_calls = []
     env_marker_setting_calls = []
@@ -38,7 +39,7 @@ def _test_whl_library_deps_targets(env):
         aliases = None,
         native = struct(
             filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
-            alias = lambda **kwargs: None,
+            alias = _recorder(alias_calls),
             config_setting = lambda **_: None,
             glob = m_glob.glob,
         ),
@@ -64,12 +65,14 @@ def _test_whl_library_deps_targets(env):
         },
     ])  # buildifier: @unsorted-dict-items
 
-    env.expect.that_collection(py_library_calls).has_size(2)
-    if len(py_library_calls) != 2:
+    # Without the extras there is a single library, like before the extras
+    # were added, and `[]` is the alias to it.
+    env.expect.that_collection(py_library_calls).has_size(1)
+    if len(py_library_calls) != 1:
         return
 
     env.expect.that_dict(py_library_calls[0]).contains_exactly({
-        "name": "[]",
+        "name": "pkg",
         "srcs": ["srcs"],
         "deps": ["srcs", "@pypi//bar:pkg"] + select({
             ":is_include_bar_baz_true": ["@pypi//bar_baz:pkg"],
@@ -80,16 +83,11 @@ def _test_whl_library_deps_targets(env):
         "visibility": ["//visibility:public"],
     })  # buildifier: @unsorted-dict-items
 
-    # The `pkg` target is a library and not an alias, so that it is the
-    # target that the users get, e.g. in the `cquery` output.
-    env.expect.that_dict(py_library_calls[1]).contains_exactly({
-        "name": "pkg",
-        "srcs": ["srcs"],
-        "deps": [":[]"],
-        "precompile": "disabled",
-        "tags": ["pypi_name=foo"],
-        "visibility": ["//visibility:public"],
-    })  # buildifier: @unsorted-dict-items
+    env.expect.that_collection([
+        (c["name"], c["actual"])
+        for c in alias_calls
+        if c["name"] == "[]"
+    ]).contains_exactly([("[]", ":pkg")])
 
     env.expect.that_collection(m_glob.calls).contains_exactly([])
 
@@ -134,9 +132,11 @@ def _test_whl_library_deps_targets_no_deps(env):
     # to the srcs targets and no other targets should be created.
     env.expect.that_collection(alias_calls).contains_exactly([
         {
+            # The package without extras is `pkg` and the `[]` target has the
+            # visibility of the libraries.
             "name": "[]",
-            "actual": "srcs",
-            "visibility": ["//visibility:public"],
+            "actual": ":pkg",
+            "visibility": ["@pypi//:__subpackages__"],
         },
         {
             "name": "whl",
@@ -151,7 +151,6 @@ def _test_whl_library_deps_targets_no_deps(env):
         {
             "name": "pkg",
             "actual": "srcs",
-            "tags": [],
             "visibility": ["//visibility:public"],
         },
     ])  # buildifier: @unsorted-dict-items
@@ -201,14 +200,13 @@ def _test_extras(env):
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("[]", ["srcs", "@pypi//bar:pkg"]),
-        ("[all]", [":[]", "@pypi//grpc:pkg"]),
-        ("[async]", [":[]", "@pypi//uvloop:pkg"] + select({
+        ("pkg", ["srcs", "@pypi//bar:pkg"]),
+        ("[all]", [":pkg", "@pypi//grpc:pkg"]),
+        ("[async]", [":pkg", "@pypi//uvloop:pkg"] + select({
             ":is_include_aiohttp_true": ["@pypi//aiohttp:pkg"],
             "//conditions:default": [],
         })),
-        ("[grpc]", [":[]", "@pypi//grpc:pkg"]),
-        ("pkg", [":[]"]),
+        ("[grpc]", [":pkg", "@pypi//grpc:pkg"]),
     ])
     env.expect.that_collection([
         (c["name"], c["data"])
@@ -602,7 +600,7 @@ def _test_setting_names_are_unique_across_extras(env):
         (c["name"], c["deps"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("[]", ["srcs"] + select({
+        ("pkg", ["srcs"] + select({
             ":is_include_foo_true": ["@pypi//foo:pkg"],
             "//conditions:default": [],
         }) + select({
@@ -611,11 +609,10 @@ def _test_setting_names_are_unique_across_extras(env):
         })),
         # The dependency on `foo_2` is the same as in the `[]` target, so it
         # is not repeated.
-        ("[x]", [":[]"] + select({
+        ("[x]", [":pkg"] + select({
             ":is_include_foo.2_true": ["@pypi//foo:pkg"],
             "//conditions:default": [],
         })),
-        ("pkg", [":[]"]),
     ])
 
 _tests.append(_test_setting_names_are_unique_across_extras)
@@ -685,9 +682,8 @@ def _test_tags_without_name(env):
         (c["name"], c["tags"])
         for c in py_library_calls
     ]).contains_exactly([
-        ("[]", ["manual", "pypi_name=foo_bar"]),
-        ("[a]", ["manual", "pypi_name=foo_bar", "pypi_extra=a"]),
         ("pkg", ["manual", "pypi_name=foo_bar"]),
+        ("[a]", ["manual", "pypi_name=foo_bar", "pypi_extra=a"]),
     ])
 
 _tests.append(_test_tags_without_name)

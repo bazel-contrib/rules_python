@@ -167,12 +167,18 @@ def whl_library_deps_targets(
             visibility = visibility,
         )
 
+    for alias, actual in targets.aliases.items():
+        native.alias(
+            name = alias,
+            actual = actual,
+            visibility = targets.libraries[0].visibility,
+        )
+
     if not requires_dist:
         if targets.pkg:
             native.alias(
                 name = targets.pkg.name,
                 actual = repo_label(PY_SRCS_LABEL),
-                tags = tags,
                 visibility = visibility,
             )
 
@@ -308,9 +314,12 @@ def _extras_targets(
         * requested: {type}`list[str]` The requested extras that the package
           provides, which the `whl` target includes.
         * pkg: {type}`struct | None` The `pkg` library, which depends on the
-          targets of the requested extras. In the legacy group mode it is
-          `None`, because `pkg` is the alias to the group library and the
-          `[]` target is not created.
+          targets of the requested extras. It is `None` if no extras are
+          requested, because then the base library is `pkg`, and in the
+          legacy group mode, because `pkg` is the alias to the group library
+          and the `[]` target is not created.
+        * aliases: {type}`dict[str, str]` The aliases to create, i.e. `[]`
+          if the base library is `pkg`.
     """
     requested_extras = sorted({normalize_name(e): None for e in extras})
     provided_extras = {normalize_name(e): None for e in provides_extra or []}
@@ -347,12 +356,21 @@ def _extras_targets(
             visibility = impl_vis if is_private else visibility,
         )
 
+    aliases = {}
     if is_legacy:
         # The member is only usable through the group library, which includes
         # the requested extras, so there is no target without the extras and
         # the `[<extra>]` targets add the extra to the group library.
         base = ":" + PY_LIBRARY_PUBLIC_LABEL
         libraries = [_library(py_library_label, requested_extras)]
+        pkg = None
+    elif not requested_extras:
+        # Without the requested extras `pkg` is the package without extras,
+        # so that there is a single library like without the extras, and
+        # `[]` is the alias to it.
+        base = ":" + PY_LIBRARY_PUBLIC_LABEL
+        libraries = [_library(PY_LIBRARY_PUBLIC_LABEL, [])]
+        aliases[extra_label("")] = base
         pkg = None
     else:
         base = ":" + extra_label("")
@@ -364,7 +382,7 @@ def _extras_targets(
             deps = [
                 ":" + extra_label(e)
                 for e in requested_extras
-            ] or [base],
+            ],
             # {type}`list[str]` The tags of the library.
             tags = tags + [
                 "pypi_extra={}".format(e)
@@ -387,8 +405,12 @@ def _extras_targets(
         libraries = libraries,
         # {type}`list[str]` The requested extras that are provided.
         requested = [e for e in requested_extras if _is_provided(e)],
-        # {type}`struct | None` The `pkg` library, `None` in the legacy mode.
+        # {type}`struct | None` The `pkg` library that depends on the
+        # requested extras, `None` if there is no such library.
         pkg = pkg,
+        # {type}`dict[str, str]` The aliases to create with the visibility of
+        # the libraries.
+        aliases = aliases,
     )
 
 def _warn_unknown_extras(name, unknown_extras, dep_template, tags, warn):

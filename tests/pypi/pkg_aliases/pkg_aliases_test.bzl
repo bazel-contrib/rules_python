@@ -557,6 +557,11 @@ def _test_deps_and_aliases_integration(env):
             "actual": ":pkg",
         },
         {
+            "name": "[]",
+            "actual": ":pkg",
+            "visibility": ["//visibility:public"],
+        },
+        {
             "name": "data",
             "actual": "@repo//:data",
         },
@@ -591,7 +596,7 @@ def _test_deps_and_aliases_integration(env):
 
     # buildifier: disable=unsorted-dict-items
     want_library = {
-        "name": "[]",
+        "name": "pkg",
         "deps": ["srcs", "//bar:pkg"] + select({":is_include_baz_true": ["//baz:pkg"], "//conditions:default": []}),
         "srcs": ["srcs"],
         "tags": ["pypi_name=foo"],
@@ -619,7 +624,7 @@ def _test_deps_and_aliases_integration(env):
     env.expect.that_collection([
         c["name"]
         for c in actual_py_library
-    ]).contains_exactly(["[]", "pkg"])
+    ]).contains_exactly(["pkg"])
     env.expect.that_dict(actual_py_library[0]).contains_at_least(want_library)
 
 _tests.append(_test_deps_and_aliases_integration)
