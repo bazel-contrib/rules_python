@@ -682,7 +682,9 @@ def merge_metadata(
     """Merges an external metadata file into the base metadata text.
 
     Single-use fields from merge_file_path override base fields.
-    Multi-use fields from merge_file_path append to base fields.
+    Multi-use fields from merge_file_path append to base fields, unless the
+    same field and value are already present (e.g. a `License-File` that
+    `py_wheel` generated from `extra_distinfo_files`).
     If merge_file contains License-Expression, any existing License header
     is removed.
     Returns (merged_headers_text, description_body).
@@ -730,10 +732,15 @@ def merge_metadata(
             result_headers.append((k, v))
             seen_single_use.add(kl)
 
+    seen_multi_use = set()
+    for k, v in result_headers:
+        seen_multi_use.add((k.lower(), v))
     for k, v in merge_headers:
         kl = k.lower()
-        if kl not in SINGLE_USE_METADATA_FIELDS:
-            result_headers.append((k, v))
+        if kl in SINGLE_USE_METADATA_FIELDS or (kl, v) in seen_multi_use:
+            continue
+        result_headers.append((k, v))
+        seen_multi_use.add((kl, v))
 
     merged_text = "\n".join(f"{k}: {v}" for k, v in result_headers) + "\n"
     return merged_text, merge_body

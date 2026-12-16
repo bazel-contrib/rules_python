@@ -500,6 +500,95 @@ def _test_extra_distinfo_files_strip_prefix_impl(env, target):
 
 _tests.append(_test_extra_distinfo_files_strip_prefix)
 
+def _metadata_lines_with_prefix(target, prefix):
+    """Returns the lines of the generated metadata.txt starting with `prefix`.
+
+    Args:
+        target: the `py_wheel` target under test.
+        prefix: the line prefix to keep, e.g. `"License-File: "`.
+
+    Returns:
+        list[str] of the matching lines, in file order.
+    """
+    lines = []
+    for action in target.actions:
+        for output in action.outputs.to_list():
+            if not output.basename.endswith(".metadata.txt"):
+                continue
+            for line in action.content.split("\n"):
+                if line.startswith(prefix):
+                    lines.append(line)
+    return lines
+
+def _test_license_files_from_extra_distinfo_files(name):
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_files",
+        srcs = ["desc.md", "source_name"],
+    )
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        extra_distinfo_files = {
+            ":" + name + "_files": "tests/py_wheel/|licenses/group",
+            "source_name": "licenses/NOTICE",
+        },
+        metadata_fields = {
+            "License-File": ["NOTICE"],
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_license_files_from_extra_distinfo_files_impl,
+        target = name + "_subject",
+    )
+
+def _test_license_files_from_extra_distinfo_files_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+    action.content().split("\n").contains("Metadata-Version: 2.4")
+
+    # Paths are relative to `.dist-info/licenses/` and listed once each.
+    env.expect.that_collection(
+        _metadata_lines_with_prefix(target, "License-File: "),
+    ).contains_exactly([
+        "License-File: NOTICE",
+        "License-File: group/desc.md",
+        "License-File: group/source_name",
+    ])
+
+_tests.append(_test_license_files_from_extra_distinfo_files)
+
+def _test_no_license_files_keeps_metadata_version(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        extra_distinfo_files = {
+            "source_name": "NOTICE",
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_no_license_files_keeps_metadata_version_impl,
+        target = name + "_subject",
+    )
+
+def _test_no_license_files_keeps_metadata_version_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+    action.content().split("\n").contains("Metadata-Version: 2.1")
+    env.expect.that_collection(
+        _metadata_lines_with_prefix(target, "License-File: "),
+    ).contains_exactly([])
+
+_tests.append(_test_no_license_files_keeps_metadata_version)
+
 def py_wheel_test_suite(name):
     test_suite(
         name = name,

@@ -297,8 +297,13 @@ If `|` is not present:
 - For multi-file targets or values ending in `/`: the value is treated as a
   directory under `.dist-info/`, placing files using their basenames.
 
+Files placed under `.dist-info/licenses/` are license files ({pep}`639`): each
+one gets a `License-File` entry in `METADATA` with its path relative to that
+directory, and `Metadata-Version` becomes `2.4`.
+
 :::{versionchanged} VERSION_NEXT_FEATURE
-Added `strip_prefix|prefix` path transformation support.
+Added `strip_prefix|prefix` path transformation support and `License-File`
+entries for files under `.dist-info/licenses/`.
 :::
 """,
         allow_files = True,
@@ -339,7 +344,8 @@ The `metadata_fields` attribute was added.
         doc = """
 An RFC 822 formatted metadata file whose contents are merged into the generated
 METADATA file. Single-use headers in this file take precedence over default
-generated headers.
+generated headers. Multi-use headers are appended unless the same header and
+value are already generated.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `metadata_file` attribute was added.
@@ -389,6 +395,9 @@ _DESCRIPTION_FILE_EXTENSION_TO_TYPE = {
 }
 _DEFAULT_DESCRIPTION_FILE_TYPE = "text/plain"
 
+# The `.dist-info` subdirectory for PEP 639 license files.
+_LICENSES_DIR = "licenses/"
+
 # LINT.IfChange(single_use_metadata_fields)
 _SINGLE_USE_METADATA_FIELDS = {
     "author": True,
@@ -436,6 +445,42 @@ def _calculate_distinfo_dest(file, spec, num_files):
         return (dir_prefix + file.basename).lstrip("/")
     else:
         return spec
+
+def _extra_distinfo_entries(ctx):
+    """Expands `extra_distinfo_files` into destination and file pairs.
+
+    Args:
+        ctx: the `py_wheel` rule context.
+
+    Returns:
+        list[tuple[str, File]] of the destination path relative to the
+        `.dist-info` directory and the file to put there.
+    """
+    entries = []
+    for target, spec in ctx.attr.extra_distinfo_files.items():
+        target_files = target[DefaultInfo].files.to_list()
+        num_files = len(target_files)
+        for f in target_files:
+            entries.append((_calculate_distinfo_dest(f, spec, num_files), f))
+    return entries
+
+def _license_file_values(extra_distinfo_entries):
+    """Returns the PEP 639 `License-File` values for the license files.
+
+    The wheel spec stores license files under `.dist-info/licenses/` and the
+    `License-File` values are their paths relative to that directory.
+
+    Args:
+        extra_distinfo_entries: the result of `_extra_distinfo_entries`.
+
+    Returns:
+        list[str] of the sorted `License-File` values.
+    """
+    values = []
+    for dest, _ in extra_distinfo_entries:
+        if dest.startswith(_LICENSES_DIR):
+            values.append(dest[len(_LICENSES_DIR):])
+    return sorted(values)
 
 def _escape_filename_distribution_name(name):
     """Escape the distribution name component of a filename.
@@ -598,8 +643,11 @@ def _py_wheel_impl(ctx):
             ),
         )
 
+    extra_distinfo_entries = _extra_distinfo_entries(ctx)
+    license_files = _license_file_values(extra_distinfo_entries)
+
     metadata_version = "2.1"
-    if ctx.attr.license_expression:
+    if ctx.attr.license_expression or license_files:
         metadata_version = "2.4"
     for k in ctx.attr.metadata_fields.keys():
         kl = k.lower()
@@ -720,6 +768,15 @@ def _py_wheel_impl(ctx):
             for val in values:
                 multi_use.append((key, val))
 
+    # PEP 639 requires a `License-File` entry for every license file.
+    listed_license_files = {}
+    for key, value in multi_use:
+        if key.lower() == "license-file":
+            listed_license_files[value] = True
+    for license_file in license_files:
+        if license_file not in listed_license_files:
+            multi_use.append(("License-File", license_file))
+
     metadata_lines = []
     if "metadata-version" in single_use:
         k, v = single_use.pop("metadata-version")
@@ -779,16 +836,9 @@ def _py_wheel_impl(ctx):
     if not ctx.attr.compress:
         args.add("--no_compress")
 
-    for target, spec in ctx.attr.extra_distinfo_files.items():
-        target_files = target[DefaultInfo].files.to_list()
-        num_files = len(target_files)
-        for f in target_files:
-            other_inputs.append(f)
-            dest = _calculate_distinfo_dest(f, spec, num_files)
-            args.add(
-                "--extra_distinfo_file",
-                dest + ";" + f.path,
-            )
+    for dest, f in extra_distinfo_entries:
+        other_inputs.append(f)
+        args.add("--extra_distinfo_file", dest + ";" + f.path)
 
     for target, filename in ctx.attr.data_files.items():
         target_files = target[DefaultInfo].files.to_list()

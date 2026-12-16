@@ -11,7 +11,7 @@
 // Errors must be returned, not panicked; see the `rust-lint` config in .bazelrc.
 #![deny(clippy::expect_used, clippy::unwrap_used)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Seek, Write};
@@ -412,8 +412,9 @@ pub fn parse_rfc822_metadata(text: &str) -> Result<(Vec<(String, String)>, Optio
 
 /// Merges the RFC 822 `merge_text` into the generated `base` metadata headers.
 ///
-/// Single-use fields in `merge_text` replace those in `base`, multi-use fields are appended, and
-/// a `License-Expression` in `merge_text` drops any `License` from `base`. `License-Expression`
+/// Single-use fields in `merge_text` replace those in `base`, multi-use fields are appended unless
+/// the same field and value are already present, and a `License-Expression` in `merge_text` drops
+/// any `License` from `base`. `License-Expression`
 /// or `License-File` in `merge_text` bump `Metadata-Version` to 2.4 unless it sets one itself.
 ///
 /// Returns the merged header text and the optional description body of `merge_text`.
@@ -481,8 +482,17 @@ pub fn merge_metadata(base: &str, merge_text: &str) -> Result<(String, Option<St
             seen_single_use.push(key_lower);
         }
     }
+    let mut seen_multi_use: HashSet<(String, String)> = result
+        .iter()
+        .map(|(key, value)| (key.to_lowercase(), value.clone()))
+        .collect();
     for (key, value) in merge_headers {
-        if !SINGLE_USE_METADATA_FIELDS.contains(&key.to_lowercase().as_str()) {
+        let key_lower = key.to_lowercase();
+        if SINGLE_USE_METADATA_FIELDS.contains(&key_lower.as_str()) {
+            continue;
+        }
+        // A generated `License-File` may also be listed in the merged file.
+        if seen_multi_use.insert((key_lower, value.clone())) {
             result.push((key, value));
         }
     }

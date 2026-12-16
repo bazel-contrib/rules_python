@@ -454,16 +454,12 @@ py_wheel(
     metadata_fields = {
         "Classifier": [
             "Topic :: Software Development :: Build Tools",
-            "License :: OSI Approved :: Apache Software License",
+            "Programming Language :: Python :: 3",
         ],
         "Dynamic": ["classifiers"],
         "Keywords": [
             "bazel",
             "pep639",
-        ],
-        "License-File": [
-            "licenses/NOTICE",
-            "licenses/group/README.md",
         ],
     },
     python_tag = "py3",
@@ -478,7 +474,7 @@ write_file(
         "Summary: Merged summary from file",
         "License-Expression: MIT",
         "Keywords: merged",
-        "License-File: LICENSES/MIT.txt",
+        "License-File: MIT.txt",
         "",
         "This is the description body from merged metadata file.",
     ],
@@ -488,7 +484,7 @@ py_wheel(
     name = "merged_metadata_wheel",
     distribution = "example_merged_metadata",
     extra_distinfo_files = {
-        "//examples/wheel:NOTICE": "LICENSES/MIT.txt",
+        "//examples/wheel:NOTICE": "licenses/MIT.txt",
     },
     metadata_file = ":merge_metadata.txt",
     python_tag = "py3",

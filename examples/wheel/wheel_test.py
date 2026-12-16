@@ -746,18 +746,23 @@ Tag: cp38-abi3-{os_string}_{arch}
             self.assertIn("Name: example_pep639", lines)
             self.assertIn("Version: 0.0.1", lines)
             self.assertIn("License-Expression: Apache-2.0 AND MIT", lines)
-            self.assertIn("License-File: licenses/NOTICE", lines)
-            self.assertIn("License-File: licenses/group/README.md", lines)
+            # PEP 639: one entry per file under `.dist-info/licenses/`, with
+            # the path relative to that directory.
+            self.assertEqual(
+                [line for line in lines if line.startswith("License-File: ")],
+                [
+                    "License-File: NOTICE",
+                    "License-File: group/NOTICE",
+                    "License-File: group/README.md",
+                ],
+            )
             self.assertIn("Keywords: bazel, pep639", lines)
             self.assertIn("Dynamic: classifiers", lines)
             self.assertIn(
                 "Classifier: Topic :: Software Development :: Build Tools",
                 lines,
             )
-            self.assertIn(
-                "Classifier: License :: OSI Approved :: Apache Software License",
-                lines,
-            )
+            self.assertIn("Classifier: Programming Language :: Python :: 3", lines)
 
     def test_merged_metadata_wheel(self):
         filename = self._get_path("example_merged_metadata-0.0.1-py3-none-any.whl")
@@ -766,7 +771,7 @@ Tag: cp38-abi3-{os_string}_{arch}
             self.assertAllEntriesHasReproducibleMetadata(zf)
             namelist = zf.namelist()
             self.assertIn(
-                "example_merged_metadata-0.0.1.dist-info/LICENSES/MIT.txt",
+                "example_merged_metadata-0.0.1.dist-info/licenses/MIT.txt",
                 namelist,
             )
 
@@ -781,7 +786,8 @@ Tag: cp38-abi3-{os_string}_{arch}
             self.assertNotIn("Summary: Original summary", lines)
             self.assertIn("License-Expression: MIT", lines)
             self.assertIn("Keywords: merged", lines)
-            self.assertIn("License-File: LICENSES/MIT.txt", lines)
+            # The generated and merged `License-File` entries are deduplicated.
+            self.assertEqual(lines.count("License-File: MIT.txt"), 1)
             self.assertTrue(
                 metadata.endswith(
                     "This is the description body from merged metadata file.\n"

@@ -10,8 +10,8 @@ use sha2::{Digest, Sha256};
 use wheelmaker_lib::{
     Cli, Options, REGULAR_FILE_UNIX_MODE, WhlFile, arcname_from, build_wheel,
     escape_filename_distribution_name, expand_metadata_requires, get_new_requirement_line,
-    normalize_package_name, normalize_pep440, parse_args, resolve_stamp_with_lines, run_cli,
-    serialize_digest,
+    merge_metadata, normalize_package_name, normalize_pep440, parse_args, resolve_stamp_with_lines,
+    run_cli, serialize_digest,
 };
 use zip::{CompressionMethod, DateTime, System, ZipArchive};
 
@@ -1282,4 +1282,21 @@ fn test_merge_metadata_file() {
          \n\
          Merged description body.\n\n"
     );
+}
+
+#[test]
+fn test_merge_metadata_drops_duplicate_multi_use_fields() {
+    let (merged, body) = merge_metadata(
+        "Metadata-Version: 2.1\nName: mydist\nClassifier: Typing :: Typed\n\
+         License-File: MIT.txt\n",
+        "License-File: MIT.txt\nlicense-file: NOTICE\nClassifier: Typing :: Typed\n",
+    )
+    .expect("metadata should merge");
+
+    assert_eq!(
+        merged,
+        "Metadata-Version: 2.4\nName: mydist\nClassifier: Typing :: Typed\n\
+         License-File: MIT.txt\nlicense-file: NOTICE\n"
+    );
+    assert_eq!(body, None);
 }

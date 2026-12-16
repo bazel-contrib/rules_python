@@ -235,6 +235,35 @@ class StampedVersionTest(unittest.TestCase):
         )
 
 
+class MergeMetadataTest(unittest.TestCase):
+    def test_duplicate_multi_use_fields_are_dropped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            merge_file = Path(tmp) / "merge.txt"
+            merge_file.write_text(
+                "License-File: MIT.txt\n"
+                "license-file: NOTICE\n"
+                "Classifier: Typing :: Typed\n"
+            )
+
+            merged, body = wheelmaker.merge_metadata(
+                "Metadata-Version: 2.1\n"
+                "Name: mydist\n"
+                "Classifier: Typing :: Typed\n"
+                "License-File: MIT.txt\n",
+                merge_file,
+            )
+
+        self.assertEqual(
+            merged,
+            "Metadata-Version: 2.4\n"
+            "Name: mydist\n"
+            "Classifier: Typing :: Typed\n"
+            "License-File: MIT.txt\n"
+            "license-file: NOTICE\n",
+        )
+        self.assertIsNone(body)
+
+
 class SubcommandValidationTest(unittest.TestCase):
     def test_subcommand_validation(self) -> None:
         with self.assertRaises(SystemExit) as cm:
