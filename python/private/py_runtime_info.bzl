@@ -56,6 +56,7 @@ def _PyRuntimeInfo_init(
         interpreter = None,
         files = None,
         interpreter_files_to_run = None,
+        interpreter_runfiles = None,
         coverage_tool = None,
         coverage_files = None,
         pyc_tag = None,
@@ -77,6 +78,9 @@ def _PyRuntimeInfo_init(
 
     if interpreter_path and interpreter_files_to_run:
         fail("cannot specify 'interpreter_files_to_run' if 'interpreter_path' is given")
+
+    if interpreter_path and interpreter_runfiles != None:
+        fail("cannot specify 'interpreter_runfiles' if 'interpreter_path' is given")
 
     if interpreter_files_to_run:
         if not interpreter_files_to_run.executable:
@@ -124,6 +128,7 @@ def _PyRuntimeInfo_init(
         "interpreter": interpreter,
         "interpreter_files_to_run": interpreter_files_to_run,
         "interpreter_path": interpreter_path,
+        "interpreter_runfiles": interpreter_runfiles,
         "interpreter_version_info": interpreter_version_info_struct_from_dict(interpreter_version_info),
         "pyc_tag": pyc_tag,
         "python_version": python_version,
@@ -269,6 +274,17 @@ using `interpreter_path` and for file-only interpreter targets.
 
 If this is a platform runtime, this field is the absolute filesystem path to the
 interpreter on the target platform. Otherwise, this is `None`.
+""",
+        "interpreter_runfiles": """
+:type: runfiles | None
+
+The interpreter target's default runfiles, including symlink mappings.
+Consumers that add the interpreter to their runfiles should merge this
+alongside `files`. This field is `None` when the runtime supplies no runfiles
+object.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
 """,
         "interpreter_version_info": """
 :type: struct

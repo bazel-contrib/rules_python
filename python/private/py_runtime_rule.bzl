@@ -237,6 +237,7 @@ def _py_runtime_impl(ctx):
         implementation_name = ctx.attr.implementation_name,
         interpreter_version_info = interpreter_version_info,
         interpreter_files_to_run = interpreter_files_to_run,
+        interpreter_runfiles = runfiles if hermetic else None,
         pyc_tag = pyc_tag,
         stage2_bootstrap_template = ctx.file.stage2_bootstrap_template,
         zip_main_template = ctx.file.zip_main_template,
@@ -373,16 +374,17 @@ can be either of:
   interpreters are either self-contained single-file executables or any
   supporting files are specified in `files`.
 * An executable target. The target's executable will be the interpreter binary.
-  Any other default outputs (`target.files`) and plain files runfiles
-  (`runfiles.files`) will be automatically included as if specified in the
-  `files` attribute.
-
-  NOTE: the runfiles of the target may not yet be properly respected/propagated
-  to consumers of the toolchain/interpreter, see
-  bazel-contrib/rules_python/issues/1612
+  Its default outputs are included as if specified in the `files` attribute.
+  Its default runfiles are merged into the runfiles of Python binaries and
+  tests that use this runtime.
 
 For a platform runtime (i.e. `interpreter_path` being set) this attribute must
 not be set.
+
+:::{versionchanged} VERSION_NEXT_PATCH
+The Bazel runfiles of Python binaries and tests now preserve the interpreter
+target's symlinks.
+:::
 """,
             ),
             "interpreter_path": attr.string(doc = """

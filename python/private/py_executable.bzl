@@ -1610,6 +1610,12 @@ def _get_runtime_details(ctx, *, include_coverage_tool = True):
         effective_runtime,
         include_coverage_tool = include_coverage_tool,
     )
+    runtime_runfiles = ctx.runfiles(transitive_files = runtime_files)
+
+    # The built-in PyRuntimeInfo does not expose interpreter runfiles.
+    if (hasattr(effective_runtime, "interpreter_runfiles") and
+        effective_runtime.interpreter_runfiles != None):
+        runtime_runfiles = runtime_runfiles.merge(effective_runtime.interpreter_runfiles)
 
     executable_interpreter_path = _get_interpreter_path(
         ctx,
@@ -1626,9 +1632,9 @@ def _get_runtime_details(ctx, *, include_coverage_tool = True):
         # means the interpreter should be within `runtime_files`)
         executable_interpreter_path = executable_interpreter_path,
         # runfiles: Additional runfiles specific to the runtime that should
-        # be included. For in-build runtimes, this shold include the interpreter
+        # be included. For in-build runtimes, this should include the interpreter
         # and any supporting files.
-        runfiles = ctx.runfiles(transitive_files = runtime_files),
+        runfiles = runtime_runfiles,
     )
 
 def get_runtime_files(ctx, runtime, *, include_coverage_tool = True):
