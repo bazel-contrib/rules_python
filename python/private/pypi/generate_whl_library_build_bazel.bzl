@@ -21,16 +21,14 @@ _RENDER = {
     "copy_files": render.dict,
     "data": render.list,
     "data_exclude": render.list,
-    "dependencies": render.list,
-    "dependencies_by_platform": lambda x: render.dict(x, value_repr = render.list),
-    "entry_points": render.dict,
+    "entry_points": render.dict_dict,
     "extras": render.list,
     "group_deps": render.list,
     "include": str,
+    "repo": lambda maybe_label: repr(str(maybe_label)),
     "requires_dist": render.list,
     "srcs_exclude": render.list,
     "tags": render.list,
-    "target_platforms": render.list,
 }
 
 # NOTE @aignas 2024-10-25: We have to keep this so that files in
@@ -46,16 +44,29 @@ package(default_visibility = ["//visibility:public"])
 )
 """
 
+_PACKAGE_METADATA = """\
+whl_package_metadata(
+{kwargs}
+)
+"""
+
 def generate_whl_library_build_bazel(
         *,
+        metadata_version,
         annotation = None,
-        default_python_version = None,
+        config_load,
+        purl = None,
+        requires_dist = [],
         **kwargs):
     """Generate a BUILD file for an unzipped Wheel
 
     Args:
+        metadata_version: The version to use for tag generation.
         annotation: The annotation for the build file.
-        default_python_version: The python version to use to parse the METADATA.
+        config_load: {type}`str` The location from where to load the config.
+        purl: {type}`dict[str, str] | None` The fields of the PyPI PURL passed
+            to {obj}`whl_package_metadata`.
+        requires_dist: {type}`list[str]` The list of dependencies from the METADATA file.
         **kwargs: Extra args serialized to be passed to the
             {obj}`whl_library_targets`.
 
@@ -64,40 +75,33 @@ def generate_whl_library_build_bazel(
     """
 
     loads = []
-    if kwargs.get("tags"):
+
+    if kwargs.get("repo"):
+        fn = "whl_library_deps_targets"
+    else:
         fn = "whl_library_targets"
 
-        # legacy path
-        unsupported_args = [
-            "requires",
-            "metadata_name",
-            "metadata_version",
-            "packages",
-            "include",
-        ]
-    else:
-        fn = "whl_library_targets_from_requires"
-        unsupported_args = [
-            "dependencies",
-            "dependencies_by_platform",
-            "target_platforms",
-            "default_python_version",
-        ]
-        packages_load = kwargs.pop("config_load")
-        if not kwargs.get("requires_dist"):
-            # no deps, we can leave the extra loads out
-            pass
-        else:
-            loads.append("""load("{}", "{}")""".format(packages_load, "packages"))
-            kwargs["include"] = "packages"
+    tags = [
+        "pypi_name={}".format(kwargs.get("metadata_name")),
+        "pypi_version={}".format(metadata_version),
+    ]
+    kwargs["tags"] = tags
 
-    for arg in unsupported_args:
-        if kwargs.get(arg):
-            fail("BUG, unsupported arg: '{}'".format(arg))
+    if not requires_dist:
+        # no deps, we can leave the extra loads out
+        pass
+    elif config_load:
+        loads.append("""load("{}", "{}")""".format(config_load, "packages"))
+        kwargs["include"] = "packages"
+        kwargs["requires_dist"] = requires_dist
+    else:
+        kwargs["requires_dist"] = requires_dist
 
     loads.extend([
-        """load("@rules_python//python/private/pypi:whl_library_targets.bzl", "{}")""".format(fn),
+        """load("@rules_python//python/private/pypi:{}.bzl", "{}")""".format(fn, fn),
     ])
+    if purl:
+        loads.append("""load("@rules_python//python/private/pypi:whl_package_metadata.bzl", "whl_package_metadata")""")
 
     additional_content = []
     if annotation:
@@ -108,8 +112,6 @@ def generate_whl_library_build_bazel(
         kwargs["srcs_exclude"] = annotation.srcs_exclude_glob
         if annotation.additive_build_content:
             additional_content.append(annotation.additive_build_content)
-    if default_python_version:
-        kwargs["default_python_version"] = default_python_version
 
     contents = "\n".join(
         [
@@ -121,7 +123,10 @@ def generate_whl_library_build_bazel(
                     for k, v in sorted(kwargs.items())
                 ])),
             ),
-        ] + additional_content,
+        ] + ([_PACKAGE_METADATA.format(kwargs = render.indent("\n".join([
+            "{} = {},".format(k, repr(v))
+            for k, v in sorted(purl.items())
+        ])))] if purl else []) + additional_content,
     )
 
     # NOTE: Ensure that we terminate with a new line

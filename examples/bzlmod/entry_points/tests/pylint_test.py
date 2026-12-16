@@ -28,16 +28,16 @@ class ExampleTest(unittest.TestCase):
 
     def test_pylint_entry_point(self):
         rlocation_path = os.environ.get("ENTRY_POINT")
-        assert (
-            rlocation_path is not None
-        ), "expected 'ENTRY_POINT' env variable to be set to rlocation of the tool"
+        assert rlocation_path is not None, (
+            "expected 'ENTRY_POINT' env variable to be set to rlocation of the tool"
+        )
 
         entry_point = pathlib.Path(runfiles.Create().Rlocation(rlocation_path))
         self.assertTrue(entry_point.exists(), f"'{entry_point}' does not exist")
 
         # Let's run the entrypoint and check the tool version.
         #
-        # NOTE @aignas 2023-08-24: the Windows python launcher with Python 3.9 and bazel 6 is not happy if we start
+        # NOTE @aignas 2023-08-24: the Windows python launcher with Python 3.10 and bazel 6 is not happy if we start
         # passing extra files via `subprocess.run` and it starts to fail with an error that the file which is the
         # entry_point cannot be found. However, just calling `--version` seems to be fine.
         proc = subprocess.run(
@@ -50,7 +50,7 @@ class ExampleTest(unittest.TestCase):
             "",
             proc.stderr.decode("utf-8").strip(),
         )
-        self.assertRegex(proc.stdout.decode("utf-8").strip(), "^pylint 2\.15\.9")
+        self.assertRegex(proc.stdout.decode("utf-8").strip(), r"^pylint 4\.")
 
 
 if __name__ == "__main__":

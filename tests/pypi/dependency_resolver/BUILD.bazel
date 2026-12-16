@@ -1,0 +1,8 @@
+load("//python:py_test.bzl", "py_test")
+
+py_test(
+    name = "dependency_resolver_test",
+    size = "small",
+    srcs = ["dependency_resolver_test.py"],
+    deps = ["//python/private/pypi/dependency_resolver:lib"],
+)

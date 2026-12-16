@@ -15,8 +15,10 @@
 "Repo rule used by bzlmod extension to create a repo that has a map of Python interpreters and their labels"
 
 load("//python:versions.bzl", "PLATFORMS")
+load(":pbs_manifest.bzl", "parse_runtime_manifest")
+load(":runtimes_manifest.bzl", "MANIFEST_TEXT")
 load(":text_util.bzl", "render")
-load(":toolchains_repo.bzl", "toolchain_suite_content")
+load(":toolchains_repo.bzl", "toolchain_suites_content")
 
 def _have_same_length(*lists):
     if not lists:
@@ -30,13 +32,13 @@ load("@@{rules_python}//python/private:py_toolchain_suite.bzl", "py_toolchain_su
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 
 bzl_library(
-    name = "interpreters_bzl",
+    name = "interpreters",
     srcs = ["interpreters.bzl"],
     visibility = ["@rules_python//:__subpackages__"],
 )
 
 bzl_library(
-    name = "versions_bzl",
+    name = "versions",
     srcs = ["versions.bzl"],
     visibility = ["@rules_python//:__subpackages__"],
 )
@@ -68,7 +70,7 @@ def _hub_build_file_content(rctx):
         else:
             flag_values = {}
 
-        toolchains.append(toolchain_suite_content(
+        toolchains.append(struct(
             prefix = "_{}_{}".format(render.left_pad_zero(i, pad_length), base_name),
             user_repository_name = rctx.attr.toolchain_repo_names[key],
             target_compatible_with = rctx.attr.toolchain_target_compatible_with_map[key],
@@ -79,7 +81,7 @@ def _hub_build_file_content(rctx):
         ))
 
     return _HUB_BUILD_FILE_TEMPLATE.format(
-        toolchains = "\n".join(toolchains),
+        toolchains = toolchain_suites_content(toolchains),
         rules_python = rctx.attr._rules_python_workspace.repo_name,
     )
 
@@ -118,15 +120,25 @@ def _hub_repo_impl(rctx):
         executable = False,
     )
 
+    python_versions = rctx.attr.python_versions
+    if not python_versions and not rctx.attr.toolchain_python_versions:
+        # Loaded rather than read by Label, so the remote repo contents cache
+        # does not have to materialize this repo.
+        entries = parse_runtime_manifest(MANIFEST_TEXT)
+        python_versions_str = render.list(sorted({getattr(e, "python_version", ""): None for e in entries if getattr(e, "python_version", "")}))
+
+    else:
+        python_versions_str = render.list(python_versions) if python_versions else render.list(sorted({
+            v: None
+            for v in rctx.attr.toolchain_python_versions
+        }))
+
     rctx.file(
         "versions.bzl",
         _versions_bzl_template.format(
             default_python_version = rctx.attr.default_python_version,
             minor_mapping = render.dict(rctx.attr.minor_mapping),
-            python_versions = rctx.attr.python_versions or render.list(sorted({
-                v: None
-                for v in rctx.attr.toolchain_python_versions
-            })),
+            python_versions = python_versions_str,
         ),
         executable = False,
     )

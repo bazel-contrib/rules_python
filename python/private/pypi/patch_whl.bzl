@@ -12,25 +12,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A small utility to patch a file in the repository context and repackage it using a Python interpreter
+"""A small utility to patch a file in the repository context natively.
 
-Note, because we are patching a wheel file and we need a new RECORD file, this
-function will print a diff of the RECORD and will ask the user to include a
-RECORD patch in their patches that they maintain. This is to ensure that we can
-satisfy the following usecases:
-* Patch an invalid RECORD file.
-* Patch files within a wheel.
-
-If we were silently regenerating the RECORD file, we may be vulnerable to supply chain
-attacks (it is a very small chance) and keeping the RECORD patches next to the
-other patches ensures that the users have overview on exactly what has changed
-within the wheel.
+This replaces the previous approach that depended on running Python to
+repack patched wheels. Instead, after extracting and patching, we fix
+the RECORD file natively in Starlark and repack using Bazel's zipper
+(falling back to system zip when paths cannot be passed to zipper).
 """
 
+load("//python/private:repo_utils.bzl", "repo_utils")
 load(":parse_whl_name.bzl", "parse_whl_name")
-load(":pypi_repo_utils.bzl", "pypi_repo_utils")
 
-_rules_python_root = Label("//:BUILD.bazel")
+_DUMMY_SHA256 = "sha256=0"
+
+_RECORD_EXCLUDES = {
+    "INSTALLER": None,
+    "RECORD": None,
+    "RECORD.jws": None,
+    "RECORD.p7s": None,
+    "REQUESTED": None,
+}
 
 def patched_whl_name(original_whl_name):
     """Return the new filename to output the patched wheel.
@@ -45,14 +46,6 @@ def patched_whl_name(original_whl_name):
     version = parsed_whl.version
     suffix = "patched"
     if "+" in version:
-        # This already has some local version, so we just append one more
-        # identifier here. We comply with the spec and mark the file as patched
-        # by adding a local version identifier at the end.
-        #
-        # By doing this we can still install the package using most of the package
-        # managers
-        #
-        # See https://packaging.python.org/en/latest/specifications/version-specifiers/#local-version-identifiers
         version = "{}.{}".format(version, suffix)
     else:
         version = "{}+{}".format(version, suffix)
@@ -65,33 +58,56 @@ def patched_whl_name(original_whl_name):
         platform_tag = parsed_whl.platform_tag,
     )
 
-def patch_whl(rctx, *, python_interpreter, whl_path, patches, **kwargs):
-    """Patch a whl file and repack it to ensure that the RECORD metadata stays correct.
+def get_whl_patches(whl_patches, filename):
+    """Select the patches that apply to a wheel filename.
+
+    Args:
+        whl_patches: Patch labels mapped to JSON-encoded wheel names and strip levels.
+        filename: The wheel filename to match.
+
+    Returns:
+        A dictionary of matching patch labels mapped to strip levels.
+    """
+    patches = {}
+    for patch_file, json_args in whl_patches.items():
+        patch_dst = struct(**json.decode(json_args))
+        if filename in patch_dst.whls:
+            patches[patch_file] = patch_dst.patch_strip
+    return patches
+
+def patch_whl(rctx, *, whl_path, patches):
+    """Patch a whl file and repack it natively.
+
+    The wheel is extracted, patched, missing RECORD entries are added
+    with dummy sha256 and size values, and finally the wheel is
+    repacked using Bazel's zipper (falling back to system zip when paths
+    cannot be passed to zipper).
 
     Args:
         rctx: repository_ctx
-        python_interpreter: the python interpreter to use.
         whl_path: The whl file name to be patched.
         patches: a label-keyed-int dict that has the patch files as keys and
             the patch_strip as the value.
-        **kwargs: extras passed to repo_utils.execute_checked.
 
     Returns:
         value of the repackaging action.
     """
-
-    # extract files into the current directory for patching as rctx.patch
-    # does not support patching in another directory.
     whl_input = rctx.path(whl_path)
 
-    # symlink to a zip file to use bazel's extract so that we can use bazel's
-    # repository_ctx patch implementation. The whl file may be in a different
-    # external repository.
-    whl_file_zip = whl_input.basename + ".zip"
-    rctx.symlink(whl_input, whl_file_zip)
-    rctx.extract(whl_file_zip)
-    if not rctx.delete(whl_file_zip):
-        fail("Failed to remove the symlink after extracting")
+    # An empty version is a development build, which is treated as the latest.
+    bazel_version = (99999, 99999)
+    if native.bazel_version:
+        major, minor = native.bazel_version.split(".")[:2]
+        bazel_version = (int(major), int(minor))
+
+    repo_utils.extract(
+        rctx,
+        archive = whl_input,
+        # Extracting `.whl` files requires Bazel 8.3.0 and the extracted files
+        # need their permissions fixed before Bazel 8.6.0.
+        supports_whl_extraction = bazel_version >= (8, 3),
+        extract_needs_chmod = bazel_version < (8, 6),
+    )
 
     if not patches:
         fail("Trying to patch wheel without any patches")
@@ -99,43 +115,207 @@ def patch_whl(rctx, *, python_interpreter, whl_path, patches, **kwargs):
     for patch_file, patch_strip in patches.items():
         rctx.patch(patch_file, strip = patch_strip)
 
-    record_patch = rctx.path("RECORD.patch")
+    _fix_record(rctx)
+
     whl_patched = patched_whl_name(whl_input.basename)
 
-    pypi_repo_utils.execute_checked(
-        rctx,
-        python = python_interpreter,
-        srcs = [
-            Label("//python/private/pypi:repack_whl.py"),
-            Label("//tools:wheelmaker.py"),
-        ],
-        arguments = [
-            "-m",
-            "python.private.pypi.repack_whl",
-            "--record-patch",
-            record_patch,
-            whl_input,
-            whl_patched,
-        ],
-        environment = {
-            "PYTHONPATH": str(rctx.path(_rules_python_root).dirname),
-        },
-        **kwargs
-    )
-
-    if record_patch.exists:
-        record_patch_contents = rctx.read(record_patch)
-        warning_msg = """WARNING: the resultant RECORD file of the patch wheel is different
-
-    If you are patching on Windows, you may see this warning because of
-    a known issue (bazel-contrib/rules_python#1639) with file endings.
-
-    If you would like to silence the warning, you can apply the patch that is stored in
-      {record_patch}. The contents of the file are below:
-{record_patch_contents}""".format(
-            record_patch = record_patch,
-            record_patch_contents = record_patch_contents,
-        )
-        print(warning_msg)  # buildifier: disable=print
+    rctx.delete(whl_input)
+    _repack_whl(rctx, output = whl_patched)
 
     return rctx.path(whl_patched)
+
+def _fix_record(rctx):
+    """Add missing file entries to RECORD with dummy sha256 and file size."""
+    for entry in rctx.path(".").readdir():
+        if not entry.basename.endswith(".dist-info"):
+            continue
+
+        record_path = entry.get_child("RECORD")
+        if not record_path.exists:
+            continue
+
+        all_files = _collect_files(rctx)
+        record_rel = repo_utils.repo_root_relative_path(rctx, record_path)
+
+        new_content = fix_record_content(
+            record_content = rctx.read(record_path),
+            all_files = all_files,
+            record_rel = record_rel,
+        )
+        if new_content != None:
+            rctx.file(record_path, new_content)
+
+def fix_record_content(record_content, all_files, record_rel):
+    """Add missing file entries to RECORD content with dummy sha256 and size.
+
+    Args:
+        record_content: {type}`str` The existing RECORD file content.
+        all_files: {type}`dict[str, bool]` All files in the directory, keys
+            are repo-root-relative paths.
+        record_rel: {type}`str` The repo-root-relative path to the RECORD file.
+
+    Returns:
+        {type}`str | None` The new RECORD content if entries were added,
+        or None if no changes were needed.
+    """
+    has_trailing_newline = record_content.endswith("\n")
+    lines = record_content.split("\n")
+
+    is_all_quoted = True
+    has_content = False
+    existing = {}
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        has_content = True
+        if not stripped.startswith('"'):
+            is_all_quoted = False
+        parts = stripped.split(",")
+        if len(parts) >= 1:
+            fname = parts[0].strip('"')
+            existing[fname] = True
+
+    if not has_content:
+        is_all_quoted = False
+
+    existing[record_rel] = True
+
+    added = []
+    for fpath in sorted(all_files.keys()):
+        if fpath in existing:
+            continue
+        basename = fpath.split("/")[-1] if "/" in fpath else fpath
+        if basename in _RECORD_EXCLUDES:
+            continue
+        if fpath.endswith(".whl"):
+            continue
+        added.append(fpath)
+
+    if not added:
+        return None
+
+    new_lines = list(lines)
+    if not has_trailing_newline:
+        new_lines.append("")
+    if is_all_quoted:
+        for fpath in added:
+            new_lines.append('"{file}",{sha256},0'.format(
+                file = fpath,
+                sha256 = _DUMMY_SHA256,
+            ))
+    else:
+        for fpath in added:
+            new_lines.append("{file},{sha256},0".format(
+                file = fpath,
+                sha256 = _DUMMY_SHA256,
+            ))
+    new_lines.append("")
+
+    return "\n".join(new_lines)
+
+def _collect_files(rctx):
+    """Collect all file paths relative to the repo root (iterative)."""
+    result = {}
+    paths = [(rctx.path("."), "")]
+    for _ in range(10000000):
+        if not paths:
+            break
+        path, prefix = paths.pop()
+        for entry in path.readdir():
+            rel = prefix + "/" + entry.basename if prefix else entry.basename
+            if entry.is_dir:
+                paths.append((entry, rel))
+            else:
+                result[rel] = True
+    return result
+
+def _repack_whl(rctx, *, output):
+    """Repack the current directory into a wheel file."""
+    os_name = repo_utils.get_platforms_os_name(rctx)
+    if os_name == "windows":
+        _repack_whl_windows(rctx, output = output)
+    else:
+        _repack_whl_unix(rctx, output = output)
+
+def zipper_params_content(files):
+    """Returns the params file content that makes Bazel's zipper pack `files`.
+
+    The zipper reads one `<name in the zip>=<path on disk>` entry per line and
+    has no way to quote a name, so a path with `=` or a newline can't be passed.
+
+    Args:
+        files: {type}`list[str]` file paths relative to the repo root.
+
+    Returns:
+        {type}`str | None` the content, with the entries sorted so the
+        result is stable, or `None` if a path can't be expressed.
+    """
+    for path in files:
+        if "=" in path or "\n" in path:
+            return None
+    return "".join(["{0}={0}\n".format(path) for path in sorted(files)])
+
+def _repack_whl_unix(rctx, *, output):
+    # Bazel's zipper doesn't need a `zip` binary on the host, and it writes a
+    # fixed timestamp so the repacked wheel is reproducible.
+    zipper = rctx.path(Label("@bazel_tools//tools/zip:zipper/zipper"))
+    params = zipper_params_content(_collect_files(rctx).keys())
+    if params != None:
+        _repack_whl_zipper(
+            rctx,
+            zipper = zipper,
+            params = params,
+            output = output,
+        )
+        return
+
+    repo_utils.execute_checked(
+        rctx,
+        op = "PatchWhl",
+        arguments = [
+            "zip",
+            "-0",
+            "-X",
+            str(output),
+            "-r",
+            ".",
+        ],
+    )
+
+def _repack_whl_zipper(rctx, *, zipper, params, output):
+    # The paths go through a params file because a wheel can have more files
+    # than fit on one command line.
+    params_path = "zipper_params.txt"
+    rctx.file(params_path, params)
+    repo_utils.execute_checked(
+        rctx,
+        op = "PatchWhl",
+        arguments = [
+            str(zipper),
+            "c",  # Create uncompressed archive (omits C).
+            str(output),
+            "@" + params_path,
+        ],
+    )
+    rctx.delete(params_path)
+
+def _repack_whl_windows(rctx, *, output):
+    powershell_exe = rctx.which("powershell.exe") or rctx.which("powershell")
+    if not powershell_exe:
+        fail("powershell not found on PATH")
+
+    script_path = rctx.path(Label("//python/private/pypi:repack_whl.ps1"))
+
+    repo_utils.execute_checked(
+        rctx,
+        op = "PatchWhl",
+        arguments = [
+            powershell_exe,
+            "-NoProfile",
+            "-File",
+            str(script_path),
+            "-Output",
+            str(output),
+        ],
+    )

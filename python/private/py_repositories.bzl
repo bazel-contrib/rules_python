@@ -72,6 +72,24 @@ def py_repositories(transition_settings = []):
         strip_prefix = "rules_cc-0.1.5",
         urls = ["https://github.com/bazelbuild/rules_cc/releases/download/0.1.5/rules_cc-0.1.5.tar.gz"],
     )
+    http_archive(
+        name = "toml.bzl",
+        sha256 = "63633c762bdb4d836add5a9a81deeeae93c4b2edbd62ac032733020b5652b90a",
+        strip_prefix = "toml.bzl-0.4.0",
+        url = "https://github.com/jvolkman/toml.bzl/releases/download/v0.4.0/toml.bzl-v0.4.0.tar.gz",
+    )
+    http_archive(
+        name = "pypackaging.bzl",
+        sha256 = "6f053beef1aa5a1e7589e4fd07885f616503b74c18c17353e2346243ca604faa",
+        strip_prefix = "pypackaging.bzl-0.4.1",
+        url = "https://github.com/jvolkman/pypackaging.bzl/releases/download/v0.4.1/pypackaging.bzl-v0.4.1.tar.gz",
+    )
+    http_archive(
+        name = "package_metadata",
+        sha256 = "755bd6c8a3751982e2555d96c913ec070954ca9d01f935563392255da4ebad72",
+        strip_prefix = "package_metadata-0.0.13/metadata",
+        url = "https://github.com/bazel-contrib/supply-chain/releases/download/package_metadata-0.0.13/package_metadata-0.0.13.tar.gz",
+    )
 
     # Needed by rules_cc, triggered by @rules_java_prebuilt in Bazel by using @rules_cc//cc:defs.bzl
     # NOTE: This name must be com_google_protobuf until Bazel drops WORKSPACE

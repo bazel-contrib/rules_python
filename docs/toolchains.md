@@ -200,9 +200,9 @@ folder.  Look for the examples that contain a `MODULE.bazel` file.
 
 The `python.toolchain()` call makes its contents available under a repo named
 `python_X_Y`, where X and Y are the major and minor versions. For example,
-`python.toolchain(python_version="3.11")` creates the repo `@python_3_11`.
+`python.toolchain(python_version="3.14")` creates the repo `@python_3_14`.
 Remember to call `use_repo()` to make repos visible to your module:
-`use_repo(python, "python_3_11")`.
+`use_repo(python, "python_3_14")`.
 
 
 :::{deprecated} 1.1.0
@@ -228,6 +228,35 @@ locations. These will be helpful if you need to set environment variables of bin
 while using [`--nolegacy_external_runfiles`](https://bazel.build/reference/command-line-reference#flag--legacy_external_runfiles).
 The original make variables still work in exec contexts such as genrules.
 
+(selecting-the-runtime-archive)=
+### Selecting the runtime archive
+
+python-build-standalone publishes each runtime as several kinds of archive. The
+{obj}`--@rules_python//python/config_settings:py_pbs_distribution`
+flag selects which one the hermetic toolchains use:
+
+* `auto` (default): let `rules_python` choose; currently `install_only`.
+* `install_only`: the runtime with debug symbols.
+* `install_only_stripped`: the runtime without debug symbols, which is
+  substantially smaller. This reduces the size of runtimes and
+  {obj}`py_zipapp_binary` outputs.
+* `full`: the runtime plus build artifacts.
+
+Because this is a build flag, a single workspace can build with different
+archives, for example keeping debug symbols in development builds and using
+stripped runtimes in production builds:
+
+```
+# File: .bazelrc
+build:prod --@rules_python//python/config_settings:py_pbs_distribution=install_only_stripped
+```
+
+A toolchain is registered for each archive kind, and only the archive a build
+selects is downloaded. If a Python version or platform has no archive of the
+selected kind, the `install_only` archive is used instead. For example,
+stripped archives are only available for runtimes released from `20240726`
+onward.
+
 ### Overriding toolchain defaults and adding more versions
 
 One can perform various overrides for the registered toolchains from the root
@@ -240,8 +269,21 @@ existing attributes:
   via {attr}`python.override.minor_mapping`.
 * Per-version control of the coverage tool used using
   {attr}`python.single_version_platform_override.coverage_tool`.
+* Control of shared `libpython` files using the `libpython` attribute on
+  {bzl:obj}`python.override`, {bzl:obj}`python.single_version_override`, or
+  {bzl:obj}`python.single_version_platform_override`.
 * Adding additional Python versions via {bzl:obj}`python.single_version_override` or
   {bzl:obj}`python.single_version_platform_override`.
+* Adding additional Python versions dynamically from a manifest file or URL
+  via {attr}`python.override.add_runtime_manifest_files` or
+  {attr}`python.override.add_runtime_manifest_urls`.
+
+The `libpython` attribute accepts `auto`, `include`, or `exclude`, and defaults
+to `auto`. In automatic mode, shared `libpython` files are excluded only for
+recognized Astral Python Standalone builds from `20250517` onward, which are
+known to statically link `libpython` into the interpreter. Unknown, custom, and
+older runtimes retain the shared libraries. Use `include` or `exclude` to
+override this behavior when mirroring or customizing a runtime.
 
 ### Registering custom runtimes
 
@@ -309,6 +351,73 @@ that can be used with `target_settings`. Some particular ones of note are
 Added support for custom platform names, `target_compatible_with`, and
 `target_settings` with `single_version_platform_override`.
 :::
+
+### Registering runtimes from a manifest
+
+If you want to register multiple custom runtimes or versions at once, you can
+use a python-build-standalone manifest file. This is useful if you want to
+adopt new versions that are not yet built into `rules_python` without having
+to manually define each one using `single_version_platform_override`.
+
+To do this, specify the `add_runtime_manifest_files` or
+`add_runtime_manifest_urls` (and `runtime_manifest_sha`) attributes in
+`python.override` in your `MODULE.bazel`.
+
+In the example below, we register all runtimes available in a specific local
+or remote PBS release manifest:
+
+```starlark
+# File: MODULE.bazel
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.override(
+    add_runtime_manifest_files = [
+        "@//:SHA256SUMS",
+    ],
+    add_runtime_manifest_urls = [
+        "https://github.com/astral-sh/python-build-standalone/releases/download/20260414/SHA256SUMS",
+    ],
+    base_url = "https://example.com/downloads",
+    runtime_manifest_sha = "ce18fdfd47c66830a40ea9b9e314a14b1636bbfd684501bc5ca1fc6d55a7933f",
+)
+```
+
+#### Manifest file format
+
+The manifest must be a plain text file where each line contains the SHA256 hash
+and the location of a runtime archive, separated by whitespace:
+
+```
+<sha256> <location>
+```
+
+The `<location>` can be either:
+- A relative filename (e.g.,
+  `cpython-3.10.20+20260414-x86_64-unknown-linux-gnu-install_only.tar.zst`).
+  In this case, the download URL is constructed by appending the filename to
+  the `base_url` attribute (if using `add_runtime_manifest_files`) or to the
+  parent directory of each URL in `add_runtime_manifest_urls` (treating them
+  as mirrors).
+- An absolute URL (e.g.,
+  `https://example.com/downloads/cpython-3.10.20+20260414-x86_64-unknown-linux-gnu-install_only.tar.zst`).
+  In this case, the URL is used directly to download the archive.
+
+In both cases, the filename or the last path segment of the URL must follow
+the standard python-build-standalone naming convention. `rules_python` parses
+this name to extract runtime metadata (such as Python version, target
+architecture, operating system, and libc).
+
+Notes:
+- `rules_python` will read or download the manifest, parse it, and
+  automatically register toolchains for all valid Python runtimes found in it
+  that match supported platforms.
+- Only runtimes matching known platforms in `rules_python` will be registered.
+
+:::{versionadded} 2.1.0
+Added support for registering runtimes from a manifest using
+`add_runtime_manifest_files`, `add_runtime_manifest_urls`, and
+`runtime_manifest_sha` in `python.override`.
+:::
+
 
 ### Using defined toolchains from WORKSPACE
 
@@ -387,23 +496,23 @@ To register a hermetic Python toolchain rather than rely on a system-installed i
 load("@rules_python//python:repositories.bzl", "python_register_toolchains")
 
 python_register_toolchains(
-    name = "python_3_11",
+    name = "python_3_14",
     # Available versions are listed in @rules_python//python:versions.bzl.
     # We recommend using the same version your team is already standardized on.
-    python_version = "3.11",
+    python_version = "3.14",
 )
 
 load("@rules_python//python:pip.bzl", "pip_parse")
 
 pip_parse(
     ...
-    python_interpreter_target = "@python_3_11_host//:python",
+    python_interpreter_target = "@python_3_14_host//:python",
     ...
 )
 ```
 
 After registration, your Python targets will use the toolchain's interpreter during execution, but a system-installed interpreter
-is still used to "bootstrap" Python targets (see https://github.com/bazel-contrib/rules_python/issues/691).
+is still used to "bootstrap" Python targets (see {gh-issue}`691`).
 You may also find some quirks while using this toolchain. Please refer to [python-build-standalone documentation's _Quirks_ section](https://gregoryszorc.com/docs/python-build-standalone/main/quirks.html).
 
 ## Local toolchain
@@ -555,14 +664,14 @@ Python is used to run a program but also makes it easy to use a Python version
 that isn't compatible with build-time assumptions.
 
 ```
-register_toolchains("@rules_python//python/runtime_env_toolchains:all")
+`register_toolchains`("@rules_python//python/runtime_env_toolchains:all")
 ```
 
 Note that this toolchain has no constraints, i.e. it will match any platform,
 Python version, etc.
 
 :::{seealso}
-[Local toolchain], which creates a more full featured toolchain from a
+[Local `toolchain`], which creates a more full featured toolchain from a
 locally installed Python.
 :::
 
@@ -795,6 +904,9 @@ Currently the following flags are used to influence toolchain selection:
 * {obj}`--@rules_python//python/config_settings:py_linux_libc` for selecting the Linux libc variant.
 * {obj}`--@rules_python//python/config_settings:py_freethreaded` for selecting
   the freethreaded experimental Python builds available from `3.13.0` onwards.
+* {obj}`--@rules_python//python/config_settings:py_pbs_distribution`
+  for selecting which python-build-standalone archive to use, e.g. stripped
+  runtimes.
 
 ## Running the underlying interpreter
 
@@ -804,7 +916,7 @@ the executable pointing at the `python3` binary plus its relevant runfiles.
 
 ```console
 $ bazel run @rules_python//python/bin:python
-Python 3.11.1 (main, Jan 16 2023, 22:41:20) [Clang 15.0.7 ] on linux
+Python 3.14.4 (main, Jan 16 2026, 22:41:20) [Clang 15.0.7 ] on linux
 Type "help", "copyright", "credits" or "license" for more information.
 >>>
 $ bazel run @rules_python//python/bin:python --@rules_python//python/config_settings:python_version=3.12
@@ -816,15 +928,15 @@ Type "help", "copyright", "credits" or "license" for more information.
 You can also access a specific binary's interpreter this way by using the
 `@rules_python//python/bin:python_src` target. In the example below, it is
 assumed that the `@rules_python//tools/publish:twine` binary is fixed at Python
-3.11.
+3.14.
 
 ```console
 $ bazel run @rules_python//python/bin:python --@rules_python//python/bin:interpreter_src=@rules_python//tools/publish:twine
-Python 3.11.1 (main, Jan 16 2023, 22:41:20) [Clang 15.0.7 ] on linux
+Python 3.14.4 (main, Jan 16 2026, 22:41:20) [Clang 15.0.7 ] on linux
 Type "help", "copyright", "credits" or "license" for more information.
 >>>
 $ bazel run @rules_python//python/bin:python --@rules_python//python/bin:interpreter_src=@rules_python//tools/publish:twine --@rules_python//python/config_settings:python_version=3.12
-Python 3.11.1 (main, Jan 16 2023, 22:41:20) [Clang 15.0.7 ] on linux
+Python 3.14.4 (main, Jan 16 2026, 22:41:20) [Clang 15.0.7 ] on linux
 Type "help", "copyright", "credits" or "license" for more information.
 >>>
 ```
@@ -846,3 +958,30 @@ The [`//python/bin:repl` target](repl) provides an environment identical to
 what `py_binary` provides. That means it handles things like the
 [`PYTHONSAFEPATH`](https://docs.python.org/3/using/cmdline.html#envvar-PYTHONSAFEPATH)
 environment variable automatically. The `//python/bin:python` target will not.
+
+## Consuming Python C headers and libraries
+
+The following targets expose the headers and libraries from the
+currently selected Python C toolchain:
+
+- {obj}`@rules_python//python/cc:current_py_cc_headers`
+- {obj}`@rules_python//python/cc:current_py_cc_headers_abi3`
+- {obj}`@rules_python//python/cc:current_py_cc_libs`
+
+These targets behave similarly to a `cc_library`, but instead of defining
+their own sources, they forward providers from the underlying toolchain-
+selected `cc_library`.
+
+A Python C toolchain must be registered for these targets to work.
+Under bzlmod, a toolchain is registered automatically. In non-bzlmod
+setups, users must ensure that a toolchain is explicitly registered.
+
+Users should depend on these targets instead of legacy alias targets
+when embedding Python or building C extensions, as this ensures
+compatibility across different toolchain configurations.
+
+
+:::{seealso}
+The _How to get Python headres for C extensions_ how-to guide, and the
+{obj}`//python/cc:BUILD.bazel` package API documentation.
+:::

@@ -189,7 +189,14 @@ List of import directories to be added to the PYTHONPATH.
 Subject to "Make variable" substitution. These import directories will be added
 for this rule and all rules that depend on it (note: not the rules this rule
 depends on. Each directory will be added to `PYTHONPATH` by `py_binary` rules
-that depend on this rule. The strings are repo-runfiles-root relative,
+that depend on this rule.
+
+The values are target-directory-relative runfiles-root paths. e.g. given target
+`//foo/bar:baz`, `sys.path` will be affected as:
+* `a/b` adds `$runfilesRoot/$repo/foo/bar/a/b`
+* `../sibling` adds `$runfilesRoot/$repo/foo/sibling`
+* `../../` adds `$runfilesRoot/$repo`
+(where `$repo` is the name of the repository containing the target).
 
 Absolute paths (paths that start with `/`) and paths that references a path
 above the execution root are not allowed and will result in an error.
@@ -264,7 +271,7 @@ source files. Possible values are:
   the source file. This is most useful when the code won't be modified.
 
 For more information on pyc invalidation modes, see
-https://docs.python.org/3/library/py_compile.html#py_compile.PycInvalidationMode
+<https://docs.python.org/3/library/py_compile.html#py_compile.PycInvalidationMode>
 """,
             default = PrecompileInvalidationModeAttr.AUTO,
             values = sorted(PrecompileInvalidationModeAttr.__members__.values()),
@@ -274,7 +281,7 @@ https://docs.python.org/3/library/py_compile.html#py_compile.PycInvalidationMode
 The optimization level for precompiled files.
 
 For more information about optimization levels, see the `compile()` function's
-`optimize` arg docs at https://docs.python.org/3/library/functions.html#compile
+`optimize` arg docs at <https://docs.python.org/3/library/functions.html#compile>
 
 NOTE: The value `-1` means "current interpreter", which will be the interpreter
 used _at build time when pycs are generated_, not the interpreter used at
@@ -300,7 +307,8 @@ Dependencies providing type definitions the library needs.
 
 These are dependencies that satisfy imports guarded by `typing.TYPE_CHECKING`.
 These are build-time only dependencies and not included as part of a runnable
-program (packaging rules may include them, however).
+program (packaging rules may include them, however). Runtime inclusion can be
+configured using {obj}`--//python/config_settings:pyi_deps_to_runfiles`.
 
 :::{versionadded} 1.1.0
 :::
@@ -324,14 +332,29 @@ as part of a runnable program (packaging rules may include them, however).
             allow_files = True,
         ),
         "srcs": lambda: attrb.LabelList(
-            allow_files = [".py", ".py3"],
+            allow_files = True,
             # Necessary for --compile_one_dependency to work.
             flags = ["DIRECT_COMPILE_TIME_INPUT"],
             doc = """
 The list of Python source files that are processed to create the target. This
-includes all your checked-in code and may include generated source files.  The
-`.py` files belong in `srcs` and library targets belong in `deps`. Other binary
-files that may be needed at run time belong in `data`.
+includes all your checked-in code and may include generated source files.
+
+Allowed file types:
+* `.py`
+* `.pyc`
+* directories
+
+Library targets belong in `deps`. Other binary files that may be needed at run
+time belong in `data`.
+
+:::{versionchanged} 2.3.2
+As an exception, empty targets in `srcs` that provide {obj}`PyInfo` are
+allowed. Ordinary library dependencies should remain in `deps`.
+:::
+
+:::{versionchanged} 2.4.0
+Allowed `.pyc` and directory inputs in `srcs`.
+:::
 """,
         ),
         "srcs_version": lambda: attrb.String(
@@ -343,6 +366,10 @@ files that may be needed at run time belong in `data`.
         ),
         "_precompile_source_retention_flag": lambda: attrb.Label(
             default = labels.PRECOMPILE_SOURCE_RETENTION,
+            providers = [BuildSettingInfo],
+        ),
+        "_pyi_deps_to_runfiles_flag": lambda: attrb.Label(
+            default = labels.PYI_DEPS_TO_RUNFILES,
             providers = [BuildSettingInfo],
         ),
         # Force enabling auto exec groups, see
@@ -385,7 +412,7 @@ obtained by calling `str(Label(...))`).
 
 Most `@rules_python//python/config_setting` settings can be used here, which
 allows, for example, making only a certain `py_binary` use
-{obj}`--boostrap_impl=script`.
+{obj}`--bootstrap_impl=script`.
 
 Additional or custom config settings can be registered using the
 {obj}`add_transition_setting` API. This allows, for example, forcing a
@@ -393,16 +420,44 @@ particular CPU, or defining a custom setting that `select()` uses elsewhere
 to pick between `pip.parse` hubs. See the [How to guide on multiple
 versions of a library] for a more concrete example.
 
+:::{important}
+Labels with package `command_line_option` are handled specially: they are treated
+as the Bazel-builtin `//command_line_option:<name>` psuedo-targets.
+
+e.g. `@foo//command_line_option:NAME` will attempt to transition
+the Bazel-builtin `//command_line_option:NAME` setting.
+
+See the {obj}`@rules_python//command_line_option` package for some predefined
+special targets, or define your own by putting them in your own `command_line_option`
+directory.
+:::
+
+The values of settings that take a label, such as {flag}`--debugger`, are
+resolved relative to the package of the caller, like label attributes. This is
+done when the target is defined, so it is not possible when `config_settings`
+is a `select()`. In that case, pass canonical label strings, e.g.
+`str(Label(":my_debugger"))`, for the values.
+
+:::{seealso}
+* {obj}`//command_line_option:build_runfile_links`
+* {obj}`//command_line_option:enable_runfiles`
+:::
+
 :::{note}
 These values are transitioned on, so will affect the analysis graph and the
 associated memory overhead. The more unique configurations in your overall
 build, the more memory and (often unnecessary) re-analysis and re-building
 can occur. See
-https://bazel.build/extending/config#memory-performance-considerations for
+<https://bazel.build/extending/config#memory-performance-considerations> for
 more information about risks and considerations.
 :::
 
 :::{versionadded} 1.7.0
+:::
+
+:::{versionchanged} VERSION_NEXT_PATCH
+The label values of settings are resolved relative to the package of the
+caller.
 :::
 """,
     ),
@@ -419,7 +474,19 @@ def apply_config_settings_attr(settings, attr):
         {type}`dict[str, object]` the input `settings` value.
     """
     for key, value in attr.config_settings.items():
-        settings[str(key)] = value
+        if key.package == "command_line_option":
+            if value == "INHERIT":
+                continue
+            str_key = "//command_line_option:" + key.name
+            if key.name == "extra_toolchains":
+                if value == "":
+                    value = []
+                else:
+                    value = [v.strip() for v in value.split(",") if v.strip()]
+        else:
+            str_key = str(key)
+
+        settings[str_key] = value
     return settings
 
 AGNOSTIC_EXECUTABLE_ATTRS = dicts.add(
@@ -448,10 +515,27 @@ Whether to encode build information into the binary. Possible values:
 * `stamp = -1`: Embedding of build information is controlled by the
   `--[no]stamp` flag.
 
-Stamped binaries are not rebuilt unless their dependencies change.
+Stamped binaries are not rebuilt unless their dependencies change. They read
+the workspace status at runtime: changes to volatile keys don't invalidate
+anything, while changes to stable keys invalidate actions that use the
+binary's runfiles, e.g. running it as a test.
 
-WARNING: Stamping can harm build performance by reducing cache hits and should
+Stamped build information can accessed using the `bazel_binary_info` module.
+See the [Accessing build information docs] for more information.
+
+:::{warning}
+Stamping can harm build performance by reducing cache hits and should
 be avoided if possible.
+:::
+
+:::{note}
+Stamping of build data output is always disabled for the exec config.
+:::
+
+:::{versionchanged} VERSION_NEXT_PATCH
+Changes to stable workspace status keys invalidate the runfiles of stamped
+binaries.
+:::
 """,
             default = -1,
         ),
@@ -487,6 +571,14 @@ environment when the test is executed by bazel test.
                 "@platforms//os:watchos",
             ],
         ),
+        "_validate_test_main": lambda: attrb.Label(
+            default = "//python/private:py_test_main_validator",
+            cfg = "exec",
+        ),
+        "_validate_test_main_flag": lambda: attrb.Label(
+            default = labels.VALIDATE_TEST_MAIN,
+            providers = [BuildSettingInfo],
+        ),
     })
 
 # Attributes specific to Python test-equivalent executable rules. Such rules may
@@ -498,6 +590,22 @@ AGNOSTIC_TEST_ATTRS = _init_agnostic_test_attrs()
 # not accept Python sources (e.g. some packaged-version of a py_test/py_binary),
 # but still accept Python source-agnostic settings.
 AGNOSTIC_BINARY_ATTRS = dicts.add(AGNOSTIC_EXECUTABLE_ATTRS)
+
+WINDOWS_CONSTRAINTS_PLAIN_ATTRS = {
+    "_windows_constraints": attr.label_list(
+        default = [
+            "@platforms//os:windows",
+        ],
+    ),
+}
+
+WINDOWS_CONSTRAINTS_ATTRS = {
+    "_windows_constraints": lambda: attrb.LabelList(
+        default = [
+            "@platforms//os:windows",
+        ],
+    ),
+}
 
 # Attribute names common to all Python rules
 COMMON_ATTR_NAMES = [

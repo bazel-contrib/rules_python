@@ -15,135 +15,249 @@
 ""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:simpleapi_download.bzl", "simpleapi_download", "strip_empty_path_segments")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pypi_cache.bzl", "pypi_cache")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:simpleapi_download.bzl", "simpleapi_download")  # buildifier: disable=bzl-visibility
+load("//tests/support/mocks:mocks.bzl", "mocks")
 
 _tests = []
+
+_MAIN = "https://main.example/simple"
+_EXTRA = "https://extra.example/simple"
+_MIRROR = "https://mirror.example/simple"
+_FOO_WHL = "sha256:" + "a" * 64
+_FOO_SDIST = "sha256:" + "b" * 64
+_FOO_CPU_WHL = "sha256:" + "c" * 64
+_FOO_NEW_WHL = "sha256:" + "d" * 64
+_BAR_WHL = "sha256:" + "e" * 64
+_CPU_URL = "../../files/foo-1.0+cpu-py3-none-any.whl"
+_SDIST_URL = "https://files.example/foo-1.0.tar.gz"
+_WHL_URL = "../../files/foo-1.0-py3-none-any.whl"
+_WHL_FILENAME = "foo-1.0-py3-none-any.whl"
+_SDIST_FACT = {"foo@{}@{}".format(_FOO_SDIST, _MAIN): _SDIST_URL}
+_WHL_FACT = {"foo@{}@{}".format(_FOO_WHL, _MAIN): _WHL_URL}
+
+# The extra index has `foo`, but only its `+cpu` wheel, like `torch` on the
+# PyTorch index in #4581. `bar` is only on the main index.
+_PAGES = {
+    _EXTRA + "/": '<a href="/simple/foo/">foo</a>',
+    _EXTRA + "/foo/": '<a href="{}#{}">foo-1.0+cpu-py3-none-any.whl</a>'.format(
+        _CPU_URL,
+        _FOO_CPU_WHL.replace(":", "="),
+    ),
+    _MAIN + "/": '<a href="/simple/bar/">bar</a><a href="/simple/foo/">foo</a>',
+    _MAIN + "/bar/": (
+        '<a href="https://files.example/bar-2.0-py3-none-any.whl#{}">' +
+        "bar-2.0-py3-none-any.whl</a>"
+    ).format(_BAR_WHL.replace(":", "=")),
+    _MAIN + "/foo/": "\n".join([
+        '<a href="{}#{}">{}</a>'.format(
+            _WHL_URL,
+            _FOO_WHL.replace(":", "="),
+            _WHL_FILENAME,
+        ),
+        '<a href="{}#{}">foo-1.0.tar.gz</a>'.format(
+            _SDIST_URL,
+            _FOO_SDIST.replace(":", "="),
+        ),
+        '<a href="https://files.example/foo-1.1-py3-none-any.whl#{}">foo-1.1-py3-none-any.whl</a>'.format(
+            _FOO_NEW_WHL.replace(":", "="),
+        ),
+    ]),
+    _MIRROR + "/": '<a href="/simple/foo/">foo</a>',
+    _MIRROR + "/foo/": (
+        '<a href="https://mirror.example/files/{}#{}">{}</a>'
+    ).format(_WHL_FILENAME, _FOO_WHL.replace(":", "="), _WHL_FILENAME),
+}
+
+def _unlocked(*names):
+    """Request version 1.0 of each package without hashes."""
+    return {name: {"1.0": []} for name in names}
 
 def _test_simple(env):
     calls = []
 
-    def read_simpleapi(ctx, url, attr, cache, get_auth, block):
-        _ = ctx  # buildifier: disable=unused-variable
-        _ = attr
-        _ = cache
-        _ = get_auth
-        env.expect.that_bool(block).equals(False)
-        calls.append(url)
-        if "foo" in url and "main" in url:
+    def read_simpleapi(ctx, url, versions, attr, cache, get_auth, block, parse_index):
+        if parse_index:
             return struct(
-                output = "",
-                success = False,
-            )
-        else:
-            return struct(
-                output = "data from {}".format(url),
                 success = True,
+                output = {
+                    "bar": "/bar/",
+                    "baz": "/baz/",
+                } if "main" in url else {
+                    "foo": "/foo/",
+                },
             )
 
+        _ = ctx, attr, cache, get_auth, versions  # buildifier: disable=unused-variable
+        env.expect.that_bool(block).equals(False)
+        calls.append(url)
+        return struct(
+            output = struct(
+                sdists = {"deadbeef": url.strip("/").split("/")[-1]},
+                whls = {"deadb33f": url.strip("/").split("/")[-1]},
+                hashes_by_version = {"fizz": url.strip("/").split("/")[-1]},
+            ),
+            success = True,
+        )
+
     contents = simpleapi_download(
-        ctx = struct(
-            os = struct(environ = {}),
-            report_progress = lambda _: None,
-        ),
+        ctx = mocks.mctx(),
         attr = struct(
             index_url_overrides = {},
-            index_url = "main",
-            extra_index_urls = ["extra"],
-            sources = ["foo", "bar", "baz"],
+            index_url = "https://main.com",
+            extra_index_urls = ["https://extra.com"],
+            sources = _unlocked("bar", "baz", "foo"),
             envsubst = [],
         ),
-        cache = {},
+        cache = pypi_cache(),
         parallel_download = True,
         read_simpleapi = read_simpleapi,
     )
 
     env.expect.that_collection(calls).contains_exactly([
-        "extra/foo/",
-        "main/bar/",
-        "main/baz/",
-        "main/foo/",
+        "https://extra.com/foo/",
+        "https://main.com/bar/",
+        "https://main.com/baz/",
     ])
     env.expect.that_dict(contents).contains_exactly({
-        "bar": "data from main/bar/",
-        "baz": "data from main/baz/",
-        "foo": "data from extra/foo/",
+        "bar": struct(
+            index_url = "https://main.com/bar/",
+            sdists = {"deadbeef": "bar"},
+            hashes_by_version = {"fizz": "bar"},
+            whls = {"deadb33f": "bar"},
+        ),
+        "baz": struct(
+            index_url = "https://main.com/baz/",
+            sdists = {"deadbeef": "baz"},
+            hashes_by_version = {"fizz": "baz"},
+            whls = {"deadb33f": "baz"},
+        ),
+        "foo": struct(
+            index_url = "https://extra.com/foo/",
+            sdists = {"deadbeef": "foo"},
+            hashes_by_version = {"fizz": "foo"},
+            whls = {"deadb33f": "foo"},
+        ),
     })
 
 _tests.append(_test_simple)
 
-def _test_fail(env):
-    calls = []
-    fails = []
+def _test_index_order_does_not_depend_on_cache(env):
+    """The first declared index wins, even if a later one is cached."""
 
-    def read_simpleapi(ctx, url, attr, cache, get_auth, block):
-        _ = ctx  # buildifier: disable=unused-variable
-        _ = attr
-        _ = cache
-        _ = get_auth
-        env.expect.that_bool(block).equals(False)
-        calls.append(url)
-        if "foo" in url:
-            return struct(
-                output = "",
-                success = False,
-            )
-        if "bar" in url:
-            return struct(
-                output = "",
-                success = False,
-            )
-        else:
-            return struct(
-                output = "data from {}".format(url),
-                success = True,
-            )
+    def read_simpleapi(url, parse_index, **kwargs):
+        _ = kwargs  # @unused
+        if parse_index:
+            result = struct(success = True, output = {"foo": "/foo/"})
 
-    simpleapi_download(
-        ctx = struct(
-            os = struct(environ = {}),
-            report_progress = lambda _: None,
-        ),
+            # The default index is a cache hit and the extra index is a download
+            return result if "main" in url else struct(wait = lambda: result)
+
+        return struct(
+            output = struct(sdists = {}, whls = {}, hashes_by_version = {}),
+            success = True,
+        )
+
+    contents = simpleapi_download(
+        ctx = mocks.mctx(),
         attr = struct(
-            index_url_overrides = {
-                "foo": "invalid",
-            },
-            index_url = "main",
-            extra_index_urls = ["extra"],
-            sources = ["foo", "bar", "baz"],
+            index_url_overrides = {},
+            index_url = "https://main.com",
+            extra_index_urls = ["https://extra.com"],
+            sources = _unlocked("foo"),
             envsubst = [],
         ),
-        cache = {},
+        cache = pypi_cache(),
         parallel_download = True,
         read_simpleapi = read_simpleapi,
-        _fail = fails.append,
     )
 
-    env.expect.that_collection(fails).contains_exactly([
-        """
-Failed to download metadata of the following packages from urls:
-{
-    "foo": "invalid",
-    "bar": ["main", "extra"],
-}
+    env.expect.that_str(
+        contents["foo"].index_url,
+    ).equals("https://extra.com/foo/")
 
-If you would like to skip downloading metadata for these packages please add 'simpleapi_skip=[
-    "foo",
-    "bar",
-]' to your 'pip.parse' call.
-""",
-    ])
+_tests.append(_test_index_order_does_not_depend_on_cache)
+
+def _test_index_overrides(env):
+    calls = []
+
+    def read_simpleapi(ctx, *, url, versions, attr, cache, get_auth, block, parse_index):
+        if parse_index:
+            return struct(
+                success = True,
+                output = {
+                    # normalized
+                    "ba_z": "/ba-z/",
+                    "bar": "/bar/",
+                    "foo": "/foo-should-fail/",
+                } if "main" in url else {
+                    "foo": "/foo/",
+                },
+            )
+
+        _ = ctx, attr, cache, get_auth, versions  # buildifier: disable=unused-variable
+        env.expect.that_bool(block).equals(False)
+        calls.append(url)
+        return struct(
+            output = struct(
+                sdists = {"deadbeef": url.strip("/").split("/")[-1]},
+                whls = {"deadb33f": url.strip("/").split("/")[-1]},
+                hashes_by_version = {"fizz": url.strip("/").split("/")[-1]},
+            ),
+            success = True,
+        )
+
+    contents = simpleapi_download(
+        ctx = mocks.mctx(),
+        attr = struct(
+            index_url_overrides = {
+                "foo": "https://extra.com",
+            },
+            index_url = "https://main.com",
+            extra_index_urls = [],
+            sources = _unlocked("ba_z", "bar", "foo"),
+            envsubst = [],
+        ),
+        cache = pypi_cache(),
+        parallel_download = True,
+        read_simpleapi = read_simpleapi,
+    )
+
     env.expect.that_collection(calls).contains_exactly([
-        "invalid/foo/",
-        "main/bar/",
-        "main/baz/",
-        "invalid/foo/",
-        "extra/bar/",
+        "https://main.com/bar/",
+        "https://main.com/ba-z/",
+        "https://extra.com/foo/",
     ])
+    env.expect.that_dict(contents).contains_exactly({
+        "ba_z": struct(
+            index_url = "https://main.com/ba-z/",
+            sdists = {"deadbeef": "ba-z"},
+            hashes_by_version = {"fizz": "ba-z"},
+            whls = {"deadb33f": "ba-z"},
+        ),
+        "bar": struct(
+            index_url = "https://main.com/bar/",
+            sdists = {"deadbeef": "bar"},
+            hashes_by_version = {"fizz": "bar"},
+            whls = {"deadb33f": "bar"},
+        ),
+        "foo": struct(
+            index_url = "https://extra.com/foo/",
+            sdists = {"deadbeef": "foo"},
+            hashes_by_version = {"fizz": "foo"},
+            whls = {"deadb33f": "foo"},
+        ),
+    })
 
-_tests.append(_test_fail)
+_tests.append(_test_index_overrides)
 
 def _test_download_url(env):
     downloads = {}
+    reads = [
+        "",
+        "",
+        "",
+    ]
 
     def download(url, output, **kwargs):
         _ = kwargs  # buildifier: disable=unused-variable
@@ -152,20 +266,22 @@ def _test_download_url(env):
 
     simpleapi_download(
         ctx = struct(
-            os = struct(environ = {}),
+            getenv = {}.get,
             download = download,
             report_progress = lambda _: None,
-            read = lambda i: "contents of " + i,
+            # We will first add a download to the list, so this is a poor man's `next(foo)`
+            # implementation
+            read = lambda i: reads[len(downloads) - 1],
             path = lambda i: "path/for/" + i,
         ),
         attr = struct(
             index_url_overrides = {},
             index_url = "https://example.com/main/simple/",
             extra_index_urls = [],
-            sources = ["foo", "bar", "baz"],
+            sources = _unlocked("bar", "baz", "foo"),
             envsubst = [],
         ),
-        cache = {},
+        cache = pypi_cache(),
         parallel_download = False,
         get_auth = lambda ctx, urls, ctx_attr: struct(),
     )
@@ -180,6 +296,18 @@ _tests.append(_test_download_url)
 
 def _test_download_url_parallel(env):
     downloads = {}
+    reads = [
+        # The first read is the index which seeds the downloads later
+        """
+        <a href="/main/simple/bar/">bar</a>
+        <a href="/main/simple/baz/">baz</a>
+        <a href="/main/simple/foo/">foo</a>
+        """,
+        "",
+        "",
+        "",
+        "",
+    ]
 
     def download(url, output, **kwargs):
         _ = kwargs  # buildifier: disable=unused-variable
@@ -188,34 +316,88 @@ def _test_download_url_parallel(env):
 
     simpleapi_download(
         ctx = struct(
-            os = struct(environ = {}),
+            getenv = {}.get,
             download = download,
             report_progress = lambda _: None,
-            read = lambda i: "contents of " + i,
+            # We will first add a download to the list, so this is a poor man's `next(foo)`
+            # implementation. We use 2 because we will enqueue 2 downloads in parallel.
+            read = lambda i: reads[len(downloads) - 2],
             path = lambda i: "path/for/" + i,
         ),
         attr = struct(
             index_url_overrides = {},
-            index_url = "https://example.com/main/simple/",
-            extra_index_urls = [],
-            sources = ["foo", "bar", "baz"],
+            index_url = "https://example.com/default/simple/",
+            extra_index_urls = ["https://example.com/extra/simple/"],
+            sources = _unlocked("bar", "baz", "foo"),
             envsubst = [],
         ),
-        cache = {},
+        cache = pypi_cache(),
         parallel_download = True,
         get_auth = lambda ctx, urls, ctx_attr: struct(),
     )
 
     env.expect.that_dict(downloads).contains_exactly({
-        "https://example.com/main/simple/bar/": "path/for/https___example_com_main_simple_bar.html",
-        "https://example.com/main/simple/baz/": "path/for/https___example_com_main_simple_baz.html",
-        "https://example.com/main/simple/foo/": "path/for/https___example_com_main_simple_foo.html",
+        "https://example.com/default/simple/": "path/for/https___example_com_default_simple.html",
+        "https://example.com/extra/simple/": "path/for/https___example_com_extra_simple.html",
+        "https://example.com/extra/simple/bar/": "path/for/https___example_com_extra_simple_bar.html",
+        "https://example.com/extra/simple/baz/": "path/for/https___example_com_extra_simple_baz.html",
+        "https://example.com/extra/simple/foo/": "path/for/https___example_com_extra_simple_foo.html",
     })
 
 _tests.append(_test_download_url_parallel)
 
+def _test_download_url_parallel_with_overrides(env):
+    downloads = {}
+    reads = [
+        "",
+        "",
+        "",
+    ]
+
+    def download(url, output, **kwargs):
+        _ = kwargs  # buildifier: disable=unused-variable
+        downloads[url[0]] = output
+        return struct(wait = lambda: struct(success = True))
+
+    simpleapi_download(
+        ctx = struct(
+            getenv = {}.get,
+            download = download,
+            report_progress = lambda _: None,
+            # We will first add a download to the list, so this is a poor man's `next(foo)`
+            # implementation. We use 2 because we will enqueue 2 downloads in parallel.
+            read = lambda i: reads[len(downloads) - 2],
+            path = lambda i: "path/for/" + i,
+        ),
+        attr = struct(
+            index_url_overrides = {
+                "bar": "https://example.com/extra/simple/",
+            },
+            index_url = "https://example.com/default/simple/",
+            extra_index_urls = [],
+            sources = _unlocked("bar", "baz", "foo"),
+            envsubst = [],
+        ),
+        cache = pypi_cache(),
+        parallel_download = True,
+        get_auth = lambda ctx, urls, ctx_attr: struct(),
+    )
+
+    env.expect.that_dict(downloads).contains_exactly({
+        "https://example.com/default/simple/baz/": "path/for/https___example_com_default_simple_baz.html",
+        "https://example.com/default/simple/foo/": "path/for/https___example_com_default_simple_foo.html",
+        "https://example.com/extra/simple/bar/": "path/for/https___example_com_extra_simple_bar.html",
+    })
+
+_tests.append(_test_download_url_parallel_with_overrides)
+
 def _test_download_envsubst_url(env):
     downloads = {}
+    reads = [
+        "",
+        "",
+        "",
+    ]
 
     def download(url, output, **kwargs):
         _ = kwargs  # buildifier: disable=unused-variable
@@ -224,20 +406,22 @@ def _test_download_envsubst_url(env):
 
     simpleapi_download(
         ctx = struct(
-            os = struct(environ = {"INDEX_URL": "https://example.com/main/simple/"}),
+            getenv = {"INDEX_URL": "https://example.com/main/simple/"}.get,
             download = download,
             report_progress = lambda _: None,
-            read = lambda i: "contents of " + i,
+            # We will first add a download to the list, so this is a poor man's `next(foo)`
+            # implementation
+            read = lambda i: reads[len(downloads) - 1],
             path = lambda i: "path/for/" + i,
         ),
         attr = struct(
             index_url_overrides = {},
             index_url = "$INDEX_URL",
             extra_index_urls = [],
-            sources = ["foo", "bar", "baz"],
+            sources = _unlocked("bar", "baz", "foo"),
             envsubst = ["INDEX_URL"],
         ),
-        cache = {},
+        cache = pypi_cache(),
         parallel_download = False,
         get_auth = lambda ctx, urls, ctx_attr: struct(),
     )
@@ -250,15 +434,295 @@ def _test_download_envsubst_url(env):
 
 _tests.append(_test_download_envsubst_url)
 
-def _test_strip_empty_path_segments(env):
-    env.expect.that_str(strip_empty_path_segments("no/scheme//is/unchanged")).equals("no/scheme//is/unchanged")
-    env.expect.that_str(strip_empty_path_segments("scheme://with/no/empty/segments")).equals("scheme://with/no/empty/segments")
-    env.expect.that_str(strip_empty_path_segments("scheme://with//empty/segments")).equals("scheme://with/empty/segments")
-    env.expect.that_str(strip_empty_path_segments("scheme://with///multiple//empty/segments")).equals("scheme://with/multiple/empty/segments")
-    env.expect.that_str(strip_empty_path_segments("scheme://with//trailing/slash/")).equals("scheme://with/trailing/slash/")
-    env.expect.that_str(strip_empty_path_segments("scheme://with/trailing/slashes///")).equals("scheme://with/trailing/slashes/")
+def _no_network(*args):
+    fail("Unexpected download: {}".format(args[1]))
 
-_tests.append(_test_strip_empty_path_segments)
+def _download(mctx, sources, cache, index_url = _MAIN, extra = [_EXTRA]):
+    return simpleapi_download(
+        ctx = mctx,
+        attr = struct(
+            index_url_overrides = {},
+            index_url = index_url,
+            extra_index_urls = extra,
+            sources = sources,
+            envsubst = ["MIRROR"],
+        ),
+        cache = cache,
+        parallel_download = False,
+        get_auth = lambda ctx, urls, ctx_attr: {},
+    )
+
+def _run(env, sources, want, want_facts, pages = _PAGES, facts = {}, **kwargs):
+    """Check a cold evaluation and then a warm one that makes no index calls."""
+    for downloads in [pages, {"*": _no_network}]:
+        mctx = mocks.mctx(
+            facts = facts,
+            environ = {"MIRROR": _MIRROR},
+            mock_downloads = downloads,
+        )
+        cache = pypi_cache(mctx = mctx)
+        got = _download(mctx, sources, cache, **kwargs)
+        env.expect.that_dict(got).contains_exactly(want)
+        env.expect.that_dict(cache.get_facts()).contains_exactly(want_facts)
+        facts = want_facts
+
+def _dist(digest, url, version = "1.0"):
+    return struct(
+        # str: canonical `<algo>:<digest>` hash.
+        digest = digest,
+        # str: distribution filename derived from `url`.
+        filename = url.rpartition("/")[2],
+        # str: package version string.
+        version = version,
+        # str: PEP 658 metadata URL.
+        metadata_url = "",
+        # str: PEP 658 metadata sha256.
+        metadata_sha256 = "",
+        # str: distribution URL, absolute or relative to the package page.
+        url = url,
+        # str | None: yank reason if yanked, else None.
+        yanked = None,
+    )
+
+def _sources(index_url, *dists):
+    whls = {}
+    sdists = {}
+    hashes_by_version = {}
+    for d in dists:
+        if d.filename.endswith(".whl"):
+            whls[d.digest] = d
+        else:
+            sdists[d.digest] = d
+        hashes_by_version.setdefault(d.version, []).append(d.digest)
+
+    return struct(
+        # str: package page URL on the primary index.
+        index_url = index_url,
+        # dict[str, struct]: mapping from digest to sdist distribution struct.
+        sdists = sdists,
+        # dict[str, struct]: mapping from digest to wheel distribution struct.
+        whls = whls,
+        # dict[str, list[str]]: mapping from version to sorted digests.
+        hashes_by_version = {
+            v: sorted(digests)
+            for v, digests in hashes_by_version.items()
+        },
+    )
+
+def _cpu_dist():
+    return _dist(_FOO_CPU_WHL, _CPU_URL)
+
+def _sdist():
+    return _dist(_FOO_SDIST, _SDIST_URL)
+
+def _whl_dist():
+    return _dist(_FOO_WHL, _WHL_URL)
+
+def _facts(*facts):
+    result = {"fact_version": "v4"}
+    for f in facts:
+        result.update(f)
+    return result
+
+def _test_locked_reads_only_facts(env):
+    """Each locked hash comes from the first index that serves it.
+
+    The files from the other indexes have absolute URLs and the second
+    evaluation makes no index calls.
+    """
+    _run(
+        env,
+        {
+            "bar": {"2.0": [_BAR_WHL]},
+            "foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_SDIST, _FOO_WHL])},
+        },
+        want = {
+            "bar": _sources(_MAIN + "/bar/", _dist(
+                _BAR_WHL,
+                "https://files.example/bar-2.0-py3-none-any.whl",
+                version = "2.0",
+            )),
+            "foo": _sources(
+                _EXTRA + "/foo/",
+                _cpu_dist(),
+                _sdist(),
+                _dist(_FOO_WHL, "https://main.example/files/" + _WHL_FILENAME),
+            ),
+        },
+        want_facts = _facts(
+            {
+                "bar@{}@{}".format(_BAR_WHL, _MAIN): (
+                    "https://files.example/bar-2.0-py3-none-any.whl"
+                ),
+                "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,
+            },
+            _SDIST_FACT,
+            _WHL_FACT,
+        ),
+    )
+
+_tests.append(_test_locked_reads_only_facts)
+
+def _test_locked_refetches_missing_facts(env):
+    """A new hash or the facts of an index that is not configured refetch."""
+    _run(
+        env,
+        {"foo": {"1.1": [_FOO_NEW_WHL]}},
+        facts = _facts(_SDIST_FACT, _WHL_FACT),
+        extra = [],
+        want = {"foo": _sources(_MAIN + "/foo/", _dist(
+            _FOO_NEW_WHL,
+            "https://files.example/foo-1.1-py3-none-any.whl",
+            version = "1.1",
+        ))},
+        want_facts = _facts({
+            "foo@{}@{}".format(_FOO_NEW_WHL, _MAIN): (
+                "https://files.example/foo-1.1-py3-none-any.whl"
+            ),
+        }),
+    )
+    _run(
+        env,
+        {"foo": {"1.0": [_FOO_WHL]}},
+        facts = _facts({"foo@{}@https://old/simple".format(_FOO_WHL): "x"}),
+        extra = [],
+        want = {"foo": _sources(_MAIN + "/foo/", _whl_dist())},
+        want_facts = _facts(_WHL_FACT),
+    )
+
+_tests.append(_test_locked_refetches_missing_facts)
+
+def _test_locked_hubs_with_different_indexes(env):
+    """Hubs that serve the same hash from different indexes keep their facts."""
+    sources = {"foo": {"1.0": [_FOO_WHL]}}
+    facts = {}
+    for downloads in [_PAGES, {"*": _no_network}]:
+        mctx = mocks.mctx(facts = facts, mock_downloads = downloads)
+        cache = pypi_cache(mctx = mctx)
+        for index_url in [_MAIN, _MIRROR]:
+            _download(mctx, sources, cache, index_url = index_url, extra = [])
+
+        facts = _facts(_WHL_FACT, {
+            "foo@{}@{}".format(_FOO_WHL, _MIRROR): "/files/" + _WHL_FILENAME,
+        })
+        env.expect.that_dict(cache.get_facts()).contains_exactly(facts)
+
+_tests.append(_test_locked_hubs_with_different_indexes)
+
+def _test_locked_empty_index_root(env):
+    """An index root page without packages does not stop the evaluation."""
+    pages = dict(_PAGES)
+    pages[_EXTRA + "/"] = ""
+    _run(
+        env,
+        {"foo": {"1.0": sorted([_FOO_SDIST, _FOO_WHL])}},
+        pages = pages,
+        want = {"foo": _sources(_MAIN + "/foo/", _sdist(), _whl_dist())},
+        want_facts = _facts(_SDIST_FACT, _WHL_FACT),
+    )
+
+_tests.append(_test_locked_empty_index_root)
+
+def _test_locked_failed_later_page(env):
+    """A page that fails on a later index keeps the hashes found earlier.
+
+    The missing hash is not stored, so that the next evaluation retries it.
+    """
+    pages = dict(_PAGES)
+    pages.pop(_MAIN + "/foo/")
+    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
+    cache = pypi_cache(mctx = mctx)
+    got = _download(mctx, {"foo": {"1.0": [_FOO_CPU_WHL, _FOO_WHL]}}, cache)
+
+    env.expect.that_dict(got).contains_exactly({
+        "foo": _sources(_EXTRA + "/foo/", _cpu_dist()),
+    })
+    env.expect.that_dict(cache.get_facts()).contains_exactly(_facts({
+        "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,
+    }))
+
+_tests.append(_test_locked_failed_later_page)
+
+def _test_locked_template_index(env):
+    """The facts store the index template and URLs relative to its host.
+
+    The files are joined with the resolved URL, because the template is not
+    a valid base URL.
+    """
+    _run(
+        env,
+        {"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])}},
+        extra = [_EXTRA, "$MIRROR"],
+        want = {"foo": _sources(
+            _EXTRA + "/foo/",
+            _cpu_dist(),
+            _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL_FILENAME),
+        )},
+        want_facts = _facts({
+            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL_FILENAME,
+            "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,
+        }),
+    )
+
+_tests.append(_test_locked_template_index)
+
+def _test_locked_template_primary_index(env):
+    """The files of a template primary index are joined with its resolved URL.
+
+    The facts still store the template and the URL relative to its host.
+    """
+    _run(
+        env,
+        {"foo": {"1.0": [_FOO_WHL]}},
+        index_url = "$MIRROR",
+        extra = [],
+        want = {"foo": _sources(
+            "$MIRROR/foo/",
+            _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL_FILENAME),
+        )},
+        want_facts = _facts({
+            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL_FILENAME,
+        }),
+    )
+
+_tests.append(_test_locked_template_primary_index)
+
+def _test_unlocked_partial_extra_index_reads_only_facts(env):
+    """The packages that are not on an index are stored as facts.
+
+    The requirements have no hashes. See
+    https://github.com/bazel-contrib/rules_python/issues/4581.
+    """
+    _run(
+        env,
+        {"bar": {"2.0": []}, "foo": {"1.0+cpu": []}},
+        want = {
+            "bar": _sources(_MAIN + "/bar/", _dist(
+                _BAR_WHL,
+                "https://files.example/bar-2.0-py3-none-any.whl",
+                version = "2.0",
+            )),
+            "foo": _sources(
+                _EXTRA + "/foo/",
+                _dist(_FOO_CPU_WHL, _CPU_URL, version = "1.0+cpu"),
+            ),
+        },
+        want_facts = {
+            "bar@https://extra.example/simple/": "",
+            "bar@https://main.example/simple": {
+                "https://files.example/bar-2.0-py3-none-any.whl": _BAR_WHL,
+            },
+            "bar@https://main.example/simple/": "/simple/bar/",
+            "fact_version": "v4",
+            "foo@https://extra.example/simple": {
+                "../../files/foo-1.0+cpu-py3-none-any.whl": _FOO_CPU_WHL,
+            },
+            "foo@https://extra.example/simple/": "/simple/foo/",
+            "foo@https://main.example/simple/": "/simple/foo/",
+        },
+    )
+
+_tests.append(_test_unlocked_partial_extra_index_reads_only_facts)
 
 def simpleapi_download_test_suite(name):
     """Create the test suite.

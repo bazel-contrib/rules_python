@@ -34,7 +34,11 @@ def _create_parser() -> "argparse.Namespace":
 
     parser.add_argument("--persistent_worker", action="store_true")
     parser.add_argument("--log_level", default="ERROR")
-    parser.add_argument("--worker_impl", default="async")
+    # Bazel workers use anonymous pipes for stdio, which don't support
+    # overlapped I/O required by asyncio on Windows.
+    parser.add_argument(
+        "--worker_impl", default="serial" if sys.platform == "win32" else "async"
+    )
     return parser
 
 
@@ -79,7 +83,7 @@ JsonWorkResponse = object
 class _SerialPersistentWorker:
     """Simple, synchronous, serial persistent worker."""
 
-    def __init__(self, instream: "typing.TextIO", outstream: "typing.TextIO"):
+    def __init__(self, instream: "typing.TextIO", outstream: "typing.TextIO"):  # noqa: F821
         self._instream = instream
         self._outstream = outstream
         self._parser = _create_parser()
@@ -148,7 +152,7 @@ class _SerialPersistentWorker:
 class _AsyncPersistentWorker:
     """Asynchronous, concurrent, persistent worker."""
 
-    def __init__(self, reader: "typing.TextIO", writer: "typing.TextIO"):
+    def __init__(self, reader: "typing.TextIO", writer: "typing.TextIO"):  # noqa: F821
         self._reader = reader
         self._writer = writer
         self._parser = _create_parser()
@@ -156,16 +160,20 @@ class _AsyncPersistentWorker:
         self._task_to_request_id = {}
 
     @classmethod
-    async def main(cls, instream: "typing.TextIO", outstream: "typing.TextIO") -> None:
+    async def main(cls, instream: "typing.TextIO", outstream: "typing.TextIO") -> None:  # noqa: F821
         reader, writer = await cls._connect_streams(instream, outstream)
         await cls(reader, writer).run()
 
     @classmethod
     async def _connect_streams(
-        cls, instream: "typing.TextIO", outstream: "typing.TextIO"
+        cls,
+        instream: "typing.TextIO",  # noqa: F821
+        outstream: "typing.TextIO",  # noqa: F821
     ) -> "tuple[asyncio.StreamReader, asyncio.StreamWriter]":
         loop = asyncio.get_event_loop()
-        reader = asyncio.StreamReader()
+        # Cap reader at 4 MiB, leaving enough headroom over the default 64 KiB
+        # for request lines with numerous inputs (~470 KiB as of CPython 3.11).
+        reader = asyncio.StreamReader(limit=1 << 22)
         protocol = asyncio.StreamReaderProtocol(reader)
         await loop.connect_read_pipe(lambda: protocol, instream)
 
@@ -214,7 +222,7 @@ class _AsyncPersistentWorker:
             # We don't send a response because we assume the request that
             # triggered cancelling sent the response
             raise
-        except:
+        except Exception:
             _logger.exception("Unhandled error: request=%s", request)
             self._send_response(
                 {

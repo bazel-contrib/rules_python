@@ -6,14 +6,38 @@ if [[ -n "${RULES_PYTHON_BOOTSTRAP_VERBOSE:-}" ]]; then
   set -x
 fi
 
-# runfiles-relative path
+# Creates a symlink. If the symlink already exists, it is tolerated to avoid
+# race conditions during startup.
+function _symlink() {
+  local target="$1"
+  local link="$2"
+  if ln -s "$target" "$link" 2>/dev/null; then
+    return 0
+  fi
+  # If it failed, maybe it already exists because of a race.
+  if [[ -L "$link" || -e "$link" ]]; then
+    return 0
+  fi
+  # If it doesn't exist, maybe we don't have write permission in the directory.
+  local dir
+  dir=$(dirname "$link")
+  if [[ ! -w "$dir" ]]; then
+    echo >&2 "ERROR: Cannot create symlink $link: Directory $dir is not writable"
+  else
+    echo >&2 "ERROR: Failed to create symlink $link -> $target"
+  fi
+  return 1
+}
+
+
+# runfiles-root-relative path
 STAGE2_BOOTSTRAP="%stage2_bootstrap%"
 
-# runfiles-relative path to python interpreter to use.
+# runfiles-root-relative path to python interpreter to use.
 # This is the `bin/python3` path in the binary's venv.
 PYTHON_BINARY='%python_binary%'
 # The path that PYTHON_BINARY should symlink to.
-# runfiles-relative path, absolute path, or single word.
+# runfiles-root-relative path, absolute path, or single word.
 # Only applicable for zip files or when venv is recreated at runtime.
 PYTHON_BINARY_ACTUAL="%python_binary_actual%"
 
@@ -36,13 +60,95 @@ declare -a INTERPRETER_ARGS_FROM_TARGET=(
 %interpreter_args%
 )
 
+# LINT.IfChange(process_identity)
+# Prints an identifier for a running process that changes if the PID is reused,
+# or nothing once the process has exited. A zombie counts as exited, so it
+# doesn't matter whether the caller has reaped it yet.
+process_identity() {
+  local stat fields
+  if [[ -r "/proc/$1/stat" ]]; then
+    stat=$(< "/proc/$1/stat") || return 0
+    # The command name is in parentheses and may contain spaces, so split the
+    # fields after the last ")": field 3 (state) through field 22 (start time).
+    # -r: raw input (no backslash escapes); -a: split into array (Bash builtin).
+    read -r -a fields <<< "${stat##*) }"
+    if [[ "${fields[0]}" != "Z" ]]; then
+      echo "${fields[19]}"
+    fi
+  # -o (--format), -p (--pid): short flags for BSD/macOS ps compatibility.
+  elif command -v ps >/dev/null 2>&1 &&
+       stat=$(ps -o stat=,lstart= -p "$1" 2>/dev/null); then
+    # Strip leading whitespace, then print lstart after the stat column.
+    stat="${stat#"${stat%%[![:space:]]*}"}"
+    if [[ -n "$stat" && "$stat" != Z* ]]; then
+      echo "${stat#* }"
+    fi
+  # -0: check process existence without sending a signal.
+  elif kill -0 "$1" 2>/dev/null; then
+    echo "running"
+  fi
+}
+# LINT.ThenChange(//python/private/zipapp/zip_shell_template.sh:process_identity)
+
 if [[ "$IS_ZIPFILE" == "1" ]]; then
+  # LINT.IfChange(zip_extract_watcher)
   # NOTE: Macs have an old version of mktemp, so we must use only the
   # minimal functionality of it.
-  zip_dir=$(mktemp -d)
-
-  if [[ -n "$zip_dir" && -z "${RULES_PYTHON_BOOTSTRAP_VERBOSE:-}" ]]; then
+  # Short flags for BSD/macOS portability: mktemp -d (--directory),
+  # rm -fr (--force --recursive), unzip -q (quiet; no long option).
+  launcher_pid=$$
+  launcher_identity=""
+  if [[ -z "${RULES_PYTHON_BOOTSTRAP_VERBOSE:-}" ]]; then
+    launcher_identity=$(process_identity "$launcher_pid")
+  fi
+  if [[ -n "$launcher_identity" ]]; then
+    # A detached watcher creates the extraction directory, prints its path,
+    # and removes the directory once this PID exits. exec below replaces this
+    # shell with the Python process, which keeps the PID but not the EXIT trap.
+    # Because the directory only exists once the watcher is running, it's
+    # removed even if this process is killed at any point, including while
+    # unzipping and with SIGKILL. The watcher is double-forked so it isn't a
+    # child of the Python process, and after printing the path it doesn't hold
+    # this process's stdio open. It stays in the caller's process group, so it
+    # ignores the signals sent to a whole group (e.g. Ctrl-C in a terminal) and
+    # exits on its own once the process is gone. Unlike the implicit SIGINT
+    # ignore for background jobs, `trap ''` also applies to the commands it
+    # runs. It ignores SIGPIPE because this process may be gone before it reads
+    # the path.
+    zip_dir=$( ( (
+      trap '' INT QUIT HUP TERM PIPE
+      dir=$(mktemp -d) || exit 1
+      echo "$dir" || true
+      exec >/dev/null
+      while [[ "$(process_identity "$launcher_pid")" == "$launcher_identity" ]]; do
+        sleep 1
+      done
+      # If this process was killed while unzipping, unzip may still be adding
+      # files, so retry until the directory is gone. unzip can't create it
+      # again: it extracts relative to its working directory, which is the
+      # directory.
+      for _ in {1..60}; do
+        rm -fr "$dir" && break
+        sleep 1
+      done
+    ) </dev/null 2>/dev/null & ) )
+    if [[ -z "$zip_dir" ]]; then
+      echo >&2 "Failed to create a temporary directory to extract the zip into"
+      exit 1
+    fi
+    # Also remove the directory right away if startup fails before exec.
     trap 'rm -fr "$zip_dir"' EXIT
+  else
+    # Keep the extracted files for debugging when verbose, or fall back to the
+    # EXIT trap if process_identity is unavailable.
+    zip_dir=$(mktemp -d)
+    if [[ -n "$zip_dir" && -z "${RULES_PYTHON_BOOTSTRAP_VERBOSE:-}" ]]; then
+      trap 'rm -fr "$zip_dir"' EXIT
+    fi
+  fi
+  zip_file="$0"
+  if [[ "$zip_file" != /* ]]; then
+    zip_file="$PWD/$zip_file"
   fi
   # unzip emits a warning and exits with code 1 when there is extraneous data,
   # like this bootstrap prelude code, but otherwise successfully extracts, so
@@ -50,7 +156,10 @@ if [[ "$IS_ZIPFILE" == "1" ]]; then
   # The alternative requires having to copy ourselves elsewhere with the prelude
   # stripped (because zip can't extract from a stream). We avoid that because
   # it's wasteful.
-  ( unzip -q -d "$zip_dir" "$0" 2>/dev/null || true )
+  # Extract relative to the directory, so that if this process is killed, an
+  # orphaned unzip can't recreate the directory after the watcher removes it.
+  ( cd "$zip_dir" && unzip -q "$zip_file" 2>/dev/null || true )
+  # LINT.ThenChange(//python/private/zipapp/zip_shell_template.sh:zip_extract_watcher)
 
   RUNFILES_DIR="$zip_dir/runfiles"
   if [[ ! -d "$RUNFILES_DIR" ]]; then
@@ -85,9 +194,9 @@ else
       stub_filename="$PWD/$stub_filename"
     fi
     while true; do
-      module_space="${stub_filename}.runfiles"
-      if [[ -d "$module_space" ]]; then
-        echo "$module_space"
+      runfiles_root="${stub_filename}.runfiles"
+      if [[ -d "$runfiles_root" ]]; then
+        echo "$runfiles_root"
         return 0
       fi
       if [[ "$stub_filename" == *.runfiles/* ]]; then
@@ -97,16 +206,16 @@ else
       if [[ ! -L "$stub_filename" ]]; then
         break
       fi
-      stub_filename=$(readlink $stub_filename)
+      stub_filename=$(readlink "$stub_filename")
     done
     echo >&2 "Unable to find runfiles directory for $1"
     exit 1
   }
-  RUNFILES_DIR=$(find_runfiles_root $0)
+  RUNFILES_DIR=$(find_runfiles_root "$0")
 fi
 
-if [[ -n "$RULES_PYTHON_TESTING_TELL_MODULE_SPACE" ]]; then
-  export RULES_PYTHON_TESTING_MODULE_SPACE="$RUNFILES_DIR"
+if [[ -n "$RULES_PYTHON_TESTING_TELL_RUNFILES_ROOT" ]]; then
+  export RULES_PYTHON_TESTING_RUNFILES_ROOT="$RUNFILES_DIR"
 fi
 
 function find_python_interpreter() {
@@ -124,15 +233,21 @@ function find_python_interpreter() {
   fi
 }
 
-python_exe=$(find_python_interpreter $RUNFILES_DIR $PYTHON_BINARY)
+python_exe=$(find_python_interpreter "$RUNFILES_DIR" "$PYTHON_BINARY")
 
 # Zip files have to re-create the venv bin/python3 symlink because they
 # don't contain it already.
 if [[ "$IS_ZIPFILE" == "1" ]]; then
-  use_exec=0
+  if [[ -n "$launcher_identity" || -n "${RULES_PYTHON_BOOTSTRAP_VERBOSE:-}" ]]; then
+    # The detached watcher started above owns cleanup after exec replaces this
+    # bootstrap (or verbose mode intentionally keeps the directory).
+    use_exec=1
+  else
+    use_exec=0
+  fi
   # It should always be under runfiles, but double check this. We don't
   # want to accidentally create symlinks elsewhere.
-  if [[ "$python_exe" != $RUNFILES_DIR/* ]]; then
+  if [[ "$python_exe" != "$RUNFILES_DIR"/* ]]; then
     echo >&2 "ERROR: Program's venv binary not under runfiles: $python_exe"
     exit 1
   fi
@@ -152,15 +267,15 @@ if [[ "$IS_ZIPFILE" == "1" ]]; then
     fi
   fi
   # The bin/ directory may not exist if it is empty.
-  mkdir -p "$(dirname $python_exe)"
-  ln -s "$symlink_to" "$python_exe"
+  mkdir -p "$(dirname "$python_exe")"
+  _symlink "$symlink_to" "$python_exe"
 elif [[ "$RECREATE_VENV_AT_RUNTIME" == "1" ]]; then
   if [[ -n "$RULES_PYTHON_EXTRACT_ROOT" ]]; then
     use_exec=1
     # Use our runfiles path as a unique, reusable, location for the
     # binary-specific venv being created.
-    venv="$RULES_PYTHON_EXTRACT_ROOT/$(dirname $(dirname $PYTHON_BINARY))"
-    mkdir -p $RULES_PYTHON_EXTRACT_ROOT
+    venv="$RULES_PYTHON_EXTRACT_ROOT/$(dirname "$(dirname "$PYTHON_BINARY")")"
+    mkdir -p "$RULES_PYTHON_EXTRACT_ROOT"
   else
     # Re-exec'ing can't be used because we have to clean up the temporary
     # venv directory that is created.
@@ -172,7 +287,7 @@ elif [[ "$RECREATE_VENV_AT_RUNTIME" == "1" ]]; then
   fi
 
   # Match the basename; some tools, e.g. pyvenv key off the executable name
-  python_exe="$venv/bin/$(basename $PYTHON_BINARY_ACTUAL)"
+  python_exe="$venv/bin/$(basename "$PYTHON_BINARY_ACTUAL")"
 
   if [[ ! -e "$python_exe" ]]; then
     if [[ "$PYTHON_BINARY_ACTUAL" == /* ]]; then
@@ -191,7 +306,7 @@ elif [[ "$RECREATE_VENV_AT_RUNTIME" == "1" ]]; then
       fi
     fi
 
-    runfiles_venv="$RUNFILES_DIR/$(dirname $(dirname $PYTHON_BINARY))"
+    runfiles_venv="$RUNFILES_DIR/$(dirname "$(dirname "$PYTHON_BINARY")")"
     # When RESOLVE_PYTHON_BINARY_AT_RUNTIME is true, it means the toolchain
     # has thrown two complications at us:
     # 1. The build-time assumption of the Python version may not match the
@@ -211,7 +326,7 @@ elif [[ "$RECREATE_VENV_AT_RUNTIME" == "1" ]]; then
         read -r resolved_py_exe
         read -r resolved_site_packages
       } < <("$python_exe_actual" -I <<EOF
-import sys, site, os
+import sys, site
 print(sys.executable)
 print(site.getsitepackages(["$venv"])[-1])
 EOF
@@ -226,16 +341,16 @@ EOF
     fi
 
     mkdir -p "$venv/bin"
-    ln -s "$python_exe_actual" "$python_exe"
+    _symlink "$python_exe_actual" "$python_exe"
 
     if [[ ! -e "$venv_site_packages" ]]; then
-      mkdir -p $(dirname $venv_site_packages)
-      ln -s "$runfiles_venv_site_packages" "$venv_site_packages"
+      mkdir -p "$(dirname "$venv_site_packages")"
+      _symlink "$runfiles_venv_site_packages" "$venv_site_packages"
     fi
   fi
 
   if [[ ! -e "$venv/pyvenv.cfg" ]]; then
-    ln -s "$runfiles_venv/pyvenv.cfg" "$venv/pyvenv.cfg"
+    _symlink "$runfiles_venv/pyvenv.cfg" "$venv/pyvenv.cfg"
   fi
 else
   use_exec=1
@@ -246,7 +361,7 @@ fi
 if [[ ! -x "$python_exe" ]]; then
   if [[ ! -e "$python_exe" ]]; then
     echo >&2 "ERROR: Python interpreter not found: $python_exe"
-    ls -l $python_exe >&2
+    ls -l "$python_exe" >&2
     exit 1
   elif [[ ! -x "$python_exe" ]]; then
     echo >&2 "ERROR: Python interpreter not executable: $python_exe"
@@ -273,10 +388,6 @@ if [[ -z "${PYTHONSAFEPATH+x}" ]]; then
   interpreter_env+=("PYTHONSAFEPATH=${PYTHONSAFEPATH-1}")
 fi
 
-if [[ "$IS_ZIPFILE" == "1" ]]; then
-  interpreter_args+=("-XRULES_PYTHON_ZIP_DIR=$zip_dir")
-fi
-
 if [[ -n "${RULES_PYTHON_ADDITIONAL_INTERPRETER_ARGS}" ]]; then
   read -a additional_interpreter_args <<< "${RULES_PYTHON_ADDITIONAL_INTERPRETER_ARGS}"
   interpreter_args+=("${additional_interpreter_args[@]}")
@@ -285,8 +396,14 @@ fi
 
 export RUNFILES_DIR
 
+if command -v env >/dev/null 2>&1; then
+  ENV_CMD="env"
+else
+  ENV_CMD="/usr/bin/env"
+fi
+
 command=(
-  env
+  "$ENV_CMD"
   "${interpreter_env[@]}"
   "$python_exe"
   "${interpreter_args[@]}"
@@ -303,8 +420,8 @@ command=(
 # for more information.
 #
 # However, we can't use exec when there is cleanup to do afterwards. Control
-# must return to this process so it can run the trap handlers. Such cases
-# occur when zip mode or recreate_venv_at_runtime creates temporary files.
+# must return to this process so it can run the trap handlers. This case
+# occurs when recreate_venv_at_runtime creates a temporary venv.
 if [[ "$use_exec" == "0" ]]; then
   "${command[@]}"
   exit $?

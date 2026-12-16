@@ -45,23 +45,27 @@ class PipInstallTest(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        self.assertEqual(proc.stdout.decode("utf-8").strip(), "yamllint 1.28.0")
+        self.assertEqual(proc.stdout.decode("utf-8").strip(), "yamllint 1.38.0")
 
     def test_data(self):
         actual = os.environ.get("WHEEL_DATA_CONTENTS")
         self.assertIsNotNone(actual)
-        actual = self._remove_leading_dirs(actual.split(" "))
+        actual = set(self._remove_leading_dirs(actual.split(" ")))
 
-        self.assertListEqual(
-            actual,
-            [
-                "data/share/doc/packages/s3cmd/INSTALL.md",
-                "data/share/doc/packages/s3cmd/LICENSE",
-                "data/share/doc/packages/s3cmd/NEWS",
-                "data/share/doc/packages/s3cmd/README.md",
-                "data/share/man/man1/s3cmd.1",
-            ],
-        )
+        s3cmd_bin = "bin/s3cmd"
+        if os.name == "nt":
+            s3cmd_bin += ".bat"
+
+        expected = {
+            s3cmd_bin,
+            "data/share/doc/packages/s3cmd/INSTALL.md",
+            "data/share/doc/packages/s3cmd/LICENSE",
+            "data/share/doc/packages/s3cmd/NEWS",
+            "data/share/doc/packages/s3cmd/README.md",
+            "data/share/man/man1/s3cmd.1",
+        }
+
+        self.assertEqual(actual, expected)
 
     def test_dist_info(self):
         actual = os.environ.get("WHEEL_DIST_INFO_CONTENTS")
@@ -70,12 +74,13 @@ class PipInstallTest(unittest.TestCase):
         self.assertListEqual(
             actual,
             [
-                "site-packages/requests-2.25.1.dist-info/INSTALLER",
-                "site-packages/requests-2.25.1.dist-info/LICENSE",
-                "site-packages/requests-2.25.1.dist-info/METADATA",
-                "site-packages/requests-2.25.1.dist-info/RECORD",
-                "site-packages/requests-2.25.1.dist-info/WHEEL",
-                "site-packages/requests-2.25.1.dist-info/top_level.txt",
+                "site-packages/requests-2.34.2.dist-info/INSTALLER",
+                "site-packages/requests-2.34.2.dist-info/METADATA",
+                "site-packages/requests-2.34.2.dist-info/RECORD",
+                "site-packages/requests-2.34.2.dist-info/WHEEL",
+                "site-packages/requests-2.34.2.dist-info/licenses/LICENSE",
+                "site-packages/requests-2.34.2.dist-info/licenses/NOTICE",
+                "site-packages/requests-2.34.2.dist-info/top_level.txt",
             ],
         )
 

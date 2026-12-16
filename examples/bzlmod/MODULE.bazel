@@ -12,12 +12,9 @@ local_path_override(
     path = "../..",
 )
 
-# (py_proto_library specific) Add the protobuf library for well-known types (e.g. `Any`, `Timestamp`, etc)
-bazel_dep(name = "protobuf", version = "27.0", repo_name = "com_google_protobuf")
-
 # Only needed to make rules_python's CI happy. rules_java 8.3.0+ is needed so
 # that --java_runtime_version=remotejdk_11 works with Bazel 8.
-bazel_dep(name = "rules_java", version = "8.3.1")
+bazel_dep(name = "rules_java", version = "8.16.1")
 
 # Only needed to make rules_python's CI happy. A test verifies that
 # MODULE.bazel.lock is cross-platform friendly, and there are transitive
@@ -25,24 +22,30 @@ bazel_dep(name = "rules_java", version = "8.3.1")
 # were fixed.
 bazel_dep(name = "rules_rust", version = "0.67.0")
 
+# Adopt migration away from legacy __init__.py generation.
+rules_python_config = use_extension("@rules_python//python/extensions:config.bzl", "config")
+rules_python_config.explicit_init_py(default = True)
+
 # We next initialize the python toolchain using the extension.
 # You can set different Python versions in this block.
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.defaults(
     # Use python.defaults if you have defined multiple toolchain versions.
-    python_version = "3.9",
+    python_version = "3.12",
     python_version_env = "BAZEL_PYTHON_VERSION",
 )
 python.toolchain(
     configure_coverage_tool = True,
-    python_version = "3.9",
+    python_version = "3.14",
 )
-
-# We are also using a second version of Python in this project.
-# Typically you will only need a single version of Python, but
-# If you need a different vesion we support more than one.
-# Note: we do not supporting using multiple pip extensions, this is
-# work in progress.
+python.toolchain(
+    configure_coverage_tool = True,
+    python_version = "3.13",
+)
+python.toolchain(
+    configure_coverage_tool = True,
+    python_version = "3.12",
+)
 python.toolchain(
     configure_coverage_tool = True,
     python_version = "3.10",
@@ -55,7 +58,7 @@ python.override(
     # require versions not listed here.
     # available_python_versions = [
     #     "3.10.9",
-    #     "3.9.19",
+    #     "3.10.19",
     #     # The following is used by the `other_module` and we need to include it here
     #     # as well.
     #     "3.11.8",
@@ -64,7 +67,7 @@ python.override(
     # instead of rules_python's defaulting to the latest available version,
     # controls what full version is used when `3.x` is requested.
     minor_mapping = {
-        "3.9": "3.9.25",
+        "3.10": "3.10.20",
     },
 )
 
@@ -99,11 +102,18 @@ python.single_version_platform_override(
 
 # You only need to load this repositories if you are using multiple Python versions.
 # See the tests folder for various examples on using multiple Python versions.
-# The names "python_3_9" and "python_3_10" are autmatically created by the repo
+# The names "python_3_10" and "python_3_11" are autmatically created by the repo
 # rules based on the `python_version` arg values.
-use_repo(python, "python_3_10", "python_3_9", "python_versions", "pythons_hub")
+use_repo(
+    python,
+    "python_3_10",
+    "python_3_12",
+    "python_3_13",
+    "python_3_14",
+    "python_versions",
+    "pythons_hub",
+)
 
-# EXPERIMENTAL: This is experimental and may be changed or removed without notice
 uv = use_extension(
     "@rules_python//python/uv:uv.bzl",
     "uv",
@@ -111,7 +121,7 @@ uv = use_extension(
     # module is used elsewhere.
     dev_dependency = True,
 )
-uv.configure(version = "0.6.2")
+uv.configure(version = "0.13.5")
 
 # This extension allows a user to create modifications to how rules_python
 # creates different wheel repositories.  Different attributes allow the user
@@ -186,18 +196,6 @@ pip.default(
 pip.parse(
     # We can use `envsubst in the above
     envsubst = ["PIP_INDEX_URL"],
-    # Use the bazel downloader to query the simple API for downloading the sources
-    # Note, that we can use envsubst for this value.
-    experimental_index_url = "${PIP_INDEX_URL:-https://pypi.org/simple}",
-    # One can also select a particular index for a particular package.
-    # This ensures that the setup is resistant against confusion attacks.
-    # experimental_index_url_overrides = {
-    #    "my_package": "https://different-index-url.com",
-    # },
-    # Or you can specify extra indexes like with `pip`:
-    # experimental_extra_index_urls = [
-    #    "https://different-index-url.com",
-    # ],
     experimental_requirement_cycles = {
         "sphinx": [
             "sphinx",
@@ -211,36 +209,19 @@ pip.parse(
     extra_hub_aliases = {
         "wheel": ["generated_file"],
     },
-    hub_name = "pip",
-    python_version = "3.9",
-    requirements_lock = "requirements_lock_3_9.txt",
-    # These modifications were created above and we
-    # are providing pip.parse with the label of the mod
-    # and the name of the wheel.
-    whl_modifications = {
-        "@whl_mods_hub//:requests.json": "requests",
-        "@whl_mods_hub//:wheel.json": "wheel",
-    },
-)
-pip.parse(
-    experimental_requirement_cycles = {
-        "sphinx": [
-            "sphinx",
-            "sphinxcontrib-qthelp",
-            "sphinxcontrib-htmlhelp",
-            "sphinxcontrib-devhelp",
-            "sphinxcontrib-applehelp",
-            "sphinxcontrib-serializinghtml",
-        ],
-    },
+    extra_pip_args = [
+        # Use the bazel downloader to query the simple API for downloading the sources
+        # Note, that we can use envsubst for this value.
+        # One can also select a particular index for a particular package.
+        # This ensures that the setup is resistant against confusion attacks.
+        # experimental_index_url_overrides = {
+        #    "my_package": "https://different-index-url.com",
+        # },
+        "--index-url=${PIP_INDEX_URL:-https://pypi.org/simple}",
+    ],
     hub_name = "pip",
     python_version = "3.10",
-    # The requirements files for each platform that we want to support.
-    requirements_by_platform = {
-        # Default requirements file for needs to explicitly provide the platforms
-        "//:requirements_lock_3_10.txt": "linux_*,osx_*",
-        "//:requirements_windows_3_10.txt": "windows_x86_64",
-    },
+    uv_lock = "//:uv.lock",
     # These modifications were created above and we
     # are providing pip.parse with the label of the mod
     # and the name of the wheel.
@@ -251,20 +232,26 @@ pip.parse(
 )
 pip.parse(
     hub_name = "pip",
-    python_version = "3.11",
-    requirements_by_platform = {
-        # Default requirements file for needs to explicitly provide the platforms
-        "//:requirements_lock_3_11.txt": "linux_*,osx_*",
-        # This API allows one to specify additional platforms that the users
-        # configure the toolchains for themselves. In this example we add
-        # `windows_aarch64` to illustrate that `rules_python` won't fail to
-        # process the value, but it does not mean that this example will work
-        # on Windows ARM.
-        "//:requirements_windows_3_11.txt": "windows_x86_64,windows_aarch64",
+    python_version = "3.12",
+    uv_lock = "//:uv.lock",
+    whl_modifications = {
+        "@whl_mods_hub//:requests.json": "requests",
+        "@whl_mods_hub//:wheel.json": "wheel",
     },
-    # These modifications were created above and we
-    # are providing pip.parse with the label of the mod
-    # and the name of the wheel.
+)
+pip.parse(
+    hub_name = "pip",
+    python_version = "3.13",
+    uv_lock = "//:uv.lock",
+    whl_modifications = {
+        "@whl_mods_hub//:requests.json": "requests",
+        "@whl_mods_hub//:wheel.json": "wheel",
+    },
+)
+pip.parse(
+    hub_name = "pip",
+    python_version = "3.14",
+    uv_lock = "//:uv.lock",
     whl_modifications = {
         "@whl_mods_hub//:requests.json": "requests",
         "@whl_mods_hub//:wheel.json": "wheel",
@@ -275,7 +262,7 @@ pip.parse(
 #
 # The patches have to be in the unified-diff format.
 pip.override(
-    file = "requests-2.25.1-py2.py3-none-any.whl",
+    file = "requests-2.34.2-py3-none-any.whl",
     patch_strip = 1,
     patches = [
         "@//patches:empty.patch",
@@ -289,12 +276,6 @@ bazel_dep(name = "other_module", version = "", repo_name = "our_other_module")
 local_path_override(
     module_name = "other_module",
     path = "other_module",
-)
-
-bazel_dep(name = "foo_external", version = "")
-local_path_override(
-    module_name = "foo_external",
-    path = "py_proto_library/foo_external",
 )
 
 # example test dependencies

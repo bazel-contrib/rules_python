@@ -21,9 +21,76 @@ load(":flags.bzl", "FreeThreadedFlag")
 load(":py_internal.bzl", "py_internal")
 load(":py_runtime_info.bzl", "DEFAULT_STUB_SHEBANG", "PyRuntimeInfo")
 load(":reexports.bzl", "BuiltinPyRuntimeInfo")
-load(":version.bzl", "version")
 
 _py_builtins = py_internal
+_HAS_COVERAGE_FLAG = "//python/private:has_coverage_flag"
+_UNSET_COVERAGE_LABELS = (
+    # keep-sorted start
+    Label("//python/private:sentinel"),
+    Label("//python:none"),
+    # keep-sorted end
+)
+
+# Inspects `settings[labels.COVERAGE]` via raw BuildOptions onto a bool_setting
+# so `py_runtime` can suppress `coverage_tool_missing_message` when `--coverage`
+# is set. Depending on `//python/config_settings:coverage` directly (or via
+# `config_setting`) from `py_runtime` would configure the `py_library` target,
+# resolving the Python toolchain and creating a dependency cycle.
+def _has_coverage_flag_transition_impl(settings, _attr):
+    return {
+        _HAS_COVERAGE_FLAG: settings[labels.COVERAGE] not in _UNSET_COVERAGE_LABELS,
+    }
+
+_has_coverage_flag_transition = transition(
+    implementation = _has_coverage_flag_transition_impl,
+    inputs = [labels.COVERAGE],
+    outputs = [_HAS_COVERAGE_FLAG],
+)
+
+def coverage_tool_missing_message(
+        *,
+        coverage_enabled,
+        coverage_tool,
+        has_coverage_flag = False,
+        label):
+    """Build the warning for a selected runtime that cannot produce coverage.
+
+    Kept separate from the rule implementation so the decision is unit testable
+    without having to capture analysis-phase output.
+
+    Args:
+        coverage_enabled: {type}`bool` whether the build is collecting coverage.
+        coverage_tool: {type}`File | None` the runtime's coverage entry point.
+        has_coverage_flag: {type}`bool` whether `--coverage` is set to a target.
+        label: {type}`Label` the `py_runtime` being analyzed.
+
+    Returns:
+        {type}`str | None` the message to print, or `None` when no warning is
+        warranted.
+    """
+    if not coverage_enabled or coverage_tool or has_coverage_flag:
+        return None
+
+    return """
+======================================================================
+WARNING: Python runtime {label} has no coverage_tool.
+  `bazel coverage` will produce empty lcov data for py_test targets that
+  resolve to this runtime, unless --@rules_python//python/config_settings:coverage
+  is set.
+
+  To use the `coverage` locked in your requirements, set e.g.:
+    --@rules_python//python/config_settings:coverage=@pypi//coverage
+
+  For rules_python's hermetic toolchains, enable the bundled coverage.py:
+    python.toolchain(configure_coverage_tool = True)           # bzlmod
+    python_register_toolchains(register_coverage_tool = True)  # WORKSPACE
+  A bundled wheel must exist for this interpreter's version and platform;
+  python/private/coverage_deps.bzl lists what ships with rules_python.
+
+  Otherwise, set py_runtime.coverage_tool directly. See
+  https://rules-python.readthedocs.io/en/latest/coverage.html
+======================================================================
+""".format(label = label)
 
 def _py_runtime_impl(ctx):
     interpreter_path = ctx.attr.interpreter_path or None  # Convert empty string to None
@@ -39,6 +106,7 @@ def _py_runtime_impl(ctx):
     runfiles = ctx.runfiles()
 
     hermetic = bool(interpreter)
+    interpreter_files_to_run = None
     if not hermetic:
         if runtime_files:
             fail("if 'interpreter_path' is given then 'files' must be empty")
@@ -46,9 +114,23 @@ def _py_runtime_impl(ctx):
             fail("interpreter_path must be an absolute path")
     else:
         interpreter_di = interpreter[DefaultInfo]
+        interpreter_file = None
 
-        if interpreter_di.files_to_run and interpreter_di.files_to_run.executable:
-            interpreter = interpreter_di.files_to_run.executable
+        if _is_singleton_depset(interpreter_di.files):
+            interpreter_file = interpreter_di.files.to_list()[0]
+
+        is_executable_source_file = (
+            interpreter_file and
+            interpreter_file.is_source and
+            interpreter_di.files_to_run and
+            interpreter_di.files_to_run.executable == interpreter_file
+        )
+
+        if is_executable_source_file:
+            # Source files Bazel treats as executable, e.g. direct file labels
+            # and filegroups: preserve historical runtime-file expansion, but
+            # do not expose a FilesToRunProvider.
+            interpreter = interpreter_file
             runfiles = runfiles.merge(interpreter_di.default_runfiles)
 
             runtime_files = depset(transitive = [
@@ -56,8 +138,22 @@ def _py_runtime_impl(ctx):
                 interpreter_di.default_runfiles.files,
                 runtime_files,
             ])
-        elif _is_singleton_depset(interpreter_di.files):
-            interpreter = interpreter_di.files.to_list()[0]
+        elif interpreter_di.files_to_run and interpreter_di.files_to_run.executable:
+            # Executable rule target: use the executable and preserve the full
+            # FilesToRunProvider so action consumers can stage its runfiles.
+            interpreter = interpreter_di.files_to_run.executable
+            interpreter_files_to_run = interpreter_di.files_to_run
+            runfiles = runfiles.merge(interpreter_di.default_runfiles)
+
+            runtime_files = depset(transitive = [
+                interpreter_di.files,
+                interpreter_di.default_runfiles.files,
+                runtime_files,
+            ])
+        elif interpreter_file:
+            # Non-executable rule with exactly one output: preserve the
+            # historical file-only interpreter behavior.
+            interpreter = interpreter_file
         else:
             fail("interpreter must be an executable target or must produce exactly one file.")
 
@@ -78,6 +174,22 @@ def _py_runtime_impl(ctx):
     else:
         coverage_tool = None
         coverage_files = None
+
+    # Reported here rather than where the toolchains are registered: this rule is
+    # analyzed once per configuration, and only for the runtime that toolchain
+    # resolution actually selected, so the empty-lcov outcome is real rather than
+    # hypothetical. See https://github.com/bazel-contrib/rules_python/issues/3950.
+    coverage_warning = coverage_tool_missing_message(
+        coverage_enabled = ctx.configuration.coverage_enabled,
+        coverage_tool = coverage_tool,
+        has_coverage_flag = (
+            ctx.attr._has_coverage_flag[0][BuildSettingInfo].value
+        ),
+        label = ctx.label,
+    )
+    if coverage_warning:
+        # buildifier: disable=print
+        print(coverage_warning)
 
     python_version = ctx.attr.python_version
 
@@ -124,12 +236,14 @@ def _py_runtime_impl(ctx):
     py_runtime_info_kwargs.update(dict(
         implementation_name = ctx.attr.implementation_name,
         interpreter_version_info = interpreter_version_info,
+        interpreter_files_to_run = interpreter_files_to_run,
         pyc_tag = pyc_tag,
         stage2_bootstrap_template = ctx.file.stage2_bootstrap_template,
         zip_main_template = ctx.file.zip_main_template,
         abi_flags = abi_flags,
         site_init_template = ctx.file.site_init_template,
         supports_build_time_venv = ctx.attr.supports_build_time_venv,
+        venv_bin_files = ctx.files.venv_bin_files,
     ))
 
     providers = [
@@ -343,7 +457,7 @@ The template to use when two stage bootstrapping is enabled
 "Shebang" expression prepended to the bootstrapping Python stub script
 used when executing {rule}`py_binary` targets.
 
-See https://github.com/bazelbuild/bazel/issues/8685 for
+See [bazelbuild/bazel#8685](https://github.com/bazelbuild/bazel/issues/8685) for
 motivation.
 
 Does not apply to Windows.
@@ -360,8 +474,9 @@ See {obj}`PyRuntimeInfo.supports_build_time_venv` for docs.
 """,
                 default = True,
             ),
+            "venv_bin_files": attr.label_list(allow_files = True),
             "zip_main_template": attr.label(
-                default = "//python/private:zip_main_template",
+                default = "//python/private/zipapp:zip_main_template",
                 allow_single_file = True,
                 doc = """
 The template to use for a zip's top-level `__main__.py` file.
@@ -372,6 +487,10 @@ This becomes the entry point executed when `python foo.zip` is run.
 The {obj}`PyRuntimeInfo.zip_main_template` field.
 :::
 """,
+            ),
+            "_has_coverage_flag": attr.label(
+                cfg = _has_coverage_flag_transition,
+                default = _HAS_COVERAGE_FLAG,
             ),
             "_py_freethreaded_flag": attr.label(
                 default = labels.PY_FREETHREADED,
@@ -387,11 +506,15 @@ def _is_singleton_depset(files):
     return _py_builtins.is_singleton_depset(files)
 
 def _interpreter_version_info_from_version_str(version_str):
-    v = version.parse(version_str)
+    # We only need the release numbers, e.g. `3.15.0` from `3.15.0rc1`.
     version_info = {}
-    parts = list(v.release)
-    for key in ("major", "minor", "micro"):
-        if not parts:
-            break
-        version_info[key] = parts.pop(0)
+    for key, part in zip(("major", "minor", "micro"), version_str.split(".")):
+        digits = ""
+        for c in part.elems():
+            if not c.isdigit():
+                break
+            digits += c
+        if not digits:
+            fail("Expected the Python version to be '<major>[.<minor>[.<micro>]]', got: '{}'".format(version_str))
+        version_info[key] = int(digits)
     return version_info

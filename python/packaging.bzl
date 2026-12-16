@@ -19,7 +19,9 @@ load("//python:py_binary.bzl", "py_binary")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")
 load("//python/private:py_package.bzl", "py_package_lib")
 load("//python/private:py_wheel.bzl", _PyWheelInfo = "PyWheelInfo", _py_wheel = "py_wheel")
+load("//python/private:toolchain_types.bzl", "SHRUBBERY_TOOLCHAIN_TYPE")
 load("//python/private:util.bzl", "copy_propagating_kwargs")
+load("//python/private/toolchains:shrubbery_toolchain.bzl", "get_shrubbery_tool")
 
 # Re-export as public API
 PyWheelInfo = _PyWheelInfo
@@ -40,14 +42,17 @@ def _py_wheel_dist_impl(ctx):
     name_file = ctx.attr.wheel[PyWheelInfo].name_file
     wheel = ctx.attr.wheel[PyWheelInfo].wheel
 
+    tool = get_shrubbery_tool(ctx, "py_wheel_dist", ctx.attr._copier)
     args = ctx.actions.args()
+    args.add_all(tool.prefix_args)
     args.add("--wheel", wheel)
     args.add("--name_file", name_file)
     args.add("--output", out.path)
 
     ctx.actions.run(
         mnemonic = "PyWheelDistDir",
-        executable = ctx.executable._copier,
+        executable = tool.executable[DefaultInfo].files_to_run,
+        toolchain = tool.toolchain,
         inputs = [wheel, name_file],
         outputs = [out],
         arguments = [args],
@@ -63,7 +68,7 @@ py_wheel_dist = rule(
     doc = """\
 Prepare a dist/ folder, following Python's packaging standard practice.
 
-See https://packaging.python.org/en/latest/tutorials/packaging-projects/#generating-distribution-archives
+See <https://packaging.python.org/en/latest/tutorials/packaging-projects/#generating-distribution-archives>
 which recommends a dist/ folder containing the wheel file(s), source distributions, etc.
 
 This also has the advantage that stamping information is included in the wheel's filename.
@@ -84,6 +89,9 @@ This also has the advantage that stamping information is included in the wheel's
             default = Label("//python/private:py_wheel_dist"),
         ),
     },
+    toolchains = [
+        config_common.toolchain_type(SHRUBBERY_TOOLCHAIN_TYPE, mandatory = False),
+    ],
 )
 
 def py_wheel(
@@ -94,10 +102,11 @@ def py_wheel(
         **kwargs):
     """Builds a Python Wheel.
 
-    Wheels are Python distribution format defined in https://www.python.org/dev/peps/pep-0427/.
+    Wheels are Python distribution format defined in {pep}`PEP 427`.
 
     This macro packages a set of targets into a single wheel.
-    It wraps the [py_wheel rule](#py_wheel_rule).
+    It wraps the [py_wheel rule](#py_wheel_rule). See
+    {doc}`/howto/build-a-wheel` for a usage guide.
 
     Currently only pure-python wheels are supported.
 
@@ -144,7 +153,7 @@ def py_wheel(
     To publish the wheel to PyPI, the twine package is required and it is installed
     by default on `bzlmod` setups. On legacy `WORKSPACE`, `rules_python`
     doesn't provide `twine` itself
-    (see https://github.com/bazel-contrib/rules_python/issues/1016), but
+    (see {gh-issue}`1016`), but
     you can install it with `pip_parse`, just like we do any other dependencies.
 
     Once you've installed twine, you can pass its label to the `twine`
@@ -160,7 +169,7 @@ def py_wheel(
     )
     ```
 
-    Now you can run a command like the following, which publishes to https://test.pypi.org/
+    Now you can run a command like the following, which publishes to <https://test.pypi.org/>
 
     ```sh
     % TWINE_USERNAME=__token__ TWINE_PASSWORD=pypi-*** \\
@@ -172,7 +181,7 @@ def py_wheel(
         name:  A unique name for this target.
         twine: A label of the external location of the py_library target for twine
         twine_binary: A label of the external location of a binary target for twine.
-        publish_args: arguments passed to twine, e.g. ["--repository-url", "https://pypi.my.org/simple/"].
+        publish_args: arguments passed to twine, e.g. `["--repository-url", "https://pypi.my.org/simple/"]`.
             These are subject to make var expansion, as with the `args` attribute.
             Note that you can also pass additional args to the bazel run command as in the example above.
         **kwargs: other named parameters passed to the underlying [py_wheel rule](#py_wheel_rule)
@@ -216,19 +225,12 @@ def py_wheel(
             **copy_propagating_kwargs(kwargs)
         )
     elif twine:
-        if not twine.endswith(":pkg"):
-            fail("twine label should look like @my_twine_repo//:pkg")
-
-        twine_main = twine.replace(":pkg", ":rules_python_wheel_entry_point_twine.py")
-
         py_binary(
             name = "{}.publish".format(name),
-            srcs = [twine_main],
+            deps = [twine],
             args = twine_args,
             data = [dist_target],
-            imports = ["."],
-            main = twine_main,
-            deps = [twine],
+            main_module = "twine",
             tags = manual_tags,
             visibility = kwargs.get("visibility"),
             **copy_propagating_kwargs(kwargs)

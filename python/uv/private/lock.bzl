@@ -15,9 +15,9 @@
 """An implementation for a simple macro to lock the requirements.
 """
 
+load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//lib:shell.bzl", "shell")
 load("//python:py_binary.bzl", "py_binary")
-load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load("//python/private:common_labels.bzl", "labels")
 load("//python/private:toolchain_types.bzl", "EXEC_TOOLS_TOOLCHAIN_TYPE")  # buildifier: disable=bzl-visibility
 load(":toolchain_types.bzl", "UV_TOOLCHAIN_TYPE")
@@ -25,54 +25,123 @@ load(":toolchain_types.bzl", "UV_TOOLCHAIN_TYPE")
 visibility(["//..."])
 
 _RunLockInfo = provider(
-    doc = "",
+    doc = "Information for running the lock command directly via `bazel run`.",
     fields = {
-        "args": "The args passed to the `uv` by default when running the runnable target.",
-        "env": "The env passed to the execution.",
-        "srcs": "Source files required to run the runnable target.",
+        "args": """
+:type: list[str | File]
+
+The args passed to `uv` by default when running the runnable target.
+""",
+        "env": """
+:type: dict[str, str]
+
+The env passed to the execution.
+""",
+        "project_lock": """
+:type: str
+
+The path to the `uv.lock` file in the project directory.
+""",
+        # Preserve the wrapper's runtime files and symlink mappings together;
+        # a regular depset cannot represent the full runfiles layout.
+        "runfiles": """
+:type: runfiles
+
+Runtime files required by the runnable target.
+""",
+        "template": """
+:type: File
+
+The template file for writing a script.
+""",
     },
 )
+
+_DIRECTORY_AUTO = struct(_sentinel = True)
 
 def _args(ctx):
     """A small helper to ensure that the right args are pushed to the _RunLockInfo provider"""
     run_info = []
+    run_shell_list = []
     args = ctx.actions.args()
 
-    def _add_args(arg, maybe_value = None):
-        run_info.append(arg)
-        if maybe_value:
-            args.add(arg, maybe_value)
-            run_info.append(maybe_value)
+    def _add(arg, maybe_value = None, format = None):
+        if format != None:
+            formatted = format % arg
+            run_info.append(formatted)
+            run_shell_list.append(formatted)
+            args.add(arg, format = format)
         else:
+            run_info.append(arg)
+            run_shell_list.append(arg)
             args.add(arg)
+            if maybe_value != None:
+                run_info.append(maybe_value)
+                run_shell_list.append(maybe_value)
+                args.add(maybe_value)
 
-    def _add_all(name, all_args = None, **kwargs):
-        if not all_args and type(name) == "list":
-            all_args = name
-            name = None
-
-        before_each = kwargs.get("before_each")
-        if name:
-            args.add_all(name, all_args, **kwargs)
-            run_info.append(name)
+    def _add_run_shell(arg, maybe_value = None, format = None):
+        if format != None:
+            formatted = format % arg
+            run_shell_list.append(formatted)
+            args.add(arg, format = format)
         else:
-            args.add_all(all_args, **kwargs)
+            run_shell_list.append(arg)
+            args.add(arg)
+            if maybe_value != None:
+                run_shell_list.append(maybe_value)
+                args.add(maybe_value)
 
-        for arg in all_args:
-            if before_each:
-                run_info.append(before_each)
+    def _add_run_info(arg):
+        if type(arg) == "list":
+            run_info.extend(arg)
+        else:
             run_info.append(arg)
 
     return struct(
         run_info = run_info,
         run_shell = args,
-        add = _add_args,
-        add_all = _add_all,
+        run_shell_list = run_shell_list,
+        add = _add,
+        add_run_shell = _add_run_shell,
+        add_run_info = _add_run_info,
     )
 
-def _lock_impl(ctx):
-    srcs = ctx.files.srcs
+def _reroot(x, directory):
+    if not directory:
+        return x
+
+    if hasattr(x, "path"):
+        x = x.path
+
+    if x == directory:
+        return "."
+
+    return paths.relativize(x, directory)
+
+def _reroot_all(xs, directory):
+    return [
+        _reroot(x, directory)
+        for x in xs
+    ]
+
+def _up(x, directory, short_path = False):
+    if hasattr(x, "short_path") if short_path else hasattr(x, "path"):
+        x = x.short_path if short_path else x.path
+    elif hasattr(x, "path"):
+        x = x.path
+
+    if not directory or paths.is_absolute(x):
+        return x
+
+    prefix = "/".join([".."] * len(directory.split("/")))
+    return "{}/{}".format(prefix, x)
+
+def _common_lock(ctx, locker):
     fname = "{}.out".format(ctx.label.name)
+
+    # TODO @aignas 2026-06-21: do not append python_version for uv.lock as it should work for all
+    # python versions
     python_version = ctx.attr.python_version
     if python_version:
         fname = "{}.{}.out".format(
@@ -82,67 +151,150 @@ def _lock_impl(ctx):
 
     output = ctx.actions.declare_file(fname)
     toolchain_info = ctx.toolchains[UV_TOOLCHAIN_TYPE]
-    uv = toolchain_info.uv_toolchain_info.uv[DefaultInfo].files_to_run.executable
+    uv_default_info = toolchain_info.uv_toolchain_info.uv[DefaultInfo]
+    uv = uv_default_info.files_to_run.executable
 
     args = _args(ctx)
-    args.add_all([
-        uv,
-        "pip",
-        "compile",
-        "--no-python-downloads",
-        "--no-cache",
-    ])
-    pkg = ctx.label.package
-    update_target = ctx.attr.update_target
-    args.add("--custom-compile-command", "bazel run //{}:{}".format(pkg, update_target))
-    if ctx.attr.generate_hashes:
-        args.add("--generate-hashes")
-    if not ctx.attr.strip_extras:
-        args.add("--no-strip-extras")
-    args.add_all(ctx.files.build_constraints, before_each = "--build-constraints")
-    args.add_all(ctx.files.constraints, before_each = "--constraints")
-    args.add_all(ctx.attr.args)
+    args.add(uv)
+
+    # The output params are:
+    # * srcs are the srcs for the locking command action inputs tracking
+    # * output_filename if set is to ensure that we can do special prep for uv.lock versus
+    #   requirements.txt
+    # * mnemonic is for the action mnemonic
+    # * progress_message is the same
+    srcs, output_filename, mnemonic, progress_message = locker(args, output)
+
+    args.add("--no-python-downloads")
+
+    # Build actions must not depend on the host cache but `.run` may reuse it.
+    args.add_run_shell("--no-cache")
+
+    project = ctx.attr.project
+    if not project:
+        # Autodetect the project based on the `pyproject.toml` location - it will be the first src that
+        # we see that is named "pyproject.toml"
+        for src in srcs:
+            if src.basename == "pyproject.toml":
+                if not project or len(project) > len(src.dirname):
+                    # select the shortest match
+                    project = src.dirname
+
+    directory = ctx.attr.directory
+    if directory:
+        args.add_run_shell("--directory={}".format(directory))
+        args.add_run_info("--directory={}".format(directory))
+
+    if project:
+        rerooted_project = _reroot(project, directory)
+        if rerooted_project:
+            args.add(rerooted_project, format = "--project=%s")
+
+    for arg in ctx.attr.args:
+        args.add(arg)
 
     exec_tools = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN_TYPE].exec_tools
     runtime = exec_tools.exec_interpreter[platform_common.ToolchainInfo].py3_runtime
     python = runtime.interpreter or runtime.interpreter_path
     python_files = runtime.files or depset()
-    args.add("--python", python)
-    args.add_all(srcs)
 
-    args.run_shell.add("--output-file", output)
+    # Handle python
+    args.add_run_shell("--python", _up(python, directory))
+    args.add_run_info(["--python", _up(python, directory, short_path = True)])
 
     # These arguments does not change behaviour, but it reduces the output from
     # the command, which is especially verbose in stderr.
-    args.run_shell.add("--no-progress")
-    args.run_shell.add("--quiet")
+    args.add("--no-progress")
+    args.add("--quiet")
+
+    project_dir = project or ctx.label.package
+    project_lock = (
+        "{}/uv.lock".format(project_dir) if project_dir else "uv.lock"
+    )
 
     if ctx.files.existing_output:
-        command = '{python} -c {python_cmd} && "$@"'.format(
-            python = getattr(python, "path", python),
-            python_cmd = shell.quote(
-                "from shutil import copy; copy(\"{src}\", \"{dst}\")".format(
-                    src = ctx.files.existing_output[0].path,
-                    dst = output.path,
-                ),
-            ),
+        src_out = ctx.files.existing_output[0].path
+    elif output_filename:
+        # special case - the output filename has to be in the source tree and it has to have a
+        # special name, we use the project folder to determine this.
+        src_out = "{project}/{out_filename}".format(
+            project = project_dir,
+            out_filename = output_filename,
         )
     else:
-        command = '"$@"'
+        src_out = ""
 
-    srcs = srcs + ctx.files.build_constraints + ctx.files.constraints
+    is_windows = ctx.attr.is_windows
+    if is_windows:
+        path_sep = "\\"
+        ext = ".bat"
+    else:
+        path_sep = "/"
+        ext = ""
 
-    ctx.actions.run_shell(
-        command = command,
+    output_path = (
+        output.path.replace("/", path_sep) if is_windows else output.path
+    )
+    src_out_path = src_out.replace("/", path_sep) if is_windows else src_out
+    project_lock_path = (
+        project_lock.replace("/", path_sep) if is_windows else project_lock
+    )
+
+    # On Windows, all args must be embedded in the .bat script because
+    # arguments are not passed on the command line.
+    if is_windows:
+        args_parts = []
+        for i, arg in enumerate(args.run_shell_list):
+            if hasattr(arg, "path"):
+                arg = arg.path
+
+            # Only use backslashes for the executable itself (first arg)
+            # to ensure CMD can run it, but keep forward slashes for arguments
+            # so that uv writes consistent paths in comments.
+            if i == 0:
+                a = arg.replace("/", "\\")
+            else:
+                a = str(arg)
+            a = a.replace('"', '""')
+            args_parts.append('"' + a + '"')
+        windows_args = " ".join(args_parts)
+    else:
+        windows_args = ""
+
+    script = ctx.actions.declare_file(ctx.label.name + "_lock" + ext)
+    ctx.actions.expand_template(
+        template = ctx.files._template[0],
+        substitutions = {
+            '"{{args}}"': windows_args,
+            "{{out}}": output_path,
+            "{{project_lock}}": project_lock_path,
+            "{{src_out}}": src_out_path,
+        },
+        output = script,
+        is_executable = True,
+    )
+
+    ctx.actions.run(
+        executable = script,
+        mnemonic = mnemonic,
         inputs = srcs + ctx.files.existing_output,
-        mnemonic = "PyRequirementsLockUv",
         outputs = [output],
-        arguments = [args.run_shell],
+        # On Windows, the command line is embedded directly in the .bat
+        # script (with backslash paths). On POSIX, args are forwarded via
+        # exec "$@" in the .sh script.
+        arguments = [args.run_shell] if not ctx.attr.is_windows else [],
         tools = [
-            uv,
+            uv_default_info.files_to_run,
             python_files,
+            script,
         ],
-        progress_message = "Creating a requirements.txt with uv: %{label}",
+
+        # User reported being unable to add `--action_env` and get it to work.
+        # Without this flag.
+        #
+        # Ref: https://app.slack.com/client/TA4K1KQ87/CA306CEV6
+        use_default_shell_env = True,
+        progress_message = progress_message,
         env = ctx.attr.env,
     )
 
@@ -151,12 +303,46 @@ def _lock_impl(ctx):
         _RunLockInfo(
             args = args.run_info,
             env = ctx.attr.env,
-            srcs = depset(
-                srcs + [uv],
-                transitive = [python_files],
-            ),
+            project_lock = project_lock,
+            runfiles = ctx.runfiles(
+                files = srcs + ctx.files.existing_output + [uv],
+                transitive_files = python_files,
+            ).merge(uv_default_info.default_runfiles),
+            template = ctx.files._template[0],
         ),
     ]
+
+def _pip_compile_impl(ctx):
+    def _setup_args(args, output):
+        args.add("pip")
+        args.add("compile")
+        pkg = ctx.label.package
+        update_target = ctx.attr.update_target
+        args.add("--custom-compile-command", "bazel run //{}:{}".format(pkg, update_target))
+
+        if ctx.attr.generate_hashes:
+            args.add("--generate-hashes")
+        if not ctx.attr.strip_extras:
+            args.add("--no-strip-extras")
+
+        directory = ctx.attr.directory
+
+        for constraint in _reroot_all(ctx.files.build_constraints, directory):
+            args.add("--build-constraints", constraint)
+        for constraint in _reroot_all(ctx.files.constraints, directory):
+            args.add("--constraints", constraint)
+
+        args.add_run_shell("--output-file", _up(output, directory))
+        mnemonic = "PyRequirementsLockUv"
+        progress_message = "Creating a requirements.txt with uv: %{label}"
+
+        for src in _reroot_all(ctx.files.srcs, directory):
+            args.add(src)
+        srcs = ctx.files.srcs + ctx.files.build_constraints + ctx.files.constraints
+
+        return srcs, None, mnemonic, progress_message
+
+    return _common_lock(ctx, _setup_args)
 
 def _transition_impl(input_settings, attr):
     settings = {
@@ -172,16 +358,66 @@ _python_version_transition = transition(
     outputs = [labels.PYTHON_VERSION],
 )
 
-_lock = rule(
-    implementation = _lock_impl,
+_common_attrs = {
+    "args": attr.string_list(
+        doc = "Public, see the docs in the macro.",
+    ),
+    "directory": attr.string(
+        doc = """
+Sets the --directory flag if provided. Will fail if at least one of the files
+does not start with the given prefix of the directory.
+""",
+    ),
+    "env": attr.string_dict(
+        doc = "Public, see the docs in the macro.",
+    ),
+    "existing_output": attr.label(
+        mandatory = False,
+        allow_single_file = True,
+        doc = """\
+An already existing output file that is used as a basis for further
+modifications and the locking is not done from scratch.
+""",
+    ),
+    "is_windows": attr.bool(mandatory = True),
+    "output": attr.string(
+        doc = "Public, see the docs in the macro.",
+        mandatory = True,
+    ),
+    "project": attr.string(
+        doc = """\
+Overrides the `--project` directory passed to `uv`.
+If not set, the project directory is auto-detected: when
+`pyproject.toml` files are in {obj}`lock.srcs`, the one with the
+shortest directory path is selected. This makes `uv` read
+`[tool.uv]` settings (e.g. `no-build-isolation`,
+`exclude-dependencies`) from that `pyproject.toml`.
+""",
+    ),
+    "python_version": attr.string(
+        doc = "Public, see the docs in the macro.",
+    ),
+    "srcs": attr.label_list(
+        mandatory = True,
+        allow_files = True,
+        doc = "Public, see the docs in the macro.",
+    ),
+    "_allowlist_function_transition": attr.label(
+        default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+    ),
+}
+
+_pip_compile = rule(
+    implementation = _pip_compile_impl,
     doc = """\
 The lock rule that does the locking in a build action (that makes it possible
 to use RBE) and also prepares information for a `bazel run` executable rule.
+
+:::{versionchanged} 2.1.0
+Added the {attr}`project` to configure the project setting if autodetection fails.
+:::
 """,
     attrs = {
-        "args": attr.string_list(
-            doc = "Public, see the docs in the macro.",
-        ),
         "build_constraints": attr.label_list(
             allow_files = True,
             doc = "Public, see the docs in the macro.",
@@ -190,32 +426,9 @@ to use RBE) and also prepares information for a `bazel run` executable rule.
             allow_files = True,
             doc = "Public, see the docs in the macro.",
         ),
-        "env": attr.string_dict(
-            doc = "Public, see the docs in the macro.",
-        ),
-        "existing_output": attr.label(
-            mandatory = False,
-            allow_single_file = True,
-            doc = """\
-An already existing output file that is used as a basis for further
-modifications and the locking is not done from scratch.
-""",
-        ),
         "generate_hashes": attr.bool(
             doc = "Public, see the docs in the macro.",
             default = True,
-        ),
-        "output": attr.string(
-            doc = "Public, see the docs in the macro.",
-            mandatory = True,
-        ),
-        "python_version": attr.string(
-            doc = "Public, see the docs in the macro.",
-        ),
-        "srcs": attr.label_list(
-            mandatory = True,
-            allow_files = True,
-            doc = "Public, see the docs in the macro.",
         ),
         "strip_extras": attr.bool(
             doc = "Public, see the docs in the macro.",
@@ -227,8 +440,46 @@ modifications and the locking is not done from scratch.
 The string to input for the 'uv pip compile'.
 """,
         ),
-        "_allowlist_function_transition": attr.label(
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        "_template": attr.label(
+            default = "//python/uv/private:uv_pip_compile_template",
+            doc = """\
+The template to be used for 'uv pip compile'. This is either .bat or bash
+script depending on what the target platform is executed on.
+""",
+        ),
+    } | _common_attrs,
+    toolchains = [
+        EXEC_TOOLS_TOOLCHAIN_TYPE,
+        UV_TOOLCHAIN_TYPE,
+    ],
+    cfg = _python_version_transition,
+)
+
+def _lock_impl(ctx):
+    def _setup_args(args, _output):
+        args.add("lock")
+        mnemonic = "PyUvLock"
+        progress_message = "Creating a uv.lock with uv: %{label}"
+
+        return ctx.files.srcs, "uv.lock", mnemonic, progress_message
+
+    return _common_lock(ctx, _setup_args)
+
+_lock = rule(
+    implementation = _lock_impl,
+    doc = """\
+The lock rule that does the locking in a build action and also prepares information for a `bazel
+run` executable rule.
+
+:::{versionadded} 2.2.0
+:::
+""",
+    attrs = _common_attrs | {
+        "_template": attr.label(
+            default = "//python/uv/private:uv_lock_template",
+            doc = """\
+The template to be used for 'uv lock'. Used when output ends with '.lock'.
+""",
         ),
     },
     toolchains = [
@@ -238,10 +489,10 @@ The string to input for the 'uv pip compile'.
     cfg = _python_version_transition,
 )
 
-def _lock_run_impl(ctx):
+def _run_impl(ctx):
     if ctx.attr.is_windows:
         path_sep = "\\"
-        ext = ".exe"
+        ext = ".bat"
     else:
         path_sep = "/"
         ext = ""
@@ -250,18 +501,26 @@ def _lock_run_impl(ctx):
         if hasattr(arg, "short_path"):
             arg = arg.short_path
 
-        return shell.quote(arg.replace("/", path_sep))
+        arg = arg.replace("/", path_sep)
+        if ctx.attr.is_windows:
+            # On Windows, CMD uses double quotes for quoting, and internal
+            # double quotes are escaped by doubling them.
+            return '"' + arg.replace('"', '""') + '"'
+        return shell.quote(arg)
 
     info = ctx.attr.lock[_RunLockInfo]
+    if ctx.label.package:
+        src_out = "{}/{}".format(ctx.label.package, ctx.attr.output)
+    else:
+        src_out = ctx.attr.output
+
     executable = ctx.actions.declare_file(ctx.label.name + ext)
     ctx.actions.expand_template(
-        template = ctx.files._template[0],
+        template = info.template,
         substitutions = {
             '"{{args}}"': " ".join([_maybe_path(arg) for arg in info.args]),
-            "{{src_out}}": "{}/{}".format(ctx.label.package, ctx.attr.output).replace(
-                "/",
-                path_sep,
-            ),
+            "{{project_lock}}": info.project_lock.replace("/", path_sep),
+            "{{src_out}}": src_out.replace("/", path_sep),
         },
         output = executable,
         is_executable = True,
@@ -270,15 +529,15 @@ def _lock_run_impl(ctx):
     return [
         DefaultInfo(
             executable = executable,
-            runfiles = ctx.runfiles(transitive_files = info.srcs),
+            runfiles = info.runfiles,
         ),
         RunEnvironmentInfo(
             environment = info.env,
         ),
     ]
 
-_lock_run = rule(
-    implementation = _lock_run_impl,
+_run_locker = rule(
+    implementation = _run_impl,
     doc = """\
 """,
     attrs = {
@@ -291,13 +550,6 @@ _lock_run = rule(
         "output": attr.string(
             doc = """\
 The output that we would be updated, relative to the package the macro is used in.
-""",
-        ),
-        "_template": attr.label(
-            default = "//python/uv/private:lock_template",
-            doc = """\
-The template to be used for 'uv pip compile'. This is either .ps1 or bash
-script depending on what the target platform is executed on.
 """,
         ),
     },
@@ -318,8 +570,10 @@ def _maybe_file(path):
         path: {type}`str` the file name.
     """
     for p in native.glob([path], allow_empty = True):
-        if path == p:
-            return p
+        if path != p:
+            continue
+
+        return p
 
     return None
 
@@ -332,7 +586,7 @@ def _expand_template_impl(ctx):
     dst = "{}/{}".format(pkg, ctx.attr.output) if pkg else ctx.attr.output
 
     ctx.actions.expand_template(
-        template = ctx.files._template[0],
+        template = ctx.files._lock_copier_template[0],
         substitutions = {
             "{{dst}}": dst,
             "{{src}}": "{}".format(ctx.files.src[0].short_path),
@@ -348,8 +602,8 @@ _expand_template = rule(
         "output": attr.string(mandatory = True),
         "src": attr.label(mandatory = True),
         "update_target": attr.string(mandatory = True),
-        "_template": attr.label(
-            default = "//python/uv/private:lock_copier.py",
+        "_lock_copier_template": attr.label(
+            default = "//python/uv/private:lock_copier_template",
             allow_single_file = True,
         ),
     },
@@ -367,55 +621,95 @@ def lock(
         env = None,
         generate_hashes = True,
         python_version = None,
+        directory = _DIRECTORY_AUTO,
+        project = None,
         strip_extras = False,
         **kwargs):
     """Pin the requirements based on the src files.
 
     This macro creates the following targets:
-    - `name`: the target that creates the requirements.txt file in a build
-      action. This target will have `no-cache` and `requires-network` added
-      to its tags.
+    - `name`: the target that creates the lock file (`uv.lock` or
+      `requirements.txt`) in a build action. This target will have `no-cache`
+      and `requires-network` added to its tags.
     - `name.run`: a runnable target that can be used to pass extra parameters
       to the same command that would be run in the `name` action. This will
-      update the source copy of the requirements file. You can customize the
+      update the source copy of the lock file. You can customize the
       args via the command line, but it requires being able to run `uv` (and
-      possibly `python`) directly on your host.
+      possibly `python`) directly on your host. This target uses the `uv`
+      cache and inherits its cache settings from the environment, including
+      `UV_CACHE_DIR` and `UV_NO_CACHE`. Pass `--refresh` to refresh cached
+      data or `--no-cache` to disable caching. Build actions, including those
+      used by `name.update`, disable the `uv` cache.
     - `name.update`: a target that can be run to update the source-tree version
-      of the requirements lock file. The output can be fed to the
-      {obj}`pip.parse` bzlmod extension tag class. Note, you can use
-      `native_test` to wrap this target to make a test. You can't customize the
-      args via command line, but you can use RBE to generate requirements
-      (offload execution and run for different platforms). Note, that for RBE
-      to be usable, one needs to ensure that the nodes running the action have
-      internet connectivity or the indexes are provided in a different way for
-      a fully offline operation.
+      of the lock file. The output can be fed to the {obj}`pip.parse` bzlmod
+      extension tag class (via {attr}`pip.parse.uv_lock` or
+      {attr}`pip.parse.requirements_lock`) or the {obj}`pip_parse` WORKSPACE
+      macro. Note, you can use `native_test` to wrap this target to make a test.
+      You can't customize the args via command line, but you can use RBE to
+      generate requirements (offload execution and run for different
+      platforms). Note, that for RBE to be usable, one needs to ensure that the
+      nodes running the action have internet connectivity or the indexes are
+      provided in a different way for a fully offline operation.
 
     :::{note}
     All of the targets have `manual` tags as locking results cannot be cached.
     :::
 
+    :::{note}
+    A `uv` toolchain must be registered: under bzlmod via the {obj}`uv` module
+    extension, under WORKSPACE via {obj}`uv_register_toolchains`.
+    :::
+
+    :::{versionchanged} 2.5.0
+    The `name.run` target uses the `uv` cache by default.
+    :::
+
+    :::{versionchanged} 2.5.0
+    WORKSPACE builds are supported; previously the targets were marked
+    incompatible unless bzlmod was enabled.
+    :::
+
     Args:
         name: {type}`str` The prefix of all targets created by this macro.
         srcs: {type}`list[Label]` The sources that will be used. Add all of the
-            files that would be passed as srcs to the `uv pip compile` command.
-        out: {type}`str` The output file relative to the package.
+            files that would be passed as srcs to `uv pip compile`, or the
+            `pyproject.toml` files when generating `uv.lock`.
+        out: {type}`str` The output file relative to the package. If the file
+            name ends with `.lock` (e.g. `uv.lock`), `uv lock` is used to
+            generate a `uv.lock` file; otherwise `uv pip compile` is used to
+            generate a `requirements.txt`-formatted file.
         args: {type}`list[str]` The list of args to pass to uv. Note, these are
             written into the runnable `name.run` target.
         env: {type}`dict[str, str]` the environment variables to set. Note, this
             is passed as is and the environment variables are not expanded.
         build_constraints: {type}`list[Label]` The list of build constraints to use.
         constraints: {type}`list[Label]` The list of constraints files to use.
+        directory: {type}`str | None` The directory into which we should cd when
+            running the command. Defaults to `native.package()`. Set to `None`
+            or `""` to restore behaviour before `2.4.0`.
+            {versionadded} 2.4.0
         generate_hashes: {type}`bool` Generate hashes for all of the
-            requirements. This is a must if you want to use
-            {attr}`pip.parse.experimental_index_url`. Defaults to `True`.
+            requirements. Only meaningful for `requirements.txt` style output.
+            Defaults to `True`.
         strip_extras: {type}`bool` whether to strip extras from the output.
             Currently `rules_python` requires `--no-strip-extras` to properly
             function, but sometimes one may want to not have the extras if you
             are compiling the requirements file for using it as a constraints
             file. Defaults to `False`.
+        project: {type}`str | None` overrides the `--project` directory
+            passed to `uv`. By default the project directory
+            is auto-detected: when {obj}`lock.srcs` contains
+            `pyproject.toml` files, the one with the shortest directory
+            path is selected. This causes `uv` to read `[tool.uv]`
+            settings such as `no-build-isolation` and
+            `exclude-dependencies` from that `pyproject.toml`. If no
+            `pyproject.toml` is in `srcs` and no `project` is given, the
+            Bazel package directory is used as fallback.
+            {versionadded} 2.1.0
         python_version: {type}`str | None` the python_version to transition to
             when locking the requirements. Defaults to the default python version
-            configured by the {obj}`python` module extension.
+            configured by the {obj}`python` module extension or, under
+            WORKSPACE, by the registered Python toolchains.
         **kwargs: common kwargs passed to rules.
     """
     update_target = "{}.update".format(name)
@@ -427,41 +721,57 @@ def lock(
     maybe_out = _maybe_file(out)
 
     tags = ["manual"] + kwargs.pop("tags", [])
-    if not BZLMOD_ENABLED:
-        kwargs["target_compatible_with"] = ["@platforms//:incompatible"]
 
-    _lock(
-        name = name,
-        args = args,
-        build_constraints = build_constraints,
-        constraints = constraints,
-        env = env,
-        existing_output = maybe_out,
-        generate_hashes = generate_hashes,
-        python_version = python_version,
-        srcs = srcs,
-        strip_extras = strip_extras,
-        update_target = update_target,
-        output = out,
-        tags = [
-            "no-cache",
-            "requires-network",
-        ] + tags,
-        **kwargs
-    )
-
-    # A target for updating the in-tree version directly by skipping the in-action
-    # uv pip compile.
-    _lock_run(
-        name = locker_target,
-        lock = name,
-        output = out,
-        is_windows = select({
+    uv_kwargs = {
+        "is_windows": select({
             "@platforms//os:windows": True,
             "//conditions:default": False,
         }),
+        "output": out,
+    } | kwargs
+
+    lock_target_kwargs = {
+        "args": args,
+        "env": env,
+        "existing_output": maybe_out,
+        "project": project,
+        "python_version": python_version,
+        "srcs": srcs,
+        "tags": [
+            "no-cache",
+            "requires-network",
+        ] + tags,
+    } | uv_kwargs
+
+    # NOTE @aignas 2026-06-20: if the user passes these args the command will fail
+    # with an error message instead of silently ignoring the args
+    if build_constraints:
+        lock_target_kwargs["build_constraints"] = build_constraints
+    if constraints:
+        lock_target_kwargs["constraints"] = constraints
+    if directory == _DIRECTORY_AUTO:
+        directory = native.package_name()
+    if directory:
+        lock_target_kwargs["directory"] = directory
+
+    if out.endswith(".lock"):
+        _lock(name = name, **lock_target_kwargs)
+    else:
+        _pip_compile(
+            name = name,
+            generate_hashes = generate_hashes,
+            strip_extras = strip_extras,
+            update_target = update_target,
+            **lock_target_kwargs
+        )
+
+    # A target for updating the in-tree version directly by skipping the in-action
+    # uv pip compile or uv lock, depending what is defined for the locker_target.
+    _run_locker(
+        name = locker_target,
+        lock = name,
         tags = tags,
-        **kwargs
+        **uv_kwargs
     )
 
     # FIXME @aignas 2025-03-20: is it possible to extend `py_binary` so that the
@@ -483,3 +793,9 @@ def lock(
         tags = tags,
         **kwargs
     )
+
+testing = struct(
+    reroot = _reroot,
+    reroot_all = _reroot_all,
+    up = _up,
+)

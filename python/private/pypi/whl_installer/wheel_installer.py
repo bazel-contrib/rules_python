@@ -18,16 +18,12 @@ import errno
 import glob
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Dict, List, Optional, Set, Tuple
 
-from pip._vendor.packaging.utils import canonicalize_name
-
-from python.private.pypi.whl_installer import arguments, wheel
+from python.private.pypi.whl_installer import arguments
 
 
 def _configure_reproducible_wheels() -> None:
@@ -55,70 +51,26 @@ def _configure_reproducible_wheels() -> None:
         os.environ["PYTHONHASHSEED"] = "0"
 
 
-def _parse_requirement_for_extra(
-    requirement: str,
-) -> Tuple[Optional[str], Optional[Set[str]]]:
-    """Given a requirement string, returns the requirement name and set of extras, if extras specified.
-    Else, returns (None, None)
+def _pip_environment(environment: dict[str, str]) -> dict[str, str]:
+    """Returns the environment to run pip with.
+
+    pip only writes wheels into the working directory here and installs build
+    dependencies into a temporary prefix, so it never installs into the
+    interpreter. A host that requires a virtualenv for pip would still make it
+    fail, because the interpreter (e.g. a hermetic toolchain) is not a
+    virtualenv. With `--isolated` the failure comes from the pip subprocess
+    that installs the build dependencies of an sdist, which is not isolated.
+
+    The requirement is turned off rather than unset so that it also overrides
+    pip configuration files. A value set explicitly in the `environment`
+    attribute is kept.
     """
-
-    # https://www.python.org/dev/peps/pep-0508/#grammar
-    extras_pattern = re.compile(
-        r"^\s*([0-9A-Za-z][0-9A-Za-z_.\-]*)\s*\[\s*([0-9A-Za-z][0-9A-Za-z_.\-]*(?:\s*,\s*[0-9A-Za-z][0-9A-Za-z_.\-]*)*)\s*\]"
-    )
-
-    matches = extras_pattern.match(requirement)
-    if matches:
-        return (
-            canonicalize_name(matches.group(1)),
-            {extra.strip() for extra in matches.group(2).split(",")},
-        )
-
-    return None, None
-
-
-def _extract_wheel(
-    wheel_file: str,
-    extras: Dict[str, Set[str]],
-    enable_pipstar: bool,
-    platforms: List[wheel.Platform],
-    installation_dir: Path = Path("."),
-) -> None:
-    """Extracts wheel into given directory and creates py_library and filegroup targets.
-
-    Args:
-        wheel_file: the filepath of the .whl
-        installation_dir: the destination directory for installation of the wheel.
-        extras: a list of extras to add as dependencies for the installed wheel
-        enable_pipstar: if true, turns off certain operations.
-    """
-
-    whl = wheel.Wheel(wheel_file)
-    whl.unzip(installation_dir)
-
-    if enable_pipstar:
-        return
-
-    extras_requested = extras[whl.name] if whl.name in extras else set()
-    dependencies = whl.dependencies(extras_requested, platforms)
-
-    metadata = {
-        "name": whl.name,
-        "version": whl.version,
-        "deps": dependencies.deps,
-        "deps_by_platform": dependencies.deps_select,
-        "entry_points": [
-            {
-                "name": name,
-                "module": module,
-                "attribute": attribute,
-            }
-            for name, (module, attribute) in sorted(whl.entry_points().items())
-        ],
-    }
-
-    with open(os.path.join(installation_dir, "metadata.json"), "w") as f:
-        json.dump(metadata, f)
+    env = os.environ.copy()
+    # pip also reads the `--require-venv` alias of the option.
+    env.pop("PIP_REQUIRE_VENV", None)
+    env["PIP_REQUIRE_VIRTUALENV"] = "false"
+    env.update(environment)
+    return env
 
 
 def main() -> None:
@@ -127,19 +79,6 @@ def main() -> None:
     arguments.deserialize_structured_args(deserialized_args)
 
     _configure_reproducible_wheels()
-
-    if args.whl_file:
-        whl = Path(args.whl_file)
-
-        name, extras_for_pkg = _parse_requirement_for_extra(args.requirement)
-        extras = {name: extras_for_pkg} if extras_for_pkg and name else dict()
-        _extract_wheel(
-            wheel_file=whl,
-            extras=extras,
-            enable_pipstar=args.enable_pipstar,
-            platforms=arguments.get_platforms(args),
-        )
-        return
 
     pip_args = (
         [sys.executable, "-m", "pip"]
@@ -160,8 +99,7 @@ def main() -> None:
         # so write our single requirement into a temp file in case it has any of those flags.
         pip_args.extend(["-r", requirement_file.name])
 
-        env = os.environ.copy()
-        env.update(deserialized_args["environment"])
+        env = _pip_environment(deserialized_args["environment"])
         # Assumes any errors are logged by pip so do nothing. This command will fail if pip fails
         subprocess.run(pip_args, check=True, env=env)
     finally:

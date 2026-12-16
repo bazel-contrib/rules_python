@@ -12,58 +12,37 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("@rules_bazel_integration_test//bazel_integration_test:defs.bzl", "default_test_runner")
+load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
+load("//python:pytest_test.bzl", "pytest_test")
+load("//tests/support:support.bzl", "NOT_WINDOWS", "SUPPORTS_BZLMOD")
 load(":integration_test.bzl", "rules_python_integration_test")
 
 licenses(["notice"])
 
-_WORKSPACE_FLAGS = [
-    "--noenable_bzlmod",
-    "--enable_workspace",
-]
+py_binary(
+    name = "default_test_runner",
+    srcs = ["default_test.py"],
+    main = "default_test.py",
+    deps = [":runner_lib"],
+)
 
-_WORKSPACE_GAZELLE_PLUGIN_FLAGS = [
-    "--override_repository=rules_python_gazelle_plugin=../../../rules_python_gazelle_plugin",
-]
+rules_python_integration_test(
+    name = "bzlmod_lockfile_test",
+    bazel_versions = ["9.3.3"],
+    py_main = "bzlmod_lockfile_test.py",
+)
 
-_GAZELLE_PLUGIN_FLAGS = [
-    "--override_module=rules_python_gazelle_plugin=../../../rules_python_gazelle_plugin",
-]
-
-default_test_runner(
-    name = "workspace_test_runner",
-    bazel_cmds = [
-        "info {}".format(" ".join(_WORKSPACE_FLAGS)),
-        "test {} //...".format(" ".join(_WORKSPACE_FLAGS)),
+test_suite(
+    name = "subset",
+    tags = ["manual"],
+    tests = [
+        "bzlmod_lockfile_test_bazel_9.3.3",
+        "local_toolchains_test_bazel_self",
+        "uv_lock_test_bazel_self",
+        "validate_test_main_test_bazel_self",
     ],
-    visibility = ["//visibility:public"],
 )
-
-default_test_runner(
-    name = "workspace_test_runner_gazelle_plugin",
-    bazel_cmds = [
-        "info {}".format(" ".join(_WORKSPACE_FLAGS + _WORKSPACE_GAZELLE_PLUGIN_FLAGS)),
-        "test {} //...".format(" ".join(_WORKSPACE_FLAGS + _WORKSPACE_GAZELLE_PLUGIN_FLAGS)),
-    ],
-    visibility = ["//visibility:public"],
-)
-
-default_test_runner(
-    name = "test_runner",
-    visibility = ["//visibility:public"],
-)
-
-default_test_runner(
-    name = "test_runner_gazelle_plugin",
-    bazel_cmds = [
-        "info {}".format(" ".join(_GAZELLE_PLUGIN_FLAGS)),
-        "test {} //...".format(" ".join(_GAZELLE_PLUGIN_FLAGS)),
-    ],
-    visibility = ["//visibility:public"],
-)
-
-# TODO: add compile_pip_requirements_test_from_external_repo
 
 rules_python_integration_test(
     name = "compile_pip_requirements_test",
@@ -77,22 +56,20 @@ rules_python_integration_test(
 
 rules_python_integration_test(
     name = "local_toolchains_test",
-    env = {
-        "RULES_PYTHON_BZLMOD_DEBUG": "1",
-    },
 )
 
 rules_python_integration_test(
     name = "local_toolchains_workspace_test",
     bzlmod = False,
-    env = {
-        "RULES_PYTHON_BZLMOD_DEBUG": "1",
-    },
     workspace_path = "local_toolchains",
 )
 
 rules_python_integration_test(
     name = "pip_parse_test",
+)
+
+rules_python_integration_test(
+    name = "pip_parse_isolated_test",
 )
 
 rules_python_integration_test(
@@ -112,12 +89,108 @@ rules_python_integration_test(
 )
 
 rules_python_integration_test(
+    name = "runtime_manifests_test",
+)
+
+rules_python_integration_test(
     name = "custom_commands_test",
     py_main = "custom_commands_test.py",
+)
+
+rules_python_integration_test(
+    name = "prebuilt_toolchain_test",
+    py_data = ["//crates/shrubbery"],
+    py_deps = ["//python/runfiles"],
+    py_main = "prebuilt_toolchain_test.py",
+    target_compatible_with = SUPPORTS_BZLMOD + NOT_WINDOWS,
+)
+
+rules_python_integration_test(
+    name = "toolchain_target_settings_test",
+    py_main = "toolchain_target_settings_test.py",
+)
+
+rules_python_integration_test(
+    name = "validate_test_main_test",
+    py_main = "validate_test_main_test.py",
+)
+
+rules_python_integration_test(
+    name = "unified_pypi_test",
+    py_main = "unified_pypi_test.py",
+)
+
+rules_python_integration_test(
+    name = "uv_lock_test",
+    py_deps = [
+        "@pypiserver//pypiserver",
+        ":uv_lock_pypi_server_lib",
+    ],
+    py_main = "uv_lock_test.py",
+)
+
+rules_python_integration_test(
+    name = "uv_lock_workspace_test",
+    bzlmod = False,
+    py_deps = [
+        "@pypiserver//pypiserver",
+        ":uv_lock_pypi_server_lib",
+    ],
+    py_main = "uv_lock_test.py",
+    workspace_path = "uv_lock",
+)
+
+rules_python_integration_test(
+    name = "whl_library_test",
+    py_main = "whl_library_test.py",
+)
+
+py_library(
+    name = "bzlmod_lockfile_test_lib",
+    srcs = ["bzlmod_lockfile_test.py"],
+    deps = [":runner_lib"],
+)
+
+pytest_test(
+    name = "bzlmod_lockfile_runner_test",
+    size = "small",
+    srcs = ["bzlmod_lockfile_runner_test.py"],
+    deps = [":bzlmod_lockfile_test_lib"],
+)
+
+pytest_test(
+    name = "runner_test",
+    size = "small",
+    srcs = ["runner_test.py"],
+    deps = [":runner_lib"],
 )
 
 py_library(
     name = "runner_lib",
     srcs = ["runner.py"],
     imports = ["../../"],
+)
+
+py_library(
+    name = "uv_lock_pypi_server_lib",
+    srcs = ["uv_lock_pypi_server.py"],
+    imports = ["../../"],
+    # currently windows is not working due to
+    # https://github.com/pypiserver/pypiserver/blob/main/pypiserver/config.py#L123
+    #
+    # class DEFAULTS:
+    #     ....
+    #     PACKAGE_DIRECTORIES = [pathlib.Path("~/packages").expanduser().resolve()]
+    #     ....
+    #
+    # which is loaded through `__init__.py` even though it is not used and breaks because
+    # in a Windows sandbox one cannot resolve the home directory.
+    target_compatible_with = NOT_WINDOWS,
+    deps = ["@pypiserver//pypiserver"],
+)
+
+py_binary(
+    name = "uv_lock_pypi_server",
+    srcs = ["uv_lock_pypi_server.py"],
+    deps = [":uv_lock_pypi_server_lib"],
 )

@@ -10,7 +10,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//manifest",
-        "@bazel_gazelle//label:go_default_library",
+        "@bazel_gazelle//label",
         "@com_github_emirpasic_gods//lists/singlylinkedlist",
     ],
 )

@@ -19,6 +19,8 @@ pip.parse(
     hub_name = "my_deps",
     python_version = "3.13",
     requirements_lock = "//:requirements_lock_3_11.txt",
+    # Or use a uv.lock file:
+    # uv_lock = "//:uv.lock",
 )
 
 use_repo(pip, "my_deps")
@@ -50,10 +52,199 @@ You can use the pip extension multiple times. This configuration will create
 multiple external repos that have no relation to one another and may result in
 downloading the same wheels numerous times.
 
+(unified-pypi-hub)=
+## Unified `@pypi` Hub for Multi-Hub Configurations
+
+:::{versionadded} 2.2.0
+Unified `@pypi` hub repository for Bzlmod multi-hub configurations.
+:::
+
+When you call the `pip` extension multiple times with different `hub_name`
+attributes, `rules_python` automatically generates a unified `@pypi` hub
+repository (unless one of your concrete hubs is explicitly named `"pypi"`).
+
+This unified `@pypi` repository acts as a dynamic proxy that routes package
+dependencies to the active concrete hub at build time. This is especially
+useful in monorepos where shared library targets need to depend on PyPI
+packages without knowing which specific hub or requirements lock file the
+consuming binary is using.
+
+#### Reserved `"pypi"` Hub Name
+
+The hub name `"pypi"` is **reserved** for the automatically generated unified
+hub repository. Defining a concrete hub named `"pypi"` will cause a collision.
+
+For details on how this collision is handled and resolved via environment
+variables, see the {envvar}`RULES_PYTHON_PYPI_HUB_RESERVED` documentation.
+
+#### Configuring the Unified Hub
+
+To configure the unified hub, define your concrete hubs as usual, and
+optionally designate a default hub using the `pip.default` tag's
+`default_hub` attribute:
+
+```starlark
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+
+# Define concrete hub 'pypi_a'
+pip.parse(
+    hub_name = "pypi_a",
+    python_version = "3.14",
+    requirements_lock = "//:requirements_a.txt",
+)
+
+# Define concrete hub 'pypi_b'
+pip.parse(
+    hub_name = "pypi_b",
+    python_version = "3.14",
+    requirements_lock = "//:requirements_b.txt",
+)
+
+# Designate 'pypi_b' as the default hub for the unified '@pypi' repository
+pip.default(default_hub = "pypi_b")
+
+# Import the unified hub repository
+use_repo(pip, "pypi")
+```
+
+#### Dynamic Routing at Build Time
+
+By default, the unified `@pypi` repository will resolve packages from the
+designated `default_hub`. You can dynamically switch the active hub for a build
+using the `--@rules_python//python/config_settings:venv` command-line flag
+or via target transitions:
+
+```bash
+# Build using packages from 'pypi_a'
+bazel build --@rules_python//python/config_settings:venv=pypi_a //my:binary
+```
+
+Shared library targets can simply depend on the unified hub (e.g.,
+`@pypi//numpy`), and the dependency will automatically resolve to the correct
+wheel version from the active hub during the build.
+
+To migrate a hub that used to be named `pypi`, the root module can opt into a
+`requirements.bzl` in the unified hub with
+`pip.default(unified_hub_requirements_bzl = True)`. It has the per-package
+macros of a concrete hub's (`requirement`, `whl_requirement`, `data_requirement`
+and `dist_info_requirement`), so existing
+`load("@pypi//:requirements.bzl", "requirement")` calls keep working after the
+rename, and `requirement("numpy")` routes through the active hub like
+`@pypi//numpy`. It has no `all_requirements` or other `all_*` lists: those are
+fixed at loading time, before the active hub is known, so load them from a
+concrete hub instead. Prefer `@pypi//<pkg>` labels in new code.
+
+### Declaring Abstract Dependencies (pip.dep)
+
+:::{versionadded} 2.2.0
+Declaring abstract PyPI dependencies via `pip.dep` tags.
+:::
+
+Sometimes a shared library target or a ruleset needs to depend on a PyPI
+package (e.g., `@pypi//numpy`), but does not want to force a specific package
+version or a concrete `requirements.txt` lock file on its consumers.
+
+Instead of calling `pip.parse()`, the module can declare its dependency using
+the `pip.dep` tag:
+
+```starlark
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+
+# Declare an abstract dependency on 'numpy' and specify extra targets that
+# are expected to be available in the package.
+pip.dep(
+    name = "numpy",
+    extra_targets = ["extra-alias"],
+)
+```
+
+This ensures that the target structure `@pypi//numpy` (and
+`@pypi//numpy:extra-alias`) exists in the unified `@pypi` hub repository, so the
+declaring module can compile and analyze successfully without needing any local
+requirements file.
+
+The actual concrete implementation and version of the package must be provided
+by a downstream module calling `pip.parse`.
+
+If a downstream module attempts to build a target that depends on an abstract
+dependency, but has not provided a concrete implementation for it via any
+`pip.parse` call, the build will fail at execution time.
+
+
 As with any repository rule or extension, if you would like to ensure that `pip_parse` is
 re-executed to pick up a non-hermetic change to your environment (e.g., updating your system
 `python` interpreter), you can force it to re-execute by running `bazel sync --only [pip_parse
 name]`.
+
+(pip-configure)=
+## Configuring the Exposed Packages (pip.configure)
+
+By default a hub exposes all of the packages from its requirements files or
+`uv.lock` file, including the transitive dependencies. A `pip.configure` tag
+can limit the hub to the packages listed in a `pyproject.toml` file: the
+`[project] dependencies`, `[project.optional-dependencies]` and PEP 735
+`[dependency-groups]` tables.
+
+```toml
+[project]
+requires-python = "==3.13.0"
+dependencies = ["numpy"]
+
+[dependency-groups]
+dev = ["pytest"]
+```
+
+```starlark
+pip.parse(
+    hub_name = "pypi_hub",
+    pyproject_toml = "//:pyproject.toml",
+    requirements_lock = "//:requirements_lock.txt",
+)
+
+pip.configure(
+    hub_name = "pypi_hub",
+    dependency_groups = ["default", "group:dev"],
+)
+```
+
+Here `@pypi_hub//numpy` and `@pypi_hub//pytest` can be used, but the
+dependencies of `numpy` are only used through `@pypi_hub//numpy`. The
+`all_requirements` lists in the hub's `requirements.bzl` and the
+[Unified @pypi Hub](unified-pypi-hub) only contain the exposed packages.
+
+Use `["*"]` to select every group, or `["*", "transitive"]` to expose all of
+the packages of the hub, including the transitive dependencies, which is the
+same as not configuring the hub. Selecting the transitive dependencies of only
+some of the groups is not supported. A tag without
+{attr}`pip.configure.dependency_groups` does not limit the hub and does not
+need a `pyproject.toml`.
+
+The `pip.configure` tags work like a builder: they are applied in order and
+the tags for the same hub are combined. A `pyproject_toml` set on a tag is used
+by the later tags of the same module and hub, so it only needs to be set once:
+
+```starlark
+pip.configure(
+    hub_name = "pypi_hub",
+    pyproject_toml = "//tools:pyproject.toml",
+    dependency_groups = ["default"],
+)
+
+# Uses //tools:pyproject.toml
+pip.configure(
+    hub_name = "pypi_hub",
+    dependency_groups = ["group:dev"],
+)
+```
+
+Only the root module and the module that created the hub can configure it; if
+both do, the root module wins. A self reference such as `my-project[test]` in
+the `pyproject.toml` selects the optional dependencies of the project. The
+packages that are not part of the hub are ignored, so a single `pyproject.toml`
+can list tools that are missing from the lock file.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
 
 (per-os-arch-requirements)=
 ## Requirements for a specific OS/Architecture
@@ -104,13 +295,79 @@ the years, people started needing support for building containers, and usually, 
 fetching dependencies for a particular target platform that may be different from the host
 platform.
 
-Multi-platform support for cross-building the wheels can be done in two ways:
-1. using {attr}`experimental_index_url` for the {bzl:obj}`pip.parse` bzlmod tag class
-2. using the {attr}`pip.parse.download_only` setting.
+Multi-platform support for cross-building the wheels can be done by
+using {attr}`target_platforms` for the {bzl:obj}`pip.parse` bzlmod tag class
 
 :::{warning}
 This will not work for sdists with C extensions, but pure Python sdists may still work using the first
 approach.
+:::
+
+By default, `rules_python` selects the host `{os}_{arch}` platform from its `MODULE.bazel`
+file. This means that `rules_python` by default does not provide cross-platform building support
+because some packages have very large wheels and users should be able to use `bazel query` with
+minimal overhead. As a result, users should configure their `pip.parse`
+calls and select which platforms they want to target via the
+{attr}`pip.parse.target_platforms` attribute:
+```starlark
+    # Example of enabling free threaded and non-freethreaded switching on the host platform:
+    target_platforms = ["{os}_{arch}", "{os}_{arch}_freethreaded"],
+
+    # As another example, to enable building for `linux_x86_64` containers and the host platform:
+    # target_platforms = ["{os}_{arch}", "linux_x86_64"],
+)
+```
+
+(unavailable-packages)=
+### Packages that are not available for a platform
+
+A package may have no wheel for the configuration that is being built:
+
+1. The hub is configured for the platform and Python version (see
+   {attr}`pip.parse.target_platforms`), but the package has no wheel there,
+   e.g. a Linux-only package when building for Windows. The targets of the
+   package and their dependents are then
+   [incompatible](https://bazel.build/extending/platforms#skipping-incompatible-targets):
+   wildcard patterns, such as `bazel build //...` and `bazel test //...`, skip
+   them, and an explicitly requested target fails with a dependency chain that
+   names the reason:
+
+   ```
+   ERROR: Target //foo:foo_test is incompatible and cannot be built, but was explicitly requested.
+   Dependency chain:
+       //foo:foo_test (...)
+       @@rules_python+pip+my_hub//numpy:pkg (...)
+       @@rules_python+pip+my_hub//numpy:_no_wheel_for_current_config (...)   <-- target platform (//:my_platform) didn't satisfy constraint @@rules_python+//python/private/pypi:wheel_available_for_current_config
+   ```
+2. The hub is not configured for the platform or Python version at all. This
+   is a configuration mistake and the analysis fails as before.
+
+:::{caution}
+Skipping is silent, so a missing wheel can cause tests to be skipped by
+accident. Use the `fail_at_execution` mode below to make it an error.
+:::
+
+To keep the targets of the first case analysable, e.g. for an aspect, set the
+{flag}`--unavailable_package_mode` flag to `fail_at_execution`. Then building
+the package, or a binary or a test that depends on it, fails with an error
+that lists the configurations that the package is available for.
+
+To see that list, build the error target of the package:
+
+```shell
+bazel build @my_hub//numpy:_no_wheel_for_current_config_error \
+    --platforms=//:my_platform
+```
+
+In `WORKSPACE`, only the Python versions of a `multi_pip_parse` hub that do not
+have the package make its targets incompatible, and only if the
+`default_version` is unset or does not have the package either; otherwise the
+package of the `default_version` is used. There is no per-platform handling.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The targets of a package without a wheel for a configured platform are
+incompatible instead of failing the analysis. Added the
+{flag}`--unavailable_package_mode` flag.
 :::
 
 ### Using `download_only` attribute
@@ -119,9 +376,9 @@ Let's say you have two requirements files:
 ```
 # requirements.linux_x86_64.txt
 --platform=manylinux_2_17_x86_64
---python-version=39
+--python-version=314
 --implementation=cp
---abi=cp39
+--abi=cp314
 
 foo==0.0.1 --hash=sha256:deadbeef
 bar==0.0.1 --hash=sha256:deadb00f
@@ -130,9 +387,9 @@ bar==0.0.1 --hash=sha256:deadb00f
 ```
 # requirements.osx_aarch64.txt contents
 --platform=macosx_10_9_arm64
---python-version=39
+--python-version=314
 --implementation=cp
---abi=cp39
+--abi=cp314
 
 foo==0.0.3 --hash=sha256:deadbaaf
 ```
@@ -141,7 +398,7 @@ With these 2 files your {bzl:obj}`pip.parse` could look like:
 ```starlark
 pip.parse(
     hub_name = "pip",
-    python_version = "3.9",
+    python_version = "3.14",
     # Tell `pip` to ignore sdists
     download_only = True,
     requirements_by_platform = {
@@ -152,9 +409,9 @@ pip.parse(
 ```
 
 With this, `pip.parse` will create a hub repository that is going to
-support only two platforms - `cp39_osx_aarch64` and `cp39_linux_x86_64` - and it
-will only use `wheels` and ignore any sdists that it may find on the PyPI-
-compatible indexes.
+support only two platforms - `cp314_osx_aarch64` and
+`cp314_linux_x86_64` - and it will only use `wheels` and ignore any sdists
+that it may find on the PyPI-compatible indexes.
 
 :::{warning}
 Because bazel is not aware what exactly is downloaded, the same wheel may be downloaded
@@ -184,23 +441,17 @@ To customize the values used, you need to do two things:
 
 The keys and values should be compatible with the [PyPA dependency specifiers
 specification](https://packaging.python.org/en/latest/specifications/dependency-specifiers/).
-This is not strictly enforced, however, so you can return a subset of keys or
-additional keys, which become available during dependency evaluation.
+You can return a subset of the keys. The markers can only use the variables
+from the specification, so additional keys are not used.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The markers that use variables outside of the specification are now errors.
+:::
 
 [metadata]: https://packaging.python.org/en/latest/specifications/core-metadata/
 
 (bazel-downloader)=
 ### Bazel downloader and multi-platform wheel hub repository.
-
-:::{warning}
-This is currently still experimental, and whilst it has been proven to work in quite a few
-environments, the APIs are still being finalized, and there may be changes to the APIs for this
-feature without much notice.
-
-The issues that you can subscribe to for updates are:
-* {gh-issue}`260`
-* {gh-issue}`1357`
-:::
 
 The {obj}`pip` extension supports pulling information from `PyPI` (or a compatible mirror), and it
 will ensure that the [bazel downloader][bazel_downloader] is used for downloading the wheels.
@@ -213,14 +464,16 @@ This provides the following benefits:
 * Allow using transitions and targeting free-threaded and musl platforms more easily.
 * Avoids `pip` for wheel fetching and results in much faster dependency fetching.
 
-To enable the feature specify {attr}`pip.parse.experimental_index_url` as shown in
-the {gh-path}`examples/bzlmod/MODULE.bazel` example.
-
-Similar to [uv](https://docs.astral.sh/uv/configuration/indexes/), one can override the
-index that is used for a single package. By default, we first search in the index specified by
-{attr}`pip.parse.experimental_index_url`, then we iterate through the
-{attr}`pip.parse.experimental_extra_index_urls` unless there are overrides specified via
-{attr}`pip.parse.experimental_index_url_overrides`.
+Similar to [uv](https://docs.astral.sh/uv/configuration/indexes/), one can
+override the index used for a single package. By default, indexes from
+`--extra-index-url` are searched in declared order before falling back to
+`--index-url`, unless overridden via
+{attr}`pip.parse.experimental_index_url_overrides`. When every requirement line
+for a package includes `--hash`, each hash is resolved from the first index
+that serves it, so an index listing the package without that file is skipped.
+For packages without hashes, lookup stops at the first index listing the
+package. Resolved locked-hash URLs and per-index package misses are cached as
+`MODULE.bazel.lock` facts so subsequent evaluations avoid index calls.
 
 When using this feature during the `pip` extension evaluation you will see the accessed indexes similar to below:
 ```console
@@ -234,8 +487,9 @@ This does not mean that `rules_python` is fetching the wheels eagerly; rather,
 it means that it is calling the PyPI server to get the Simple API response
 to get the list of all available source and wheel distributions. Once it has
 gotten all of the available distributions, it will select the right ones depending
-on the `sha256` values in your `requirements_lock.txt` file. If `sha256` hashes
-are not present in the requirements file, we will fall back to matching by version
+on the `--hash` values in your `requirements_lock.txt` file (any hash algorithm
+advertised by the index can be matched, not only `sha256`). If hashes are not
+present in the requirements file, we will fall back to matching by version
 specified in the lock file.
 
 Fetching the distribution information from the PyPI allows `rules_python` to
@@ -244,15 +498,63 @@ that by parsing the `whl` filename based on [PEP600], [PEP656] standards. This
 allows the user to configure the behaviour by using the following publicly
 available flags:
 * {obj}`--@rules_python//python/config_settings:py_linux_libc` for selecting the Linux libc variant.
-* {obj}`--@rules_python//python/config_settings:pip_whl` for selecting `whl` distribution preference.
-* {obj}`--@rules_python//python/config_settings:pip_whl_osx_arch` for selecting MacOS wheel preference.
-* {obj}`--@rules_python//python/config_settings:pip_whl_glibc_version` for selecting the GLIBC version compatibility.
-* {obj}`--@rules_python//python/config_settings:pip_whl_muslc_version` for selecting the musl version compatibility.
-* {obj}`--@rules_python//python/config_settings:pip_whl_osx_version` for selecting MacOS version compatibility.
+
+:::{versionchanged} VERSION_NEXT_PATCH
+Packages with `--hash` on every requirement line now resolve each hash across
+configured indexes in declared order and cache locked-hash URLs in
+`MODULE.bazel.lock` facts.
+:::
 
 [bazel_downloader]: https://bazel.build/rules/lib/builtins/repository_ctx#download
 [pep600]: https://peps.python.org/pep-0600/
 [pep656]: https://peps.python.org/pep-0656/
+
+## Internal dependencies and private repositories
+
+The `rules_python` Bazel module downloads Python interpreters and
+dependencies as part of its functionality. These artifacts are fetched
+using Bazel's internal HTTP downloader, not using the `pip` tool.
+
+If you are in a network-restricted environment and must use internal
+registries, you can configure the Bazel downloader to redirect all of
+these downloads to a different registry.
+
+Example of a `bazel_downloader.cfg`:
+```cfg
+all_blocked_message See internal.mirror.lan/registry/ for more information
+allow s3.amazon.com
+
+# Rewrite everything to files.pythonhosted to the internal mirror with two
+# capture groups: the first group matches the host and is appended first,
+# the second matches the entire path and is appended second
+rewrite (files.pythonhosted.org)/(.*) internal.mirror.lan/python/$1/$2
+rewrite (pypi.python.org)/(.*) internal.mirror.lan/python/$1/$2
+
+# Allow the internal mirror and block everything else
+allow internal.mirror.lan
+block *
+```
+
+Use the config file with `--experimental_downloader_config=bazel_downloader.cfg`.
+
+### How the config is parsed:
+
+* Uses Java regular expressions
+* Matching is performed only on host and path components of the URL, not the scheme
+* Directives are applied in the following order: `rewrite, allow, block`
+* Back references are numbered starting from `$1`
+* Expressions must match the entire string being tested, not just find a substring.
+
+If your patterns don't seem to match or rewrite:
+
+* Begin with simple patterns to ensure they match as expected.
+* Be cautious when using `block` statements to avoid unintentionally blocking necessary downloads. Add `block` statements incrementally and test thoroughly after each change.
+
+### References:
+
+* [Configuring Bazel's Downloader](https://blog.aspect.build/configuring-bazels-downloader)
+* [URLRewriterConfig.java Source Code](https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/bazel/repository/downloader/UrlRewriterConfig.java)
+* [Issue 3519](https://github.com/bazel-contrib/rules_python/issues/3519)
 
 (credential-helper)=
 ## Credential Helper
@@ -291,6 +593,7 @@ Bazel will call this file like `cred_helper.sh get` and use the returned JSON to
 into whatever HTTP(S) request it performs against `example.com`.
 
 See the [Credential Helper Spec][cred-helper-spec] for more details.
+
 
 [rfc7617]: https://datatracker.ietf.org/doc/html/rfc7617
 [cred-helper-design]: https://github.com/bazelbuild/proposals/blob/main/designs/2022-06-07-bazel-credential-helpers.md

@@ -22,13 +22,37 @@ This enables prefix-based repository mappings to reduce memory usage for large
 dependency graphs under bzlmod.
 :::
 """
-import collections.abc
+
+from __future__ import annotations
+
 import inspect
 import os
+import pathlib
 import posixpath
 import sys
 from collections import defaultdict
-from typing import Dict, Optional, Tuple, Union
+from collections.abc import Generator, Iterator
+from typing import cast
+
+if sys.version_info >= (3, 12):
+    from typing import override
+else:
+    from typing import TypeVar
+
+    _FuncT = TypeVar("_FuncT")
+
+    def override(func: _FuncT) -> _FuncT:
+        return func
+
+
+if sys.version_info >= (3, 11):
+    from typing import Self
+elif sys.version_info >= (3, 10):
+    from typing import TypeAlias
+
+    Self: TypeAlias = "Path"  # pyrefly: ignore[invalid-type-form]
+else:
+    from typing import Any as Self
 
 
 class _RepositoryMapping:
@@ -40,8 +64,8 @@ class _RepositoryMapping:
 
     def __init__(
         self,
-        exact_mappings: Dict[Tuple[str, str], str],
-        prefixed_mappings: Dict[Tuple[str, str], str],
+        exact_mappings: dict[tuple[str, str], str],
+        prefixed_mappings: dict[tuple[str, str], str],
     ) -> None:
         """Initialize repository mapping with exact and prefixed mappings.
 
@@ -62,7 +86,7 @@ class _RepositoryMapping:
             )
 
     @staticmethod
-    def create_from_file(repo_mapping_path: Optional[str]) -> "_RepositoryMapping":
+    def create_from_file(repo_mapping_path: str | None) -> _RepositoryMapping:
         """Create RepositoryMapping from a repository mapping manifest file.
 
         Args:
@@ -97,7 +121,7 @@ class _RepositoryMapping:
 
         return _RepositoryMapping(exact_mappings, prefixed_mappings)
 
-    def lookup(self, source_repo: Optional[str], target_apparent: str) -> Optional[str]:
+    def lookup(self, source_repo: str | None, target_apparent: str) -> str | None:
         """Look up repository mapping for the given source and target.
 
         This handles both exact mappings and prefix-based mappings introduced by the
@@ -137,7 +161,310 @@ class _RepositoryMapping:
         Returns:
             True if there are no mappings, False otherwise
         """
-        return len(self._exact_mappings) == 0 and len(self._grouped_prefixed_mappings) == 0
+        return (
+            len(self._exact_mappings) == 0 and len(self._grouped_prefixed_mappings) == 0
+        )
+
+
+class Path(pathlib.Path):
+    """A pathlib-like path object for runfiles.
+
+    This class extends `pathlib.Path` and resolves paths
+    using the associated `Runfiles` instance when converted to a string.
+    """
+
+    # Static type checkers may not realize `self` in the methods
+    # refers to our Path class instead of pathlib.Path
+    _runfiles: Runfiles | None
+    _source_repo: str | None
+
+    # For Python < 3.12 compatibility when subclassing Path directly
+    _flavour = getattr(type(pathlib.Path()), "_flavour", None)
+
+    def __new__(
+        cls,
+        *args: str | os.PathLike,
+        runfiles: Runfiles | None = None,
+        source_repo: str | None = None,
+    ) -> Self:
+        """Private constructor. Use Runfiles.root() to create instances."""
+        obj = cast("Path", super().__new__(cls, *args))
+        obj._runfiles = runfiles
+        obj._source_repo = source_repo
+        return cast(Self, obj)
+
+    def __init__(
+        self,
+        *args: str | os.PathLike,
+        runfiles: Runfiles | None = None,
+        source_repo: str | None = None,
+    ) -> None:
+        # In Python 3.12+, pathlib was refactored and Path.__init__ now accepts
+        # *args. Prior to 3.12, Path did not define __init__, so
+        # super().__init__(*args) would fall through to object.__init__, which
+        # raises a TypeError because it takes no arguments.
+        if sys.version_info >= (3, 12):
+            super().__init__(*args)
+        else:
+            super().__init__()
+
+    # We override resolve() and absolute() to ensure that in Python < 3.12,
+    # where pathlib internally uses object.__new__ instead of our custom
+    # __new__ or with_segments(), the runfiles state is preserved. We delegate
+    # to self._as_path() because super().resolve() creates intermediate objects
+    # that would otherwise crash during internal stat() calls.
+    @override
+    def resolve(self, strict: bool = False) -> Self:
+        return type(self)(
+            self._as_path().resolve(strict=strict),
+            runfiles=self._runfiles,
+            source_repo=self._source_repo,
+        )
+
+    @override
+    def absolute(self) -> Self:
+        return type(self)(
+            self._as_path().absolute(),
+            runfiles=self._runfiles,
+            source_repo=self._source_repo,
+        )
+
+    @override
+    def with_segments(self, *pathsegments: str | os.PathLike) -> Self:
+        """Used by Python 3.12+ pathlib to create new path objects."""
+        return type(self)(
+            *pathsegments,
+            runfiles=self._runfiles,
+            source_repo=self._source_repo,
+        )
+
+    # For Python < 3.12
+    def _make_child(self, args: tuple[str, ...]) -> Self:
+        # _make_child is an internal CPython method in Python < 3.12 omitted from
+        # typeshed stubs. We ignore [missing-attribute] for pyrefly.
+        obj = cast("Path", super()._make_child(args))  # pyrefly: ignore[missing-attribute]
+        obj._runfiles = self._runfiles
+        obj._source_repo = self._source_repo
+        return cast(Self, obj)
+
+    @property
+    @override
+    def parents(self) -> tuple[Self, ...]:
+        return tuple(
+            type(self)(
+                p,
+                runfiles=self._runfiles,
+                source_repo=self._source_repo,
+            )
+            for p in super().parents
+        )
+
+    @property
+    @override
+    def parent(self) -> Self:
+        return type(self)(
+            super().parent,
+            runfiles=self._runfiles,
+            source_repo=self._source_repo,
+        )
+
+    @property
+    def runfile_path(self) -> str:
+        """Returns the runfiles-root relative path."""
+        path_posix = super().__str__().replace("\\", "/")
+        if path_posix == ".":
+            return ""
+        return path_posix
+
+    @override
+    def with_name(self, name: str) -> Self:
+        return type(self)(
+            super().with_name(name),
+            runfiles=self._runfiles,
+            source_repo=self._source_repo,
+        )
+
+    @override
+    def with_suffix(self, suffix: str) -> Self:
+        return type(self)(
+            super().with_suffix(suffix),
+            runfiles=self._runfiles,
+            source_repo=self._source_repo,
+        )
+
+    def _as_path(self) -> pathlib.Path:
+        return pathlib.Path(str(self))
+
+    @override
+    def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
+        return self._as_path().stat(follow_symlinks=follow_symlinks)
+
+    @override
+    def lstat(self) -> os.stat_result:
+        return self._as_path().lstat()
+
+    @override
+    def exists(self, *, follow_symlinks: bool = True) -> bool:
+        if not follow_symlinks and sys.version_info >= (3, 12):
+            return self._as_path().exists(follow_symlinks=follow_symlinks)
+        return self._as_path().exists()
+
+    @override
+    def is_dir(self, *, follow_symlinks: bool = True) -> bool:
+        if not follow_symlinks and sys.version_info >= (3, 13):
+            return self._as_path().is_dir(follow_symlinks=follow_symlinks)
+        return self._as_path().is_dir()
+
+    @override
+    def is_file(self, *, follow_symlinks: bool = True) -> bool:
+        if not follow_symlinks and sys.version_info >= (3, 13):
+            return self._as_path().is_file(follow_symlinks=follow_symlinks)
+        return self._as_path().is_file()
+
+    @override
+    def is_symlink(self) -> bool:
+        return self._as_path().is_symlink()
+
+    @override
+    def is_block_device(self) -> bool:
+        return self._as_path().is_block_device()
+
+    @override
+    def is_char_device(self) -> bool:
+        return self._as_path().is_char_device()
+
+    @override
+    def is_fifo(self) -> bool:
+        return self._as_path().is_fifo()
+
+    @override
+    def is_socket(self) -> bool:
+        return self._as_path().is_socket()
+
+    # Path.open in pathlib has multiple overloads in typeshed. We use a
+    # simplified delegation signature here.
+    @override
+    def open(  # pyrefly: ignore[bad-override]
+        self,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ):
+        return self._as_path().open(
+            mode=mode,
+            buffering=buffering,
+            encoding=encoding,
+            errors=errors,
+            newline=newline,
+        )
+
+    @override
+    def read_bytes(self) -> bytes:
+        return self._as_path().read_bytes()
+
+    @override
+    def read_text(
+        self,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> str:
+        if sys.version_info >= (3, 13) and newline is not None:
+            return self._as_path().read_text(
+                encoding=encoding,
+                errors=errors,
+                newline=newline,
+            )
+        return self._as_path().read_text(encoding=encoding, errors=errors)
+
+    @override
+    def iterdir(self) -> Generator[Self, None, None]:
+        resolved = self._as_path()
+        for p in resolved.iterdir():
+            yield self / p.name
+
+    # Return types and keyword arguments vary across Python versions in typeshed.
+    @override
+    def glob(  # pyrefly: ignore[bad-override]
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool | None = None,
+        recurse_symlinks: bool = False,
+    ) -> Iterator[Self]:
+        resolved = self._as_path()
+        if sys.version_info >= (3, 13):
+            it = resolved.glob(
+                pattern,
+                case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks,
+            )
+        elif sys.version_info >= (3, 12):
+            it = resolved.glob(pattern, case_sensitive=case_sensitive)
+        else:
+            it = resolved.glob(pattern)
+        for p in it:
+            yield self / p.relative_to(resolved)
+
+    # Return types and keyword arguments vary across Python versions in typeshed.
+    @override
+    def rglob(  # pyrefly: ignore[bad-override]
+        self,
+        pattern: str,
+        *,
+        case_sensitive: bool | None = None,
+        recurse_symlinks: bool = False,
+    ) -> Iterator[Self]:
+        resolved = self._as_path()
+        if sys.version_info >= (3, 13):
+            it = resolved.rglob(
+                pattern,
+                case_sensitive=case_sensitive,
+                recurse_symlinks=recurse_symlinks,
+            )
+        elif sys.version_info >= (3, 12):
+            it = resolved.rglob(pattern, case_sensitive=case_sensitive)
+        else:
+            it = resolved.rglob(pattern)
+        for p in it:
+            yield self / p.relative_to(resolved)
+
+    @override
+    def match(
+        self,
+        path_pattern: str,
+        *,
+        case_sensitive: bool | None = None,
+    ) -> bool:
+        if sys.version_info >= (3, 12):
+            return self._as_path().match(path_pattern, case_sensitive=case_sensitive)
+        return self._as_path().match(path_pattern)
+
+    def __repr__(self) -> str:
+        return "runfiles.Path({!r})".format(self.runfile_path)
+
+    def __str__(self) -> str:
+        assert self._runfiles is not None  # type assert
+        path_posix = super().__str__().replace("\\", "/")
+        if not path_posix or path_posix == ".":
+            # pylint: disable=protected-access
+            return self._runfiles._python_runfiles_root  # pyrefly: ignore[missing-attribute]
+        resolved = self._runfiles.Rlocation(path_posix, source_repo=self._source_repo)
+        if resolved is not None:
+            return resolved
+
+        # pylint: disable=protected-access
+        return posixpath.join(self._runfiles._python_runfiles_root, path_posix)  # pyrefly: ignore[missing-attribute]
+
+    def __fspath__(self) -> str:
+        return str(self)
+
+    def runfiles_root(self) -> "Path":
+        """Returns a Path object representing the runfiles root."""
+        assert self._runfiles is not None  # type assert
+        return self._runfiles.root(source_repo=self._source_repo)
 
 
 class _ManifestBased:
@@ -151,7 +478,7 @@ class _ManifestBased:
         self._path = path
         self._runfiles = _ManifestBased._LoadRunfiles(path)
 
-    def RlocationChecked(self, path: str) -> Optional[str]:
+    def RlocationChecked(self, path: str) -> str | None:
         """Returns the runtime path of a runfile."""
         exact_match = self._runfiles.get(path)
         if exact_match:
@@ -170,7 +497,7 @@ class _ManifestBased:
                 return prefix_match + "/" + path[prefix_end + 1 :]
 
     @staticmethod
-    def _LoadRunfiles(path: str) -> Dict[str, str]:
+    def _LoadRunfiles(path: str) -> dict[str, str]:
         """Loads the runfiles manifest."""
         result = {}
         with open(path, "r", encoding="utf-8", newline="\n") as f:
@@ -202,7 +529,7 @@ class _ManifestBased:
             return self._path[: -len("_manifest")]
         return ""
 
-    def EnvVars(self) -> Dict[str, str]:
+    def EnvVars(self) -> dict[str, str]:
         directory = self._GetRunfilesDir()
         return {
             "RUNFILES_MANIFEST_FILE": self._path,
@@ -232,7 +559,7 @@ class _DirectoryBased:
     def _GetRunfilesDir(self) -> str:
         return self._runfiles_root
 
-    def EnvVars(self) -> Dict[str, str]:
+    def EnvVars(self) -> dict[str, str]:
         return {
             "RUNFILES_DIR": self._runfiles_root,
             # TODO(laszlocsomor): remove JAVA_RUNFILES once the Java launcher can
@@ -247,14 +574,24 @@ class Runfiles:
     Runfiles are data-dependencies of Bazel-built binaries and tests.
     """
 
-    def __init__(self, strategy: Union[_ManifestBased, _DirectoryBased]) -> None:
+    def __init__(self, strategy: _ManifestBased | _DirectoryBased) -> None:
         self._strategy = strategy
         self._python_runfiles_root = strategy._GetRunfilesDir()
         self._repo_mapping = _RepositoryMapping.create_from_file(
             strategy.RlocationChecked("_repo_mapping")
         )
 
-    def Rlocation(self, path: str, source_repo: Optional[str] = None) -> Optional[str]:
+    def root(self, source_repo: str | None = None) -> Path:
+        """Returns a Path object representing the runfiles root.
+
+        The repository mapping used by the returned Path object is that of the
+        caller of this method.
+        """
+        if source_repo is None and not self._repo_mapping.is_empty():
+            source_repo = self.CurrentRepository(frame=2)
+        return Path(runfiles=self, source_repo=source_repo)
+
+    def Rlocation(self, path: str, source_repo: str | None = None) -> str | None:
         """Returns the runtime path of a runfile.
 
         Runfiles are data-dependencies of Bazel-built binaries and tests.
@@ -319,21 +656,19 @@ class Runfiles:
             #   which also should not be mapped.
             return self._strategy.RlocationChecked(path)
 
-        assert (
-            source_repo is not None
-        ), "BUG: if the `source_repo` is None, we should never go past the `if` statement above"
+        assert source_repo is not None, (
+            "BUG: if the `source_repo` is None, we should never go past the `if` statement above"
+        )
 
         # Look up the target repository using the repository mapping
         if target_canonical is not None:
-            return self._strategy.RlocationChecked(
-                target_canonical + "/" + remainder
-            )
+            return self._strategy.RlocationChecked(target_canonical + "/" + remainder)
 
         # No mapping found - assume target_repo is already canonical or
         # we're not using Bzlmod
         return self._strategy.RlocationChecked(path)
 
-    def EnvVars(self) -> Dict[str, str]:
+    def EnvVars(self) -> dict[str, str]:
         """Returns environment variables for subprocesses.
 
         The caller should set the returned key-value pairs in the environment of
@@ -356,7 +691,7 @@ class Runfiles:
 
         More information about the difference between canonical repository
         names and the `@repo` part of labels is available at:
-        https://bazel.build/build/bzlmod#repository-names
+        <https://bazel.build/build/bzlmod#repository-names>
 
         NOTE: This function inspects the callstack to determine where in the
         runfiles the caller is located to determine which repository it came
@@ -389,13 +724,16 @@ class Runfiles:
             # located in the main repository.
             # With Python 3.11 and higher, the Python launcher sets
             # PYTHONSAFEPATH, which prevents this behavior.
+            # On Windows, the current toolchain being used has a buggy zip file
+            # bootstrap, which leaves RUNFILES_DIR pointing at the first stage
+            # path and not the module path. In this case too, assume that the
+            # module is located in the main repository.
             # TODO: This doesn't cover the case of a script being run from an
             #       external repository, which could be heuristically detected
             #       by parsing the script's path.
-            if (
-                sys.version_info.minor <= 10
-                and sys.path[0] != self._python_runfiles_root
-            ):
+            if (sys.version_info.minor <= 10 or sys.platform == "win32") and sys.path[
+                0
+            ] != self._python_runfiles_root:
                 return ""
             raise ValueError(
                 "{} does not lie under the runfiles root {}".format(
@@ -432,7 +770,7 @@ class Runfiles:
     # TODO: Update return type to Self when 3.11 is the min version
     # https://peps.python.org/pep-0673/
     @staticmethod
-    def Create(env: Optional[Dict[str, str]] = None) -> Optional["Runfiles"]:
+    def Create(env: dict[str, str] | None = None) -> Runfiles | None:
         """Returns a new `Runfiles` instance.
 
         The returned object is either:
@@ -467,6 +805,46 @@ class Runfiles:
 
         return None
 
+    # TODO: Update return type to Self when 3.11 is the min version
+    # https://peps.python.org/pep-0673/
+    @staticmethod
+    def CreateOrRaise(env: dict[str, str] | None = None) -> Runfiles:
+        """Returns a new `Runfiles` instance, or raises an error.
+
+        The returned object is either:
+        - manifest-based, meaning it looks up runfile paths from a manifest
+          file, or
+        - directory-based, meaning it looks up runfile paths under a given
+          directory path
+
+        If `env` contains "RUNFILES_MANIFEST_FILE" with non-empty value, this
+        method returns a manifest-based implementation. The object eagerly
+        reads and caches the whole manifest file upon instantiation; this may
+        be relevant for performance consideration.
+
+        Otherwise, if `env` contains "RUNFILES_DIR" with non-empty value
+        (checked in this priority order), this method returns a directory-based
+        implementation.
+
+        If neither cases apply, this method raises a `RuntimeError`.
+
+        Args:
+          env: {string: string}; optional; the map of environment variables. If
+            None, this function uses the environment variable map of this
+            process.
+        Raises:
+          RuntimeError: if runfiles cannot be found.
+
+        :::{versionadded} 2.4.0
+        :::
+        """
+        runfiles = Runfiles.Create(env=env)
+        if runfiles is None:
+            raise RuntimeError(
+                "Cannot create Runfiles: $RUNFILES_MANIFEST_FILE and $RUNFILES_DIR are both unset or empty"
+            )
+        return runfiles
+
 
 # Support legacy imports by defining a private symbol.
 _Runfiles = Runfiles
@@ -480,5 +858,14 @@ def CreateDirectoryBased(runfiles_dir_path: str) -> Runfiles:
     return Runfiles.CreateDirectoryBased(runfiles_dir_path)
 
 
-def Create(env: Optional[Dict[str, str]] = None) -> Optional[Runfiles]:
+def Create(env: dict[str, str] | None = None) -> Runfiles | None:
     return Runfiles.Create(env)
+
+
+def CreateOrRaise(env: dict[str, str] | None = None) -> Runfiles:
+    """Refer to `Runfiles.CreateOrRaise`.
+
+    :::{versionadded} 2.4.0
+    :::
+    """
+    return Runfiles.CreateOrRaise(env)

@@ -14,13 +14,14 @@
 
 "Set defaults for the pip-compile command to run it under Bazel"
 
+from __future__ import annotations
+
 import atexit
 import functools
 import os
 import shutil
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
 
 import click
 import piptools.writer as piptools_writer
@@ -32,7 +33,7 @@ from python.runfiles import runfiles
 
 # Replace the os.replace function with shutil.copy to work around os.replace not being able to
 # replace or move files across filesystems.
-os.replace = shutil.copy
+os.replace = shutil.copy  # pyrefly: ignore[bad-assignment]
 
 # Next, we override the annotation_style_split and annotation_style_line functions to replace the
 # backslashes in the paths with forward slashes. This is so that we can have the same requirements
@@ -73,6 +74,36 @@ def _select_golden_requirements_file(
         return requirements_txt
 
 
+def _absolute_path_prefix(
+    requirements_file: str, resolved_requirements_file: str
+) -> str:
+    """Returns the absolute path prefix to strip from the lock file annotations.
+
+    Files in the runfiles directory have the following naming schema:
+    Main repo: __main__/<path_to_file>
+    External repo: <workspace name>/<path_to_file>
+    We want to strip both __main__ and <workspace name> from the absolute prefix
+    to keep the requirements lock file agnostic.
+
+    On Windows, the launcher sets `RUNFILES_DIR` with backslashes, so the
+    runfiles paths mix separators, e.g. `c:\\x.runfiles/repo/file`. The
+    annotations use forward slashes (see `annotation_style_split()`), so the
+    prefix has to use them too.
+
+    Args:
+        requirements_file: The runfiles path of the lock file, e.g.
+            `repo/requirements_lock.txt`.
+        resolved_requirements_file: The absolute path of the lock file.
+
+    Returns:
+        The absolute path of the repository directory in the runfiles, with
+        forward slashes and a trailing slash.
+    """
+    _, requirements_file_relative = requirements_file.split("/", 1)
+    prefix = resolved_requirements_file[: -len(requirements_file_relative)]
+    return prefix.replace("\\", "/")
+
+
 def _locate(bazel_runfiles, file):
     """Look up the file via Rlocation"""
 
@@ -91,13 +122,13 @@ def _locate(bazel_runfiles, file):
 @click.option("--requirements-windows")
 @click.argument("extra_args", nargs=-1, type=click.UNPROCESSED)
 def main(
-    srcs: Tuple[str, ...],
+    srcs: tuple[str, ...],
     requirements_txt: str,
     target_label_prefix: str,
-    requirements_linux: Optional[str],
-    requirements_darwin: Optional[str],
-    requirements_windows: Optional[str],
-    extra_args: Tuple[str, ...],
+    requirements_linux: str | None,
+    requirements_darwin: str | None,
+    requirements_windows: str | None,
+    extra_args: tuple[str, ...],
 ) -> None:
     bazel_runfiles = runfiles.Create()
 
@@ -111,15 +142,10 @@ def main(
     resolved_srcs = [_locate(bazel_runfiles, src) for src in srcs]
     resolved_requirements_file = _locate(bazel_runfiles, requirements_file)
 
-    # Files in the runfiles directory has the following naming schema:
-    # Main repo: __main__/<path_to_file>
-    # External repo: <workspace name>/<path_to_file>
-    # We want to strip both __main__ and <workspace name> from the absolute prefix
-    # to keep the requirements lock file agnostic.
     repository_prefix = requirements_file[: requirements_file.index("/") + 1]
-    absolute_path_prefix = resolved_requirements_file[
-        : -(len(requirements_file) - len(repository_prefix))
-    ]
+    absolute_path_prefix = _absolute_path_prefix(
+        requirements_file, resolved_requirements_file
+    )
 
     # As srcs might contain references to generated files we want to
     # use the runfiles file first. Thus, we need to compute the relative path
@@ -137,6 +163,7 @@ def main(
     os.environ["LANG"] = "C.UTF-8"
 
     argv = []
+    requirements_out = requirements_file_relative
 
     UPDATE = True
     # Detect if we are running under `bazel test`.
@@ -159,7 +186,9 @@ def main(
         # Further, shutil.copy preserves the source file's mode, and so if
         # our source file is read-only (the default under Perforce Helix),
         # this scratch file will also be read-only, defeating its purpose.
-        with open(resolved_requirements_file, "rb") as fsrc, open(requirements_out, "wb") as fdst:
+        with open(resolved_requirements_file, "rb") as fsrc, open(
+            requirements_out, "wb"
+        ) as fdst:
             shutil.copyfileobj(fsrc, fdst)
 
     update_command = (
@@ -170,9 +199,7 @@ def main(
     os.environ["CUSTOM_COMPILE_COMMAND"] = update_command
     os.environ["PIP_CONFIG_FILE"] = os.getenv("PIP_CONFIG_FILE") or os.devnull
 
-    argv.append(
-        f"--output-file={requirements_file_relative if UPDATE else requirements_out}"
-    )
+    argv.append(f"--output-file={requirements_out}")
     argv.extend(
         (src_relative if Path(src_relative).exists() else resolved_src)
         for src_relative, resolved_src in zip(srcs_relative, resolved_srcs)
@@ -228,9 +255,9 @@ def main(
 
 
 def run_pip_compile(
-    args: List[str],
+    args: list[str],
     *,
-    srcs_relative: List[str],
+    srcs_relative: list[str],
     verbose_command: str,
 ) -> None:
     try:

@@ -15,7 +15,12 @@
 ""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python/private/pypi:patch_whl.bzl", "patched_whl_name")  # buildifier: disable=bzl-visibility
+load(
+    "//python/private/pypi:patch_whl.bzl",
+    "fix_record_content",
+    "patched_whl_name",
+    "zipper_params_content",
+)  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -30,6 +35,126 @@ def _test_simple_local_version(env):
     env.expect.that_str(got).equals("foo-1.2.3+special.patched-py3-none-any.whl")
 
 _tests.append(_test_simple_local_version)
+
+def _test_fix_record_adds_missing(env):
+    record = """\
+foo/__init__.py,sha256=abc,123
+foo-1.0.dist-info/RECORD,,
+"""
+    all_files = {
+        "foo-1.0.dist-info/METADATA": True,
+        "foo-1.0.dist-info/RECORD": True,
+        "foo/__init__.py": True,
+        "foo/bar.py": True,
+    }
+    result = fix_record_content(
+        record_content = record,
+        all_files = all_files,
+        record_rel = "foo-1.0.dist-info/RECORD",
+    )
+    env.expect.that_str(result).contains("foo/bar.py,sha256=0,0")
+    env.expect.that_str(result).contains("foo-1.0.dist-info/METADATA,sha256=0,0")
+
+_tests.append(_test_fix_record_adds_missing)
+
+def _test_fix_record_no_missing(env):
+    record = """\
+foo/__init__.py,sha256=abc,123
+foo/bar.py,sha256=def,456
+foo-1.0.dist-info/RECORD,,
+"""
+    all_files = {
+        "foo-1.0.dist-info/RECORD": True,
+        "foo/__init__.py": True,
+        "foo/bar.py": True,
+    }
+    result = fix_record_content(
+        record_content = record,
+        all_files = all_files,
+        record_rel = "foo-1.0.dist-info/RECORD",
+    )
+    env.expect.that_bool(result == None).equals(True)
+
+_tests.append(_test_fix_record_no_missing)
+
+def _test_fix_record_preserves_quoting(env):
+    record = '''\
+"foo/__init__.py",sha256=abc,123
+"foo-1.0.dist-info/RECORD",,
+'''
+    all_files = {
+        "foo-1.0.dist-info/RECORD": True,
+        "foo/__init__.py": True,
+        "foo/bar.py": True,
+    }
+    result = fix_record_content(
+        record_content = record,
+        all_files = all_files,
+        record_rel = "foo-1.0.dist-info/RECORD",
+    )
+    env.expect.that_str(result).contains('"foo/bar.py",sha256=0,0')
+
+_tests.append(_test_fix_record_preserves_quoting)
+
+def _test_fix_record_skips_excluded(env):
+    record = """\
+foo/__init__.py,sha256=abc,123
+foo-1.0.dist-info/RECORD,,
+"""
+    all_files = {
+        "foo-1.0.dist-info/INSTALLER": True,
+        "foo-1.0.dist-info/RECORD": True,
+        "foo/__init__.py": True,
+    }
+    result = fix_record_content(
+        record_content = record,
+        all_files = all_files,
+        record_rel = "foo-1.0.dist-info/RECORD",
+    )
+    env.expect.that_bool(result == None).equals(True)
+
+_tests.append(_test_fix_record_skips_excluded)
+
+def _test_fix_record_skips_whl_files(env):
+    record = """\
+foo/__init__.py,sha256=abc,123
+foo-1.0.dist-info/RECORD,,
+"""
+    all_files = {
+        "foo-1.0.dist-info/RECORD": True,
+        "foo-1.0.whl": True,
+        "foo/__init__.py": True,
+    }
+    result = fix_record_content(
+        record_content = record,
+        all_files = all_files,
+        record_rel = "foo-1.0.dist-info/RECORD",
+    )
+    env.expect.that_bool(result == None).equals(True)
+
+_tests.append(_test_fix_record_skips_whl_files)
+
+def _test_zipper_params_sorted(env):
+    got = zipper_params_content([
+        "foo/b.py",
+        "foo-1.0.dist-info/RECORD",
+        "foo/__init__.py",
+    ])
+    env.expect.that_str(got).equals("""\
+foo-1.0.dist-info/RECORD=foo-1.0.dist-info/RECORD
+foo/__init__.py=foo/__init__.py
+foo/b.py=foo/b.py
+""")
+
+_tests.append(_test_zipper_params_sorted)
+
+def _test_zipper_params_unsupported_names(env):
+    got_eq = zipper_params_content(["foo/a=b.py"])
+    env.expect.that_bool(got_eq == None).equals(True)
+    got_nl = zipper_params_content(["foo/a\nb.py"])
+    env.expect.that_bool(got_nl == None).equals(True)
+
+_tests.append(_test_zipper_params_unsupported_names)
 
 def patch_whl_test_suite(name):
     """Create the test suite.

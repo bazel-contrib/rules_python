@@ -17,8 +17,10 @@
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("//python/private:text_util.bzl", "render")
-load(":version.bzl", "version")
+load("@pypackaging.bzl", "pypackaging")
+load(":common_labels.bzl", "labels")
+load(":text_util.bzl", "render")
+load(":visibility.bzl", "NOT_ACTUALLY_PUBLIC")
 
 _PYTHON_VERSION_FLAG = Label("//python/config_settings:python_version")
 _PYTHON_VERSION_MAJOR_MINOR_FLAG = Label("//python/config_settings:python_version_major_minor")
@@ -30,10 +32,6 @@ The current configuration rules_python config flags is:
 If the value is missing, then the default value is being used, see documentation:
 {docs_url}/python/config_settings
 """
-
-# Indicates something needs public visibility so that other generated code can
-# access it, but it's not intended for general public usage.
-_NOT_ACTUALLY_PUBLIC = ["//visibility:public"]
 
 def construct_config_settings(
         *,
@@ -62,6 +60,14 @@ def construct_config_settings(
     _python_version_flag(
         name = _PYTHON_VERSION_FLAG.name,
         build_setting_default = default_version,
+        # Propagate the flag into exec configurations so exec tools (e.g. the
+        # precompiler) use the target's Python version. Bazel 10 resets
+        # Starlark flags in exec configurations unless they have universal
+        # scope (https://github.com/bazelbuild/bazel/issues/26909). It's set
+        # here, not as an attr default, because Bazel ignores scope attr
+        # defaults for flags set on the command line
+        # (https://github.com/bazelbuild/bazel/issues/31806).
+        scope = "universal",
         visibility = ["//visibility:public"],
     )
 
@@ -93,7 +99,7 @@ def construct_config_settings(
         native.config_setting(
             name = "_" + name,
             flag_values = {":python_version": ver},
-            visibility = ["//visibility:public"],
+            visibility = NOT_ACTUALLY_PUBLIC,
         )
 
         # An alias pointing to an underscore-prefixed config_setting_group
@@ -111,7 +117,7 @@ def construct_config_settings(
         native.alias(
             name = name,
             actual = "_{}_group".format(name),
-            visibility = ["//visibility:public"],
+            visibility = NOT_ACTUALLY_PUBLIC,
         )
 
     # This matches the raw flag value, e.g. --//python/config_settings:python_version=3.8
@@ -120,8 +126,8 @@ def construct_config_settings(
     # minor versions that could match instead.
     first_minor = None
     for minor in minor_mapping.keys():
-        ver = version.parse(minor)
-        if first_minor == None or version.is_lt(ver, first_minor):
+        ver = pypackaging.version.parse(minor)
+        if first_minor == None or ver.key < first_minor.key:
             first_minor = ver
 
         native.config_setting(
@@ -132,7 +138,7 @@ def construct_config_settings(
 
     # This is a compatibility layer to ensure that `select` statements don't break out right
     # when the toolchains for EOL minor versions are no longer registered.
-    compat_lowest_version = version.parse(compat_lowest_version)
+    compat_lowest_version = pypackaging.version.parse(compat_lowest_version)
     for minor in range(compat_lowest_version.release[-1], first_minor.release[-1]):
         native.alias(
             name = "is_python_3.{}".format(minor),
@@ -156,31 +162,40 @@ def construct_config_settings(
         # `whl_library` in the hub repo created by `pip.parse`.
         flag_values = {"current_config": "will-never-match"},
         # Only public so that PyPI hub repo can access it
-        visibility = _NOT_ACTUALLY_PUBLIC,
+        visibility = NOT_ACTUALLY_PUBLIC,
     )
 
     libc = Label("//python/config_settings:py_linux_libc")
     native.config_setting(
         name = "_is_py_linux_libc_glibc",
         flag_values = {libc: "glibc"},
-        visibility = _NOT_ACTUALLY_PUBLIC,
+        visibility = NOT_ACTUALLY_PUBLIC,
     )
     native.config_setting(
         name = "_is_py_linux_libc_musl",
         flag_values = {libc: "musl"},
-        visibility = _NOT_ACTUALLY_PUBLIC,
+        visibility = NOT_ACTUALLY_PUBLIC,
     )
     freethreaded = Label("//python/config_settings:py_freethreaded")
     native.config_setting(
         name = "_is_py_freethreaded_yes",
         flag_values = {freethreaded: "yes"},
-        visibility = _NOT_ACTUALLY_PUBLIC,
+        visibility = NOT_ACTUALLY_PUBLIC,
     )
     native.config_setting(
         name = "_is_py_freethreaded_no",
         flag_values = {freethreaded: "no"},
-        visibility = _NOT_ACTUALLY_PUBLIC,
+        visibility = NOT_ACTUALLY_PUBLIC,
     )
+
+    # NOTE: The py_pbs_distribution flag reports `auto` as `install_only`, so
+    # the install_only setting also matches the default.
+    for distribution in ["install_only", "install_only_stripped", "full"]:
+        native.config_setting(
+            name = "_is_py_pbs_distribution_" + distribution,
+            flag_values = {labels.PY_PBS_DISTRIBUTION: distribution},
+            visibility = NOT_ACTUALLY_PUBLIC,
+        )
 
 def _python_version_flag_impl(ctx):
     value = ctx.build_setting_value
@@ -199,13 +214,18 @@ def _python_version_flag_impl(ctx):
 _python_version_flag = rule(
     implementation = _python_version_flag_impl,
     build_setting = config.string(flag = True),
-    attrs = {},
+    attrs = {
+        # Read by Bazel, not the implementation, to decide whether the flag
+        # propagates into exec configurations. No default because Bazel only
+        # honors an explicitly set value; see construct_config_settings.
+        "scope": attr.string(),
+    },
 )
 
 def _python_version_major_minor_flag_impl(ctx):
     input = _flag_value(ctx.attr._python_version_flag)
     if input:
-        ver = version.parse(input)
+        ver = pypackaging.version.parse(input)
         value = "{}.{}".format(ver.release[0], ver.release[1])
     else:
         value = ""

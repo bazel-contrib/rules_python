@@ -17,10 +17,64 @@
 
 load("//python:versions.bzl", "FREETHREADED", "INSTALL_ONLY")
 load(":auth.bzl", "get_auth")
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":envvars.bzl", "envvars")
+load(":pbs_manifest.bzl", "is_astral_static_libpython_build")
+load(":repo_utils.bzl", "repo_utils")
 load(":text_util.bzl", "render")
 
 STANDALONE_INTERPRETER_FILENAME = "STANDALONE_INTERPRETER"
+
+# First python-build-standalone release that ships `libpython*.dylib` with the
+# `@rpath/<dylib>` LC_ID_DYLIB already set, see
+# https://github.com/astral-sh/python-build-standalone/pull/914
+_DYLIB_ID_FIXED_RELEASE = 20251209
+
+def release_from_urls(urls):
+    """Returns the python-build-standalone release of the download.
+
+    Args:
+        urls: {type}`list[str]` The interpreter download URLs.
+
+    Returns:
+        {type}`int | None` The release date, e.g. `20251209`, taken from the
+        `.../<release>/<file>` part of the first URL, or `None` if it is not a
+        python-build-standalone style URL (for example a custom toolchain).
+    """
+    head_and_release, _, _ = urls[0].rpartition("/")
+    _, _, release = head_and_release.rpartition("/")
+    return int(release) if release.isdigit() else None
+
+def fix_up_dylib_id(rctx, dylib, *, release, logger):
+    """Sets the LC_ID_DYLIB of `lib/<dylib>` to `@rpath/<dylib>`.
+
+    python-build-standalone releases from `20251209` on already have that id, so
+    nothing is done for them. For older or unknown releases, if
+    `install_name_tool` is not on PATH, for example with a hermetic
+    `--repo_env=PATH=...`, the id is left as it is and a warning is logged
+    instead of failing the fetch.
+
+    Args:
+        rctx: {type}`repository_ctx` The repository context.
+        dylib: {type}`str` The dylib's file name, e.g. `libpython3.13.dylib`.
+        release: {type}`int | None` The python-build-standalone release, see
+            {obj}`release_from_urls`.
+        logger: The logger to use.
+    """
+    if release and release >= _DYLIB_ID_FIXED_RELEASE:
+        return
+    install_name_tool = repo_utils.which_unchecked(rctx, "install_name_tool").binary
+    if not install_name_tool:
+        logger.warn(lambda: (
+            "install_name_tool not found on PATH; leaving the LC_ID_DYLIB " +
+            "of lib/{} unchanged"
+        ).format(dylib))
+        return
+    repo_utils.execute_checked(
+        rctx,
+        op = "python_repository.FixUpDyldIdPath",
+        arguments = [install_name_tool, "-id", "@rpath/{}".format(dylib), "lib/{}".format(dylib)],
+        logger = logger,
+    )
 
 def is_standalone_interpreter(rctx, python_interpreter_path, *, logger = None):
     """Query a python interpreter target for whether or not it's a rules_rust provided toolchain
@@ -52,6 +106,111 @@ def is_standalone_interpreter(rctx, python_interpreter_path, *, logger = None):
         logger = logger,
     ).return_code == 0
 
+def _get_pycache_root(rctx):
+    """Calculates and creates the pycache root directory.
+
+    Returns:
+        {type}`path | None` The path to the pycache root, or None if it couldn't
+        be created.
+    """
+    res = rctx.getenv(envvars.PYCACHE_DIR)
+    if res and res.lower() in ("/dev/null", "nul"):
+        return None
+
+    os_name = repo_utils.get_platforms_os_name(rctx)
+    is_windows = os_name == "windows"
+
+    # When Python uses mtime/size checking of pycs, the mtimes of files in a
+    # runtime are fixed once the repository is created. In addition, pyc
+    # content is a function of hash mode and optimization level, which can vary
+    # by workspace. Keying on both the workspace and runtime archive keeps
+    # workspaces and runtime versions from colliding on pyc files.
+    runtime_hash = rctx.attr.sha256 or rctx.attr.python_version
+    suffix = "{}/{}".format(
+        rctx.name,
+        hash("{}:{}".format(rctx.workspace_root, runtime_hash)),
+    )
+
+    if res:
+        return repo_utils.mkdir(rctx, rctx.path(res).get_child(suffix))
+
+    # Global locations like /tmp or TMP/TEMP are intentionally not used:
+    # * Avoids cross-user contamination or prediction/interception of the pyc
+    #   cache.
+    # * Temporary directories get cleaned out while the fetched runtime
+    #   repository persists, leaving dangling symlinks.
+    res = rctx.getenv("XDG_CACHE_HOME")
+    if not res:
+        if is_windows:
+            res = rctx.getenv("LOCALAPPDATA")
+        else:
+            res = rctx.getenv("HOME")
+            if res:
+                res += "/.cache"
+    if not res:
+        return None
+
+    # The first level directory is static and documented so that it is easy to
+    # use with e.g. --sandbox_add_mount_pair=$HOME/.cache/rules_python_pycache
+    path = rctx.path(res).get_child("rules_python_pycache").get_child(suffix)
+    return repo_utils.mkdir(rctx, path)
+
+def _create_pycache_symlinks(rctx, logger):
+    """Finds all directories with a .py file and creates __pycache__ entries.
+
+    Args:
+        rctx: {type}`repository_ctx` The repository rule's context object.
+        logger: Optional logger to use for operations.
+    """
+    pycache_root = _get_pycache_root(rctx)
+    logger.info(lambda: "pycache root: {}".format(pycache_root))
+    pycache_root_str = str(pycache_root) if pycache_root else None
+
+    queue = [rctx.path(".")]
+    links = []
+
+    # Starlark doesn't support recursion, use a loop with a queue.
+    # Using a large range as a safeguard.
+    for _ in range(1000000):
+        if not queue:
+            break
+        p = queue.pop()
+
+        has_py = False
+        for child in p.readdir():
+            # Skip hidden files and directories
+            if child.basename.startswith("."):
+                continue
+
+            if child.is_dir:
+                if child.basename == "__pycache__" or str(child) == pycache_root_str:
+                    continue
+                queue.append(child)
+            elif child.basename.endswith(".py"):
+                has_py = True
+
+        if has_py:
+            pycache_dir = p.get_child("__pycache__")
+            if pycache_root:
+                pycache_relative = repo_utils.repo_root_relative_path(rctx, pycache_dir)
+                target_dir = pycache_root.get_child(pycache_relative)
+
+                links.append((pycache_dir, target_dir))
+            else:
+                rctx.delete(pycache_dir)
+
+                # The intent is to disable pyc generation, which we can't
+                # entirely do directly. Symlinking to /dev/null makes it point
+                # to a character device, which can act weird when read or put
+                # into a zip. A regular file seems to make python skip local pyc
+                # generation, so use that.
+                rctx.file(pycache_dir, content = "", executable = False)
+
+    repo_utils.mkdirs(rctx, [str(target_dir) for _, target_dir in links])
+    for pycache_dir, target_dir in links:
+        rctx.delete(pycache_dir)
+        rctx.symlink(target_dir, pycache_dir)
+
 def _python_repository_impl(rctx):
     if rctx.attr.distutils and rctx.attr.distutils_content:
         fail("Only one of (distutils, distutils_content) should be set.")
@@ -70,6 +229,12 @@ def _python_repository_impl(rctx):
         *python_version_info
     )
     urls = rctx.attr.urls or [rctx.attr.url]
+    if rctx.attr.libpython == "include":
+        interpreter_has_static_libpython = False
+    elif rctx.attr.libpython == "exclude":
+        interpreter_has_static_libpython = True
+    else:
+        interpreter_has_static_libpython = is_astral_static_libpython_build(urls, release_filename)
     auth = get_auth(rctx, urls)
 
     if INSTALL_ONLY in release_filename:
@@ -98,6 +263,10 @@ def _python_repository_impl(rctx):
         for patch in patches:
             rctx.patch(patch, strip = rctx.attr.patch_strip)
 
+    # Debug (`Py_DEBUG`) builds add a "d" ABI flag to the include dir and
+    # libpython names, but not to the stdlib dir.
+    debug = rctx.path("include/python{}d".format(python_short_version)).exists
+
     # Write distutils.cfg to the Python installation.
     if "windows" in platform:
         distutils_path = "Lib/distutils/distutils.cfg"
@@ -115,36 +284,29 @@ def _python_repository_impl(rctx):
         # dyld lookup errors. To fix, set the full path to the dylib as
         # it appears in the Bazel workspace as its LC_ID_DYLIB using
         # the `install_name_tool` bundled with macOS.
-        dylib = "libpython{}.dylib".format(python_short_version)
-        repo_utils.execute_checked(
-            rctx,
-            op = "python_repository.FixUpDyldIdPath",
-            arguments = [repo_utils.which_checked(rctx, "install_name_tool"), "-id", "@rpath/{}".format(dylib), "lib/{}".format(dylib)],
-            logger = logger,
+        dylib = "libpython{}{}.dylib".format(
+            python_short_version,
+            "d" if debug else "",
         )
+        fix_up_dylib_id(rctx, dylib, release = release_from_urls(urls), logger = logger)
 
+    _create_pycache_symlinks(rctx, logger)
     python_bin = "python.exe" if ("windows" in platform) else "bin/python3"
 
     if "linux" in platform:
         # Workaround around https://github.com/astral-sh/python-build-standalone/issues/231
-        for url in urls:
-            head_and_release, _, _ = url.rpartition("/")
-            _, _, release = head_and_release.rpartition("/")
-            if not release.isdigit():
-                # Maybe this is some custom toolchain, so skip this
-                break
-
-            if int(release) >= 20240224:
-                # Starting with this release the Linux toolchains have infinite symlink loop
-                # on host platforms that are not Linux. Delete the files no
-                # matter the host platform so that the cross-built artifacts
-                # are the same irrespective of the host platform we are
-                # building on.
-                #
-                # Link to the first affected release:
-                # https://github.com/astral-sh/python-build-standalone/releases/tag/20240224
-                rctx.delete("share/terminfo")
-                break
+        # A release of None is some custom toolchain, so skip this.
+        release = release_from_urls(urls)
+        if release and release >= 20240224:
+            # Starting with this release the Linux toolchains have infinite symlink loop
+            # on host platforms that are not Linux. Delete the files no
+            # matter the host platform so that the cross-built artifacts
+            # are the same irrespective of the host platform we are
+            # building on.
+            #
+            # Link to the first affected release:
+            # https://github.com/astral-sh/python-build-standalone/releases/tag/20240224
+            rctx.delete("share/terminfo")
 
     glob_include = []
     glob_exclude = [
@@ -152,9 +314,12 @@ def _python_repository_impl(rctx):
         # Exclude them from the glob because otherwise between the first time and second time a python toolchain is used,"
         # the definition of this filegroup will change, and depending rules will get invalidated."
         # See https://github.com/bazel-contrib/rules_python/issues/1008 for unconditionally adding these to toolchains so we can stop ignoring them."
-        # pyc* is ignored because pyc creation creates temporary .pyc.NNNN files
-        "**/__pycache__/*.pyc*",
-        "**/__pycache__/*.pyo*",
+        # The __pycache__ directories themselves are symlinks out of the
+        # repository.
+        "**/__pycache__",
+        # Also ignore everything under __pycache__, just in case pre-population
+        # of the directories misses one and a regular directory is created.
+        "**/__pycache__/**",
     ]
 
     if "windows" in platform:
@@ -184,16 +349,20 @@ load("@rules_python//python/private:hermetic_runtime_repo_setup.bzl", "define_he
 package(default_visibility = ["//visibility:public"])
 
 define_hermetic_runtime_toolchain_impl(
-  name = "define_runtime",
-  extra_files_glob_include = {extra_files_glob_include},
-  extra_files_glob_exclude = {extra_files_glob_exclude},
-  python_version = {python_version},
-  python_bin = {python_bin},
-  coverage_tool = {coverage_tool},
+    name = "define_runtime",
+    extra_files_glob_include = {extra_files_glob_include},
+    extra_files_glob_exclude = {extra_files_glob_exclude},
+    interpreter_has_static_libpython = {interpreter_has_static_libpython},
+    debug = {debug},
+    python_version = {python_version},
+    python_bin = {python_bin},
+    coverage_tool = {coverage_tool},
 )
 """.format(
         extra_files_glob_exclude = render.list(glob_exclude),
         extra_files_glob_include = render.list(glob_include),
+        interpreter_has_static_libpython = str(interpreter_has_static_libpython),
+        debug = str(debug),
         python_bin = render.str(python_bin),
         python_version = render.str(rctx.attr.python_version),
         coverage_tool = render.str(coverage_tool),
@@ -208,6 +377,7 @@ define_hermetic_runtime_toolchain_impl(
         "coverage_tool": rctx.attr.coverage_tool,
         "distutils": rctx.attr.distutils,
         "distutils_content": rctx.attr.distutils_content,
+        "libpython": rctx.attr.libpython,
         "name": rctx.attr.name,
         "netrc": rctx.attr.netrc,
         "patch_strip": rctx.attr.patch_strip,
@@ -224,7 +394,15 @@ define_hermetic_runtime_toolchain_impl(
     else:
         attrs["urls"] = urls
 
-    return attrs
+    # Bazel <8.3.0 lacks repository_ctx.repo_metadata
+    if not hasattr(rctx, "repo_metadata"):
+        return attrs
+
+    reproducible = rctx.attr.sha256 != ""
+    return rctx.repo_metadata(
+        reproducible = reproducible,
+        attrs_for_reproducibility = {} if reproducible else attrs,
+    )
 
 python_repository = repository_rule(
     _python_repository_impl,
@@ -259,6 +437,11 @@ For more information see {attr}`py_runtime.coverage_tool`.
             default = True,
             doc = "Noop, will be removed in the next major release",
             mandatory = False,
+        ),
+        "libpython": attr.string(
+            default = "auto",
+            doc = "Whether to include shared libpython files: auto, include, or exclude.",
+            values = ["auto", "include", "exclude"],
         ),
         "netrc": attr.string(
             doc = ".netrc file to use for authentication; mirrors the eponymous attribute from http_archive",
@@ -309,5 +492,5 @@ function defaults (e.g. `single_version_override` for `MODULE.bazel` files.
         ),
         "_rule_name": attr.string(default = "python_repository"),
     },
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )

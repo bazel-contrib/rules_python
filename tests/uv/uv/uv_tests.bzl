@@ -21,11 +21,12 @@ load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-
 load("//python/uv:uv_toolchain_info.bzl", "UvToolchainInfo")
 load("//python/uv/private:uv.bzl", "process_modules")  # buildifier: disable=bzl-visibility
 load("//python/uv/private:uv_toolchain.bzl", "uv_toolchain")  # buildifier: disable=bzl-visibility
+load("//tests/support/mocks:mocks.bzl", "mocks")
 load("//tests/support/platforms:platforms.bzl", "platform_targets")
 
 _tests = []
 
-def _mock_mctx(*modules, download = None, read = None):
+def _uv_mock_mctx(*modules, download = None):
     # Here we construct a fake minimal manifest file that we use to mock what would
     # be otherwise read from GH files
     manifest_files = {
@@ -33,6 +34,7 @@ def _mock_mctx(*modules, download = None, read = None):
             x: {
                 "checksum": x + ".sha256",
                 "kind": "executable-zip",
+                "target_triples": [x],
             }
             for x in ["linux", "osx"]
         } | {
@@ -46,6 +48,7 @@ def _mock_mctx(*modules, download = None, read = None):
             x: {
                 "checksum": x + ".sha256",
                 "kind": "executable-zip",
+                "target_triples": [x],
             }
             for x in ["linux", "os", "osx", "something_extra"]
         } | {
@@ -66,39 +69,20 @@ def _mock_mctx(*modules, download = None, read = None):
         for fname, contents in manifest_files.items()
     }
 
-    return struct(
-        path = str,
-        download = download or (lambda *_, **__: struct(
-            success = True,
-            wait = lambda: struct(
-                success = True,
-            ),
-        )),
-        read = read or (lambda x: fake_fs[x]),
-        modules = [
-            struct(
-                name = modules[0].name,
-                tags = modules[0].tags,
-                is_root = modules[0].is_root,
-            ),
-        ] + [
-            struct(
-                name = mod.name,
-                tags = mod.tags,
-                is_root = False,
-            )
-            for mod in modules[1:]
-        ],
+    return mocks.mctx(
+        modules = list(modules),
+        mock_downloads = {
+            "*": download,
+        } if download else {},
+        mock_files = fake_fs,
     )
 
 def _mod(*, name = None, default = [], configure = [], is_root = True):
-    return struct(
-        name = name,  # module_name
-        tags = struct(
-            default = default,
-            configure = configure,
-        ),
+    return mocks.module(
+        name,
         is_root = is_root,
+        default = default,
+        configure = configure,
     )
 
 def _process_modules(env, **kwargs):
@@ -148,7 +132,7 @@ def _configure(urls = None, sha256 = None, **kwargs):
 def _test_only_defaults(env):
     uv = _process_modules(
         env,
-        module_ctx = _mock_mctx(
+        module_ctx = _uv_mock_mctx(
             _mod(
                 default = [
                     _default(
@@ -181,7 +165,7 @@ def _test_manual_url_spec(env):
     calls = []
     uv = _process_modules(
         env,
-        module_ctx = _mock_mctx(
+        module_ctx = _uv_mock_mctx(
             _mod(
                 default = [
                     _default(
@@ -202,12 +186,11 @@ def _test_manual_url_spec(env):
                 configure = [
                     _configure(
                         platform = "linux",
-                        urls = ["https://example.org/download.zip"],
+                        urls = ["https://example.org/1.0.0/manifest.json.zip"],
                         sha256 = "deadbeef",
                     ),
                 ],
             ),
-            read = lambda *args, **kwargs: fail(args, kwargs),
         ),
         uv_repository = lambda **kwargs: calls.append(kwargs),
     )
@@ -227,7 +210,7 @@ def _test_manual_url_spec(env):
             "name": "uv_1_0_0_linux",
             "platform": "linux",
             "sha256": "deadbeef",
-            "urls": ["https://example.org/download.zip"],
+            "urls": ["https://example.org/1.0.0/manifest.json.zip"],
             "version": "1.0.0",
         },
     ])
@@ -238,7 +221,7 @@ def _test_defaults(env):
     calls = []
     uv = _process_modules(
         env,
-        module_ctx = _mock_mctx(
+        module_ctx = _uv_mock_mctx(
             _mod(
                 default = [
                     _default(
@@ -286,7 +269,7 @@ def _test_default_building(env):
     calls = []
     uv = _process_modules(
         env,
-        module_ctx = _mock_mctx(
+        module_ctx = _uv_mock_mctx(
             _mod(
                 default = [
                     _default(
@@ -346,11 +329,55 @@ def _test_default_building(env):
 
 _tests.append(_test_default_building)
 
+def _test_default_auth_applies_to_versions(env):
+    calls = []
+    uv = _process_modules(
+        env,
+        module_ctx = _uv_mock_mctx(
+            _mod(
+                default = [
+                    _default(
+                        base_url = "https://example.org",
+                        manifest_filename = "manifest.json",
+                        version = "1.0.0",
+                        netrc = "~/.my_netrc",
+                        auth_patterns = {"foo": "bar"},
+                    ),
+                    _default(
+                        platform = "linux",
+                        compatible_with = ["@platforms//os:linux"],
+                    ),
+                ],
+                configure = [
+                    _configure(),  # use defaults, including auth
+                ],
+            ),
+        ),
+        uv_repository = lambda **kwargs: calls.append(kwargs),
+    )
+
+    uv.names().contains_exactly([
+        "1_0_0_linux",
+    ])
+    env.expect.that_collection(calls).contains_exactly([
+        {
+            "auth_patterns": {"foo": "bar"},
+            "name": "uv_1_0_0_linux",
+            "netrc": "~/.my_netrc",
+            "platform": "linux",
+            "sha256": "deadbeef",
+            "urls": ["https://example.org/1.0.0/linux"],
+            "version": "1.0.0",
+        },
+    ])
+
+_tests.append(_test_default_auth_applies_to_versions)
+
 def _test_complex_configuring(env):
     calls = []
     uv = _process_modules(
         env,
-        module_ctx = _mock_mctx(
+        module_ctx = _uv_mock_mctx(
             _mod(
                 default = [
                     _default(
@@ -462,7 +489,7 @@ def _test_non_rules_python_non_root_is_ignored(env):
     calls = []
     uv = _process_modules(
         env,
-        module_ctx = _mock_mctx(
+        module_ctx = _uv_mock_mctx(
             _mod(
                 default = [
                     _default(
@@ -482,6 +509,7 @@ def _test_non_rules_python_non_root_is_ignored(env):
                 configure = [
                     _configure(version = "6.6.6"),  # use defaults whatever they are
                 ],
+                is_root = False,
             ),
         ),
         uv_repository = lambda **kwargs: calls.append(kwargs),
@@ -513,7 +541,7 @@ def _test_rules_python_does_not_take_precedence(env):
     calls = []
     uv = _process_modules(
         env,
-        module_ctx = _mock_mctx(
+        module_ctx = _uv_mock_mctx(
             _mod(
                 default = [
                     _default(
@@ -538,6 +566,7 @@ def _test_rules_python_does_not_take_precedence(env):
                         compatible_with = ["@platforms//os:osx"],
                     ),
                 ],
+                is_root = False,
             ),
         ),
         uv_repository = lambda **kwargs: calls.append(kwargs),

@@ -1,9 +1,14 @@
 load("@bazel_gazelle//:def.bzl", "gazelle")
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 
 # Gazelle configuration options.
 # See https://github.com/bazelbuild/bazel-gazelle#running-gazelle-with-bazel
 # gazelle:prefix github.com/bazel-contrib/rules_python/gazelle
 # gazelle:exclude bazel-out
+# gazelle:exclude deps.bzl
+# gazelle:exclude internal
+# gazelle:exclude internal_dev_deps.bzl
+# gazelle:resolve go github.com/tree-sitter/tree-sitter-python/bindings/go @com_github_tree_sitter_tree_sitter_python//:go_default_library
 gazelle(
     name = "gazelle",
 )
@@ -33,6 +38,12 @@ filegroup(
         "//modules_mapping:distribution",
         "//python:distribution",
         "//pythonconfig:distribution",
-    ],
+    ] + glob(["internal/**"]),
     visibility = ["@rules_python//:__pkg__"],
+)
+
+bzl_library(
+    name = "def",
+    srcs = ["def.bzl"],
+    visibility = ["//visibility:public"],
 )

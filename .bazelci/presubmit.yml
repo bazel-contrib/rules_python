@@ -13,60 +13,82 @@
 # limitations under the License.
 
 ---
+# LINT.IfChange(buildifier)
 buildifier:
-  # keep these arguments in sync with .pre-commit-config.yaml
   # Use a specific version to avoid skew issues when new versions are released.
   version: 8.2.1
   warnings: "all"
+# LINT.ThenChange(//.pre-commit-config.yaml:buildifier)
 # NOTE: Minimum supported version is 7.x
 .minimum_supported_version: &minimum_supported_version
   # For testing minimum supported version.
-  # NOTE: Keep in sync with //:version.bzl
   bazel: 7.x
   skip_in_bazel_downstream_pipeline: "Bazel 7 required"
 .reusable_config: &reusable_config
+  # USE_BAZEL_DIFF is disabled because target_compatible_with is used heavily,
+  # but BazelCI's bazel-diff integration errors when handling them.
+  # environment:
+  #   USE_BAZEL_DIFF: "1"
   build_targets:
     - "--"
     - "..."
     # As a regression test for #225, check that wheel targets still build when
     # their package path is qualified with the repo name.
     - "@rules_python//examples/wheel/..."
-  build_flags:
-    - "--keep_going"
-    - "--build_tag_filters=-integration-test"
+  # Tasks can merge these into their own build_flags or test_flags with `<<:`.
+  # To change a merged flag, such as a tag filter, list it again: Bazel uses the
+  # last value.
+  build_flags: &reusable_config_build_flags
+    ? "--experimental_repository_cache_hardlinks=false"
+    ? "--keep_going"
+    ? "--build_tag_filters=-integration-test"
+    ? "--verbose_failures"
+    # Among other things, makes missing Visual Studio ARM64 build tools an
+    # error on Windows; see .bazelrc. test_flags repeat it so that `bazel test`
+    # reuses the build's analysis cache.
+    ? "--config=ci"
   test_targets:
     - "--"
     - "..."
-  test_flags:
-    - "--test_tag_filters=-integration-test"
+  test_flags: &reusable_config_test_flags
+    ? "--test_tag_filters=-integration-test"
+    ? "--config=ci"
 .common_workspace_flags_min_bazel: &common_workspace_flags_min_bazel
   build_flags:
-    - "--noenable_bzlmod"
-    - "--build_tag_filters=-integration-test"
+    ? "--experimental_repository_cache_hardlinks=false"
+    ? "--noenable_bzlmod"
+    ? "--build_tag_filters=-integration-test"
   test_flags:
-    - "--noenable_bzlmod"
-    - "--test_tag_filters=-integration-test"
+    ? "--noenable_bzlmod"
+    ? "--test_tag_filters=-integration-test"
+  coverage_flags:
+    ? "--noenable_bzlmod"
+    ? "--test_tag_filters=-integration-test"
 .common_workspace_flags: &common_workspace_flags
   skip_in_bazel_downstream_pipeline: "Bazel 9 doesn't support workspace"
   test_flags:
-    - "--noenable_bzlmod"
-    - "--enable_workspace"
-    - "--test_tag_filters=-integration-test"
+    ? "--noenable_bzlmod"
+    ? "--enable_workspace"
+    ? "--test_tag_filters=-integration-test"
+  coverage_flags:
+    ? "--noenable_bzlmod"
+    ? "--enable_workspace"
+    ? "--test_tag_filters=-integration-test"
   build_flags:
-    - "--noenable_bzlmod"
-    - "--enable_workspace"
-    - "--build_tag_filters=-integration-test"
+    ? "--noenable_bzlmod"
+    ? "--enable_workspace"
+    ? "--build_tag_filters=-integration-test"
   bazel: 7.x
 # NOTE: The Mac and Windows bazelinbazel jobs override parts of this config.
 .common_bazelinbazel_config: &common_bazelinbazel_config
     build_flags:
-      - "--build_tag_filters=integration-test"
+      ? "--build_tag_filters=integration-test"
     test_flags:
-      - "--test_tag_filters=integration-test"
-      - "--jobs=2"
+      ? "--test_tag_filters=integration-test"
+      ? "--jobs=2"
       # The integration tests are so expensive that only a few can be run concurrently
       # without harming overall reliability and runtime.
-      - "--local_test_jobs=2"
+      ? "--local_test_jobs=2"
     build_targets: ["..."]
     test_targets: ["..."]
 
@@ -77,6 +99,9 @@ buildifier:
   coverage_targets: ["..."]
 .coverage_targets_example_bzlmod_build_file_generation: &coverage_targets_example_bzlmod_build_file_generation
   coverage_targets: ["//:bzlmod_build_file_generation_test"]
+.coverage_targets_bootstrap: &coverage_targets_bootstrap
+  coverage_targets:
+    - //tests/bootstrap_impls:stdlib_shadowing_system_python_test
 .coverage_targets_example_multi_python: &coverage_targets_example_multi_python
   coverage_targets:
     - //tests:my_lib_3_10_test
@@ -91,7 +116,69 @@ buildifier:
     - //tests:version_3_13_test
     - //tests:version_3_14_test
     - //tests:version_default_test
+
+# LINT.IfChange(gazelle_common_bcr)
+.gazelle_common_bcr: &gazelle_common_bcr
+    bazel: ${{ bazel }}
+    working_directory: gazelle/examples/bzlmod_build_file_generation
+    shell_commands:
+      - "echo 'common --override_module=rules_python=' >> .bazelrc"
+      - "bazel run //:gazelle_python_manifest.update"
+      - "bazel run //:gazelle -- update"
+    batch_commands:
+      - "echo common --override_module=rules_python= >> .bazelrc "
+      - " bazel run //:gazelle_python_manifest.update "
+      - " bazel run //:gazelle -- update"
+    build_targets:
+      - "//..."
+      - ":modules_map"
+    test_targets:
+      - "//..."
+# LINT.ThenChange(//.bcr/gazelle/presubmit.yml:tasks)
+
+
+matrix:
+  # LINT.IfChange(bcr_matrix)
+  platform:
+    - ubuntu2204
+    - debian13
+    - macos_arm64
+    - windows
+  bazel: [7.x, 8.x, 9.x]
+  # LINT.ThenChange(//.bcr/presubmit.yml:matrix)
+
 tasks:
+  # LINT.IfChange(bcr_test)
+  bcr_test:
+    name: "BCR: Bazel {bazel}"
+    platform: ${{ platform }}
+    working_directory: examples/bzlmod
+    bazel: ${{ bazel }}
+    build_flags:
+      ? "--keep_going"
+    test_flags:
+      ? "--keep_going"
+    build_targets:
+      - "//..."
+    test_targets:
+      - "//..."
+  # LINT.ThenChange(//.bcr/presubmit.yml:tasks)
+
+  # LINT.IfChange(gazelle_bcr)
+  gazelle_bcr_ubuntu:
+    <<: *gazelle_common_bcr
+    name: "Gazelle: BCR, Bazel {bazel}"
+    platform: ubuntu2204
+  gazelle_bcr_debian:
+    <<: *gazelle_common_bcr
+    name: "Gazelle: BCR, Bazel {bazel}"
+    platform: debian13
+  gazelle_bcr_macos_arm64:
+    <<: *gazelle_common_bcr
+    name: "Gazelle: BCR, Bazel {bazel}"
+    platform: macos_arm64
+  # LINT.ThenChange(//.bcr/gazelle/presubmit.yml:matrix)
+
   gazelle_extension_min:
     <<: *common_workspace_flags_min_bazel
     <<: *minimum_supported_version
@@ -114,6 +201,27 @@ tasks:
     test_targets: ["//..."]
     working_directory: gazelle
 
+  sphinxdocs_ubuntu:
+    name: "Sphinxdocs: Ubuntu"
+    working_directory: "sphinxdocs"
+    platform: ubuntu2204
+    shell_commands:
+      - "../.bazelci/isolate.sh sphinxdocs"
+    build_targets:
+      - "//..."
+    test_targets:
+      - "//..."
+  sphinxdocs_mac:
+    name: "Sphinxdocs: Mac"
+    working_directory: "sphinxdocs"
+    platform: macos_arm64
+    shell_commands:
+      - "../.bazelci/isolate.sh sphinxdocs"
+    build_targets:
+      - "//..."
+    test_targets:
+      - "//..."
+
   ubuntu_min_workspace:
     <<: *minimum_supported_version
     <<: *reusable_config
@@ -129,13 +237,20 @@ tasks:
     bazel: 7.x
   ubuntu:
     <<: *reusable_config
-    name: "Default: Ubuntu"
+    <<: *coverage_targets_bootstrap
+    name: "Default: Ubuntu, Bazel {bazel}"
     platform: ubuntu2204
+    bazel: ${{ bazel }}
   ubuntu_upcoming:
     <<: *reusable_config
     name: "Default: Ubuntu, upcoming Bazel"
     platform: ubuntu2204
     bazel: last_rc
+    # This is an advisory job; doesn't block merges
+    # RCs may have regressions, so don't fail our CI on them
+    soft_fail:
+      - exit_status: 1
+      - exit_status: 3
   ubuntu_rolling:
     name: "Default: Ubuntu, rolling Bazel"
     platform: ubuntu2204
@@ -148,8 +263,8 @@ tasks:
       - "--"
       - "//tests/..."
     test_flags:
-      - "--keep_going"
-      - "--test_tag_filters=-integration-test"
+      <<: *reusable_config_test_flags
+      ? "--keep_going"
   ubuntu_workspace:
     <<: *reusable_config
     <<: *common_workspace_flags
@@ -174,61 +289,68 @@ tasks:
       # their package path is qualified with the repo name.
       - "@rules_python//examples/wheel/..."
     build_flags:
-      - "--noenable_bzlmod"
-      - "--enable_workspace"
-      - "--keep_going"
-      - "--build_tag_filters=-integration-test"
+      ? "--noenable_bzlmod"
+      ? "--enable_workspace"
+      ? "--keep_going"
+      ? "--build_tag_filters=-integration-test"
     test_targets:
       - "--"
       - "..."
     test_flags:
-      - "--noenable_bzlmod"
-      - "--enable_workspace"
-      - "--test_tag_filters=-integration-test"
+      ? "--noenable_bzlmod"
+      ? "--enable_workspace"
+      ? "--test_tag_filters=-integration-test"
 
   debian:
     <<: *reusable_config
-    name: "Default: Debian"
-    platform: debian11
+    name: "Default: Debian, Bazel {bazel}"
+    platform: debian13
+    bazel: ${{ bazel }}
   macos_arm64:
     <<: *reusable_config
-    name: "Default: MacOS"
+    name: "Default: MacOS, Bazel {bazel}"
     platform: macos_arm64
+    bazel: ${{ bazel }}
   windows:
     <<: *reusable_config
-    name: "Default: Windows"
+    name: "Default: Windows, Bazel {bazel}"
     platform: windows
+    bazel: ${{ bazel }}
     test_flags:
-      - "--test_tag_filters=-integration-test,-fix-windows"
+      <<: *reusable_config_test_flags
+      ? "--test_tag_filters=-integration-test,-fix-windows"
   rbe_min:
     <<: *minimum_supported_version
     <<: *reusable_config
     name: "RBE: Ubuntu, minimum Bazel"
-    platform: rbe_ubuntu2204
+    platform: rbe_ubuntu2404
     build_flags:
+      <<: *reusable_config_build_flags
       # BazelCI sets --action_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1,
       # which prevents cc toolchain autodetection from working correctly
       # on Bazel 5.4 and earlier. To workaround this, manually specify the
       # build kite cc toolchain.
-      - "--extra_toolchains=@buildkite_config//config:cc-toolchain"
-      - "--build_tag_filters=-docs"
+      ? "--extra_toolchains=@buildkite_config//config:cc-toolchain"
+      ? "--build_tag_filters=-docs"
     test_flags:
-      - "--test_tag_filters=-integration-test,-acceptance-test,-docs"
+      <<: *reusable_config_test_flags
+      ? "--test_tag_filters=-integration-test,-acceptance-test,-docs"
       # BazelCI sets --action_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1,
       # which prevents cc toolchain autodetection from working correctly
       # on Bazel 5.4 and earlier. To workaround this, manually specify the
       # build kite cc toolchain.
-      - "--extra_toolchains=@buildkite_config//config:cc-toolchain"
+      ? "--extra_toolchains=@buildkite_config//config:cc-toolchain"
   rbe:
     <<: *reusable_config
     name: "RBE: Ubuntu"
-    platform: rbe_ubuntu2204
+    platform: rbe_ubuntu2404
     # TODO @aignas 2024-12-11: get the RBE working in CI for bazel 8.0
     # See https://github.com/bazelbuild/rules_python/issues/2499
-    bazel: 7.x
+    bazel: 8.x
     test_flags:
-      - "--test_tag_filters=-integration-test,-acceptance-test"
-      - "--extra_toolchains=@buildkite_config//config:cc-toolchain"
+      <<: *reusable_config_test_flags
+      ? "--test_tag_filters=-integration-test,-acceptance-test"
+      ? "--extra_toolchains=@buildkite_config//config:cc-toolchain"
 
   integration_test_build_file_generation_ubuntu_minimum_supported_workspace:
     <<: *minimum_supported_version
@@ -248,7 +370,7 @@ tasks:
     <<: *common_workspace_flags
     name: "examples/build_file_generation: Debian, workspace"
     working_directory: examples/build_file_generation
-    platform: debian11
+    platform: debian13
   integration_test_build_file_generation_macos_workspace:
     <<: *reusable_build_test_all
     <<: *common_workspace_flags
@@ -262,113 +384,37 @@ tasks:
     working_directory: examples/build_file_generation
     platform: windows
 
-  integration_test_bzlmod_ubuntu_min:
-    <<: *minimum_supported_version
-    <<: *reusable_build_test_all
-    coverage_targets: ["//:test"]
-    name: "examples/bzlmod: Ubuntu, minimum Bazel"
-    working_directory: examples/bzlmod
-    platform: ubuntu2204
-    bazel: 7.x
-  integration_test_bzlmod_ubuntu:
-    <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod
-    name: "examples/bzlmod: Ubuntu"
-    working_directory: examples/bzlmod
-    platform: ubuntu2204
-    bazel: 7.x
-  integration_test_bzlmod_ubuntu_upcoming:
-    <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod
-    name: "examples/bzlmod: Ubuntu, upcoming Bazel"
-    working_directory: examples/bzlmod
-    platform: ubuntu2204
-    bazel: last_rc
-  integration_test_bzlmod_debian:
-    <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod
-    name: "examples/bzlmod: Debian"
-    working_directory: examples/bzlmod
-    platform: debian11
-    bazel: 7.x
   integration_test_bzlmod_ubuntu_vendor:
     <<: *reusable_build_test_all
     name: "examples/bzlmod: bazel vendor"
     working_directory: examples/bzlmod
     platform: ubuntu2204
     shell_commands:
-    - "bazel vendor --vendor_dir=./vendor //..."
-    - "bazel build --vendor_dir=./vendor //..."
-    - "rm -rf ./vendor"
-  integration_test_bzlmod_macos:
-    <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod
-    name: "examples/bzlmod: macOS"
-    working_directory: examples/bzlmod
-    platform: macos_arm64
-    bazel: 7.x
-  integration_test_bzlmod_macos_upcoming:
-    <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod
-    name: "examples/bzlmod: macOS, upcoming Bazel"
-    working_directory: examples/bzlmod
-    platform: macos_arm64
-    bazel: last_rc
-  integration_test_bzlmod_windows:
-    <<: *reusable_build_test_all
-    # coverage is not supported on Windows
-    name: "examples/bzlmod: Windows"
-    working_directory: examples/bzlmod
-    platform: windows
-    bazel: 7.x
-  integration_test_bzlmod_windows_upcoming:
-    <<: *reusable_build_test_all
-    # coverage is not supported on Windows
-    name: "examples/bzlmod: Windows, upcoming Bazel"
-    working_directory: examples/bzlmod
-    platform: windows
-    bazel: last_rc
+      - "bazel vendor --vendor_dir=./vendor //..."
+      - "bazel build --vendor_dir=./vendor //..."
+      - "rm -rf ./vendor"
 
-  integration_test_bzlmod_generate_build_file_generation_ubuntu_min:
-    <<: *minimum_supported_version
+  integration_test_bzlmod_windows_no_symlinks:
     <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod_build_file_generation
-    name: "gazelle/examples/bzlmod_build_file_generation: Ubuntu, minimum Bazel"
-    working_directory: gazelle/examples/bzlmod_build_file_generation
-    platform: ubuntu2204
-    bazel: 7.x
-  integration_test_bzlmod_generation_build_files_ubuntu:
-    <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod_build_file_generation
-    name: "gazelle/examples/bzlmod_build_file_generation: Ubuntu"
-    working_directory: gazelle/examples/bzlmod_build_file_generation
-    platform: ubuntu2204
-  integration_test_bzlmod_generation_build_files_ubuntu_run:
-    <<: *reusable_build_test_all
-    name: "gazelle/examples/bzlmod_build_file_generation: Ubuntu, Gazelle and pip"
-    working_directory: gazelle/examples/bzlmod_build_file_generation
-    platform: ubuntu2204
-    shell_commands:
-    - "bazel run //:gazelle_python_manifest.update"
-    - "bazel run //:gazelle -- update"
-  integration_test_bzlmod_build_file_generation_debian:
-    <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod_build_file_generation
-    name: "gazelle/examples/bzlmod_build_file_generation: Debian"
-    working_directory: gazelle/examples/bzlmod_build_file_generation
-    platform: debian11
-  integration_test_bzlmod_build_file_generation_macos:
-    <<: *reusable_build_test_all
-    <<: *coverage_targets_example_bzlmod_build_file_generation
-    name: "gazelle/examples/bzlmod_build_file_generation: MacOS"
-    working_directory: gazelle/examples/bzlmod_build_file_generation
-    platform: macos_arm64
-  integration_test_bzlmod_build_file_generation_windows:
-    <<: *reusable_build_test_all
-    # coverage is not supported on Windows
-    name: "gazelle/examples/bzlmod_build_file_generation: Windows"
-    working_directory: gazelle/examples/bzlmod_build_file_generation
+    name: "examples/bzlmod: Windows, without symlinks"
+    working_directory: examples/bzlmod
     platform: windows
+    bazel: 8.x
+    batch_commands:
+      # The last value wins, so this overrides the setting in .bazelrc to
+      # check that binaries work without the privilege to create symlinks.
+      - "echo startup --nowindows_enable_symlinks >> .bazelrc"
+    build_flags: &windows_no_symlinks_flags
+      ? "--keep_going"
+      # The CI user may be able to create symlinks, so force the fallback.
+      ? "--action_env=RULES_PYTHON_TESTING_DISABLE_SYMLINKS=1"
+      # Without symlinks, Bazel creates a junction instead of a copy in the
+      # runfiles tree for an output that isn't downloaded from the remote
+      # cache yet, and a junction to a file doesn't work.
+      ? "--remote_download_all"
+      # Repeat in build_flags so `bazel test` reuses the build's analysis cache.
+      ? "--test_env=RULES_PYTHON_TESTING_DISABLE_SYMLINKS=1"
+    test_flags: *windows_no_symlinks_flags
 
   integration_test_multi_python_versions_ubuntu_workspace:
     <<: *reusable_build_test_all
@@ -383,7 +429,7 @@ tasks:
     <<: *coverage_targets_example_multi_python
     name: "examples/multi_python_versions: Debian, workspace"
     working_directory: examples/multi_python_versions
-    platform: debian11
+    platform: debian13
   integration_test_multi_python_versions_macos_workspace:
     <<: *reusable_build_test_all
     <<: *common_workspace_flags
@@ -422,7 +468,7 @@ tasks:
     <<: *reusable_build_test_all
     name: "examples/pip_parse: Debian"
     working_directory: examples/pip_parse
-    platform: debian11
+    platform: debian13
   integration_test_pip_parse_macos:
     <<: *reusable_build_test_all
     name: "examples/pip_parse: MacOS"
@@ -452,7 +498,7 @@ tasks:
     <<: *common_workspace_flags
     name: "examples/pip_parse_vendored: Debian"
     working_directory: examples/pip_parse_vendored
-    platform: debian11
+    platform: debian13
   integration_test_pip_parse_vendored_macos:
     <<: *reusable_build_test_all
     <<: *common_workspace_flags
@@ -462,58 +508,6 @@ tasks:
   # We don't run pip_parse_vendored under Windows as the file checked in is
   # generated from a repository rule containing OS-specific rendered paths.
 
-  # The proto example is workspace-only; bzlmod functionality is covered
-  # by examples/bzlmod/py_proto_library
-  integration_test_py_proto_library_ubuntu_workspace:
-    <<: *reusable_build_test_all
-    <<: *common_workspace_flags
-    name: "examples/py_proto_library: Ubuntu, workspace"
-    working_directory: examples/py_proto_library
-    platform: ubuntu2204
-  integration_test_py_proto_library_debian_workspace:
-    <<: *reusable_build_test_all
-    <<: *common_workspace_flags
-    name: "examples/py_proto_library: Debian, workspace"
-    working_directory: examples/py_proto_library
-    platform: debian11
-  integration_test_py_proto_library_macos_workspace:
-    <<: *reusable_build_test_all
-    <<: *common_workspace_flags
-    name: "examples/py_proto_library: MacOS, workspace"
-    working_directory: examples/py_proto_library
-    platform: macos_arm64
-  integration_test_py_proto_library_windows_workspace:
-    <<: *reusable_build_test_all
-    <<: *common_workspace_flags
-    name: "examples/py_proto_library: Windows, workspace"
-    working_directory: examples/py_proto_library
-    platform: windows
-
-  integration_test_pip_repository_annotations_ubuntu_workspace:
-    <<: *reusable_build_test_all
-    <<: *common_workspace_flags
-    name: "examples/pip_repository_annotations: Ubuntu, workspace"
-    working_directory: examples/pip_repository_annotations
-    platform: ubuntu2204
-  integration_test_pip_repository_annotations_debian_workspace:
-    <<: *reusable_build_test_all
-    <<: *common_workspace_flags
-    name: "examples/pip_repository_annotations: Debian, workspace"
-    working_directory: examples/pip_repository_annotations
-    platform: debian11
-  integration_test_pip_repository_annotations_macos_workspace:
-    <<: *reusable_build_test_all
-    <<: *common_workspace_flags
-    name: "examples/pip_repository_annotations: macOS, workspace"
-    working_directory: examples/pip_repository_annotations
-    platform: macos_arm64
-  integration_test_pip_repository_annotations_windows_workspace:
-    <<: *reusable_build_test_all
-    <<: *common_workspace_flags
-    name: "examples/pip_repository_annotations: Windows, workspace"
-    working_directory: examples/pip_repository_annotations
-    platform: windows
-
   integration_test_bazelinbazel_ubuntu:
     <<: *common_bazelinbazel_config
     name: "tests/integration bazel-in-bazel: Ubuntu"
@@ -521,7 +515,7 @@ tasks:
   integration_test_bazelinbazel_debian:
     <<: *common_bazelinbazel_config
     name: "tests/integration bazel-in-bazel: Debian"
-    platform: debian11
+    platform: debian13
   # The bazelinbazel tests were disabled on Mac to save CI jobs slots, and
   # have bitrotted a bit. For now, just run a subset of what we're most
   # interested in.
@@ -529,8 +523,8 @@ tasks:
     <<: *common_bazelinbazel_config
     name: "tests/integration bazel-in-bazel: macOS (subset)"
     platform: macos_arm64
-    build_targets: ["//tests/integration:local_toolchains_test_bazel_self"]
-    test_targets: ["//tests/integration:local_toolchains_test_bazel_self"]
+    build_targets: ["//tests/integration:subset"]
+    test_targets: ["//tests/integration:subset"]
   # The bazelinbazel tests were disabled on Windows to save CI jobs slots, and
   # have bitrotted a bit. For now, just run a subset of what we're most
   # interested in.
@@ -538,8 +532,8 @@ tasks:
     <<: *common_bazelinbazel_config
     name: "tests/integration bazel-in-bazel: Windows (subset)"
     platform: windows
-    build_targets: ["//tests/integration:local_toolchains_test_bazel_self"]
-    test_targets: ["//tests/integration:local_toolchains_test_bazel_self"]
+    build_targets: ["//tests/integration:subset"]
+    test_targets: ["//tests/integration:subset"]
 
   integration_test_compile_pip_requirements_ubuntu:
     <<: *reusable_build_test_all
@@ -563,7 +557,7 @@ tasks:
     <<: *reusable_build_test_all
     name: "compile_pip_requirements: Debian"
     working_directory: tests/integration/compile_pip_requirements
-    platform: debian11
+    platform: debian13
     shell_commands:
     # Make a change to the locked requirements and then assert that //:requirements.update does the
     # right thing.
@@ -642,7 +636,7 @@ tasks:
   integration_compile_pip_requirements_test_from_external_repo_debian:
     name: "compile_pip_requirements_test_from_external_repo: Debian"
     working_directory: tests/integration/compile_pip_requirements_test_from_external_repo
-    platform: debian11
+    platform: debian13
     shell_commands:
     # Assert that @compile_pip_requirements//:requirements_test does the right thing.
     - "bazel test @compile_pip_requirements//..."

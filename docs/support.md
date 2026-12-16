@@ -1,9 +1,10 @@
 # Support Policy
 
-The Bazel community maintains this repository. Neither Google nor the Bazel team
-provides support for the code. However, this repository is part of the test
-suite used to vet new Bazel releases. See the <project:#contributing>
-page for information on our development workflow.
+This is a community maintained project run by volunteers. What that means in
+practice is:
+
+* Responses to issues and PRs depend on available time and energy.
+* If you care, contribute (see <project:#contributing>) and get involved.
 
 ## Supported rules_python Versions
 
@@ -23,12 +24,13 @@ Backports can be done to older releases, but only if newer releases also have
 the fix backported. For example, if the current release is 1.5, in order to
 patch 1.4, version 1.5 must be patched first.
 
-Backports can be requested by [creating an issue with the patch release
-template][patch-release-issue] or by sending a pull request performing the backport.
-See the dev guide for [how to create a backport PR][backport-pr].
+Backports can be requested by [creating an issue with the release or backport
+tracking template][backport-issue] or by sending a pull request performing the
+backport. Creating an issue is preferred because it triggers automation to
+perform all necessary backporting steps. See the dev guide for
+[how to create a backport PR](creating-backport-prs).
 
-[patch-release-issue]: https://github.com/bazelbuild/rules_python/issues/new?template=patch_release_request.md
-[backport-pr]: devguide.html#creating-backport-prs
+[backport-issue]: https://github.com/bazel-contrib/rules_python/issues/new?template=release_tracking_template.md
 
 ## Supported Bazel Versions
 
@@ -67,8 +69,8 @@ guideline for different platform tiers:
   What is more, `windows_x86_64` is in this list, as we run tests in CI, but
   developing for Windows is more challenging, and features may come later to
   this platform.
-* Tier 2 - The rest of the platforms that may have a varying level of support, e.g.,
-  `linux_s390x`, `linux_ppc64le`, `windows_arm64`.
+* Tier 2 - Other platforms have varying levels of support, e.g.,
+  `linux_s390x`, `linux_ppc64le`, `windows_arm64`, `nix`.
 
 :::{note}
 Code to support Tier 2 platforms is allowed, but regressions will be fixed on a

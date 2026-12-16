@@ -16,9 +16,9 @@ The logic for PYTHONSTARTUP is handled in python/private/repl_template.py.
 # Capture the globals from PYTHONSTARTUP so we can pass them on to the console.
 console_locals = globals().copy()
 
-import code
-import rlcompleter
-import sys
+import code  # noqa: E402
+import rlcompleter  # noqa: E402
+import sys  # noqa: E402
 
 
 class DynamicCompleter(rlcompleter.Completer):
@@ -57,15 +57,13 @@ try:
 
     # TODO(jpwoodbu): Use readline.backend instead of readline.__doc__ once we can depend on having
     # Python >=3.13.
-    if "libedit" in readline.__doc__:  # type: ignore
+    doc = readline.__doc__ or ""
+    if "libedit" in doc:
         readline.parse_and_bind("bind ^I rl_complete")
-    elif "GNU readline" in readline.__doc__:  # type: ignore
+    elif "GNU readline" in doc:
         readline.parse_and_bind("tab: complete")
     else:
-        print(
-            "Could not enable tab completion: "
-            "unable to determine readline backend"
-        )
+        print("Could not enable tab completion: unable to determine readline backend")
 except ImportError:
     print(
         "Could not enable tab completion: "

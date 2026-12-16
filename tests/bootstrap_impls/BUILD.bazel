@@ -13,6 +13,9 @@
 # limitations under the License.
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//python:py_library.bzl", "py_library")
+load("//python:py_test.bzl", "py_test")
+load("//python:pytest_test.bzl", "pytest_test")
 load("//tests/support:py_reconfig.bzl", "py_reconfig_binary", "py_reconfig_test")
 load("//tests/support:sh_py_run_test.bzl", "sh_py_run_test")
 load("//tests/support:support.bzl", "SUPPORTS_BOOTSTRAP_SCRIPT")
@@ -72,6 +75,15 @@ sh_py_run_test(
 )
 
 sh_py_run_test(
+    name = "run_binary_without_symlinks_test",
+    bootstrap_impl = "system_python",
+    py_src = "bin.py",
+    sh_src = "run_binary_without_symlinks_test.sh",
+    # The fallback for when symlinks can't be created is Windows only.
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+sh_py_run_test(
     name = "run_binary_find_runfiles_test",
     py_src = "bin.py",
     sh_src = "run_binary_find_runfiles_test.sh",
@@ -126,6 +138,59 @@ py_reconfig_test(
     target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
 )
 
+pytest_test(
+    name = "stdlib_symlink_syspath_bootstrap_script_test",
+    srcs = ["stdlib_symlink_syspath_test.py"],
+    config_settings = {
+        "//python/config_settings:bootstrap_impl": "script",
+    },
+    target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
+    deps = [
+        "//python/runfiles",
+    ],
+)
+
+py_library(
+    name = "bootstrap_template_loader",
+    srcs = ["bootstrap_template_loader.py"],
+    data = [
+        "//python/private:python_bootstrap_template.txt",
+        "//python/private:site_init_template",
+        "//python/private:stage2_bootstrap_template",
+        "//python/private/zipapp:zip_main_template",
+    ],
+    deps = ["//python/runfiles"],
+)
+
+py_test(
+    name = "cached_venv_replaces_dangling_package_symlink_test",
+    srcs = ["cached_venv_dangling_symlink_test.py"],
+    main = "cached_venv_dangling_symlink_test.py",
+    deps = [":bootstrap_template_loader"],
+)
+
+py_test(
+    name = "windows_long_paths_test",
+    srcs = ["windows_long_paths_test.py"],
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [":bootstrap_template_loader"],
+)
+
+py_reconfig_test(
+    name = "relative_formatwarning_bootstrap_script_test",
+    srcs = ["relative_formatwarning_test.py"],
+    bootstrap_impl = "script",
+    main = "relative_formatwarning_test.py",
+    target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
+)
+
+py_reconfig_test(
+    name = "relative_formatwarning_bootstrap_system_python_test",
+    srcs = ["relative_formatwarning_test.py"],
+    bootstrap_impl = "system_python",
+    main = "relative_formatwarning_test.py",
+)
+
 py_reconfig_test(
     name = "sys_path_order_bootstrap_system_python_test",
     srcs = ["sys_path_order_test.py"],
@@ -133,9 +198,32 @@ py_reconfig_test(
     env = {"BOOTSTRAP": "system_python"},
     imports = ["./site-packages"],
     main = "sys_path_order_test.py",
-    deps = [
-        "@bazel_tools//tools/python/runfiles",
+)
+
+genrule(
+    name = "stdlib_shadowing_outputs",
+    outs = [
+        "shutil.py",
+        "types.py",
     ],
+    cmd = """
+cat > $(@D)/shutil.py <<'PY'
+raise RuntimeError("target output shutil.py shadowed the stdlib shutil module")
+PY
+cat > $(@D)/types.py <<'PY'
+raise RuntimeError("target output types.py shadowed the stdlib types module")
+PY
+""",
+)
+
+py_reconfig_test(
+    name = "stdlib_shadowing_system_python_test",
+    srcs = [
+        "stdlib_shadowing_test.py",
+        ":stdlib_shadowing_outputs",
+    ],
+    bootstrap_impl = "system_python",
+    main = "stdlib_shadowing_test.py",
 )
 
 py_reconfig_test(
@@ -144,6 +232,17 @@ py_reconfig_test(
     bootstrap_impl = "script",
     imports = ["."],
     main_module = "tests.bootstrap_impls.main_module",
+    target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
+)
+
+py_reconfig_test(
+    name = "main_module_precompiled_test",
+    srcs = ["main_module.py"],
+    bootstrap_impl = "script",
+    imports = ["."],
+    main_module = "tests.bootstrap_impls.main_module",
+    precompile = "enabled",
+    pyc_collection = "include_pyc",
     target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
 )
 
@@ -191,6 +290,14 @@ sh_test(
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
+)
+
+py_test(
+    name = "system_python_nodeps_test",
+    srcs = ["system_python_nodeps_test.py"],
+    config_settings = {
+        "//python/config_settings:bootstrap_impl": "system_python",
+    },
 )
 
 relative_path_test_suite(name = "relative_path_tests")

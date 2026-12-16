@@ -76,13 +76,14 @@ def _render_select(selects, *, no_match_error = None, key_repr = repr, value_rep
 
     return "{}({})".format(name, args)
 
-def _render_list(items, *, hanging_indent = ""):
+def _render_list(items, *, hanging_indent = "", value_repr = repr):
     """Convert a list to formatted text.
 
     Args:
         items: list of items.
         hanging_indent: str, indent to apply to second and following lines of
             the formatted text.
+        value_repr: callable, function to represent each item.
 
     Returns:
         The list pretty formatted as a string.
@@ -91,12 +92,12 @@ def _render_list(items, *, hanging_indent = ""):
         return "[]"
 
     if len(items) == 1:
-        return "[{}]".format(repr(items[0]))
+        return "[{}]".format(value_repr(items[0]))
 
     text = "\n".join([
         "[",
         _indent("\n".join([
-            "{},".format(repr(item))
+            "{},".format(value_repr(item))
             for item in items
         ])),
         "]",
@@ -106,6 +107,18 @@ def _render_list(items, *, hanging_indent = ""):
     return text
 
 def _render_str(value):
+    """Render a string value.
+
+    If value is None, it is automatically rendered as the Starlark literal `None`.
+
+    Args:
+        value: str or None.
+
+    Returns:
+        The value represented as Starlark source text.
+    """
+    if value == None:
+        return "None"
     return repr(value)
 
 def _render_string_list_dict(value):
@@ -157,9 +170,75 @@ def _left_pad_zero(index, length):
         fail("index must be non-negative")
     return ("0" * length + str(index))[-length:]
 
+def _render_dict_dict(d):
+    """Render a dict[str, dict] value without recursive function calls."""
+    if not d:
+        return "{}"
+
+    lines = ["{"]
+    for k, v in d.items():
+        if not v:
+            v_str = "{}"
+        else:
+            inner_lines = ["{"]
+            for ik, iv in v.items():
+                inner_lines.append(_indent("{}: {},".format(repr(ik), repr(iv))))
+            inner_lines.append("}")
+            v_str = "\n".join(inner_lines)
+
+        # We need to correctly indent the multi-line string v_str
+        # but _indent acts on every line except the first if not carefully handled.
+        # It's easier to just do:
+        lines.append(_indent("{}: {},".format(repr(k), v_str)))
+    lines.append("}")
+    return "\n".join(lines)
+
+def _render_struct(value):
+    """Render a struct value."""
+    fields = {k: repr(getattr(value, k)) for k in sorted(dir(value)) if k not in ["to_json", "to_proto"]}
+    return _render_call("struct", **fields)
+
+def _render_toolchain(
+        name,
+        *,
+        toolchain,
+        toolchain_type,
+        exec_compatible_with = [],
+        target_compatible_with = [],
+        target_settings = []):
+    """Render a toolchain() rule call.
+
+    Args:
+        name: str, the name of the toolchain target.
+        toolchain: str, the label of the underlying toolchain implementation
+            target.
+        toolchain_type: str, the label of the toolchain_type target.
+        exec_compatible_with: list[str], execution platform constraints.
+        target_compatible_with: list[str], target platform constraints.
+        target_settings: list[str], config_setting labels the target must match.
+
+    Returns:
+        str, the formatted toolchain() call.
+    """
+    kwargs = {}
+    if exec_compatible_with:
+        kwargs["exec_compatible_with"] = _render_list(exec_compatible_with)
+    if target_compatible_with:
+        kwargs["target_compatible_with"] = _render_list(target_compatible_with)
+    if target_settings:
+        kwargs["target_settings"] = _render_list(target_settings)
+    return _render_call(
+        "toolchain",
+        name = _render_str(name),
+        toolchain = _render_str(toolchain),
+        toolchain_type = _render_str(toolchain_type),
+        **kwargs
+    )
+
 render = struct(
     alias = _render_alias,
     dict = _render_dict,
+    dict_dict = _render_dict_dict,
     call = _render_call,
     hanging_indent = _hanging_indent,
     indent = _indent,
@@ -168,6 +247,8 @@ render = struct(
     list = _render_list,
     select = _render_select,
     str = _render_str,
+    struct = _render_struct,
+    toolchain = _render_toolchain,
     toolchain_prefix = _toolchain_prefix,
     tuple = _render_tuple,
     string_list_dict = _render_string_list_dict,

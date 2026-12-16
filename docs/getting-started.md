@@ -11,6 +11,8 @@ For more detailed information about configuring `rules_python`, see:
 * [Configuring third-party dependencies (pip/PyPI)](./pypi/index)
 * [API docs](api/index)
 
+A [screen recording](https://www.youtube.com/watch?v=Xtuh-WipOnk) on configuring rules_python for beginners is also available.
+
 ## Including dependencies
 
 The first step to using `rules_python` is to add the dependency to
@@ -24,7 +26,7 @@ bazel_dep(name = "rules_python", version = "0.0.0")
 pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
 pip.parse(
     hub_name = "pypi",
-    python_version = "3.11",
+    python_version = "3.14",
     requirements_lock = "//:requirements.txt",
 )
 use_repo(pip, "pypi")
@@ -55,17 +57,17 @@ py_repositories()
 load("@rules_python//python:repositories.bzl", "python_register_toolchains")
 
 python_register_toolchains(
-    name = "python_3_11",
+    name = "python_3_14",
     # Available versions are listed in @rules_python//python:versions.bzl.
     # We recommend using the same version your team is already standardized on.
-    python_version = "3.11",
+    python_version = "3.14",
 )
 
 load("@rules_python//python:pip.bzl", "pip_parse")
 
 pip_parse(
     name = "pypi",
-    python_interpreter_target = "@python_3_11_host//:python",
+    python_interpreter_target = "@python_3_14_host//:python",
     requirements_lock = "//:requirements.txt",
 )
 ```

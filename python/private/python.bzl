@@ -15,13 +15,24 @@
 "Python toolchain module extensions for use with bzlmod."
 
 load("@bazel_features//:features.bzl", "bazel_features")
-load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URL", "PLATFORMS", "TOOL_VERSIONS")
+load("@pypackaging.bzl", "pypackaging")
+load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "PLATFORMS")
 load(":auth.bzl", "AUTH_ATTRS")
+load(":envvars.bzl", "envvars")
 load(":full_version.bzl", "full_version")
+load(
+    ":pbs_manifest.bzl",
+    "ARCHIVE_FLAVORS",
+    "manifest_entry_platform_keys",
+    "manifest_entry_sort_key",
+    "parse_runtime_manifest",
+)
 load(":platform_info.bzl", "platform_info")
+load(":pyproject_utils.bzl", "read_pyproject", "version_from_requires_python")
 load(":python_register_toolchains.bzl", "python_register_toolchains")
 load(":pythons_hub.bzl", "hub_repo")
 load(":repo_utils.bzl", "repo_utils")
+load(":runtimes_manifest.bzl", "MANIFEST_TEXT")
 load(
     ":toolchains_repo.bzl",
     "host_compatible_python_repo",
@@ -29,15 +40,21 @@ load(
     "sorted_host_platform_names",
     "sorted_host_platforms",
 )
-load(":version.bzl", "version")
 
-def parse_modules(*, module_ctx, logger, _fail = fail):
+def parse_modules(
+        *,
+        module_ctx,
+        logger = None,
+        _fail = fail,
+        _default_runtime_manifest = MANIFEST_TEXT):
     """Parse the modules and return a struct for registrations.
 
     Args:
         module_ctx: {type}`module_ctx` module context.
         logger: {type}`repo_utils.logger` A logger to use.
         _fail: {type}`function` the failure function, mainly for testing.
+        _default_runtime_manifest: {type}`str` the built-in runtimes manifest,
+            only overridden for testing.
 
     Returns:
         A struct with the following attributes:
@@ -56,7 +73,7 @@ def parse_modules(*, module_ctx, logger, _fail = fail):
               platform suffix.
             * register_coverage_tool: bool
     """
-    if module_ctx.os.environ.get("RULES_PYTHON_BZLMOD_DEBUG", "0") == "1":
+    if module_ctx.getenv(envvars.BZLMOD_DEBUG, "0") == "1":
         debug_info = {
             "toolchains_registered": [],
         }
@@ -76,7 +93,12 @@ def parse_modules(*, module_ctx, logger, _fail = fail):
     # Map of string Major.Minor or Major.Minor.Patch to the toolchain_info struct
     global_toolchain_versions = {}
 
-    config = _get_toolchain_config(modules = module_ctx.modules, _fail = _fail)
+    config = _get_toolchain_config(
+        mctx = module_ctx,
+        modules = module_ctx.modules,
+        default_runtime_manifest = _default_runtime_manifest,
+        _fail = _fail,
+    )
 
     default_python_version = _compute_default_python_version(module_ctx)
 
@@ -87,6 +109,7 @@ def parse_modules(*, module_ctx, logger, _fail = fail):
             mod = mod,
             seen_versions = seen_versions,
             config = config,
+            default_python_version = default_python_version,
         )
 
         for toolchain_attr in toolchain_attr_structs:
@@ -137,7 +160,7 @@ def parse_modules(*, module_ctx, logger, _fail = fail):
                         first = first,
                         second_toolchain_name = toolchain_name,
                         second_module_name = mod.name,
-                        logger = logger,
+                        logger = logger or repo_utils.logger(module_ctx, "python", mod = mod),
                     )
                 toolchain_info = None
             else:
@@ -213,8 +236,10 @@ def parse_modules(*, module_ctx, logger, _fail = fail):
     )
 
 def _python_impl(module_ctx):
-    logger = repo_utils.logger(module_ctx, "python")
-    py = parse_modules(module_ctx = module_ctx, logger = logger)
+    py = parse_modules(module_ctx = module_ctx)
+
+    # For all other processing (after parsing the modules) let's use a single logger.
+    logger = repo_utils.logger(module_ctx, "python", mod = module_ctx.modules[0])
 
     # Host compatible runtime repos
     # dict[str version, struct] where struct has:
@@ -251,7 +276,8 @@ def _python_impl(module_ctx):
             minor_mapping = py.config.minor_mapping,
             fail_on_err = False,
         )
-        if not full_python_version:
+        if (not full_python_version or
+            full_python_version not in py.config.default["tool_versions"]):
             logger.info(lambda: (
                 "The actual toolchain for python_version '{version}' " +
                 "has not been registered, but was requested, please configure a toolchain " +
@@ -307,7 +333,7 @@ def _python_impl(module_ctx):
                 all_host_compatible_impls.setdefault(full_python_version, []).append(
                     host_compat_entry,
                 )
-                parsed_version = version.parse(full_python_version)
+                parsed_version = pypackaging.version.parse(full_python_version)
                 all_host_compatible_impls.setdefault(
                     "{}.{}".format(*parsed_version.release[0:2]),
                     [],
@@ -340,7 +366,7 @@ def _python_impl(module_ctx):
             all_host_compatible_impls[key] = sorted(
                 entries,
                 reverse = True,
-                key = lambda e: version.key(version.parse(e.full_python_version)),
+                key = lambda e: pypackaging.version.parse(e.full_python_version).key,
             )
 
     for host_repo_name, info in needed_host_repos.items():
@@ -403,6 +429,10 @@ def _python_impl(module_ctx):
     # the PLATFORMS global for this toolchain
     toolchain_platform_keys = {}
 
+    # Extra target_settings to add to every registered toolchain, e.g. for
+    # gating the default toolchains behind a custom config_setting.
+    global_add_target_settings = py.config.add_target_settings
+
     # Split the toolchain info into separate objects so they can be passed onto
     # the repository rule.
     for entry in toolchain_impls:
@@ -414,7 +444,7 @@ def _python_impl(module_ctx):
 
         # The target_settings attribute may not be present for users
         # patching python/versions.bzl.
-        toolchain_ts_map[key] = getattr(entry.platform, "target_settings", [])
+        toolchain_ts_map[key] = getattr(entry.platform, "target_settings", []) + global_add_target_settings
         toolchain_platform_keys[key] = entry.platform_name
         toolchain_python_versions[key] = entry.full_python_version
 
@@ -543,13 +573,13 @@ def _fail_multiple_default_toolchains_in_module(mod, toolchain_attrs):
     ))
 
 def _validate_version(version_str, *, _fail = fail):
-    v = version.parse(version_str, strict = True, _fail = _fail)
+    v = pypackaging.version.try_parse(version_str)
     if v == None:
-        # Only reachable in tests
+        _fail("The 'python_version' attribute needs to be a valid PEP 440 version, got: '{}'".format(version_str))
         return False
 
     if len(v.release) < 3:
-        _fail("The 'python_version' attribute needs to specify the full version in at least 'X.Y.Z' format, got: '{}'".format(v.string))
+        _fail("The 'python_version' attribute needs to specify the full version in at least 'X.Y.Z' format, got: '{}'".format(version_str))
         return False
 
     return True
@@ -560,6 +590,14 @@ def _process_single_version_overrides(*, tag, _fail = fail, default):
 
     available_versions = default["tool_versions"]
     kwargs = default.setdefault("kwargs", {})
+
+    if tag.python_version not in available_versions:
+        if not (tag.sha256 and tag.urls):
+            _fail((
+                "When introducing a new python_version '{}', 'sha256' and " +
+                "'urls' must be specified"
+            ).format(tag.python_version))
+            return
 
     if tag.sha256 or tag.urls:
         if not (tag.sha256 and tag.urls):
@@ -575,12 +613,18 @@ def _process_single_version_overrides(*, tag, _fail = fail, default):
                 return
 
     sha256 = dict(tag.sha256) or available_versions[tag.python_version]["sha256"]
-    override = {
-        "sha256": sha256,
-        "strip_prefix": {
+    if tag.urls:
+        strip_prefix = {
             platform: tag.strip_prefix
             for platform in sha256
-        },
+        }
+    else:
+        # The archives are not overridden, so keep their strip_prefix, which
+        # differs between the archive flavors.
+        strip_prefix = available_versions[tag.python_version]["strip_prefix"]
+    override = {
+        "sha256": sha256,
+        "strip_prefix": strip_prefix,
         "url": {
             platform: list(tag.urls)
             for platform in tag.sha256
@@ -603,6 +647,8 @@ def _process_single_version_overrides(*, tag, _fail = fail, default):
         kwargs.setdefault(tag.python_version, {})["distutils_content"] = tag.distutils_content
     if tag.distutils:
         kwargs.setdefault(tag.python_version, {})["distutils"] = tag.distutils
+    if tag.libpython and tag.libpython != "auto":
+        kwargs.setdefault(tag.python_version, {})["libpython"] = tag.libpython
 
 def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
     if not _validate_version(tag.python_version, _fail = _fail):
@@ -617,7 +663,10 @@ def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
         available_versions[tag.python_version] = {}
 
     if tag.coverage_tool:
-        available_versions[tag.python_version].setdefault("coverage_tool", {})[tag.platform] = tag.coverage_tool
+        # NOTE: tag.coverage_tool is a Label (so that it is resolved relative to the
+        # calling module), but downstream (python_repository.coverage_tool) it is
+        # consumed as a string, so convert it to its canonical string form here.
+        available_versions[tag.python_version].setdefault("coverage_tool", {})[tag.platform] = str(tag.coverage_tool)
     if tag.patch_strip:
         available_versions[tag.python_version].setdefault("patch_strip", {})[tag.platform] = tag.patch_strip
     if tag.patches:
@@ -629,6 +678,8 @@ def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
 
     if tag.urls:
         available_versions[tag.python_version].setdefault("url", {})[tag.platform] = tag.urls
+    if tag.libpython and tag.libpython != "auto":
+        available_versions[tag.python_version].setdefault("libpython", {})[tag.platform] = tag.libpython
 
     # If platform is customized, or doesn't exist, (re)define one.
     if ((tag.target_compatible_with or tag.target_settings or tag.os_name or tag.arch) or
@@ -676,6 +727,30 @@ def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
 
         default["platforms"] = override_first
 
+def _is_invalid_minor_version(version_str):
+    """Checks whether a `minor_mapping` key is invalid.
+
+    Args:
+        version_str: {type}`str` the `minor_mapping` key to check.
+
+    Returns:
+        {type}`bool` True if `version_str` is not a valid minor version key.
+    """
+    parsed = pypackaging.version.try_parse(version_str)
+    if parsed == None:
+        return True
+
+    # Single-segment keys (e.g. "3") are allowed for backwards compatibility.
+    if len(parsed.release) > 2:
+        return True
+
+    return any([
+        parsed.pre,
+        parsed.post,
+        parsed.dev,
+        parsed.local,
+    ])
+
 def _process_global_overrides(*, tag, default, _fail = fail):
     if tag.available_python_versions:
         available_versions = default["tool_versions"]
@@ -693,17 +768,28 @@ def _process_global_overrides(*, tag, default, _fail = fail):
 
     if tag.minor_mapping:
         for minor_version, full_version in tag.minor_mapping.items():
-            parsed = version.parse(minor_version, strict = True, _fail = _fail)
-            if len(parsed.release) > 2 or parsed.pre or parsed.post or parsed.dev or parsed.local:
-                fail("Expected the key to be of `X.Y` format but got `{}`".format(parsed.string))
+            if _is_invalid_minor_version(minor_version):
+                _fail((
+                    "Expected the `minor_mapping` key to be of `X.Y` " +
+                    "format but got `{}`"
+                ).format(minor_version))
+                return
 
-            # Ensure that the version is valid
-            version.parse(full_version, strict = True, _fail = _fail)
+            if pypackaging.version.try_parse(full_version) == None:
+                _fail((
+                    "Expected the `minor_mapping` value to be a valid " +
+                    "PEP 440 version but got `{}`"
+                ).format(full_version))
+                return
 
         default["minor_mapping"] = tag.minor_mapping
 
+    if tag.add_target_settings:
+        default["add_target_settings"] = list(tag.add_target_settings)
+
     forwarded_attrs = sorted(AUTH_ATTRS) + [
-        "base_url",
+        "base_urls",
+        "libpython",
         "register_all_versions",
     ]
     for key in forwarded_attrs:
@@ -731,11 +817,107 @@ def _override_defaults(*overrides, modules, _fail = fail, default):
 
             override.fn(tag = tag, _fail = _fail, default = default)
 
-def _get_toolchain_config(*, modules, _fail = fail):
+def _populate_from_pbs_manifest(
+        *,
+        mctx,
+        add_runtime_manifest_urls = [],
+        add_runtime_manifest_files = [],
+        add_runtime_manifest_contents = [],
+        runtime_manifest_sha = "",
+        base_urls = [],
+        available_versions,
+        _fail):
+    manifest_contents = list(add_runtime_manifest_contents)
+
+    if add_runtime_manifest_urls:
+        manifest_path = mctx.path("runtime_manifest")
+        result = mctx.download(
+            url = add_runtime_manifest_urls,
+            output = manifest_path,
+            sha256 = runtime_manifest_sha,
+        )
+        if not result.success:
+            _fail("Failed to download manifest from {}: {}".format(add_runtime_manifest_urls, result))
+            return
+        manifest_contents.append(mctx.read(manifest_path))
+
+    for manifest_file in add_runtime_manifest_files:
+        manifest_contents.append(mctx.read(manifest_file, watch = "yes"))
+
+    if not manifest_contents:
+        return
+
+    base_download_urls = [url.rpartition("/")[0] for url in add_runtime_manifest_urls]
+    if not base_download_urls and base_urls:
+        base_download_urls = list(base_urls)
+
+    entries = []
+    for content in manifest_contents:
+        entries.extend(parse_runtime_manifest(content))
+
+    entries = sorted(
+        entries,
+        key = manifest_entry_sort_key,
+    )
+
+    for entry in entries:
+        location = entry.location
+        sha256 = entry.sha256
+        py_version = entry.python_version
+
+        # Fallback to matching against PLATFORMS keys as before to ensure compatibility
+        # with rules_python expected platform keys.
+        matched_platform = "{}-{}-{}".format(entry.arch, entry.vendor, entry.os)
+        if entry.libc:
+            matched_platform += "-" + entry.libc
+        if entry.freethreaded:
+            matched_platform += "-freethreaded"
+
+        if matched_platform not in PLATFORMS:
+            continue
+
+        if entry.archive_flavor not in ARCHIVE_FLAVORS:
+            continue
+
+        v_dict = available_versions.setdefault(py_version, {})
+        if "://" in location:
+            urls = [location]
+        else:
+            urls = []
+            for b_url in base_download_urls:
+                if ("/" not in location and
+                    entry.build_version and
+                    b_url in DEFAULT_RELEASE_BASE_URLS):
+                    urls.append(
+                        "{}/{}/{}".format(b_url, entry.build_version, location),
+                    )
+                else:
+                    urls.append("{}/{}".format(b_url, location))
+
+        strip_prefix = "python/install" if entry.archive_flavor == "full" else "python"
+
+        # The plain platform key gets the preferred archive; the flavor
+        # specific key (if any) gets the archive of that flavor.
+        for platform_key in manifest_entry_platform_keys(entry, matched_platform):
+            if platform_key in v_dict.get("sha256", {}):
+                continue
+            v_dict.setdefault("sha256", {})[platform_key] = sha256
+            v_dict.setdefault("url", {})[platform_key] = urls
+            v_dict.setdefault("strip_prefix", {})[platform_key] = strip_prefix
+
+def _get_toolchain_config(
+        *,
+        mctx,
+        modules,
+        default_runtime_manifest,
+        _fail = fail):
     """Computes the configs for toolchains.
 
     Args:
+        mctx: The module context.
         modules: The modules from module_ctx
+        default_runtime_manifest: The contents of the built-in runtimes
+            manifest.
         _fail: Function to call for failing; only used for testing.
 
     Returns:
@@ -754,30 +936,33 @@ def _get_toolchain_config(*, modules, _fail = fail):
 
     # Items that can be overridden
     available_versions = {}
-    for py_version, item in TOOL_VERSIONS.items():
-        available_versions[py_version] = {}
-        available_versions[py_version]["sha256"] = dict(item["sha256"])
-        platforms = item["sha256"].keys()
+    root_module = modules[0] if modules else None
+    root_overrides = root_module.tags.override if root_module and root_module.is_root else []
 
-        strip_prefix = item["strip_prefix"]
-        if type(strip_prefix) == type(""):
-            available_versions[py_version]["strip_prefix"] = {
-                platform: strip_prefix
-                for platform in platforms
-            }
-        else:
-            available_versions[py_version]["strip_prefix"] = dict(strip_prefix)
-        url = item["url"]
-        if type(url) == type(""):
-            available_versions[py_version]["url"] = {
-                platform: url
-                for platform in platforms
-            }
-        else:
-            available_versions[py_version]["url"] = dict(url)
+    _populate_from_pbs_manifest(
+        mctx = mctx,
+        # Loaded rather than read by Label, so the remote repo contents cache
+        # does not have to materialize this repo.
+        add_runtime_manifest_contents = [default_runtime_manifest],
+        base_urls = DEFAULT_RELEASE_BASE_URLS,
+        available_versions = available_versions,
+        _fail = _fail,
+    )
+
+    for tag in root_overrides:
+        if tag.add_runtime_manifest_urls or tag.add_runtime_manifest_files:
+            _populate_from_pbs_manifest(
+                mctx = mctx,
+                add_runtime_manifest_urls = tag.add_runtime_manifest_urls,
+                add_runtime_manifest_files = tag.add_runtime_manifest_files,
+                runtime_manifest_sha = tag.runtime_manifest_sha,
+                base_urls = tag.base_urls,
+                available_versions = available_versions,
+                _fail = _fail,
+            )
 
     default = {
-        "base_url": DEFAULT_RELEASE_BASE_URL,
+        "base_urls": DEFAULT_RELEASE_BASE_URLS,
         "platforms": dict(PLATFORMS),  # Copy so it's mutable.
         "tool_versions": available_versions,
     }
@@ -809,15 +994,16 @@ def _get_toolchain_config(*, modules, _fail = fail):
     )
 
     register_all_versions = default.pop("register_all_versions", False)
+    add_target_settings = default.pop("add_target_settings", [])
     kwargs = default.pop("kwargs", {})
 
     versions = {}
     for version_string in available_versions:
-        v = version.parse(version_string, strict = True)
+        v = pypackaging.version.parse(version_string)
         versions.setdefault(
             "{}.{}".format(v.release[0], v.release[1]),
             [],
-        ).append((version.key(v), v.string))
+        ).append((v.key, pypackaging.version.to_string(v)))
 
     minor_mapping = {
         major_minor: max(subset)[1]
@@ -834,6 +1020,7 @@ def _get_toolchain_config(*, modules, _fail = fail):
         minor_mapping = minor_mapping,
         default = default,
         register_all_versions = register_all_versions,
+        add_target_settings = add_target_settings,
     )
 
 def _compute_default_python_version(mctx):
@@ -852,8 +1039,15 @@ def _compute_default_python_version(mctx):
         defaults_attr_structs = _create_defaults_attr_structs(mod = mod)
         default_python_version_env = None
         default_python_version_file = None
+        pyproject_toml_label = None
 
         for defaults_attr in defaults_attr_structs:
+            pyproject_toml_label = _one_or_the_same(
+                pyproject_toml_label,
+                defaults_attr.pyproject_toml,
+                onerror = lambda: fail("Multiple pyproject.toml files specified in defaults"),
+            )
+
             default_python_version = _one_or_the_same(
                 default_python_version,
                 defaults_attr.python_version,
@@ -869,11 +1063,17 @@ def _compute_default_python_version(mctx):
                 defaults_attr.python_version_file,
                 onerror = _fail_multiple_defaults_python_version_file,
             )
+
+        # Priority order: ENV > pyproject_toml >  python_version_file > python_version
         if default_python_version_file:
             default_python_version = _one_or_the_same(
                 default_python_version,
                 mctx.read(default_python_version_file, watch = "yes").strip(),
             )
+        if pyproject_toml_label:
+            pyproject = read_pyproject(mctx, pyproject_toml_label)
+            if pyproject.requires_python:
+                default_python_version = version_from_requires_python(pyproject.requires_python)
         if default_python_version_env:
             default_python_version = mctx.getenv(
                 default_python_version_env,
@@ -915,10 +1115,28 @@ def _create_defaults_attr_struct(*, tag):
         python_version = getattr(tag, "python_version", None),
         python_version_env = getattr(tag, "python_version_env", None),
         python_version_file = getattr(tag, "python_version_file", None),
+        pyproject_toml = getattr(tag, "pyproject_toml", None),
     )
 
-def _create_toolchain_attr_structs(*, mod, config, seen_versions):
+def _create_toolchain_attr_structs(*, mod, config, seen_versions, default_python_version):
     arg_structs = []
+
+    # Auto-register a toolchain for the default version if not already
+    # registered via an explicit python.toolchain() call.
+    # This works for any default source: pyproject_toml, python_version_file,
+    # python_version_env, or python_version.
+    has_explicit_toolchain = default_python_version and any([
+        tag.python_version == default_python_version
+        for tag in mod.tags.toolchain
+    ])
+    if (default_python_version and
+        default_python_version not in seen_versions and
+        mod.is_root and not has_explicit_toolchain):
+        arg_structs.append(_create_toolchain_attrs_struct(
+            python_version = default_python_version,
+            toolchain_tag_count = 1,
+        ))
+        seen_versions[default_python_version] = True
 
     for tag in mod.tags.toolchain:
         arg_structs.append(_create_toolchain_attrs_struct(
@@ -959,6 +1177,17 @@ def _create_toolchain_attrs_struct(
 _defaults = tag_class(
     doc = """Tag class to specify the default Python version.""",
     attrs = {
+        "pyproject_toml": attr.label(
+            mandatory = False,
+            doc = """\
+Label pointing to pyproject.toml file to read the default Python version from.
+When specified, reads the `requires-python` field from pyproject.toml.
+The version must be specified as `==X.Y.Z` (exact version with full semver).
+
+:::{versionadded} 2.3.0
+:::
+""",
+        ),
         "python_version": attr.string(
             mandatory = False,
             doc = """\
@@ -1048,10 +1277,10 @@ In order to use a different name than the above, you can use the following `MODU
 syntax:
 ```starlark
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
-python.defaults(python_version = "3.11")
-python.toolchain(python_version = "3.11")
+python.defaults(python_version = "3.14")
+python.toolchain(python_version = "3.14")
 
-use_repo(python, my_python_name = "python_3_11")
+use_repo(python, my_python_name = "python_3_14")
 ```
 
 Then the python interpreter will be available as `my_python_name`.
@@ -1065,7 +1294,7 @@ Then the python interpreter will be available as `my_python_name`.
         "ignore_root_user_error": attr.bool(
             default = True,
             doc = """\
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 1.8.0
 Noop, will be removed in the next major release.
 :::
 """,
@@ -1099,6 +1328,66 @@ _override = tag_class(
 :::
 """,
     attrs = {
+        "add_runtime_manifest_files": attr.label_list(
+            mandatory = False,
+            allow_files = True,
+            doc = """
+Labels pointing to local python-build-standalone manifest files (e.g., `SHA256SUMS`).
+
+Example:
+`//my/custom/manifest:SHA256SUMS`
+
+:::{seealso}
+[Manifest file format documentation](https://rules-python.readthedocs.io/en/latest/toolchains.html#manifest-file-format)
+:::
+
+:::{versionadded} 2.1.0
+:::
+""",
+        ),
+        "add_runtime_manifest_urls": attr.string_list(
+            mandatory = False,
+            doc = """
+URLs pointing to python-build-standalone manifest files (e.g., SHA256SUMS).
+
+Example:
+`https://github.com/astral-sh/python-build-standalone/releases/download/20260414/SHA256SUMS`
+
+Note that `/latest/` can be used in place of a specific release date (e.g., `20260414`) to automatically use the latest release:
+`https://github.com/astral-sh/python-build-standalone/releases/latest/download/SHA256SUMS`
+
+:::{seealso}
+[Manifest file format documentation](https://rules-python.readthedocs.io/en/latest/toolchains.html#manifest-file-format)
+:::
+
+:::{versionadded} 2.1.0
+:::
+""",
+        ),
+        "add_target_settings": attr.string_list(
+            mandatory = False,
+            doc = """\
+A list of `config_setting` labels to add to the `target_settings` of every
+toolchain registered by this module extension. This is useful for creating
+separate "families" of toolchains gated behind custom build settings.
+
+For example, to ensure the default prebuilt toolchains are only resolved when
+a `prebuilt` config setting is active:
+
+```starlark
+python.override(
+    add_target_settings = ["@@//:python_toolchain_family_prebuilt"],
+)
+```
+
+These settings are appended to the `target_settings` of all toolchains
+registered by the extension, including any that already have settings
+from `python.single_version_platform_override`.
+
+:::{versionadded} 2.1.0
+:::
+""",
+        ),
         "available_python_versions": attr.string_list(
             mandatory = False,
             doc = """\
@@ -1113,15 +1402,28 @@ This attribute is usually used in order to ensure that no unexpected transitive
 dependencies are introduced.
 """,
         ),
-        "base_url": attr.string(
+        "base_urls": attr.string_list(
             mandatory = False,
-            doc = "The base URL to be used when downloading toolchains.",
-            default = DEFAULT_RELEASE_BASE_URL,
+            doc = "The base URLs to be used when downloading toolchains.",
+            default = DEFAULT_RELEASE_BASE_URLS,
         ),
         "ignore_root_user_error": attr.bool(
             default = True,
             doc = """Deprecated; do not use. This attribute has no effect.""",
             mandatory = False,
+        ),
+        "libpython": attr.string(
+            default = "auto",
+            doc = """Whether to include shared libpython files.
+
+Valid values are `auto`, `include`, and `exclude`. With `auto`, recognized
+Astral Python Standalone builds from 20250517 onward exclude the shared
+libraries; other runtimes retain them.
+
+:::{versionadded} 2.4.0
+:::
+""",
+            values = ["auto", "include", "exclude"],
         ),
         "minor_mapping": attr.string_dict(
             mandatory = False,
@@ -1144,6 +1446,15 @@ The values in this mapping override the default values and do not replace them.
             default = {},
         ),
         "register_all_versions": attr.bool(default = False, doc = "Add all versions"),
+        "runtime_manifest_sha": attr.string(
+            mandatory = False,
+            doc = """
+SHA256 hash for the add_runtime_manifest_urls.
+
+:::{versionadded} 2.1.0
+:::
+""",
+        ),
     } | AUTH_ATTRS,
 )
 
@@ -1189,6 +1500,19 @@ class.
             doc = "A distutils.cfg file content to be included in the Python installation. " +
                   "Either {attr}`distutils` or {attr}`distutils_content` can be specified, but not both.",
             mandatory = False,
+        ),
+        "libpython": attr.string(
+            default = "auto",
+            doc = """Whether to include shared libpython files.
+
+Valid values are `auto`, `include`, and `exclude`. With `auto`, recognized
+Astral Python Standalone builds from 20250517 onward exclude the shared
+libraries; other runtimes retain them.
+
+:::{versionadded} 2.4.0
+:::
+""",
+            values = ["auto", "include", "exclude"],
         ),
         "patch_strip": attr.int(
             mandatory = False,
@@ -1249,7 +1573,7 @@ The values should be one of the values in `@platforms//cpu`
 Docs for [Registering custom runtimes]
 :::
 
-:::{{versionadded}} 1.5.0
+:::{versionadded} 1.5.0
 :::
 """,
         ),
@@ -1258,6 +1582,19 @@ Docs for [Registering custom runtimes]
 The coverage tool to be used for a particular Python interpreter. This can override
 `rules_python` defaults.
 """,
+        ),
+        "libpython": attr.string(
+            default = "auto",
+            doc = """Whether to include shared libpython files.
+
+Valid values are `auto`, `include`, and `exclude`. With `auto`, recognized
+Astral Python Standalone builds from 20250517 onward exclude the shared
+libraries; other runtimes retain them.
+
+:::{versionadded} 2.4.0
+:::
+""",
+            values = ["auto", "include", "exclude"],
         ),
         "os_name": attr.string(
             doc = """
@@ -1274,7 +1611,7 @@ The values should be one of the values in `@platforms//os`
 Docs for [Registering custom runtimes]
 :::
 
-:::{{versionadded}} 1.5.0
+:::{versionadded} 1.5.0
 :::
 """,
         ),
@@ -1329,7 +1666,7 @@ If set, `target_settings`, `os_name`, and `arch` should also be set.
 Docs for [Registering custom runtimes]
 :::
 
-:::{{versionadded}} 1.5.0
+:::{versionadded} 1.5.0
 :::
 """,
         ),
@@ -1343,7 +1680,7 @@ If set, `target_compatible_with`, `os_name`, and `arch` should also be set.
 Docs for [Registering custom runtimes]
 :::
 
-:::{{versionadded}} 1.5.0
+:::{versionadded} 1.5.0
 :::
 """,
         ),
@@ -1365,7 +1702,9 @@ python = module_extension(
         "single_version_platform_override": _single_version_platform_override,
         "toolchain": _toolchain,
     },
-    environ = ["RULES_PYTHON_BZLMOD_DEBUG"],
+    environ = [envvars.BZLMOD_DEBUG],
+    os_dependent = True,
+    arch_dependent = True,
 )
 
 _DEBUG_BUILD_CONTENT = """

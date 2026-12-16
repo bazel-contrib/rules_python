@@ -20,6 +20,7 @@ load("@rules_testing//lib:util.bzl", rt_util = "util")
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_info.bzl", "PyInfo")
 load("//python:py_test.bzl", "py_test")
+load("//python/private:common.bzl", "maybe_builtin_build_python_zip")  # buildifier: disable=bzl-visibility
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private:reexports.bzl", "BuiltinPyInfo")  # buildifier: disable=bzl-visibility
 load("//tests/support:support.bzl", "CC_TOOLCHAIN")
@@ -92,11 +93,10 @@ def _setup_py_binary_windows(name, *, impl, build_python_zip):
         target = name + "_subject",
         impl = impl,
         config_settings = {
-            "//command_line_option:build_python_zip": str(build_python_zip),
             labels.BUILD_PYTHON_ZIP: build_python_zip,
             "//command_line_option:extra_toolchains": CC_TOOLCHAIN,
             "//command_line_option:platforms": str(platform_targets.WINDOWS_X86_64),
-        },
+        } | maybe_builtin_build_python_zip(str(build_python_zip)),
     )
 
 def _test_py_binary_windows_build_python_zip_false(name):
@@ -119,27 +119,6 @@ def _test_py_binary_windows_build_python_zip_false_impl(env, target):
     ])
 
 _tests.append(_test_py_binary_windows_build_python_zip_false)
-
-def _test_py_binary_windows_build_python_zip_true(name):
-    _setup_py_binary_windows(
-        name,
-        build_python_zip = True,
-        impl = _test_py_binary_windows_build_python_zip_true_impl,
-    )
-
-def _test_py_binary_windows_build_python_zip_true_impl(env, target):
-    default_outputs = env.expect.that_target(target).default_outputs()
-
-    # TODO: These outputs aren't correct. The outputs shouldn't
-    # have the "_" prefix on them (those are coming from the underlying
-    # wrapped binary).
-    default_outputs.contains_exactly([
-        "{package}/{test_name}_subject.exe",
-        "{package}/{test_name}_subject.py",
-        "{package}/{test_name}_subject.zip",
-    ])
-
-_tests.append(_test_py_binary_windows_build_python_zip_true)
 
 def multi_version_test_suite(name):
     test_suite(

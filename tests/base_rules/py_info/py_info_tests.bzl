@@ -16,13 +16,14 @@
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
-load("//python:py_info.bzl", "PyInfo")
+load("//python:py_info.bzl", "PyInfo", "VenvSymlinkKind")
 load("//python/private:py_info.bzl", "PyInfoBuilder")  # buildifier: disable=bzl-visibility
 load("//python/private:reexports.bzl", "BuiltinPyInfo")  # buildifier: disable=bzl-visibility
 load("//tests/support:py_info_subject.bzl", "py_info_subject")
 
 def _provide_py_info_impl(ctx):
     kwargs = {
+        "direct_implicit_pyc_files": depset(ctx.files.direct_implicit_pyc_files),
         "direct_original_sources": depset(ctx.files.direct_original_sources),
         "direct_pyc_files": depset(ctx.files.direct_pyc_files),
         "direct_pyi_files": depset(ctx.files.direct_pyi_files),
@@ -58,6 +59,7 @@ def _provide_py_info_impl(ctx):
 provide_py_info = rule(
     implementation = _provide_py_info_impl,
     attrs = {
+        "direct_implicit_pyc_files": attr.label_list(allow_files = True),
         "direct_original_sources": attr.label_list(allow_files = True),
         "direct_pyc_files": attr.label_list(allow_files = True),
         "direct_pyi_files": attr.label_list(allow_files = True),
@@ -120,11 +122,12 @@ def _test_py_info_builder(name):
             "trans-original.py",
             "direct.pyi",
             "trans.pyi",
+            "direct-implicit.pyc",
         ],
     )
 
     py_info_targets = {}
-    for n in range(1, 7):
+    for n in range(1, 9):
         py_info_name = "{}_py{}".format(name, n)
         py_info_targets["py{}".format(n)] = py_info_name
         rt_util.helper_target(
@@ -132,6 +135,7 @@ def _test_py_info_builder(name):
             name = py_info_name,
             transitive_sources = ["py{}-trans.py".format(n)],
             direct_pyc_files = ["py{}-direct.pyc".format(n)],
+            direct_implicit_pyc_files = ["py{}-direct-implicit.pyc".format(n)],
             imports = ["py{}import".format(n)],
             transitive_pyc_files = ["py{}-trans.pyc".format(n)],
             direct_original_sources = ["py{}-original-direct.py".format(n)],
@@ -156,9 +160,11 @@ def _test_py_info_builder_impl(env, targets):
         trans_original_py,
         direct_pyi,
         trans_pyi,
+        direct_implicit_pyc,
     ) = targets.misc[DefaultInfo].files.to_list()
     builder = PyInfoBuilder.new()
     builder.direct_pyc_files.add(direct_pyc)
+    builder.direct_implicit_pyc_files.add(direct_implicit_pyc)
     builder.direct_original_sources.add(original_py)
     builder.direct_pyi_files.add(direct_pyi)
     builder.merge_has_py2_only_sources(True)
@@ -170,11 +176,19 @@ def _test_py_info_builder_impl(env, targets):
     builder.transitive_sources.add(trans)
     builder.merge_uses_shared_libraries(True)
 
+    symlink = builder.add_venv_symlink()
+    symlink.set_kind(VenvSymlinkKind.LIB)
+    symlink.set_venv_path("test_path")
+    symlink.set_link_to_path("test_target")
+    symlink.files.add(trans)
+    symlink.link_to_subpaths.add("sub/mod.py")
+
     builder.merge_target(targets.py1)
     builder.merge_targets([targets.py2])
 
     builder.merge(targets.py3[PyInfo], direct = [targets.py4[PyInfo]])
     builder.merge_all([targets.py5[PyInfo]], direct = [targets.py6[PyInfo]])
+    builder.merge_type_checking(targets.py7[PyInfo], direct = [targets.py8[PyInfo]])
 
     def check(actual):
         subject = py_info_subject(actual, meta = env.expect.meta)
@@ -209,6 +223,11 @@ def _test_py_info_builder_impl(env, targets):
                 "tests/base_rules/py_info/py4-direct.pyc",
                 "tests/base_rules/py_info/py6-direct.pyc",
             ])
+            subject.direct_implicit_pyc_files().contains_exactly([
+                "tests/base_rules/py_info/direct-implicit.pyc",
+                "tests/base_rules/py_info/py4-direct-implicit.pyc",
+                "tests/base_rules/py_info/py6-direct-implicit.pyc",
+            ])
             subject.transitive_pyc_files().contains_exactly([
                 "tests/base_rules/py_info/trans.pyc",
                 "tests/base_rules/py_info/py1-trans.pyc",
@@ -236,6 +255,7 @@ def _test_py_info_builder_impl(env, targets):
                 "tests/base_rules/py_info/direct.pyi",
                 "tests/base_rules/py_info/py4-direct.pyi",
                 "tests/base_rules/py_info/py6-direct.pyi",
+                "tests/base_rules/py_info/py8-direct.pyi",
             ])
             subject.transitive_pyi_files().contains_exactly([
                 "tests/base_rules/py_info/trans.pyi",
@@ -245,11 +265,110 @@ def _test_py_info_builder_impl(env, targets):
                 "tests/base_rules/py_info/py4-trans.pyi",
                 "tests/base_rules/py_info/py5-trans.pyi",
                 "tests/base_rules/py_info/py6-trans.pyi",
+                "tests/base_rules/py_info/py7-trans.pyi",
+                "tests/base_rules/py_info/py8-trans.pyi",
             ])
 
+            tc = subject.type_checking_info()
+            tc.transitive_sources().contains_exactly([
+                "tests/base_rules/py_info/py7-trans.py",
+                "tests/base_rules/py_info/py8-trans.py",
+            ])
+            tc.imports().contains_exactly([
+                "py7import",
+                "py8import",
+            ])
+            tc.direct_pyc_files().contains_exactly([
+                "tests/base_rules/py_info/py8-direct.pyc",
+            ])
+            tc.transitive_pyc_files().contains_exactly([
+                "tests/base_rules/py_info/py7-trans.pyc",
+                "tests/base_rules/py_info/py8-trans.pyc",
+            ])
+            tc.direct_original_sources().contains_exactly([
+                "tests/base_rules/py_info/py8-original-direct.py",
+            ])
+            tc.transitive_original_sources().contains_exactly([
+                "tests/base_rules/py_info/py7-original-trans.py",
+                "tests/base_rules/py_info/py8-original-trans.py",
+            ])
+            tc.direct_pyi_files().contains_exactly([
+                "tests/base_rules/py_info/py8-direct.pyi",
+            ])
+            tc.transitive_pyi_files().contains_exactly([
+                "tests/base_rules/py_info/py7-trans.pyi",
+                "tests/base_rules/py_info/py8-trans.pyi",
+            ])
+
+        if hasattr(actual, "venv_symlinks"):
+            entries = actual.venv_symlinks.to_list()
+            env.expect.that_int(len(entries)).equals(1)
+            entry = entries[0]
+            env.expect.that_str(entry.venv_path).equals("test_path")
+            env.expect.that_str(entry.link_to_path).equals("test_target")
+            env.expect.that_str(entry.kind).equals(VenvSymlinkKind.LIB)
+            env.expect.that_collection(entry.files.to_list()).contains_exactly([trans])
+            env.expect.that_collection(entry.link_to_subpaths.to_list()).contains_exactly(["sub/mod.py"])
+            env.expect.that_bool(entry.package == None).equals(True)
+            env.expect.that_bool(entry.version == None).equals(True)
+            env.expect.that_bool(entry.link_to_file == None).equals(True)
+
+    built = builder.build()
+    check(built)
+
+    # Call build() again to verify it doesn't duplicate/leak state
     check(builder.build())
     if BuiltinPyInfo != None:
         check(builder.build_builtin_py_info())
+
+    # Verify type_checking_info propagates transitively across merge()
+    downstream = PyInfoBuilder.new().merge(built).build()
+    downstream_tc = py_info_subject(downstream, meta = env.expect.meta).type_checking_info()
+    downstream_tc.direct_pyc_files().contains_exactly([])
+    downstream_tc.direct_original_sources().contains_exactly([])
+    downstream_tc.direct_pyi_files().contains_exactly([])
+    downstream_tc.transitive_sources().contains_exactly([
+        "tests/base_rules/py_info/py7-trans.py",
+        "tests/base_rules/py_info/py8-trans.py",
+    ])
+    downstream_tc.imports().contains_exactly([
+        "py7import",
+        "py8import",
+    ])
+
+    # Verify type_checking_info direct fields propagate when merged as direct
+    direct_downstream = PyInfoBuilder.new().merge(direct = [built]).build()
+    direct_downstream_tc = py_info_subject(
+        direct_downstream,
+        meta = env.expect.meta,
+    ).type_checking_info()
+    direct_downstream_tc.direct_pyc_files().contains_exactly([
+        "tests/base_rules/py_info/py8-direct.pyc",
+    ])
+    direct_downstream_tc.direct_original_sources().contains_exactly([
+        "tests/base_rules/py_info/py8-original-direct.py",
+    ])
+    direct_downstream_tc.direct_pyi_files().contains_exactly([
+        "tests/base_rules/py_info/py8-direct.pyi",
+    ])
+    direct_downstream_tc.transitive_sources().contains_exactly([
+        "tests/base_rules/py_info/py7-trans.py",
+        "tests/base_rules/py_info/py8-trans.py",
+    ])
+
+    # Verify combining py_info and py_info.type_checking_info
+    combined = PyInfoBuilder.new().merge(built, built.type_checking_info).build()
+    combined_subject = py_info_subject(combined, meta = env.expect.meta)
+    combined_subject.transitive_sources().contains_at_least([
+        "tests/base_rules/py_info/trans.py",
+        "tests/base_rules/py_info/py7-trans.py",
+        "tests/base_rules/py_info/py8-trans.py",
+    ])
+    combined_subject.imports().contains_at_least([
+        "import-path",
+        "py7import",
+        "py8import",
+    ])
 
     builder.set_has_py2_only_sources(False)
     builder.set_has_py3_only_sources(False)

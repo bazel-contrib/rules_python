@@ -1,10 +1,14 @@
 """A simple function to find the METADATA file and parse it"""
 
+load("@bazel_skylib//lib:types.bzl", "types")
+load("@pypackaging.bzl", "pypackaging")
+load("//python/private:normalize_name.bzl", "normalize_name")
+load(":pep508_requirement.bzl", "to_pep508")
+
 _NAME = "Name: "
 _PROVIDES_EXTRA = "Provides-Extra: "
 _REQUIRES_DIST = "Requires-Dist: "
 _VERSION = "Version: "
-_CONSOLE_SCRIPTS = "[console_scripts]"
 
 def whl_metadata(*, install_dir, read_fn, logger):
     """Find and parse the METADATA file in the extracted whl contents dir.
@@ -19,18 +23,14 @@ def whl_metadata(*, install_dir, read_fn, logger):
         * `name`: {type}`str` the name of the wheel.
         * `version`: {type}`str` the version of the wheel.
         * `requires_dist`: {type}`list[str]` the list of requirements.
-        * `provides_extra`: {type}`list[str]` the list of extras that this package
-          provides.
+        * `provides_extra`: {type}`list[str]` declared `Provides-Extra` entries
+          followed by sorted, normalized extras inferred from `extra ==`
+          comparisons in `Requires-Dist` markers.
     """
     metadata_file = find_whl_metadata(install_dir = install_dir, logger = logger)
     contents = read_fn(metadata_file)
-    entry_points_file = metadata_file.dirname.get_child("entry_points.txt")
-    if entry_points_file.exists:
-        entry_points_contents = read_fn(entry_points_file)
-    else:
-        entry_points_contents = ""
 
-    result = parse_whl_metadata(contents, entry_points_contents)
+    result = parse_whl_metadata(contents)
 
     if not (result.name and result.version):
         logger.fail("Failed to parse the wheel METADATA file:\n{}\n{}\n{}".format(
@@ -42,22 +42,20 @@ def whl_metadata(*, install_dir, read_fn, logger):
 
     return result
 
-def parse_whl_metadata(contents, entry_points_contents = ""):
+def parse_whl_metadata(contents):
     """Parse .whl METADATA file
 
     Args:
         contents: {type}`str` the contents of the file.
-        entry_points_contents: {type}`str` the contents of the `entry_points.txt` file if it exists.
 
     Returns:
         A struct with parsed values:
         * `name`: {type}`str` the name of the wheel.
         * `version`: {type}`str` the version of the wheel.
         * `requires_dist`: {type}`list[str]` the list of requirements.
-        * `provides_extra`: {type}`list[str]` the list of extras that this package
-          provides.
-        * `entry_points`: {type}`list[struct]` the list of
-            entry_point metadata.
+        * `provides_extra`: {type}`list[str]` declared `Provides-Extra` entries
+          followed by sorted, normalized extras inferred from `extra ==`
+          comparisons in `Requires-Dist` markers.
     """
     parsed = {
         "name": "",
@@ -65,7 +63,7 @@ def parse_whl_metadata(contents, entry_points_contents = ""):
         "requires_dist": [],
         "version": "",
     }
-    for line in contents.strip().split("\n"):
+    for line in contents.strip().splitlines():
         if not line:
             # Stop parsing on first empty line, which marks the end of the
             # headers containing the metadata.
@@ -79,18 +77,91 @@ def parse_whl_metadata(contents, entry_points_contents = ""):
             parsed["version"] = value.strip()
         elif line.startswith(_REQUIRES_DIST):
             _, _, value = line.partition(_REQUIRES_DIST)
-            parsed["requires_dist"].append(value.strip(" "))
+            parsed["requires_dist"].append(value.strip())
         elif line.startswith(_PROVIDES_EXTRA):
             _, _, value = line.partition(_PROVIDES_EXTRA)
-            parsed["provides_extra"].append(value.strip(" "))
+            parsed["provides_extra"].append(value.strip())
 
+    declared = {normalize_name(e): None for e in parsed["provides_extra"]}
     return struct(
+        # str: wheel distribution name from `Name`.
         name = parsed["name"],
-        provides_extra = parsed["provides_extra"],
+        # list[str]: declared `Provides-Extra` values followed by sorted,
+        # normalized extras inferred from `Requires-Dist` markers (old metadata
+        # versions omit `Provides-Extra`).
+        provides_extra = parsed["provides_extra"] + [
+            extra
+            for extra in _extras_in_markers(parsed["requires_dist"])
+            if extra not in declared
+        ],
+        # list[str]: raw `Requires-Dist` header values.
         requires_dist = parsed["requires_dist"],
+        # str: wheel distribution version from `Version`.
         version = parsed["version"],
-        entry_points = _parse_entry_points(entry_points_contents),
     )
+
+def _extras_in_markers(requires_dist):
+    """Return the normalized extras that the markers compare `extra` to.
+
+    Args:
+        requires_dist: {type}`list[str]` raw `Requires-Dist` header values.
+
+    Returns:
+        {type}`list[str]` sorted, unique, non-empty normalized extra names.
+    """
+    extras = {}
+    for line in requires_dist:
+        if "extra" not in line:
+            continue
+
+        marker = pypackaging.requirements.parse(to_pep508(line)).marker
+        if not marker:
+            continue
+
+        # Walk the nested groups without recursion.
+        nodes = [marker]
+        for _ in range(len(line)):
+            if not nodes:
+                break
+            node = nodes.pop()
+            if types.is_list(node):
+                nodes.extend(node)
+                continue
+            if not types.is_tuple(node):
+                continue
+
+            lhs, op, rhs = node
+            if op != "==":
+                continue
+
+            name = _extra_from_comparison(lhs, rhs)
+
+            # `extra == ""` is the package without extras.
+            if name:
+                extras[normalize_name(name)] = None
+
+    return sorted(extras)
+
+def _extra_from_comparison(lhs, rhs):
+    """Return the string extra name if a comparison tests `extra` against one.
+
+    Args:
+        lhs: marker AST operand struct with `type` and `value` fields.
+        rhs: marker AST operand struct with `type` and `value` fields.
+
+    Returns:
+        {type}`str` the compared extra name, or `""` when neither side compares
+        the `extra` variable to a string literal.
+    """
+    for var, literal in ((lhs, rhs), (rhs, lhs)):
+        if var.type != "variable":
+            continue
+        if var.value != "extra":
+            continue
+        if literal.type != "string":
+            continue
+        return literal.value
+    return ""
 
 def find_whl_metadata(*, install_dir, logger):
     """Find the whl METADATA file in the install_dir.
@@ -122,46 +193,57 @@ def find_whl_metadata(*, install_dir, logger):
         logger.fail("The '*.dist-info' directory could not be found in '{}'".format(install_dir.basename))
     return None
 
-def _parse_entry_points(contents):
-    """parse the entry_points.txt file.
+def parse_entry_points(contents):
+    """Parses entry_points.txt contents and returns console_scripts and gui_scripts entries.
 
     Args:
-        contents: {type}`str` The contents of the file
+        contents: {type}`str` The contents of the entry_points.txt file.
 
     Returns:
-        A list of console_script entry point metadata.
+        {type}`dict[str, dict]` A dict keyed by the original entry point name.
     """
-    start = False
-    ret = []
-    for line in contents.split("\n"):
-        line = line.rstrip()
-
-        if line == _CONSOLE_SCRIPTS:
-            start = True
-            continue
-
-        if not start:
-            continue
-
-        if start and line.startswith("["):
-            break
-
-        line, _, _comment = line.partition("#")
+    entries = {}
+    seen_lower_names = {}
+    current_group = None
+    current_group_lower = None
+    for line in contents.splitlines():
         line = line.strip()
-        if not line:
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current_group = line[1:-1].strip()
+            current_group_lower = current_group.lower()
             continue
 
-        name, _, tail = line.partition("=")
+        if current_group_lower in ("console_scripts", "gui_scripts"):
+            name, _, ref = line.partition("=")
+            name = name.strip()
 
-        # importable.module:object.attr
-        py_import, _, extras = tail.strip().partition(" ")
-        module, _, attribute = py_import.partition(":")
+            # Names are case-insensitive.
+            # See https://packaging.python.org/en/latest/specifications/entry-points/#data-model
+            # Entry points must be unique for a given name because they turn
+            # into files and may be on a case-insensitive file system.
+            lower_name = name.lower()
+            if lower_name in seen_lower_names:
+                continue
+            seen_lower_names[lower_name] = True
 
-        ret.append(struct(
-            name = name.strip(),
-            module = module.strip(),
-            attribute = attribute.strip(),
-            extras = extras.replace(" ", ""),
-        ))
+            # remove inline comments
+            ref, _, _ = ref.partition("#")
+            ref = ref.strip()
 
-    return ret
+            extras = ""
+            if "[" in ref and ref.endswith("]"):
+                ref, _, extras_part = ref.partition("[")
+                extras = extras_part[:-1].strip()
+                ref = ref.strip()
+
+            module, _, attribute = ref.partition(":")
+            entries[name] = {
+                "attribute": attribute.strip(),
+                "extras": extras,
+                "group": current_group,
+                "module": module.strip(),
+                "name": name,
+            }
+    return entries

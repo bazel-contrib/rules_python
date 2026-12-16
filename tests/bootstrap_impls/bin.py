@@ -13,7 +13,21 @@
 # limitations under the License.
 
 import os
+import signal
 import sys
+
+if sys.argv[1:] in (["handled"], ["unhandled"]):
+    if sys.argv[1:] == ["handled"]:
+
+        def handle(signum, _frame):
+            print(f"received:{signum}", flush=True)
+
+        signal.signal(signal.SIGTERM, handle)
+
+    print(f"file: {__file__}", flush=True)
+    print(f"ready:{os.getpid()}", flush=True)
+    signal.pause()
+    raise SystemExit(0)
 
 print("Hello")
 print(
@@ -23,4 +37,6 @@ print("PYTHONSAFEPATH:", os.environ.get("PYTHONSAFEPATH", "UNSET") or "EMPTY")
 print("sys.flags.safe_path:", sys.flags.safe_path)
 print("file:", __file__)
 print("sys.executable:", sys.executable)
-print("sys._base_executable:", sys._base_executable)
+print("sys.executable is symlink:", os.path.islink(sys.executable))
+print("sys.prefix:", sys.prefix)
+print("sys._base_executable:", getattr(sys, "_base_executable", None))

@@ -13,96 +13,167 @@
 # limitations under the License.
 
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
+load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 
-exports_files(
-    srcs = [
-        "lock_copier.py",
-    ],
-    # only because this is used from a macro to template
-    visibility = ["//visibility:public"],
+package(default_visibility = ["//:__subpackages__"])
+
+# public only because this is used from a macro to template
+_NOT_REALLY_PUBLIC = ["//visibility:public"]
+
+distribution_filegroup(
+    name = "distribution",
 )
 
 filegroup(
-    name = "distribution",
-    srcs = glob(["**"]),
-    visibility = ["//python/uv:__pkg__"],
+    name = "lock_copier_template",
+    srcs = ["template/lock_copier.py"],
+    visibility = _NOT_REALLY_PUBLIC,
+)
+
+filegroup(
+    name = "uv_lock_template",
+    srcs = select({
+        "@platforms//os:windows": ["template/uv_lock.bat"],
+        "//conditions:default": ["template/uv_lock.sh"],
+    }),
+    visibility = _NOT_REALLY_PUBLIC,
+)
+
+filegroup(
+    name = "uv_pip_compile_template",
+    srcs = select({
+        "@platforms//os:windows": ["template/uv_pip_compile.bat"],
+        "//conditions:default": ["template/uv_pip_compile.sh"],
+    }),
+    visibility = _NOT_REALLY_PUBLIC,
 )
 
 bzl_library(
-    name = "current_toolchain_bzl",
+    name = "current_toolchain",
     srcs = ["current_toolchain.bzl"],
     visibility = ["//python/uv:__subpackages__"],
+    deps = [":toolchain_types"],
 )
 
 bzl_library(
-    name = "lock_bzl",
-    srcs = ["lock.bzl"],
+    name = "dist_manifest",
+    srcs = ["dist_manifest.bzl"],
     visibility = ["//python/uv:__subpackages__"],
+    deps = ["//python/private:auth"],
+)
+
+# keep
+bzl_library(
+    name = "lock",
+    srcs = ["lock.bzl"],
+    visibility = [
+        "//:__subpackages__",
+    ],
     deps = [
-        ":toolchain_types_bzl",
-        "//python:py_binary_bzl",
-        "//python/private:bzlmod_enabled_bzl",
-        "//python/private:common_labels_bzl",
-        "//python/private:toolchain_types_bzl",
+        ":toolchain_types",
+        "//python:py_binary",
+        "//python/private:common_labels",
+        "//python/private:toolchain_types",
+        "@bazel_skylib//lib:paths",
         "@bazel_skylib//lib:shell",
     ],
 )
 
 bzl_library(
-    name = "toolchain_types_bzl",
-    srcs = ["toolchain_types.bzl"],
+    name = "toolchains_hub",
+    srcs = ["toolchains_hub.bzl"],
     visibility = ["//python/uv:__subpackages__"],
+    deps = [":toolchain_types"],
 )
 
 bzl_library(
-    name = "uv_bzl",
+    name = "uv",
     srcs = ["uv.bzl"],
     visibility = ["//python/uv:__subpackages__"],
     deps = [
-        ":toolchain_types_bzl",
-        ":uv_repository_bzl",
-        ":uv_toolchains_repo_bzl",
-        "//python/private:auth_bzl",
-        "//python/private:common_labels_bzl",
+        ":dist_manifest",
+        ":toolchain_types",
+        ":uv_repository",
+        ":uv_toolchain_config",
+        ":uv_toolchains_repo",
+        "//python/private:auth",
     ],
 )
 
 bzl_library(
-    name = "uv_repository_bzl",
-    srcs = ["uv_repository.bzl"],
-    visibility = ["//python/uv:__subpackages__"],
-    deps = ["//python/private:auth_bzl"],
-)
-
-bzl_library(
-    name = "uv_toolchain_bzl",
-    srcs = ["uv_toolchain.bzl"],
-    visibility = ["//python/uv:__subpackages__"],
-    deps = [":uv_toolchain_info_bzl"],
-)
-
-bzl_library(
-    name = "uv_toolchain_info_bzl",
-    srcs = ["uv_toolchain_info.bzl"],
-    visibility = ["//python/uv:__subpackages__"],
-)
-
-bzl_library(
-    name = "uv_toolchains_repo_bzl",
-    srcs = ["uv_toolchains_repo.bzl"],
+    name = "uv_register_toolchains",
+    srcs = ["uv_register_toolchains.bzl"],
     visibility = ["//python/uv:__subpackages__"],
     deps = [
-        "//python/private:text_util_bzl",
+        ":toolchain_types",
+        ":uv_defaults",
+        ":uv_repository",
+        ":uv_toolchain_config",
+        ":uv_toolchains_repo",
+        "@bazel_skylib//lib:types",
     ],
 )
 
-filegroup(
-    name = "lock_template",
-    srcs = select({
-        "@platforms//os:windows": ["lock.bat"],
-        "//conditions:default": ["lock.sh"],
-    }),
-    target_compatible_with = [] if BZLMOD_ENABLED else ["@platforms//:incompatible"],
-    visibility = ["//visibility:public"],
+bzl_library(
+    name = "uv_toolchains_manifest",
+    srcs = ["uv_toolchains_manifest.bzl"],
+    visibility = ["//python/uv:__subpackages__"],
+    deps = [
+        ":dist_manifest",
+        ":uv_defaults",
+        "//python/private:auth",
+    ],
+)
+
+bzl_library(
+    name = "uv_repository",
+    srcs = ["uv_repository.bzl"],
+    visibility = ["//python/uv:__subpackages__"],
+    deps = ["//python/private:auth"],
+)
+
+bzl_library(
+    name = "uv_toolchain",
+    srcs = ["uv_toolchain.bzl"],
+    visibility = ["//python/uv:__subpackages__"],
+    deps = [":uv_toolchain_info"],
+)
+
+bzl_library(
+    name = "uv_toolchains_repo",
+    srcs = ["uv_toolchains_repo.bzl"],
+    visibility = ["//python/uv:__subpackages__"],
+    deps = ["//python/private:text_util"],
+)
+
+# keep
+bzl_library(
+    name = "uv_lock_to_requirements",
+    srcs = ["uv_lock_to_requirements.bzl"],
+    visibility = [
+        "//python/private:__subpackages__",
+        "//python/uv:__subpackages__",
+    ],
+)
+
+bzl_library(
+    name = "uv_toolchain_config",
+    srcs = ["uv_toolchain_config.bzl"],
+    visibility = ["//python/uv:__subpackages__"],
+    deps = ["//python/private:common_labels"],
+)
+
+bzl_library(
+    name = "toolchain_types",
+    srcs = ["toolchain_types.bzl"],
+)
+
+bzl_library(
+    name = "uv_defaults",
+    srcs = ["uv_defaults.bzl"],
+)
+
+bzl_library(
+    name = "uv_toolchain_info",
+    srcs = ["uv_toolchain_info.bzl"],
 )

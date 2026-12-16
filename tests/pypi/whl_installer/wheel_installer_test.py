@@ -1,104 +1,74 @@
-# Copyright 2023 The Bazel Authors. All rights reserved.
-#
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at
-#
-#     http://www.apache.org/licenses/LICENSE-2.0
-#
-# Unless required by applicable law or agreed to in writing, software
-# distributed under the License is distributed on an "AS IS" BASIS,
-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-# See the License for the specific language governing permissions and
-# limitations under the License.
-
 import json
 import os
-import shutil
+import pathlib
+import sys
 import tempfile
 import unittest
-from pathlib import Path
+from unittest import mock
 
 from python.private.pypi.whl_installer import wheel_installer
 
 
-class TestRequirementExtrasParsing(unittest.TestCase):
-    def test_parses_requirement_for_extra(self) -> None:
-        cases = [
-            ("name[foo]", ("name", frozenset(["foo"]))),
-            ("name[ Foo123 ]", ("name", frozenset(["Foo123"]))),
-            (" name1[ foo ] ", ("name1", frozenset(["foo"]))),
-            ("Name[foo]", ("name", frozenset(["foo"]))),
-            ("name_foo[bar]", ("name-foo", frozenset(["bar"]))),
-            (
-                "name [fred,bar] @ http://foo.com ; python_version=='2.7'",
-                ("name", frozenset(["fred", "bar"])),
-            ),
-            (
-                "name[quux, strange];python_version<'2.7' and platform_version=='2'",
-                ("name", frozenset(["quux", "strange"])),
-            ),
-            (
-                "name; (os_name=='a' or os_name=='b') and os_name=='c'",
-                (None, None),
-            ),
-            (
-                "name@http://foo.com",
-                (None, None),
-            ),
-        ]
+class PipEnvironmentTest(unittest.TestCase):
+    @mock.patch.dict(
+        os.environ,
+        {"PIP_REQUIRE_VIRTUALENV": "true", "PIP_REQUIRE_VENV": "true", "FOO": "bar"},
+    )
+    def test_turns_off_require_virtualenv_from_host(self) -> None:
+        env = wheel_installer._pip_environment({})
 
-        for case, expected in cases:
-            with self.subTest():
-                self.assertTupleEqual(
-                    wheel_installer._parse_requirement_for_extra(case), expected
-                )
+        self.assertEqual(env["PIP_REQUIRE_VIRTUALENV"], "false")
+        self.assertNotIn("PIP_REQUIRE_VENV", env)
+        self.assertEqual(env["FOO"], "bar")
+
+    @mock.patch.dict(os.environ, clear=True)
+    def test_turns_off_require_virtualenv_when_unset(self) -> None:
+        # Not leaving it unset overrides pip configuration files.
+        env = wheel_installer._pip_environment({})
+
+        self.assertEqual(env, {"PIP_REQUIRE_VIRTUALENV": "false"})
+
+    @mock.patch.dict(os.environ, {"PIP_REQUIRE_VIRTUALENV": "false"})
+    def test_keeps_require_virtualenv_set_by_user(self) -> None:
+        env = wheel_installer._pip_environment({"PIP_REQUIRE_VIRTUALENV": "true"})
+
+        self.assertEqual(env["PIP_REQUIRE_VIRTUALENV"], "true")
+
+    @mock.patch.dict(os.environ, {"PIP_REQUIRE_VIRTUALENV": "true"})
+    def test_does_not_change_os_environ(self) -> None:
+        wheel_installer._pip_environment({"BAR": "baz"})
+
+        self.assertEqual(os.environ["PIP_REQUIRE_VIRTUALENV"], "true")
+        self.assertNotIn("BAR", os.environ)
 
 
-class TestWhlFilegroup(unittest.TestCase):
+class MainTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.wheel_name = "example_minimal_package-0.0.1-py3-none-any.whl"
-        self.wheel_dir = tempfile.mkdtemp()
-        self.wheel_path = os.path.join(self.wheel_dir, self.wheel_name)
-        shutil.copy(os.path.join("examples", "wheel", self.wheel_name), self.wheel_dir)
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmpdir.name)
 
-    def tearDown(self):
-        shutil.rmtree(self.wheel_dir)
-
-    def test_wheel_exists(self) -> None:
-        wheel_installer._extract_wheel(
-            Path(self.wheel_path),
-            installation_dir=Path(self.wheel_dir),
-            extras={},
-            platforms=[],
-            enable_pipstar=False,
-        )
-
-        want_files = [
-            "metadata.json",
-            "site-packages",
-            self.wheel_name,
+    @mock.patch.dict(os.environ, {"PIP_REQUIRE_VIRTUALENV": "true"})
+    def test_pip_runs_without_require_virtualenv_from_host(self) -> None:
+        argv = [
+            "wheel_installer",
+            "--requirement=foo==1.0",
+            "--environment",
+            json.dumps({"arg": {"BAR": "baz"}}),
         ]
-        self.assertEqual(
-            sorted(want_files),
-            sorted(
-                [
-                    str(p.relative_to(self.wheel_dir))
-                    for p in Path(self.wheel_dir).glob("*")
-                ]
-            ),
-        )
-        with open("{}/metadata.json".format(self.wheel_dir)) as metadata_file:
-            metadata_file_content = json.load(metadata_file)
+        # Stands in for the wheel that pip would have written.
+        pathlib.Path("foo-1.0-py3-none-any.whl").touch()
 
-        want = dict(
-            deps=[],
-            deps_by_platform={},
-            entry_points=[],
-            name="example-minimal-package",
-            version="0.0.1",
-        )
-        self.assertEqual(want, metadata_file_content)
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(
+            wheel_installer.subprocess, "run"
+        ) as run:
+            wheel_installer.main()
+
+        run.assert_called_once()
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["PIP_REQUIRE_VIRTUALENV"], "false")
+        self.assertEqual(env["BAR"], "baz")
 
 
 if __name__ == "__main__":

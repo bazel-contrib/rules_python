@@ -14,18 +14,24 @@
 
 bcr_test_module:
   module_path: "examples/bzlmod"
+  # LINT.IfChange(matrix)
   matrix:
-    platform: ["debian11", "macos", "ubuntu2004", "windows"]
-    bazel: [7.x, 8.x]
+    platform: ["debian13", "macos", "ubuntu2204", "windows"]
+    bazel: [7.x, 8.x, 9.x]
+  # LINT.ThenChange(//.bazelci/presubmit.yml:bcr_matrix)
+  # LINT.IfChange(tasks)
   tasks:
     run_tests:
       name: "Run test module"
       platform: ${{ platform }}
       bazel: ${{ bazel }}
       test_flags:
+        # Minimum bazel supported C++
         - "--keep_going"
-          # Without these cxxopts, BCR's Mac builds fail
-        - '--cxxopt=-std=c++14'
-        - '--host_cxxopt=-std=c++14'
+        - '--cxxopt=-std=c++17'
+        - '--host_cxxopt=-std=c++17'
+      build_targets:
+        - "//..."
       test_targets:
         - "//..."
+  # LINT.ThenChange(//.bazelci/presubmit.yml:bcr_test)
