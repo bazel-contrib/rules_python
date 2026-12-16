@@ -82,6 +82,23 @@ lock file and for all of the extras that the package provides. The `[]` target
 is not available for the packages in the `experimental_requirement_cycles`
 groups, because their `pkg` targets point to the group library.
 
+The `[<extra>]` targets depend on the `[]` target and add the dependencies of
+the extra, so a package with two extras, e.g. `foo[a,b]`, is used through the
+`[a]` and the `[b]` targets. There is no target for the combination of the
+extras. The targets have the `pypi_name=<name>` tag and the targets of the
+extras also have the `pypi_extra=<extra>` tag, so that they can be found with
+`bazel query 'attr(tags, "pypi_extra=a", deps(//my:target))'`.
+
+The dependencies of the packages depend on the Python version and the platform,
+so they are in `select` expressions. `bazel query` follows every branch of
+them, so it lists the packages for all of the Python versions and the
+platforms and it needs to fetch all of them. Use `bazel cquery` with the
+platform that you build for to only follow the branches that are used, e.g.:
+
+```console
+bazel cquery --platforms=//my:linux_x86_64 'deps(//my:target)'
+```
+
 :::{versionadded} VERSION_NEXT_FEATURE
 The `[]` and `[<extra>]` targets were added to the whl repositories.
 :::

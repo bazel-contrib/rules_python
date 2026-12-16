@@ -88,6 +88,27 @@ def _test_venv_symlinks_are_preserved_impl(env, targets):
 
 _tests.append(_test_venv_symlinks_are_preserved)
 
+def _test_targets_are_not_aliases(name):
+    _targets()
+    analysis_test(
+        name = name,
+        impl = _test_targets_are_not_aliases_impl,
+        targets = {
+            "base": ":[]",
+            "extra_a": ":[a]",
+            "pkg": ":pkg",
+        },
+    )
+
+def _test_targets_are_not_aliases_impl(env, targets):
+    # The label of an alias is the label of its actual target, so the `pkg`
+    # target is the library itself and not an alias to the `[a]` target.
+    env.expect.that_str(targets.base.label.name).equals("[]")
+    env.expect.that_str(targets.extra_a.label.name).equals("[a]")
+    env.expect.that_str(targets.pkg.label.name).equals("pkg")
+
+_tests.append(_test_targets_are_not_aliases)
+
 def tree_test_suite(name):
     test_suite(
         name = name,

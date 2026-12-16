@@ -119,7 +119,7 @@ class TestContents(unittest.TestCase):
 
     def test_whl_deps_ar_the_same(self):
         for var, main_deps in {
-            # the requirement has no extras, so `pkg` aliases `[]`
+            # the requirement has no extras, so `pkg` depends on `[]`
             "WHL_DEPS": ("@whl_archive//:pkg", "@whl_archive//:[]"),
             "WHL_TARGET_DEPS": ("@whl_deps_repo//:pkg", "@whl_deps_repo//:[]"),
         }.items():
