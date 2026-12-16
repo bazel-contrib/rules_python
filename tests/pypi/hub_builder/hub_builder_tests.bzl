@@ -986,7 +986,10 @@ def _test_python_version_with_patch_version_host_interpreters(env):
         env,
         available_interpreters = {
             "python_3_15_10_host": "unit_test_interpreter_target_3_15_10",
+            # Before the newest one, so that the order of the dict does not
+            # pick it.
             "python_3_15_9_host": "unit_test_interpreter_target_3_15_9",
+            # Another minor version with the same prefix is not used.
             "python_3_16_1_host": "unit_test_interpreter_target_3_16_1",
         },
         minor_mapping = {
@@ -1030,21 +1033,22 @@ simple==0.0.1 ; python_full_version < "3.15.11" --hash=sha256:deadbeef
 _tests.append(_test_python_version_with_patch_version_host_interpreters)
 
 def _test_python_version_host_interpreter_lookup(env):
-    for case, python_version, available_interpreters, want in [
+    # The last two cases guard the behaviour that is kept.
+    for python_version, available_interpreters, want in [
+        # The X.Y interpreter is preferred.
         (
-            "the X.Y interpreter is preferred",
             "3.15",
             ["python_3_15_host", "python_3_15_10_host"],
             "python_3_15_host",
         ),
+        # An X.Y.Z version has no fallback to other patches.
         (
-            "an X.Y.Z version has no fallback to other patches",
             "3.15.18",
             ["python_3_15_10_host"],
             None,
         ),
+        # The pre-releases are not used.
         (
-            "the pre-releases are not used",
             "3.15",
             ["python_3_15_0rc1_host"],
             None,
@@ -1070,13 +1074,15 @@ def _test_python_version_host_interpreter_lookup(env):
                 requirements_lock = "requirements.txt",
             ),
         )
-        got = {
-            name: args["python_interpreter_target"]
-            for name, args in builder.build().actual.whl_libraries.items()
-        }
-        env.expect.where(case = case).that_collection(
-            got.values(),
-        ).contains_exactly(["target_" + want] if want else [])
+        want_libraries = {}
+        if want:
+            want_libraries["pypi_315_simple"] = {
+                "config_load": "@pypi//:config.bzl",
+                "dep_template": "@pypi//{name}:{target}",
+                "python_interpreter_target": "target_" + want,
+                "requirement": "simple==0.0.1",
+            }
+        builder.build().whl_libraries().contains_exactly(want_libraries)
 
 _tests.append(_test_python_version_host_interpreter_lookup)
 

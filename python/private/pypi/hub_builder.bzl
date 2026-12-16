@@ -228,15 +228,16 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         # The interpreter may be of a pinned `X.Y.Z` toolchain that is not
         # the default one for the `X.Y` version, so evaluate the markers for
         # its version.
-        full_python_version = host_interpreter.full_python_version
-        self._logger.debug(lambda: (
-            "Using the '{name}' interpreter for pip python version " +
-            "'{version}' of hub '{hub}'."
-        ).format(
-            name = host_interpreter.name,
-            version = python_version,
-            hub = self.name,
-        ))
+        if host_interpreter.full_python_version != full_python_version:
+            self._logger.debug(lambda: (
+                "Using the '{name}' interpreter for pip python version " +
+                "'{version}' of hub '{hub}'."
+            ).format(
+                name = host_interpreter.name,
+                version = python_version,
+                hub = self.name,
+            ))
+            full_python_version = host_interpreter.full_python_version
 
     _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
     self._platforms[python_version] = _platforms(
@@ -611,7 +612,7 @@ def _detect_interpreter(self, pip_attr, python_version, full_python_version):
             fail((
                 "Unable to find interpreter for pip hub '{hub_name}' for " +
                 "python_version={version}: Make sure a corresponding " +
-                '`python.toolchain(python_version="{version}")` call exists.' +
+                '`python.toolchain(python_version="{version}")` call exists. ' +
                 "Expected to find {python_name} among registered versions:\n  {labels}"
             ).format(
                 hub_name = self.name,
