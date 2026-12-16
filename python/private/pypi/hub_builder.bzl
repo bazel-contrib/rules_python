@@ -226,7 +226,18 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         ))
         return
 
-    _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
+    # Combine default_envsubst and pip_attr.envsubst without duplications.
+    combined_envsubst = {
+        k: True
+        for k in default_envsubst + pip_attr.envsubst
+    }.keys()
+    _set_get_index_urls(
+        self,
+        module_ctx,
+        pip_attr,
+        combined_envsubst,
+        python_version,
+    )
     self._platforms[python_version] = _platforms(
         module_ctx,
         python_version = full_python_version,
@@ -241,7 +252,7 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         pip_attr = pip_attr,
         python_version = python_version,
         full_python_version = full_python_version,
-        default_envsubst = default_envsubst,
+        combined_envsubst = combined_envsubst,
         enable_pipstar_extract = bool(
             self._config.enable_pipstar_extract or
             self._get_index_urls.get(python_version),
@@ -473,13 +484,10 @@ def _add_whl_library(self, *, python_version, whl, repo):
 
 ### end of setters, below we have various functions to implement the public methods
 
-def _set_get_index_urls(self, mctx, pip_attr, default_envsubst, python_version):
+def _set_get_index_urls(self, mctx, pip_attr, combined_envsubst, python_version):
     if "*" in pip_attr.simpleapi_skip:
         # The SimpleAPI is not used for any of the packages.
         return
-
-    # Combine default_envsubst and pip_attr.envsubst without duplications.
-    combined_envsubst = {k: True for k in default_envsubst + pip_attr.envsubst}.keys()
 
     # Resolve the index URL through envsubst so the ``$VAR`` / ``${VAR:-default}``
     # form is honored when deciding whether the experimental index-url mode is
@@ -652,7 +660,7 @@ def _create_whl_repos(
         pip_attr,
         python_version,
         full_python_version,
-        default_envsubst,
+        combined_envsubst,
         enable_pipstar_extract = False):
     """create all of the whl repositories
 
@@ -660,10 +668,10 @@ def _create_whl_repos(
         self: the builder.
         module_ctx: {type}`module_ctx`.
         pip_attr: {type}`struct` - the struct that comes from the tag class iteration.
-        default_envsubst: {type}`list[str]` - the env vars that are needed to
-            resolve the default index URL.
         python_version: {type}`str` - the resolved python version for this pip.parse call.
         full_python_version: {type}`str` - the full X.Y.Z python version.
+        combined_envsubst: {type}`list[str]` - the env vars of `pip.default`
+            and `pip.parse`, which are needed to resolve the index URL.
         enable_pipstar_extract: {type}`bool` - enable the pipstar extraction or not.
     """
     logger = self._logger
@@ -705,7 +713,7 @@ def _create_whl_repos(
     if self._get_index_urls.get(python_version):
         # The index URL is passed to the repositories unresolved, so they need
         # all of the env vars that are used to resolve it.
-        envsubst = {k: True for k in default_envsubst + pip_attr.envsubst}.keys()
+        envsubst = combined_envsubst
 
     common_args = _common_args(
         self,

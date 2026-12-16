@@ -734,6 +734,7 @@ def _test_default_index_setting(env):
                 ),
             ],
             want_index_url = "https://pypi.org/simple",
+            want_envsubst = [],
         ),
         struct(
             modules = [
@@ -754,6 +755,7 @@ def _test_default_index_setting(env):
                 ),
             ],
             want_index_url = "https://pypi.internal.org/simple",
+            want_envsubst = [],
         ),
         struct(
             modules = [
@@ -776,6 +778,7 @@ def _test_default_index_setting(env):
             # We want the file to have lower precedence than our default if the
             # `my_module` is setting the default.
             want_index_url = "https://pypi.internal.org/simple",
+            want_envsubst = [],
         ),
         struct(
             modules = [
@@ -866,7 +869,7 @@ simple==0.0.1 \
             "requirement": "simple==0.0.1",
             "urls": ["file://simple-0.0.1-py3-none-any.whl"],
         }
-        if getattr(test, "want_envsubst", []):
+        if test.want_envsubst:
             # The env vars of `pip.default` are needed to resolve the index
             # URL template in the repository rules.
             want_whl_library["envsubst"] = test.want_envsubst

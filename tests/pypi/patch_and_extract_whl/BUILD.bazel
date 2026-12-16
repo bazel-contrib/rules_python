@@ -1,0 +1,3 @@
+load(":patch_and_extract_whl_tests.bzl", "patch_and_extract_whl_test_suite")
+
+patch_and_extract_whl_test_suite(name = "patch_and_extract_whl_tests")

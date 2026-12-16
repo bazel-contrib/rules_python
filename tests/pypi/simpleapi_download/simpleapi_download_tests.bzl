@@ -644,10 +644,11 @@ def _test_locked_failed_later_page(env):
 _tests.append(_test_locked_failed_later_page)
 
 def _test_locked_template_index(env):
-    """The facts store the index template and URLs relative to its host.
+    """The facts store the resolved index and URLs relative to its host.
 
     The files are joined with the resolved URL, because the template is not
-    a valid base URL.
+    a valid base URL. The facts are keyed by the resolved URL, so that a
+    different value of the env var does not reuse them.
     """
     _run(
         env,
@@ -659,7 +660,7 @@ def _test_locked_template_index(env):
             _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL_FILENAME),
         )},
         want_facts = _facts({
-            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL_FILENAME,
+            "foo@{}@{}".format(_FOO_WHL, _MIRROR): "/files/" + _WHL_FILENAME,
             "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,
         }),
     )
@@ -669,7 +670,7 @@ _tests.append(_test_locked_template_index)
 def _test_locked_template_primary_index(env):
     """The files of a template primary index are joined with its resolved URL.
 
-    The facts still store the template and the URL relative to its host.
+    The facts store the resolved index and the URL relative to its host.
     """
     _run(
         env,
@@ -681,11 +682,42 @@ def _test_locked_template_primary_index(env):
             _dist(_FOO_WHL, "https://mirror.example/files/" + _WHL_FILENAME),
         )},
         want_facts = _facts({
-            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL_FILENAME,
+            "foo@{}@{}".format(_FOO_WHL, _MIRROR): "/files/" + _WHL_FILENAME,
         }),
     )
 
 _tests.append(_test_locked_template_primary_index)
+
+def _test_template_index_facts_redact_userinfo(env):
+    """The credentials of a resolved index template are not in the facts."""
+    mirror = "https://user:secret@mirror.example/simple"
+    redacted = "https://***@mirror.example/simple"
+    whl_url = "https://mirror.example/files/" + _WHL_FILENAME
+    page = '<a href="{}#{}">{}</a>'.format(
+        whl_url,
+        _FOO_WHL.replace(":", "="),
+        _WHL_FILENAME,
+    )
+    for sources, want_facts in [
+        (
+            {"foo": {"1.0": [_FOO_WHL]}},
+            _facts({"foo@{}@{}".format(_FOO_WHL, redacted): whl_url}),
+        ),
+        (
+            _unlocked("foo"),
+            _facts({"foo@" + redacted: {whl_url: _FOO_WHL}}),
+        ),
+    ]:
+        mctx = mocks.mctx(
+            facts = {},
+            environ = {"MIRROR": mirror},
+            mock_downloads = {mirror + "/foo/": page},
+        )
+        cache = pypi_cache(mctx = mctx)
+        _download(mctx, sources, cache, index_url = "$MIRROR", extra = [])
+        env.expect.that_dict(cache.get_facts()).contains_exactly(want_facts)
+
+_tests.append(_test_template_index_facts_redact_userinfo)
 
 def _test_unlocked_partial_extra_index_reads_only_facts(env):
     """The packages that are not on an index are stored as facts.
