@@ -129,6 +129,13 @@ host_python_unavailable(
 )
 """.lstrip()
 
+# The `python` of a host repo without a runtime for the host, for repo rules
+# that run it by path instead of building it.
+_HOST_PYTHON_UNAVAILABLE_STUB = """#!/bin/sh
+echo '{message}' >&2
+exit 1
+"""
+
 _HOST_PYTHON_TESTER_TEMPLATE = """
 from pathlib import Path
 import sys
@@ -364,28 +371,16 @@ def host_compatible_python_repo_impl(rctx):
         platforms = rctx.attr.platforms,
     )
     if impl_repo_name == None:
-        # Fail only when the interpreter is used, not when the repo is
-        # fetched: `bazel fetch --all` and `bazel vendor` fetch every repo,
-        # including the ones for versions that do not run on this host.
-        message = _no_host_runtime_message(
-            rctx = rctx,
-            python_version = rctx.attr.python_version,
+        _write_unavailable_host_repo(rctx, _no_host_runtime_message(
+            # LINT.IfChange(host_repo_own_runtimes_first)
+            # Under bzlmod, the toolchain's own runtimes come first, so the
+            # first platform has the version that the repo is for.
+            # LINT.ThenChange(//python/private/python.bzl:host_repo_own_runtimes_first)
+            python_version = rctx.attr.python_version or rctx.attr.python_versions["0"],
+            repo = rctx.attr.base_name or rctx.name,
             os_name = os_name,
             cpu_name = cpu_name,
             platforms = rctx.attr.platforms,
-        )
-        rctx.file("BUILD.bazel", _HOST_TOOLCHAIN_UNAVAILABLE_BUILD_CONTENT.format(
-            rules_python = rctx.attr._rules_python_workspace.repo_name,
-            message = repr(message),
-        ))
-
-        # Repo rules such as `whl_library` run `rctx.path()` of the label
-        # instead of building it, so give them the error too. The pypi repo
-        # rules fail with the message in `NO_HOST_RUNTIME_FILE`, and other
-        # ones that run `python` get it on stderr on hosts with `sh`.
-        rctx.file(NO_HOST_RUNTIME_FILE, message)
-        rctx.file("python", "#!/bin/sh\necho '{}' >&2\nexit 1\n".format(
-            message.replace("'", "'\\''"),
         ))
         return
 
@@ -685,12 +680,37 @@ def get_host_impl_repo_name(*, rctx, logger, python_version, os_name, cpu_name, 
 
     return None
 
-def _no_host_runtime_message(*, rctx, python_version, os_name, cpu_name, platforms):
-    """The error for a host that none of the platforms has a runtime for.
+def _write_unavailable_host_repo(rctx, message):
+    """Writes a host repo whose interpreter fails with `message` when used.
+
+    It fails only when the interpreter is used, not when the repo is
+    fetched: `bazel fetch --all` and `bazel vendor` fetch every repo,
+    including the ones for versions that do not run on this host.
 
     Args:
         rctx: {type}`repository_ctx`.
-        python_version: {type}`str` the Python version; empty under bzlmod.
+        message: {type}`str` the error.
+    """
+    rctx.file("BUILD.bazel", _HOST_TOOLCHAIN_UNAVAILABLE_BUILD_CONTENT.format(
+        rules_python = rctx.attr._rules_python_workspace.repo_name,
+        message = repr(message),
+    ))
+
+    # Repo rules such as `whl_library` run `rctx.path()` of the label
+    # instead of building it, so give them the error too. The pypi repo
+    # rules fail with the message in `NO_HOST_RUNTIME_FILE`, and other
+    # ones that run `python` get it on stderr on hosts with `sh`.
+    rctx.file(NO_HOST_RUNTIME_FILE, message)
+    rctx.file("python", _HOST_PYTHON_UNAVAILABLE_STUB.format(
+        message = message.replace("'", "'\\''"),
+    ))
+
+def _no_host_runtime_message(*, python_version, repo, os_name, cpu_name, platforms):
+    """The error for a host that none of the platforms has a runtime for.
+
+    Args:
+        python_version: {type}`str` the Python version of the repo.
+        repo: {type}`str` the host repo name.
         os_name: {type}`str` the host OS name.
         cpu_name: {type}`str` the host CPU name.
         platforms: {type}`list[str]` the list of loaded platforms.
@@ -698,10 +718,6 @@ def _no_host_runtime_message(*, rctx, python_version, os_name, cpu_name, platfor
     Returns:
         {type}`str` the message.
     """
-    if not python_version:
-        # Under bzlmod, the toolchain's own runtimes come first, so the first
-        # platform has the version that the repo is for.
-        python_version = rctx.attr.python_versions["0"]
     return (
         "There is no Python {python_version} runtime for the host " +
         "('{os_name}', '{cpu_name}') in '{repo}', so its interpreter can't " +
@@ -712,6 +728,6 @@ def _no_host_runtime_message(*, rctx, python_version, os_name, cpu_name, platfor
         python_version = python_version,
         os_name = os_name,
         cpu_name = cpu_name,
-        repo = rctx.attr.base_name or rctx.name,
+        repo = repo,
         platforms = platforms,
     )

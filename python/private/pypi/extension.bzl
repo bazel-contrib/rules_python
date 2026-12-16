@@ -188,7 +188,7 @@ def host_interpreters(module_ctx, labels, platforms):
     Returns:
         {type}`dict[str, Label]` the entries of `labels` that run on the host.
     """
-    host = "{}_{}".format(
+    host = repo_utils.platform_key(
         repo_utils.get_platforms_os_name(module_ctx),
         repo_utils.get_platforms_cpu_name(module_ctx),
     )

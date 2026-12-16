@@ -246,10 +246,6 @@ def _python_impl(module_ctx):
     # list of structs; see inline struct call within the loop below.
     toolchain_impls = []
 
-    # dict[str repo name, list[str]] of the host compatible repos and the
-    # `{os}_{arch}` platforms each has a runtime for.
-    host_compatible_repo_platforms = {}
-
     # Create the underlying python_repository repos that contain the
     # python runtimes and their toolchain implementation definitions.
     for i, toolchain_info in enumerate(py.toolchains):
@@ -313,9 +309,16 @@ def _python_impl(module_ctx):
                 set_python_version_constraint = is_last,
             ))
 
-    for kwargs in host_repo_kwargs(host_toolchains):
-        host_compatible_repo_platforms[kwargs["name"]] = host_repo_platforms(kwargs)
-        host_compatible_python_repo(**kwargs)
+    host_repos = host_repos_for(host_toolchains)
+    for host_repo in host_repos:
+        host_compatible_python_repo(**host_repo.kwargs)
+
+    # dict[str repo name, list[str]] of the host compatible repos and the
+    # `{os}_{arch}` platforms each has a runtime for.
+    host_compatible_repo_platforms = {
+        host_repo.name: host_repo.platforms
+        for host_repo in sorted(host_repos, key = lambda r: r.name)
+    }
 
     # list[str] The infix to use for the resulting toolchain() `name` arg.
     toolchain_names = []
@@ -381,10 +384,7 @@ def _python_impl(module_ctx):
         toolchain_platform_keys = toolchain_platform_keys,
         toolchain_python_versions = toolchain_python_versions,
         toolchain_set_python_version_constraints = toolchain_set_python_version_constraints,
-        host_compatible_repo_platforms = {
-            name: host_compatible_repo_platforms[name]
-            for name in sorted(host_compatible_repo_platforms)
-        },
+        host_compatible_repo_platforms = host_compatible_repo_platforms,
         default_python_version = py.default_python_version,
         minor_mapping = py.config.minor_mapping,
         python_versions = list(py.config.default["tool_versions"].keys()),
@@ -411,8 +411,8 @@ def _python_impl(module_ctx):
     else:
         return None
 
-def host_repo_kwargs(toolchains):
-    """Computes the `host_compatible_python_repo` arguments of each toolchain.
+def host_repos_for(toolchains):
+    """Computes the host repo of each toolchain.
 
     Every platform's runtime is listed, so the result does not depend on the
     host; the repo picks the host's runtime when it is fetched.
@@ -423,99 +423,159 @@ def host_repo_kwargs(toolchains):
             `python_register_toolchains` result.
 
     Returns:
-        list of dicts, the keyword arguments for each host repo.
+        list of structs with:
+        * `name`: {type}`str` the host repo name.
+        * `kwargs`: {type}`dict` the `host_compatible_python_repo` arguments.
+        * `platforms`: {type}`list[str]` the sorted, unique `{os}_{arch}`
+          names that the repo has a runtime for. The pip extension uses
+          them to skip the versions that can't run on the host, without
+          fetching the host repo.
     """
-
-    # dict[str version, list[struct]] of every runtime in registration
-    # order, keyed by the full and the major.minor version.
-    all_impls = {}
-    own_impls = []
-    for toolchain in toolchains:
-        own = {}
-        for repo_name, (platform_name, platform_info) in toolchain.impl_repos.items():
-            entry = struct(
-                full_python_version = toolchain.full_python_version,
-                platform = platform_info,
-                platform_name = platform_name,
-                impl_repo_name = repo_name,
-            )
-            own[platform_name] = entry
-            all_impls.setdefault(toolchain.full_python_version, []).append(entry)
-            parsed_version = pypackaging.version.parse(toolchain.full_python_version)
-            all_impls.setdefault(
-                "{}.{}".format(*parsed_version.release[0:2]),
-                [],
-            ).append(entry)
-        own_impls.append(own)
-
+    by_version = _runtimes_by_version(toolchains)
     result = []
-    for toolchain, own in zip(toolchains, own_impls):
-        # Other runtimes of the compatible version serve hosts that this
-        # toolchain has no runtime for: newest release first and, within a
-        # release, in registration order, except that a freethreaded build
-        # never comes before a regular one.
-        # dict[str full version, list[struct]] in registration order.
-        releases = {}
-        for e in all_impls.get(toolchain.compatible_version, []):
-            if e.full_python_version != toolchain.full_python_version:
-                releases.setdefault(e.full_python_version, []).append(e)
-        others = []
-        for version in sorted(
-            releases,
-            reverse = True,
-            key = lambda v: pypackaging.version.parse(v).key,
-        ):
-            # A stable sort, so the registration order stays otherwise.
-            others.extend(sorted(
-                releases[version],
-                key = lambda e: 1 if FREETHREADED in e.platform_name else 0,
-            ))
+    for toolchain in toolchains:
+        own = _own_runtimes(toolchain)
 
+        # LINT.IfChange(host_repo_own_runtimes_first)
         # NOTE: Order matters. The first found to be compatible is
         # (usually) used.
         platforms = sorted_host_platforms(own)
-        for i, entry in enumerate(others):
+        for i, entry in enumerate(_fallback_runtimes(toolchain, by_version)):
             # We have to prepend the offset because the same platform
             # name might occur across different versions.
-            key = "{}_{}".format(i, entry.platform_name)
-
-            # An own platform may be named like a fallback key; it keeps the
-            # name. Each extra offset makes a new key, and there are only
-            # `len(own)` own names to collide with.
-            for _ in range(len(own)):
-                if key not in platforms:
-                    break
-                key = "{}_{}".format(i, key)
+            key = _unique_key(
+                "{}_{}".format(i, entry.platform_name),
+                prefix = i,
+                taken = platforms,
+                max_tries = len(own),
+            )
             platforms[key] = entry
-        entries = platforms.values()
-        host_repo_name = toolchain.name + "_host"
-        result.append(dict(
-            name = host_repo_name,
-            base_name = host_repo_name,
+
+        # LINT.ThenChange(//python/private/toolchains_repo.bzl:host_repo_own_runtimes_first)
+        result.append(_host_repo(toolchain.name + "_host", platforms))
+    return result
+
+def _own_runtimes(toolchain):
+    """Returns the toolchain's runtimes.
+
+    Args:
+        toolchain: {type}`struct` a `host_repos_for` toolchain.
+
+    Returns:
+        {type}`dict[str, struct]` the runtimes by platform name.
+    """
+    return {
+        platform_name: struct(
+            full_python_version = toolchain.full_python_version,
+            platform = platform_info,
+            platform_name = platform_name,
+            impl_repo_name = repo_name,
+        )
+        for repo_name, (platform_name, platform_info) in toolchain.impl_repos.items()
+    }
+
+def _runtimes_by_version(toolchains):
+    """Indexes every runtime by its full and its major.minor version.
+
+    Args:
+        toolchains: {type}`list[struct]` the `host_repos_for` toolchains.
+
+    Returns:
+        {type}`dict[str, list[struct]]` the runtimes in registration order.
+    """
+    by_version = {}
+    for toolchain in toolchains:
+        release = pypackaging.version.parse(toolchain.full_python_version).release
+        minor_version = "{}.{}".format(*release[0:2])
+        for entry in _own_runtimes(toolchain).values():
+            by_version.setdefault(toolchain.full_python_version, []).append(entry)
+            by_version.setdefault(minor_version, []).append(entry)
+    return by_version
+
+def _fallback_runtimes(toolchain, by_version):
+    """Returns the other runtimes of the toolchain's compatible version.
+
+    They serve the hosts that the toolchain has no runtime for: newest
+    release first and, within a release, in registration order, except that
+    a freethreaded build never comes before a regular one.
+
+    Args:
+        toolchain: {type}`struct` a `host_repos_for` toolchain.
+        by_version: {type}`dict[str, list[struct]]` the
+            `_runtimes_by_version` result.
+
+    Returns:
+        {type}`list[struct]` the runtimes in fallback order.
+    """
+
+    # dict[str full version, list[struct]] in registration order.
+    releases = {}
+    for e in by_version.get(toolchain.compatible_version, []):
+        if e.full_python_version != toolchain.full_python_version:
+            releases.setdefault(e.full_python_version, []).append(e)
+    result = []
+    for version in sorted(
+        releases,
+        reverse = True,
+        key = lambda v: pypackaging.version.parse(v).key,
+    ):
+        # A stable sort, so the registration order stays otherwise.
+        result.extend(sorted(
+            releases[version],
+            key = lambda e: 1 if FREETHREADED in e.platform_name else 0,
+        ))
+    return result
+
+def _unique_key(key, *, prefix, taken, max_tries):
+    """Prefixes `key` with `prefix` until it is not in `taken`.
+
+    An own platform may be named like a fallback key; it keeps the name.
+    Each extra prefix makes a new key, and there are only `max_tries` own
+    names to collide with.
+
+    Args:
+        key: {type}`str` the key to use if it is free.
+        prefix: {type}`int` the prefix to add on a collision.
+        taken: {type}`dict[str, Any]` the keys in use.
+        max_tries: {type}`int` the number of keys that can collide.
+
+    Returns:
+        {type}`str` a key that is not in `taken`.
+    """
+    for _ in range(max_tries):
+        if key not in taken:
+            break
+        key = "{}_{}".format(prefix, key)
+    return key
+
+def _host_repo(name, platforms):
+    """Returns a `host_repos_for` result entry.
+
+    Args:
+        name: {type}`str` the host repo name.
+        platforms: {type}`dict[str, struct]` the runtimes by platform key,
+            in the order the repo tries them.
+
+    Returns:
+        {type}`struct` see `host_repos_for`.
+    """
+    entries = platforms.values()
+    return struct(
+        name = name,
+        kwargs = dict(
+            name = name,
+            base_name = name,
             platforms = list(platforms.keys()),
             os_names = {str(i): e.platform.os_name for i, e in enumerate(entries)},
             arch_names = {str(i): e.platform.arch for i, e in enumerate(entries)},
             python_versions = {str(i): e.full_python_version for i, e in enumerate(entries)},
             impl_repo_names = {str(i): e.impl_repo_name for i, e in enumerate(entries)},
-        ))
-    return result
-
-def host_repo_platforms(kwargs):
-    """Returns the hosts that a host repo has a runtime for.
-
-    The pip extension uses this to skip the versions that can't run on the
-    host, without fetching the host repo.
-
-    Args:
-        kwargs: {type}`dict` a `host_repo_kwargs` result.
-
-    Returns:
-        {type}`list[str]` the sorted, unique `{os}_{arch}` names.
-    """
-    return sorted({
-        "{}_{}".format(os_name, kwargs["arch_names"][key]): None
-        for key, os_name in kwargs["os_names"].items()
-    })
+        ),
+        platforms = sorted({
+            repo_utils.platform_key(e.platform.os_name, e.platform.arch): None
+            for e in entries
+        }),
+    )
 
 def _one_or_the_same(first, second, *, onerror = None):
     if not first:
