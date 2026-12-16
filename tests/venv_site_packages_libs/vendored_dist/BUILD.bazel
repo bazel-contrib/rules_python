@@ -1,0 +1,14 @@
+load("//python:py_library.bzl", "py_library")
+
+package(default_visibility = ["//visibility:public"])
+
+py_library(
+    name = "vendored_dist",
+    srcs = glob(["site-packages/**/*.py"]),
+    data = glob(
+        ["site-packages/**/*"],
+        exclude = ["site-packages/**/*.py"],
+    ),
+    experimental_venvs_site_packages = "//python/config_settings:venvs_site_packages",
+    imports = ["site-packages"],
+)

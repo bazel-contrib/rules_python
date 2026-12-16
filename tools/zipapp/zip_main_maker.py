@@ -1,19 +1,59 @@
 """Creates the __main__.py for a zipapp by populating a template.
 
-This program also calculates a hash of the application files to include in
-the template, which allows making the extraction directory unique to the
-content of the zipapp.
+Usage:
+    zip_main_maker.py zip_main_maker --template <file> --output <file>
+        --hash_files_manifest <file> [--substitution KEY=VAL ...]
+
+Input file format:
+    `--hash_files_manifest` contains pipe-delimited `rf-*` / `symlink` lines.
 """
+
+from __future__ import annotations
 
 import argparse
 import hashlib
 import os
+import sys
+from collections.abc import Sequence
 
 BLOCK_SIZE = 256 * 1024
+_SUBCOMMAND = "zip_main_maker"
+
+
+def _consume_subcommand(argv: Sequence[str]) -> list[str]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        argv: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Remaining arguments after the leading subcommand. Exits with code 0
+        for help flags or code 1 for a missing or unknown subcommand.
+    """
+    prog = sys.argv[0]
+    usage = f"Usage: {prog} {_SUBCOMMAND} [args...]"
+    if not argv:
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    subcommand = argv[0]
+    if subcommand in ("-h", "--help", "help"):
+        print(usage)
+        sys.exit(0)
+    if subcommand != _SUBCOMMAND:
+        print(
+            f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'",
+            file=sys.stderr,
+        )
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    return list(argv[1:])
 
 
 def create_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(fromfile_prefix_chars="@")
+    parser = argparse.ArgumentParser(
+        prog=f"{sys.argv[0]} {_SUBCOMMAND}",
+        fromfile_prefix_chars="@",
+    )
     parser.add_argument("--template", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--substitution", action="append", default=[])
@@ -76,9 +116,11 @@ def expand_template(template_path: str, output_path: str, substitutions: dict) -
         f.write(content)
 
 
-def main():
+def main(argv: Sequence[str] | None = None) -> None:
+    raw_args = sys.argv[1:] if argv is None else argv
+    sub_args = _consume_subcommand(raw_args)
     parser = create_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(sub_args)
 
     app_hash = compute_inputs_hash(args.hash_files_manifest)
 

@@ -19,6 +19,14 @@ globs: "docs/**,RELEASING.md"
   reference the canonical target from each alias entry and list the aliases on
   the canonical `{bzl:target}` entry (use `{obj}` for documented in-repo
   targets and inline code for generated external-repo labels).
+* **Short `{flag}` Cross-References**: Use short `` {flag}`--<name>` ``
+  cross-references for `//python/config_settings` flags (e.g.,
+  `` {flag}`--coverage` `` instead of
+  `--@rules_python//python/config_settings:coverage`) on pages with
+  `:::{default-domain} bzl`; `sphinx_bzl` auto-resolves short flag names to
+  their `{bzl:flag}` target. On pages without `:::{default-domain} bzl`, add
+  that directive or use `` {bzl:flag}`--<name>` `` (since `docs/conf.py` sets
+  `primary_domain = None`).
 * **How-to Guides (`docs/howto/`)**:
   * Prefer adding sections to an existing topical guide (e.g.
     `docs/howto/build-a-wheel.md`) over creating a separate granular file.

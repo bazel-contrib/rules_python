@@ -15,29 +15,18 @@
 """Evaluate the PEP 508 environment markers.
 
 The parsing and the evaluation is done by `pypackaging.bzl`, this module adds
-what `rules_python` needs on top of it:
+a single function for the full and the partial evaluation. The latter is used
+to evaluate what is known when the repositories are created (e.g. the `extra`)
+and to leave the rest for the analysis phase.
 
-* The `platform_machine` aliases, so that e.g. `arm64` and `aarch64` mean the
-  same thing.
-* A single function for the full and the partial evaluation. The latter is
-  used to evaluate what is known when the repositories are created (e.g. the
-  `extra`) and to leave the rest for the analysis phase.
+The values are compared as they are, the same as `packaging` and `uv` do it,
+e.g. `arm64` and `aarch64` are not the same `platform_machine`.
 """
 
 load("@bazel_skylib//lib:types.bzl", "types")
 load("@pypackaging.bzl", "pypackaging")
 
-# These pairs mean the same hardware, but different values may be used on
-# different host platforms.
-_PLATFORM_MACHINE_ALIASES = {
-    # keep-sorted start
-    "amd64": "x86_64",
-    "arm64": "aarch64",
-    "i386": "x86_32",
-    "i686": "x86_32",
-    # keep-sorted end
-}
-
+# LINT.IfChange(marker_escapes)
 # The characters that the parser does not accept as they are in a string
 # literal. The backslash has to be the first one, so that the backslashes of
 # the other escape sequences are not escaped again.
@@ -47,6 +36,7 @@ _ESCAPES = [
     ("\r", "\\r"),
     ("\000", "\\x00"),
 ]
+# LINT.ThenChange(//python/private/pypi/pep508_deps.bzl:marker_escapes)
 
 def evaluate(marker, *, env, strict = True):
     """Evaluate the marker against a given env.
@@ -64,16 +54,6 @@ def evaluate(marker, *, env, strict = True):
         expression.
     """
     tree = pypackaging.markers.parse(marker)
-    machine = env.get("platform_machine")
-
-    # The variable may also be spelled as `platform.machine`.
-    if machine != None and "machine" in marker:
-        tree = _map_comparisons(
-            tree,
-            lambda item: _with_platform_machine_alias(item, machine),
-            max_depth = len(marker),
-        )
-
     if strict:
         return pypackaging.markers.evaluate(tree, env)
 
@@ -123,55 +103,6 @@ def _map_comparisons(tree, fn, *, max_depth):
 
     return result
 
-def _with_platform_machine_alias(item, machine):
-    """Make the aliases of the machine compare equal to it.
-
-    Only a literal that is an alias as a whole is changed, so the substring
-    checks like `platform_machine in "i386,i686"` see the literal as written.
-
-    Args:
-        item: {type}`tuple[struct, str, struct]` a parsed `(lhs, op, rhs)`
-            comparison tuple.
-        machine: {type}`str` the `platform_machine` value in the env.
-
-    Returns:
-        {type}`tuple[struct, str, struct]` the comparison tuple, where the
-        string operand that is compared with `platform_machine` is replaced
-        with `machine` if both mean the same hardware.
-    """
-    lhs, op, rhs = item
-    if lhs.type == "variable" and lhs.value == "platform_machine":
-        return (lhs, op, _platform_machine(rhs, machine))
-    if rhs.type == "variable" and rhs.value == "platform_machine":
-        return (_platform_machine(lhs, machine), op, rhs)
-    return item
-
-def _platform_machine(value, machine):
-    """Return the string AST node to compare with the machine.
-
-    Args:
-        value: {type}`struct` a parsed marker operand node (`type` and
-            `value`).
-        machine: {type}`str` the `platform_machine` value in the env.
-
-    Returns:
-        {type}`struct` a node with `machine` as the value if `value` is a
-        string node that means the same hardware, otherwise `value`.
-    """
-    if value.type != "string":
-        return value
-
-    canonical = _PLATFORM_MACHINE_ALIASES.get(value.value, value.value)
-    if canonical != _PLATFORM_MACHINE_ALIASES.get(machine, machine):
-        return value
-
-    return struct(
-        # str: AST node kind ("string").
-        type = value.type,
-        # str: the machine name as it is spelled in the env.
-        value = machine,
-    )
-
 def _with_escaped_strings(item):
     """Escape the string operands, so that the comparison can be parsed again.
 
@@ -204,6 +135,11 @@ def _escaped(value):
     escaped = value.value
     for char, escape in _ESCAPES:
         escaped = escaped.replace(char, escape)
+
+    # A literal cannot be quoted when it has both quote characters, so one of
+    # them is written as an escape sequence.
+    if "\"" in escaped and "'" in escaped:
+        escaped = escaped.replace("'", "\\x27")
     if escaped == value.value:
         return value
 

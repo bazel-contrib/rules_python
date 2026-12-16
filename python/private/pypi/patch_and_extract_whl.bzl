@@ -123,6 +123,11 @@ def patch_and_extract_whl(rctx, *, whl_path, logger, sdist_filename = None, whl_
     entry_points = _get_entry_points(rctx, install_dir_path, logger)
     _move_scripts_needing_shebang_rewrite(rctx, entry_points)
 
+    if rctx.attr.requirement:
+        extras = requirement(rctx.attr.requirement).extras
+    else:
+        extras = []
+
     build_file_contents = generate_whl_library_build_bazel(
         name = whl_path.basename,
         dep_template = rctx.attr.dep_template,
@@ -140,7 +145,7 @@ def patch_and_extract_whl(rctx, *, whl_path, logger, sdist_filename = None, whl_
         group_name = rctx.attr.group_name,
         group_visibility = rctx.attr.group_visibility,
         namespace_package_files = namespace_package_files,
-        extras = requirement(rctx.attr.requirement).extras,
+        extras = extras,
         entry_points = entry_points,
         purl = _to_purl(
             index = rctx.attr.index_url,
