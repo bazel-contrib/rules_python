@@ -505,6 +505,30 @@ configured indexes in declared order and cache locked-hash URLs in
 `MODULE.bazel.lock` facts.
 :::
 
+(shared-extracted-wheels)=
+#### Sharing the extracted wheels
+
+A wheel that is downloaded with the Bazel downloader is extracted once into a
+repository named `whl_<name>_<version>_<tags>`, no matter how many Python
+versions and hubs use it. The repositories that are named after the hub and
+the Python version only have the targets that wire the dependencies of the
+wheel together, so the files of the wheel are in the runfiles under the
+`whl_<name>_<version>_<tags>` directory.
+
+The wheels are extracted for each hub and Python version when:
+* they are modified with patches or annotations, or have
+  {attr}`pip.parse.extra_hub_aliases`.
+* they have no integrity, or they are source distributions.
+
+The same wheel gets a repository with a numeric suffix, e.g.
+`whl_<name>_<version>_<tags>_2`, for each different set of extraction or
+authentication arguments, e.g. `pip_data_exclude` or `netrc`. The
+{attr}`pip.parse.experimental_index_url` of the hub that is defined first is
+used.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+
 [bazel_downloader]: https://bazel.build/rules/lib/builtins/repository_ctx#download
 [pep600]: https://peps.python.org/pep-0600/
 [pep656]: https://peps.python.org/pep-0656/

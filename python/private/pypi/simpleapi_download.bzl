@@ -99,11 +99,14 @@ def simpleapi_download(
         **kwargs
     )
 
-    # The index URLs may be templates, which are stored as is in the facts,
-    # but the file URLs are joined with the resolved URLs.
+    # The index URLs may be templates, so the file URLs are joined with the
+    # resolved URLs. The facts are keyed by the resolved URLs without the
+    # credentials, so that a different value of an env var does not reuse
+    # the facts of another index.
     resolve_url = lambda url: _normalize_url(
         envsubst(url, attr.envsubst, ctx.getenv),
     )
+    fact_url = lambda url: urllib.redact_userinfo(resolve_url(url))
 
     # Ensure the value is not frozen
     index_urls = [] + (attr.extra_index_urls or [])
@@ -128,7 +131,12 @@ def simpleapi_download(
             unlocked[pkg] = indexes
             continue
 
-        found = cache.get_locked(pkg, hashes[pkg].keys(), indexes)
+        found = cache.get_locked(
+            pkg,
+            hashes[pkg].keys(),
+            indexes,
+            fact_url = fact_url,
+        )
         if len(found) < len(hashes[pkg]):
             locked[pkg] = indexes
             continue
@@ -140,6 +148,7 @@ def simpleapi_download(
             found,
             cache = cache,
             resolve_url = resolve_url,
+            fact_url = fact_url,
         )
 
     if not locked and not unlocked:
@@ -175,6 +184,7 @@ def simpleapi_download(
             dists,
             cache = cache,
             resolve_url = resolve_url,
+            fact_url = fact_url,
         )
 
     return contents
@@ -379,7 +389,15 @@ def _relative_url(page_url, url):
 
     return url
 
-def _locked_result(pkg, hashes, indexes, found, *, cache, resolve_url):
+def _locked_result(
+        pkg,
+        hashes,
+        indexes,
+        found,
+        *,
+        cache,
+        resolve_url,
+        fact_url):
     """Store the found locked hashes as facts and return the package sources.
 
     Args:
@@ -393,6 +411,7 @@ def _locked_result(pkg, hashes, indexes, found, *, cache, resolve_url):
         cache: {type}`struct` the `pypi_cache` instance.
         resolve_url: the function to substitute the environment variables in
             an index URL.
+        fact_url: the function to return the index URL that keys the facts.
 
     Returns:
         {type}`struct` the same as the values of {obj}`simpleapi_download`.
@@ -412,7 +431,7 @@ def _locked_result(pkg, hashes, indexes, found, *, cache, resolve_url):
     sdists = {}
     hashes_by_version = {}
     for digest, locked in found.items():
-        cache.set_locked(pkg, digest, locked)
+        cache.set_locked(pkg, digest, locked, fact_url = fact_url)
         url = locked.url
         page_url = _page_url(locked.index_url, pkg)
         resolved = resolve_url(page_url)
@@ -486,7 +505,7 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
     """
     real_url = _normalize_url(envsubst(url, attr.envsubst, ctx.getenv))
 
-    cache_key = (url, real_url, versions)
+    cache_key = (urllib.redact_userinfo(real_url), real_url, versions)
     cached_result = cache.get(cache_key)
     if cached_result != None:
         # An empty result is an index root page without the packages.

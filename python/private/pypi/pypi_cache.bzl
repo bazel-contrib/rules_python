@@ -54,19 +54,25 @@ def pypi_cache(mctx = None, store = None):
         get_facts = lambda: _pypi_cache_get_facts(self),
         # Callable[[str, list[str], list[str]], dict[str, struct]]: read
         # stored locked-hash distribution facts for a package.
-        get_locked = lambda pkg, digests, indexes: _pypi_cache_get_locked(
-            self,
-            pkg,
-            digests,
-            indexes,
+        get_locked = lambda pkg, digests, indexes, fact_url = None: (
+            _pypi_cache_get_locked(
+                self,
+                pkg,
+                digests,
+                indexes,
+                fact_url = fact_url,
+            )
         ),
         # Callable[[str, str, struct], None]: persist a locked-hash
         # distribution fact for a package.
-        set_locked = lambda pkg, digest, dist: _pypi_cache_set_locked(
-            self,
-            pkg,
-            digest,
-            dist,
+        set_locked = lambda pkg, digest, dist, fact_url = None: (
+            _pypi_cache_set_locked(
+                self,
+                pkg,
+                digest,
+                dist,
+                fact_url = fact_url,
+            )
         ),
     )
 
@@ -128,7 +134,7 @@ def _pypi_cache_get(self, key):
 
     return cached
 
-def _pypi_cache_get_locked(self, pkg, digests, indexes):
+def _pypi_cache_get_locked(self, pkg, digests, indexes, *, fact_url = None):
     """Return the facts of the locked hashes that are stored.
 
     Args:
@@ -137,6 +143,8 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
         digests: {type}`list[str]` The locked `<algo>:<digest>` hashes.
         indexes: {type}`list[str]` The configured indexes. The facts of the
             first index that has a hash are used.
+        fact_url: {type}`callable | None` returns the URL of an index that
+            keys the facts, e.g. the resolved index URL template.
 
     Returns:
         {type}`dict[str, struct]` mapping each stored digest to a struct with
@@ -153,7 +161,11 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
     found = {}
     for digest in digests:
         for index_url in indexes:
-            key = _locked_fact_key(pkg, digest, index_url)
+            key = _locked_fact_key(
+                pkg,
+                digest,
+                fact_url(index_url) if fact_url else index_url,
+            )
             entry = self._facts.facts.get(key) or known.get(key)
             if not entry or not types.is_string(entry):
                 continue
@@ -174,7 +186,7 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
 
     return found
 
-def _pypi_cache_set_locked(self, pkg, digest, dist):
+def _pypi_cache_set_locked(self, pkg, digest, dist, *, fact_url = None):
     """Store the facts of a locked hash.
 
     Args:
@@ -184,12 +196,19 @@ def _pypi_cache_set_locked(self, pkg, digest, dist):
         dist: {type}`struct` Distribution details with `index_url` (index URL
             template), `url` (absolute, or relative to the package page on
             `index_url` or its host origin), `filename`, and `yanked`.
+        fact_url: {type}`callable | None` returns the URL of an index that
+            keys the facts, e.g. the resolved index URL template.
     """
     if not self._facts:
         return
 
     self._facts.facts["fact_version"] = _FACT_VERSION
-    key = _locked_fact_key(pkg, digest, dist.index_url)
+    index_url = dist.index_url
+    key = _locked_fact_key(
+        pkg,
+        digest,
+        fact_url(index_url) if fact_url else index_url,
+    )
 
     # The URL takes the place of the digest, which is in the key.
     self._facts.facts[key] = _encode_dist_entry(dist.url, dist)

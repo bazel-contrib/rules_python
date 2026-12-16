@@ -184,8 +184,10 @@ bzl_library(
         ":pip_repository_attrs",
         ":platform",
         ":pypi_cache",
+        ":shared_whl_srcs",
         ":simpleapi_download",
         ":unified_hub_repo",
+        ":whl_deps_repo",
         ":whl_library",
         "//python/private:auth",
         "//python/private:envvars",
@@ -462,6 +464,18 @@ bzl_library(
 )
 
 bzl_library(
+    name = "shared_whl_srcs",
+    srcs = ["shared_whl_srcs.bzl"],
+    deps = [
+        ":parse_whl_name",
+        ":pep508_requirement",
+        ":whl_archive",
+        ":whl_deps_repo",
+        "//python/private:normalize_name",
+    ],
+)
+
+bzl_library(
     name = "simpleapi_download",
     srcs = ["simpleapi_download.bzl"],
     deps = [
@@ -670,8 +684,10 @@ bzl_library(
         ":patch_whl",
         ":pep508_requirement",
         ":pypi_repo_utils",
+        ":urllib",
         ":whl_extract",
         ":whl_metadata",
+        "//python/private:envsubst",
         "//python/private:normalize_name",
         "//python/private:repo_utils",
     ],

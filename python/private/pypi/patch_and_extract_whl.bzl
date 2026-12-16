@@ -1,11 +1,13 @@
 ""
 
+load("//python/private:envsubst.bzl", _envsubst = "envsubst")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:repo_utils.bzl", "repo_utils")
 load(":generate_whl_library_build_bazel.bzl", "generate_whl_library_build_bazel")
 load(":patch_whl.bzl", "get_whl_patches", "patch_whl")
 load(":pep508_requirement.bzl", "requirement")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
+load(":urllib.bzl", "urllib")
 load(":whl_extract.bzl", "whl_extract")
 load(":whl_metadata.bzl", "find_whl_metadata", "parse_entry_points", "whl_metadata")
 
@@ -39,14 +41,24 @@ def _move_scripts_needing_shebang_rewrite(rctx, entry_points):
             repo_utils.mkdir(rctx, rewrite_bin_dir)
             repo_utils.rename(rctx, script, rctx.path("rewrite-bin/" + script.basename))
 
-def _to_purl(*, index, metadata, filename):
-    """
-    Return the fields of the PyPI PURL from the metadata.
+def to_purl(*, index_url, envsubst, getenv, metadata, filename):
+    """Return the fields of the PyPI PURL from the metadata.
 
     The PURL is built in the generated BUILD file, so that `@package_metadata`
     is not loaded by the repository rules.
 
     https://github.com/package-url/purl-spec/blob/main/types-doc/pypi-definition.md
+
+    Args:
+        index_url: {type}`str` the index URL, which may be a template.
+        envsubst: {type}`list[str]` the env vars to resolve the template with.
+        getenv: {type}`callable` the function to read the env vars.
+        metadata: {type}`struct` the wheel metadata with `name` and `version`.
+        filename: {type}`str` the distribution filename.
+
+    Returns:
+        {type}`dict[str, str]` the PURL fields. The `repository_url` is the
+        resolved index URL without the credentials.
     """
 
     # https://github.com/package-url/purl-spec/blob/main/types-doc/pypi-definition.md#name-definition
@@ -54,8 +66,10 @@ def _to_purl(*, index, metadata, filename):
         "distribution": normalize_name(metadata.name).replace("_", "-"),
         "version": metadata.version,
     }
-    if index:
-        purl["repository_url"] = index
+    if index_url:
+        purl["repository_url"] = urllib.redact_userinfo(
+            _envsubst(index_url, envsubst, getenv),
+        )
     if filename:
         purl["file_name"] = filename
 
@@ -146,8 +160,10 @@ def patch_and_extract_whl(rctx, *, whl_path, logger, sdist_filename = None, whl_
         namespace_package_files = namespace_package_files,
         extras = extras,
         entry_points = entry_points,
-        purl = _to_purl(
-            index = rctx.attr.index_url,
+        purl = to_purl(
+            index_url = rctx.attr.index_url,
+            envsubst = rctx.attr.envsubst,
+            getenv = rctx.getenv,
             metadata = metadata,
             filename = sdist_filename or whl_path.basename,
         ),
