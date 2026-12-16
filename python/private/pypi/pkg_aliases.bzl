@@ -338,8 +338,10 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, native, rules, select
     def _requested(setting, repo, extra_target):
         # The targets of the extras that are requested on the platform, or
         # the package without extras.
+        # The local targets are the same for all of the extras, so the
+        # targets are deduplicated.
         extras = sorted(extras_by_setting.get(setting, ()))
-        ret = [extra_target(repo, e) for e in extras]
+        ret = {extra_target(repo, e): None for e in extras}.keys()
         return ret or [extra_target(repo, "")]
 
     def _repo_target(repo, extra):
