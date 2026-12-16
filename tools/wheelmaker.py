@@ -665,7 +665,9 @@ def parse_rfc822_metadata(
     current_key = None
     current_val: list[str] = []
 
-    for line in header_text.splitlines():
+    # Split on line feeds only, like `str::lines` in the Rust wheelmaker.
+    for line in header_text.split("\n"):
+        line = line.removesuffix("\r")
         if not line:
             continue
         if line[0] in " \t" and current_key is not None:

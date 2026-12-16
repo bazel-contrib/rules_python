@@ -689,6 +689,43 @@ def _test_metadata_fields_keep_generated_names_impl(env, target):
 
 _tests.append(_test_metadata_fields_keep_generated_names)
 
+def _test_metadata_field_order(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist",
+        version = "0.0.0",
+        classifiers = ["Typing :: Typed"],
+        project_urls = {"Home": "https://example.com"},
+        python_requires = ">=3.9",
+        requires = ["foo"],
+        summary = "A summary",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_metadata_field_order_impl,
+        target = name + "_subject",
+    )
+
+def _test_metadata_field_order_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+
+    # The order matches older releases, so existing wheels do not change.
+    action.content().split("\n").contains_exactly([
+        "Metadata-Version: 2.1",
+        "Name: mydist",
+        "Summary: A summary",
+        "Project-URL: Home, https://example.com",
+        "Classifier: Typing :: Typed",
+        "Requires-Python: >=3.9",
+        "Requires-Dist: foo",
+        "",
+    ]).in_order()
+
+_tests.append(_test_metadata_field_order)
+
 def py_wheel_test_suite(name):
     test_suite(
         name = name,

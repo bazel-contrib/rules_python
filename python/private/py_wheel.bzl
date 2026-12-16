@@ -338,7 +338,8 @@ Values are emitted as `Key: value` lines in `METADATA`. Multi-value fields
 Single-use fields (such as `Summary` or `License-Expression`) override the
 generated values and use only the first value, except `Keywords`, whose values
 are joined with `, `. A `License-Expression` replaces `License`. `Name` and
-`Version` always come from `distribution` and `version`.
+`Version` always come from `distribution` and `version`. A `Metadata-Version`
+value replaces the generated one as given.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `metadata_fields` attribute was added.
@@ -724,6 +725,10 @@ def _py_wheel_impl(ctx):
     for c in ctx.attr.classifiers:
         multi_use.append(("Classifier", c))
 
+    # `Requires-Python` is single-use, but older releases wrote it here,
+    # between the `Classifier` and `Requires-Dist` lines; keep that order so
+    # existing wheels do not change.
+    requires_python_index = len(multi_use)
     if python_requires:
         single_use["requires-python"] = ("Requires-Python", python_requires)
 
@@ -808,11 +813,16 @@ def _py_wheel_impl(ctx):
         k, v = single_use.pop(kl)
         metadata_lines.append("%s: %s" % (k, v))
 
+    requires_python = single_use.pop("requires-python", None)
     for k, v in single_use.values():
         metadata_lines.append("%s: %s" % (k, v))
 
-    for k, v in multi_use:
+    for i, (k, v) in enumerate(multi_use):
+        if i == requires_python_index and requires_python:
+            metadata_lines.append("%s: %s" % requires_python)
         metadata_lines.append("%s: %s" % (k, v))
+    if requires_python_index == len(multi_use) and requires_python:
+        metadata_lines.append("%s: %s" % requires_python)
 
     metadata_file = ctx.actions.declare_file(ctx.attr.name + ".metadata.txt")
     ctx.actions.write(
