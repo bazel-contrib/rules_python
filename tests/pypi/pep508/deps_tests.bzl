@@ -19,8 +19,13 @@ load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: dis
 
 _tests = []
 
-def deps(name, *, requires_dist, **kwargs):
-    return _deps(name, reqs = parse_requires_dist(requires_dist), **kwargs)
+def deps(name, *, requires_dist, include = [], **kwargs):
+    return _deps(
+        name,
+        reqs = parse_requires_dist(requires_dist),
+        cache = deps_cache(include),
+        **kwargs
+    )
 
 def test_simple_deps(env):
     got = deps(
@@ -1183,7 +1188,12 @@ def _test_deps_cache(env):
     # are the same as without it.
     for extras in [[], ["a"], ["b"]]:
         got = _deps("foo", reqs = reqs, extras = extras, cache = cache)
-        want = deps("foo", requires_dist = requires_dist, extras = extras, include = include)
+        want = deps(
+            "foo",
+            requires_dist = requires_dist,
+            extras = extras,
+            include = include,
+        )
         env.expect.that_collection(got.deps).contains_exactly(want.deps)
         env.expect.that_dict(got.deps_select).contains_exactly(want.deps_select)
 
@@ -1193,7 +1203,12 @@ def _test_deps_cache(env):
     for marker in ["extra == 'a'", "extra == 'b'", "python_version < '3.10'"]:
         want.extend([(marker, extra) for extra in ["", "a", "b"]])
     env.expect.that_collection(cache.markers.keys()).contains_exactly(want)
-    env.expect.that_collection(cache.include.keys()).contains_exactly(["bar", "baz", "foo", "qux"])
+    env.expect.that_collection(cache.include.keys()).contains_exactly([
+        "bar",
+        "baz",
+        "foo",
+        "qux",
+    ])
 
 _tests.append(_test_deps_cache)
 

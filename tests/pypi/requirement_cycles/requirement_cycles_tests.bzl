@@ -490,7 +490,10 @@ _tests.append(_test_legacy_dependency_on_an_extra_member)
 
 def _test_extras(env):
     packages = {
-        "a": pkg(requires_dist = ["b; extra == 'x'", "c; extra == 'y'"], provides_extra = ["x", "y"]),
+        "a": pkg(
+            requires_dist = ["b; extra == 'x'", "c; extra == 'y'"],
+            provides_extra = ["x", "y"],
+        ),
         "b": pkg(),
         "c": pkg(),
         "user": pkg(requires_dist = ["a"]),
@@ -559,7 +562,11 @@ def _test_extras_that_are_not_provided(env):
     }
     lock = {"linux": {"a": "[ghost]", "b": ""}}
 
-    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    graph = build_graph(
+        packages = packages,
+        lock = lock,
+        groups = {"g": ["a", "b"]},
+    )
     expect_no_cycle(env, graph)
     expect_closure(env, graph, "a", {"linux": ["a", "b"]})
     env.expect.that_collection(graph.warnings).contains_exactly([
@@ -570,7 +577,10 @@ _tests.append(_test_extras_that_are_not_provided)
 
 def _test_cycle_through_an_extra(env):
     packages = {
-        "a": pkg(requires_dist = ["b; extra == 'test'"], provides_extra = ["test"]),
+        "a": pkg(
+            requires_dist = ["b; extra == 'test'"],
+            provides_extra = ["test"],
+        ),
         "b": pkg(requires_dist = ["a"]),
         "user": pkg(requires_dist = ["a"]),
     }
@@ -578,7 +588,11 @@ def _test_cycle_through_an_extra(env):
 
     expect_cycle(env, build_graph(packages = packages, lock = lock))
 
-    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    graph = build_graph(
+        packages = packages,
+        lock = lock,
+        groups = {"g": ["a", "b"]},
+    )
     expect_no_cycle(env, graph)
     for name in ["a", "b"]:
         expect_closure(env, graph, name, {"linux": ["a", "b"]})
@@ -588,8 +602,14 @@ _tests.append(_test_cycle_through_an_extra)
 
 def _test_members_with_extras(env):
     packages = {
-        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x", "z"]),
-        "b": pkg(requires_dist = ["a", "d; extra == 'y'"], provides_extra = ["y"]),
+        "a": pkg(
+            requires_dist = ["b", "c; extra == 'x'"],
+            provides_extra = ["x", "z"],
+        ),
+        "b": pkg(
+            requires_dist = ["a", "d; extra == 'y'"],
+            provides_extra = ["y"],
+        ),
         "c": pkg(),
         "d": pkg(),
     }
@@ -600,7 +620,11 @@ def _test_members_with_extras(env):
 
     expect_cycle(env, build_graph(packages = packages, lock = lock))
 
-    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]})
+    graph = build_graph(
+        packages = packages,
+        lock = lock,
+        groups = {"g": ["a", "b"]},
+    )
     expect_no_cycle(env, graph)
 
     # The members of the group are the packages without extras, so a
@@ -900,23 +924,43 @@ _tests.append(_test_member_that_depends_on_an_extra_that_is_not_locked)
 
 def _test_legacy_with_extras(env):
     packages = {
-        "a": pkg(requires_dist = ["b", "c; extra == 'x'"], provides_extra = ["x", "z"]),
-        "b": pkg(requires_dist = ["a", "d; extra == 'y'"], provides_extra = ["y"]),
+        "a": pkg(
+            requires_dist = ["b", "c; extra == 'x'"],
+            provides_extra = ["x", "z"],
+        ),
+        "b": pkg(
+            requires_dist = ["a", "d; extra == 'y'"],
+            provides_extra = ["y"],
+        ),
         "c": pkg(),
         "d": pkg(),
     }
     lock = {"linux": {"a": "[x]", "b": "[y]", "c": "", "d": ""}}
 
-    expect_cycle(env, build_graph(packages = packages, lock = lock, legacy = True))
+    expect_cycle(
+        env,
+        build_graph(packages = packages, lock = lock, legacy = True),
+    )
 
-    graph = build_graph(packages = packages, lock = lock, groups = {"g": ["a", "b"]}, legacy = True)
+    graph = build_graph(
+        packages = packages,
+        lock = lock,
+        groups = {"g": ["a", "b"]},
+        legacy = True,
+    )
     expect_no_cycle(env, graph)
     for name in ["a", "b"]:
         expect_closure(env, graph, name, {"linux": ["a", "b", "c", "d"]})
 
     # The targets of the extras are not in the group, they depend on it.
-    expect_closure(env, graph, "a", {"linux": ["a", "b", "c", "d"]}, target = "[x]")
-    expect_closure(env, graph, "a", {"linux": ["a", "b", "c", "d"]}, target = "[z]")
+    for target in ["[x]", "[z]"]:
+        expect_closure(
+            env,
+            graph,
+            "a",
+            {"linux": ["a", "b", "c", "d"]},
+            target = target,
+        )
 
 _tests.append(_test_legacy_with_extras)
 

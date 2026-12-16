@@ -79,9 +79,12 @@ def _test_venv_symlinks_are_preserved_impl(env, targets):
     # is linked to the venv in the same way as when depending on `srcs`.
     for target in [targets.base, targets.extra_a, targets.extra_b, targets.pkg]:
         info = target[PyInfo]
-        env.expect.that_collection(info.venv_symlinks.to_list()).contains_exactly(want)
+        env.expect.that_collection(
+            info.venv_symlinks.to_list(),
+        ).contains_exactly(want)
         env.expect.that_collection(info.imports.to_list()).contains_exactly([])
-        env.expect.that_depset_of_files(target[DefaultInfo].files).contains_exactly([
+        files = target[DefaultInfo].files
+        env.expect.that_depset_of_files(files).contains_exactly([
             f.short_path
             for f in targets.srcs[DefaultInfo].files.to_list()
         ])
@@ -180,6 +183,27 @@ def _test_hub_whl_of_a_group_member_impl(env, targets):
         env.expect.that_collection(runfiles.files.to_list()).contains_at_least(want)
 
 _tests.append(_test_hub_whl_of_a_group_member)
+
+def _test_targets_are_not_aliases(name):
+    _targets()
+    analysis_test(
+        name = name,
+        impl = _test_targets_are_not_aliases_impl,
+        targets = {
+            "base": ":[]",
+            "extra_a": ":[a]",
+            "pkg": ":pkg",
+        },
+    )
+
+def _test_targets_are_not_aliases_impl(env, targets):
+    # The label of an alias is the label of its actual target, so the `pkg`
+    # target is the library itself and not an alias to the `[a]` target.
+    env.expect.that_str(targets.base.label.name).equals("[]")
+    env.expect.that_str(targets.extra_a.label.name).equals("[a]")
+    env.expect.that_str(targets.pkg.label.name).equals("pkg")
+
+_tests.append(_test_targets_are_not_aliases)
 
 def tree_test_suite(name):
     test_suite(
