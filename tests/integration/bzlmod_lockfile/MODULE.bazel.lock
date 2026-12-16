@@ -270,7 +270,7 @@
     },
     "@@rules_python+//python/uv:uv.bzl%uv": {
       "general": {
-        "bzlTransitiveDigest": "QmMZNe9cfcwanmvpu/urqac85o8LS7kJ9oh0lUDDxSI=",
+        "bzlTransitiveDigest": "VMDdseo0M3dO/lAIfP5xSzTbYNxqYi92u6rE5QtXDtE=",
         "usagesDigest": "UgEeJTkNLce2eABymcbLBebdHpF0D8qrT6A6PSESotA=",
         "recordedInputs": [
           "REPO_MAPPING:rules_python+,bazel_tools bazel_tools",
