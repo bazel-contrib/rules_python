@@ -236,22 +236,44 @@ class StampedVersionTest(unittest.TestCase):
 
 
 class MergeMetadataTest(unittest.TestCase):
-    def test_duplicate_multi_use_fields_are_dropped(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            merge_file = Path(tmp) / "merge.txt"
-            merge_file.write_text(
-                "License-File: MIT.txt\n"
-                "license-file: NOTICE\n"
-                "Classifier: Typing :: Typed\n"
-            )
+    def test_merge(self) -> None:
+        merged, body = wheelmaker.merge_metadata(
+            "Metadata-Version: 2.1\n"
+            "Name: mydist\n"
+            "License: Apache 2.0\n"
+            "Summary: Original summary\n"
+            "Classifier: Topic :: Utilities\n",
+            "Summary: Merged summary\n"
+            "License-Expression: MIT\n"
+            "Keywords: merged,\n"
+            "  folded\n"
+            "Classifier: Typing :: Typed\n"
+            "\n"
+            "Merged description body.\n",
+        )
 
-            merged, body = wheelmaker.merge_metadata(
-                "Metadata-Version: 2.1\n"
-                "Name: mydist\n"
-                "Classifier: Typing :: Typed\n"
-                "License-File: MIT.txt\n",
-                merge_file,
-            )
+        self.assertEqual(
+            merged,
+            "Metadata-Version: 2.4\n"
+            "Name: mydist\n"
+            "Summary: Merged summary\n"
+            "Classifier: Topic :: Utilities\n"
+            "License-Expression: MIT\n"
+            "Keywords: merged, folded\n"
+            "Classifier: Typing :: Typed\n",
+        )
+        self.assertEqual(body, "Merged description body.\n")
+
+    def test_duplicate_multi_use_fields_are_dropped(self) -> None:
+        merged, body = wheelmaker.merge_metadata(
+            "Metadata-Version: 2.1\n"
+            "Name: mydist\n"
+            "Classifier: Typing :: Typed\n"
+            "License-File: MIT.txt\n",
+            "License-File: MIT.txt\n"
+            "license-file: NOTICE\n"
+            "Classifier: Typing :: Typed\n",
+        )
 
         self.assertEqual(
             merged,
@@ -262,6 +284,17 @@ class MergeMetadataTest(unittest.TestCase):
             "license-file: NOTICE\n",
         )
         self.assertIsNone(body)
+
+    def test_newer_metadata_version_is_kept(self) -> None:
+        merged, _ = wheelmaker.merge_metadata(
+            "Metadata-Version: 2.5\nName: mydist\n",
+            "License-File: MIT.txt\n",
+        )
+
+        self.assertEqual(
+            merged,
+            "Metadata-Version: 2.5\nName: mydist\nLicense-File: MIT.txt\n",
+        )
 
 
 class SubcommandValidationTest(unittest.TestCase):

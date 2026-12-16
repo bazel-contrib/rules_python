@@ -1300,3 +1300,17 @@ fn test_merge_metadata_drops_duplicate_multi_use_fields() {
     );
     assert_eq!(body, None);
 }
+
+#[test]
+fn test_merge_metadata_keeps_newer_metadata_version() {
+    let (merged, _) = merge_metadata(
+        "Metadata-Version: 2.5\nName: mydist\n",
+        "License-File: MIT.txt\n",
+    )
+    .expect("metadata should merge");
+
+    assert_eq!(
+        merged,
+        "Metadata-Version: 2.5\nName: mydist\nLicense-File: MIT.txt\n"
+    );
+}

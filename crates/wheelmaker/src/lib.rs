@@ -71,7 +71,13 @@ const SINGLE_USE_METADATA_FIELDS: &[&str] = &[
     "version",
     // keep-sorted end
 ];
-// LINT.ThenChange(//tools/wheelmaker.py:single_use_metadata_fields)
+// LINT.ThenChange(
+//     //python/private/py_wheel.bzl:single_use_metadata_fields,
+//     //tools/wheelmaker.py:single_use_metadata_fields,
+// )
+
+/// The first Core Metadata version with the PEP 639 license fields.
+const PEP639_METADATA_VERSION: &[u32] = &[2, 4];
 
 mod flags {
     // keep-sorted start
@@ -391,11 +397,11 @@ pub fn parse_rfc822_metadata(text: &str) -> Result<(Vec<(String, String)>, Optio
         if line.is_empty() {
             continue;
         }
-        if line.starts_with([' ', '\t']) {
-            if let Some((_, ref mut values)) = current {
-                values.push(line.trim_start().to_string());
-                continue;
-            }
+        if line.starts_with([' ', '\t'])
+            && let Some((_, values)) = &mut current
+        {
+            values.push(line.trim_start().to_string());
+            continue;
         }
         if let Some((key, values)) = current.take() {
             headers.push((key, values.join(" ")));
@@ -410,18 +416,28 @@ pub fn parse_rfc822_metadata(text: &str) -> Result<(Vec<(String, String)>, Optio
     Ok((headers, body))
 }
 
+/// Parses a `Metadata-Version` value such as `2.1` into its integer parts.
+fn metadata_version_parts(version: &str) -> Result<Vec<u32>> {
+    version
+        .split('.')
+        .map(|part| part.trim().parse::<u32>())
+        .collect::<std::result::Result<Vec<u32>, _>>()
+        .with_context(|| format!("invalid Metadata-Version {version:?}"))
+}
+
 /// Merges the RFC 822 `merge_text` into the generated `base` metadata headers.
 ///
 /// Single-use fields in `merge_text` replace those in `base`, multi-use fields are appended unless
 /// the same field and value are already present, and a `License-Expression` in `merge_text` drops
-/// any `License` from `base`. `License-Expression`
-/// or `License-File` in `merge_text` bump `Metadata-Version` to 2.4 unless it sets one itself.
+/// any `License` from `base`. `License-Expression` or `License-File` in `merge_text` raise the
+/// `Metadata-Version` of `base` to at least 2.4 unless `merge_text` sets one itself.
 ///
 /// Returns the merged header text and the optional description body of `merge_text`.
 ///
 /// # Errors
 ///
-/// Returns an error if either input cannot be parsed by [`parse_rfc822_metadata`].
+/// Returns an error if either input cannot be parsed by [`parse_rfc822_metadata`], or if the
+/// `Metadata-Version` of `base` is not a dotted list of integers.
 pub fn merge_metadata(base: &str, merge_text: &str) -> Result<(String, Option<String>)> {
     let (merge_headers, merge_body) = parse_rfc822_metadata(merge_text)?;
     let (base_headers, _) = parse_rfc822_metadata(base)?;
@@ -449,7 +465,16 @@ pub fn merge_metadata(base: &str, merge_text: &str) -> Result<(String, Option<St
     let has_metadata_version = merge_single_use
         .iter()
         .any(|(k, _)| k == "metadata-version");
-    if merge_has_pep639 && !has_metadata_version {
+    let mut base_version: Vec<u32> = Vec::new();
+    for (key, value) in &base_headers {
+        if key.eq_ignore_ascii_case("metadata-version") {
+            base_version = metadata_version_parts(value)?;
+        }
+    }
+    if merge_has_pep639
+        && !has_metadata_version
+        && base_version.as_slice() < PEP639_METADATA_VERSION
+    {
         merge_single_use.push((
             "metadata-version".to_string(),
             ("Metadata-Version".to_string(), "2.4".to_string()),
@@ -457,7 +482,7 @@ pub fn merge_metadata(base: &str, merge_text: &str) -> Result<(String, Option<St
     }
 
     let mut result: Vec<(String, String)> = Vec::new();
-    let mut seen_single_use: Vec<String> = Vec::new();
+    let mut seen_single_use: HashSet<String> = HashSet::new();
     for (key, value) in base_headers {
         let key_lower = key.to_lowercase();
         if key_lower == "license" && merge_has_license_expression {
@@ -474,12 +499,11 @@ pub fn merge_metadata(base: &str, merge_text: &str) -> Result<(String, Option<St
             Some((_, entry)) => result.push(entry.clone()),
             None => result.push((key, value)),
         }
-        seen_single_use.push(key_lower);
+        seen_single_use.insert(key_lower);
     }
     for (key_lower, entry) in merge_single_use {
-        if !seen_single_use.contains(&key_lower) {
+        if seen_single_use.insert(key_lower) {
             result.push(entry);
-            seen_single_use.push(key_lower);
         }
     }
     let mut seen_multi_use: HashSet<(String, String)> = result

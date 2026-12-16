@@ -286,11 +286,13 @@ The keys are targets of files to include, and the values are the destination
 paths relative to the `.dist-info` directory.
 
 The value supports a `strip_prefix|prefix` syntax:
-- `strip_prefix`: removed from the beginning of the file's path.
+- `strip_prefix`: removed from the beginning of the file's path relative to
+  its repository root (e.g. `examples/wheel/`). It is ignored if the path does
+  not start with it.
 - `prefix`: prepended to the remaining path under `.dist-info/`.
-- If `strip_prefix` is empty (e.g. `"|"` or `"|licenses"`), any prefix up to
-  and including `{distribution}*.dist-info/` in the file path is automatically
-  stripped.
+- If `strip_prefix` is empty (e.g. `"|"` or `"|licenses"`), everything up to
+  and including the first `.dist-info/` in the file's path is stripped; if
+  there is none, the file's basename is used.
 
 If `|` is not present:
 - For single-file targets: the value is the relative destination path.
@@ -318,8 +320,8 @@ entries for files under `.dist-info/licenses/`.
     ),
     "license_expression": attr.string(
         doc = """
-An SPDX license expression per PEP 639 (e.g. 'Apache-2.0 AND MIT').
-Mutually exclusive with `license`.
+An SPDX license expression ({pep}`639`), e.g. `Apache-2.0 AND MIT`. Sets
+`Metadata-Version` to `2.4`. Mutually exclusive with `license`.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `license_expression` attribute was added.
@@ -333,7 +335,10 @@ A mapping of metadata field names to list of values.
 
 Values are emitted as `Key: value` lines in `METADATA`. Multi-value fields
 (such as `License-File`, `Classifier`, `Dynamic`) emit repeated lines.
-Single-use fields override default generated values.
+Single-use fields (such as `Summary` or `License-Expression`) override the
+generated values and use only the first value, except `Keywords`, whose values
+are joined with `, `. A `License-Expression` replaces `License`. `Name` and
+`Version` always come from `distribution` and `version`.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `metadata_fields` attribute was added.
@@ -343,9 +348,11 @@ The `metadata_fields` attribute was added.
     "metadata_file": attr.label(
         doc = """
 An RFC 822 formatted metadata file whose contents are merged into the generated
-METADATA file. Single-use headers in this file take precedence over default
+`METADATA` file. Single-use headers in this file take precedence over default
 generated headers. Multi-use headers are appended unless the same header and
-value are already generated.
+value are already generated. A `License-Expression` header replaces `License`.
+The body after the first blank line is used as the description if
+`description_file` is not set.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 The `metadata_file` attribute was added.
@@ -416,10 +423,21 @@ _SINGLE_USE_METADATA_FIELDS = {
     "summary": True,
     "version": True,
 }
-# LINT.ThenChange(//tools/wheelmaker.py:single_use_metadata_fields)
+# LINT.ThenChange(
+#     //crates/wheelmaker/src/lib.rs:single_use_metadata_fields,
+#     //tools/wheelmaker.py:single_use_metadata_fields,
+# )
 
 def _calculate_distinfo_dest(file, spec, num_files):
-    """Calculates destination path inside .dist-info/ for extra distinfo.
+    """Calculates the destination path of an `extra_distinfo_files` file.
+
+    Args:
+        file: the `File` to place in `.dist-info/`.
+        spec: the `extra_distinfo_files` value for the target of `file`.
+        num_files: the number of files in the target of `file`.
+
+    Returns:
+        str, the destination path relative to the `.dist-info` directory.
     """
     if "|" in spec:
         strip_prefix, _, prefix = spec.partition("|")
@@ -653,9 +671,6 @@ def _py_wheel_impl(ctx):
         kl = k.lower()
         if kl in ("license-expression", "license-file"):
             metadata_version = "2.4"
-    for k, vals in ctx.attr.metadata_fields.items():
-        if k.lower() == "metadata-version" and vals:
-            metadata_version = vals[0]
 
     single_use = {}
     multi_use = []
@@ -762,11 +777,13 @@ def _py_wheel_impl(ctx):
             if values:
                 val = ", ".join(values) if kl == "keywords" else values[0]
                 single_use[kl] = (key, val)
-                if kl == "license-expression":
-                    single_use.pop("license", None)
         else:
             for val in values:
                 multi_use.append((key, val))
+
+    # PEP 639: `License` and `License-Expression` are mutually exclusive.
+    if "license-expression" in single_use:
+        single_use.pop("license", None)
 
     # PEP 639 requires a `License-File` entry for every license file.
     listed_license_files = {}
@@ -785,7 +802,7 @@ def _py_wheel_impl(ctx):
         k, v = single_use.pop("name")
         metadata_lines.append("%s: %s" % (k, v))
 
-    for kl, (k, v) in single_use.items():
+    for k, v in single_use.values():
         metadata_lines.append("%s: %s" % (k, v))
 
     for k, v in multi_use:

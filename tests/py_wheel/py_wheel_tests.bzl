@@ -585,9 +585,74 @@ def _test_no_license_files_keeps_metadata_version_impl(env, target):
     action.content().split("\n").contains("Metadata-Version: 2.1")
     env.expect.that_collection(
         _metadata_lines_with_prefix(target, "License-File: "),
-    ).contains_exactly([])
+    ).has_size(0)
 
 _tests.append(_test_no_license_files_keeps_metadata_version)
+
+def _test_license_expression_replaces_license_field(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        license_expression = "MIT",
+        metadata_fields = {
+            "License": ["MIT License"],
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_license_expression_replaces_license_field_impl,
+        target = name + "_subject",
+    )
+
+def _test_license_expression_replaces_license_field_impl(env, target):
+    env.expect.that_collection(
+        _metadata_lines_with_prefix(target, "License"),
+    ).contains_exactly(["License-Expression: MIT"])
+
+_tests.append(_test_license_expression_replaces_license_field)
+
+def _test_extra_distinfo_files_dest(name):
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_files",
+        srcs = ["desc.md", "source_name"],
+    )
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        extra_distinfo_files = {
+            ":" + name + "_files": "group",
+            "desc.md": "|licenses",
+            "source_name": "notices/",
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_extra_distinfo_files_dest_impl,
+        target = name + "_subject",
+    )
+
+def _test_extra_distinfo_files_dest_impl(env, target):
+    action = env.expect.that_target(target).action_named("PyWheel")
+    action.contains_at_least_args([
+        # A multi-file target without `|` goes into a directory.
+        "--extra_distinfo_file",
+        "group/desc.md;tests/py_wheel/desc.md",
+        "--extra_distinfo_file",
+        "group/source_name;tests/py_wheel/source_name",
+        # An empty strip_prefix without `.dist-info/` uses the basename.
+        "--extra_distinfo_file",
+        "licenses/desc.md;tests/py_wheel/desc.md",
+        # A value ending in `/` is a directory.
+        "--extra_distinfo_file",
+        "notices/source_name;tests/py_wheel/source_name",
+    ])
+
+_tests.append(_test_extra_distinfo_files_dest)
 
 def py_wheel_test_suite(name):
     test_suite(

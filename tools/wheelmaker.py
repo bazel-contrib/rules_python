@@ -617,7 +617,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 
 # LINT.IfChange(single_use_metadata_fields)
-SINGLE_USE_METADATA_FIELDS = {
+_SINGLE_USE_METADATA_FIELDS = {
+    # keep-sorted start
     "author",
     "author-email",
     "description-content-type",
@@ -633,11 +634,15 @@ SINGLE_USE_METADATA_FIELDS = {
     "requires-python",
     "summary",
     "version",
+    # keep-sorted end
 }
 # LINT.ThenChange(
 #     //crates/wheelmaker/src/lib.rs:single_use_metadata_fields,
 #     //python/private/py_wheel.bzl:single_use_metadata_fields,
 # )
+
+# The first Core Metadata version with the PEP 639 license fields.
+_PEP639_METADATA_VERSION = (2, 4)
 
 
 def parse_rfc822_metadata(
@@ -676,20 +681,23 @@ def parse_rfc822_metadata(
     return headers, body
 
 
-def merge_metadata(
-    base_metadata_text: str, merge_file_path: Path
-) -> tuple[str, str | None]:
+def _metadata_version_tuple(version: str) -> tuple[int, ...]:
+    """Returns a `Metadata-Version` value such as `2.1` as a tuple of ints."""
+    return tuple(int(part) for part in version.split("."))
+
+
+def merge_metadata(base_metadata_text: str, merge_text: str) -> tuple[str, str | None]:
     """Merges an external metadata file into the base metadata text.
 
-    Single-use fields from merge_file_path override base fields.
-    Multi-use fields from merge_file_path append to base fields, unless the
+    Single-use fields from merge_text override base fields.
+    Multi-use fields from merge_text append to base fields, unless the
     same field and value are already present (e.g. a `License-File` that
     `py_wheel` generated from `extra_distinfo_files`).
-    If merge_file contains License-Expression, any existing License header
-    is removed.
+    If merge_text contains License-Expression, any existing License header
+    is removed. If it contains License-Expression or License-File and no
+    Metadata-Version, the base Metadata-Version is raised to at least 2.4.
     Returns (merged_headers_text, description_body).
     """
-    merge_text = merge_file_path.read_text(encoding="utf-8")
     merge_headers, merge_body = parse_rfc822_metadata(merge_text)
     base_headers, _ = parse_rfc822_metadata(base_metadata_text)
 
@@ -702,11 +710,16 @@ def merge_metadata(
             merge_has_license_expression = True
         if kl in ("license-expression", "license-file"):
             merge_has_pep639 = True
-        if kl in SINGLE_USE_METADATA_FIELDS:
+        if kl in _SINGLE_USE_METADATA_FIELDS:
             merge_single_use[kl] = (k, v)
 
     if merge_has_pep639 and "metadata-version" not in merge_single_use:
-        merge_single_use["metadata-version"] = ("Metadata-Version", "2.4")
+        base_version: tuple[int, ...] = ()
+        for k, v in base_headers:
+            if k.lower() == "metadata-version":
+                base_version = _metadata_version_tuple(v)
+        if base_version < _PEP639_METADATA_VERSION:
+            merge_single_use["metadata-version"] = ("Metadata-Version", "2.4")
 
     result_headers: list[tuple[str, str]] = []
     seen_single_use = set()
@@ -715,7 +728,7 @@ def merge_metadata(
         kl = k.lower()
         if kl == "license" and merge_has_license_expression:
             continue
-        if kl in SINGLE_USE_METADATA_FIELDS:
+        if kl in _SINGLE_USE_METADATA_FIELDS:
             if kl in merge_single_use:
                 if kl not in seen_single_use:
                     result_headers.append(merge_single_use[kl])
@@ -737,7 +750,7 @@ def merge_metadata(
         seen_multi_use.add((k.lower(), v))
     for k, v in merge_headers:
         kl = k.lower()
-        if kl in SINGLE_USE_METADATA_FIELDS or (kl, v) in seen_multi_use:
+        if kl in _SINGLE_USE_METADATA_FIELDS or (kl, v) in seen_multi_use:
             continue
         result_headers.append((k, v))
         seen_multi_use.add((kl, v))
@@ -818,7 +831,8 @@ def main(argv: Sequence[str] | None = None) -> None:
 
         if arguments.merge_metadata_file:
             metadata, merge_body = merge_metadata(
-                metadata, arguments.merge_metadata_file
+                metadata,
+                arguments.merge_metadata_file.read_text(encoding="utf-8"),
             )
             if merge_body and not description:
                 description = merge_body

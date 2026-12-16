@@ -178,10 +178,9 @@ def py_wheel(
     resulting in a valid `METADATA` file.
     :::
 
-    :::{versionadded} VERSION_NEXT_FEATURE
-    Added `license_expression`, `metadata_fields`, and `metadata_file`
-    attributes, and enhanced `extra_distinfo_files` with `strip_prefix|prefix`
-    syntax.
+    :::{versionchanged} VERSION_NEXT_FEATURE
+    Added {pep}`639` license and custom `METADATA` support, see
+    {attr}`py_wheel_rule.license_expression`.
     :::
 
     Args:
