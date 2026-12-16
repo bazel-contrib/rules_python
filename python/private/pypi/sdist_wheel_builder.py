@@ -255,15 +255,21 @@ def _populate_scratch_bin_dir(
             if dest.exists():
                 continue
             shutil.copy2(item, dest)
-            # Avoid external `dirname` in copied POSIX sh launchers when PATH is
-            # restricted under a hermetic C++ toolchain.
+            # Avoid external `dirname` in copied POSIX shell launchers when PATH
+            # is restricted under a hermetic C++ toolchain. Read only a bounded
+            # first line so large compiled binaries (e.g. cmake, ninja) are skipped.
             if not is_windows:
                 try:
-                    raw = dest.read_bytes()
+                    with open(dest, "rb") as f:
+                        first_line = f.readline(128).rstrip()
                 except OSError:
-                    raw = b""
-                if raw.startswith(b"#!/bin/sh") and b'$(dirname "$0")' in raw:
-                    dest.write_bytes(raw.replace(b'$(dirname "$0")', b"${0%/*}"))
+                    first_line = b""
+                if first_line.startswith(b"#!") and first_line.endswith(
+                    (b"/sh", b" sh", b"/bash", b" bash")
+                ):
+                    raw = dest.read_bytes()
+                    if b'$(dirname "$0")' in raw:
+                        dest.write_bytes(raw.replace(b'$(dirname "$0")', b"${0%/*}"))
             os.chmod(dest, os.stat(dest).st_mode | 0o755)
 
     for dist in importlib.metadata.distributions(path=python_paths):
@@ -276,6 +282,8 @@ def _populate_scratch_bin_dir(
             if not sep or not module_name or not attr_name:
                 continue
             if is_windows:
+                # Note: CreateProcess only appends .exe, so subprocess.run(["tool"])
+                # without shell=True will not find .bat launchers.
                 bat_dest = scratch_bin_dir / f"{ep.name}.bat"
                 py_dest = scratch_bin_dir / f"{ep.name}-script.py"
                 if bat_dest.exists():
@@ -305,33 +313,6 @@ def _populate_scratch_bin_dir(
                         f"    sys.exit({attr_name.strip()}())\n"
                     )
                 os.chmod(dest, 0o755)
-
-
-def _build_ldshared(
-    compiler_bin: str,
-    base_recipe: str | None,
-    *,
-    is_darwin: bool,
-) -> str:
-    """Build LDSHARED/LDCXXSHARED preserving platform extension-link flags."""
-    quoted_compiler = shlex.quote(compiler_bin)
-    if base_recipe:
-        parts = shlex.split(base_recipe)
-        first_flag_idx = next(
-            (i for i, p in enumerate(parts) if p.startswith("-")),
-            len(parts),
-        )
-        flags = parts[first_flag_idx:]
-    else:
-        flags = []
-    if is_darwin:
-        if "-bundle" not in flags and "-shared" not in flags:
-            flags.insert(0, "-bundle")
-        if "-undefined" not in flags:
-            flags.extend(["-undefined", "dynamic_lookup"])
-    elif "-shared" not in flags:
-        flags.insert(0, "-shared")
-    return " ".join([quoted_compiler, *(shlex.quote(f) for f in flags)])
 
 
 def _get_macos_sysroot_cflag() -> str:
@@ -611,22 +592,10 @@ def main() -> None:
         cc_bin = _resolve_tool(prefix, args.cc)
         cxx_bin = _resolve_tool(prefix, args.cxx)
         ar_bin = _resolve_tool(prefix, args.ar)
-        is_darwin = sys.platform == "darwin"
         if cc_bin:
             env["CC"] = cc_bin
-            env["LDSHARED"] = _build_ldshared(
-                cc_bin,
-                sysconfig.get_config_var("LDSHARED"),
-                is_darwin=is_darwin,
-            )
         if cxx_bin:
             env["CXX"] = cxx_bin
-            env["LDCXXSHARED"] = _build_ldshared(
-                cxx_bin,
-                sysconfig.get_config_var("LDCXXSHARED")
-                or sysconfig.get_config_var("LDSHARED"),
-                is_darwin=is_darwin,
-            )
         if ar_bin:
             env["AR"] = ar_bin
         if args.sysroot:
@@ -700,12 +669,6 @@ def main() -> None:
             env["LDFLAGS"] = (
                 f"{env['LDFLAGS']} {libdir_flag}" if env.get("LDFLAGS") else libdir_flag
             )
-
-        if cc_bin or args.target_python_includes:
-            # Prevent build backends (e.g. Meson) from querying host pkg-config
-            # (such as /usr/lib/.../python-3.x.pc -> -I/usr/include/python3.x)
-            # instead of Bazel's hermetic C++ toolchain and Python headers.
-            env.setdefault("PKG_CONFIG_LIBDIR", "")
 
         for item in args.env_vars:
             k, sep, v = item.partition("=")

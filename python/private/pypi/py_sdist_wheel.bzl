@@ -144,7 +144,9 @@ Distribution", or legacy `.zip` as accepted by upstream `packaging`).
         doc = """
 Whether the build action inherits the default shell environment (e.g. host
 `PATH` for tools such as `cargo`, `cmake`, `make`, or `git`). Set to `False`
-for fully hermetic / RBE builds when a hermetic C/C++ toolchain is configured.
+for fully hermetic / RBE builds when a hermetic C/C++ toolchain is configured;
+when `False`, `PKG_CONFIG_LIBDIR` is also set to `""` so build backends do not
+query host `pkg-config` files.
 """,
     ),
     "version": lambda: attrb.String(
@@ -361,7 +363,7 @@ def _py_sdist_wheel_impl(ctx):
     transitive_inputs = [build_deps.files, bootstrap_deps.files]
 
     cc_env = {}
-    if cc_toolchain:
+    if cc_toolchain and target_os != "windows":
         transitive_inputs.append(cc_toolchain.all_files)
         feature_config = cc_common.configure_features(
             ctx = ctx,
@@ -444,14 +446,16 @@ def _py_sdist_wheel_impl(ctx):
 
     # Python C headers (include/python3.x/Python.h, pyconfig.h).
     # Collect includes, system_includes (populated by cc_library(includes=...)
-    # on Bazel 8), and external_includes when present.
-    if py_cc_toolchain:
+    # on Bazel 8), and external_includes.
+    if py_cc_toolchain and target_os != "windows":
         headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
         comp_ctx = headers_cc_info.compilation_context
         transitive_inputs.append(comp_ctx.headers)
-        include_depsets = [comp_ctx.includes, comp_ctx.system_includes]
-        if hasattr(comp_ctx, "external_includes"):
-            include_depsets.append(comp_ctx.external_includes)
+        include_depsets = [
+            comp_ctx.includes,
+            comp_ctx.system_includes,
+            comp_ctx.external_includes,
+        ]
         args.add_all(
             depset(transitive = include_depsets),
             uniquify = True,
@@ -462,6 +466,8 @@ def _py_sdist_wheel_impl(ctx):
         ctx.files._sdist_wheel_builder_helpers if PyInterpreterProgramInfo in ctx.attr.builder else []
     )
     action_env = dict(cc_env)
+    if not ctx.attr.use_default_shell_env and "PKG_CONFIG_LIBDIR" not in action_env:
+        action_env["PKG_CONFIG_LIBDIR"] = ""
     if helper_files:
         action_env["PYTHONDONTWRITEBYTECODE"] = "1"
         action_env["PYTHONPATH"] = helper_files[0].dirname
@@ -511,8 +517,10 @@ Produces both:
   canonical PEP 427 filename.
 
 :::{note}
-When Bazel C++ (`cc_toolchain`) and Python C (`py_cc_toolchain`) toolchains are
-resolved, the default builder uses them for compiling C/C++ extensions. Set
+On Linux and macOS, when Bazel C++ (`cc_toolchain`) and Python C
+(`py_cc_toolchain`) toolchains are resolved, the default builder uses them for
+compiling C/C++ extensions. Bazel C/C++ toolchain integration is not yet
+supported on Windows (Windows C-extension builds are unsupported for now). Set
 `use_default_shell_env = False` to disable inheriting the host shell
 environment for fully hermetic builds. It only supports building wheels
 compatible with the host platform.

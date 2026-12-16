@@ -347,48 +347,6 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 ],
             )
 
-    def test_build_ldshared_preserves_platform_flags(self):
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/cc_wrapper.sh",
-                "clang -bundle -undefined dynamic_lookup -arch arm64",
-                is_darwin=True,
-            ),
-            "/bazel/cc_wrapper.sh -bundle -undefined dynamic_lookup -arch arm64",
-        )
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/cc_wrapper.sh",
-                None,
-                is_darwin=True,
-            ),
-            "/bazel/cc_wrapper.sh -bundle -undefined dynamic_lookup",
-        )
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/gcc",
-                "gcc -pthread -shared",
-                is_darwin=False,
-            ),
-            "/bazel/gcc -pthread -shared",
-        )
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/gcc",
-                "ccache gcc -pthread -shared",
-                is_darwin=False,
-            ),
-            "/bazel/gcc -pthread -shared",
-        )
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/gcc",
-                None,
-                is_darwin=False,
-            ),
-            "/bazel/gcc -shared",
-        )
-
     def test_populate_scratch_bin_dir_posix_and_windows_launchers(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)

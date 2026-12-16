@@ -181,6 +181,13 @@ def _test_cc_and_py_cc_toolchain_wiring(name):
         toolchain_type = CC_TOOLCHAIN_TYPE,
         tags = ["manual"],
     )
+    native.platform(
+        name = name + "_linux_x86_64_platform",
+        constraint_values = [
+            "@platforms//os:linux",
+            "@platforms//cpu:x86_64",
+        ],
+    )
     py_sdist_wheel(
         name = name + "_subject",
         sdist = ":gen_demo_sdist",
@@ -193,6 +200,9 @@ def _test_cc_and_py_cc_toolchain_wiring(name):
             "//command_line_option:extra_toolchains": [
                 str(native.package_relative_label(name + "_cc_toolchain")),
                 "//tests/support/cc_toolchains:fake_py_cc_toolchain",
+            ],
+            "//command_line_option:platforms": [
+                str(native.package_relative_label(name + "_linux_x86_64_platform")),
             ],
         },
         impl = _test_cc_and_py_cc_toolchain_wiring_impl,
@@ -220,6 +230,7 @@ def _test_cc_and_py_cc_toolchain_wiring_impl(env, target):
     action.env().contains_at_least({
         "FAKE_CC_ENV": "from_c_compile",
         "FAKE_LINK_ENV": "from_link",
+        "PKG_CONFIG_LIBDIR": "",
     })
 
 _tests.append(_test_cc_and_py_cc_toolchain_wiring)
