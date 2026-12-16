@@ -599,6 +599,7 @@ bzl_library(
         ":transition_labels",
         ":venv_runfiles",
         "//python/private/toolchains:shrubbery_toolchain",
+        "//python/private/zipapp:zipper_manifest",
         "@bazel_skylib//lib:dicts",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//lib:structs",
