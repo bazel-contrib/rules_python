@@ -1417,6 +1417,51 @@ def _test_wrappers_share_the_srcs(env):
 
 _tests.append(_test_wrappers_share_the_srcs)
 
+def _test_whl_has_the_deps_of_pkg(env):
+    filegroup_calls = []
+    py_library_calls = []
+
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        # `pip` installs `bar` for `foo[a]`, because the package itself is
+        # installed without the extras.
+        requires_dist = ["bar; extra != 'a'", "baz; extra == 'a'"],
+        provides_extra = ["a"],
+        extras = ["a"],
+        repo = None,
+        aliases = {},
+        native = struct(
+            filegroup = _recorder(filegroup_calls),
+            alias = lambda **kwargs: None,
+        ),
+        rules = struct(
+            py_library = _recorder(py_library_calls),
+            env_marker_setting = lambda **kwargs: None,
+        ),
+    )
+
+    # The `whl` target has the wheels of what `pkg` brings.
+    env.expect.that_collection([
+        (c["name"], c["deps"])
+        for c in py_library_calls
+    ]).contains_exactly([
+        ("[]", ["srcs", "@pypi//bar:pkg"]),
+        ("[a]", [":[]", "@pypi//baz:pkg"]),
+        ("pkg", [":[a]"]),
+    ])
+    env.expect.that_collection([
+        (c["name"], c["data"])
+        for c in filegroup_calls
+    ]).contains_exactly([
+        ("_whl[]", ["@pypi//bar:whl"]),
+        ("_whl[a]", [":_whl[]", "@pypi//baz:whl"]),
+        ("whl", [":_whl[a]"]),
+    ])
+
+_tests.append(_test_whl_has_the_deps_of_pkg)
+
 def whl_library_deps_targets_test_suite(name):
     """create the test suite.
 
