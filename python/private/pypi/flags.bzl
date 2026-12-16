@@ -20,7 +20,6 @@ unnecessary files when all that are needed are flag definitions.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//python/private:common_labels.bzl", "labels")
-load("//python/private:visibility.bzl", "NOT_ACTUALLY_PUBLIC")
 load(":env_marker_info.bzl", "EnvMarkerInfo")
 load(":flag_value.bzl", "flag_value")
 load(
@@ -43,9 +42,6 @@ def define_pypi_internal_flags(name):
     prepared_env_marker(
         name = "_pip_env_marker_prepared",
         tags = ["manual"],
-        # NOTE: Only public because it is used by the `env_marker_setting`
-        # targets in the pip repos.
-        visibility = NOT_ACTUALLY_PUBLIC,
     )
 
 def _default_env_marker_config(**kwargs):

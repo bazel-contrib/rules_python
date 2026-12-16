@@ -138,7 +138,9 @@ def _test_full_version_from_toolchain(name):
             impl = _test_full_version_from_toolchain_impl,
             target = labels.PIP_ENV_MARKER_PREPARED,
             config_settings = {
-                labels.EXTRA_TOOLCHAINS: [
+                # NOTE: `labels.EXTRA_TOOLCHAINS` is a placeholder for the
+                # `py_binary.config_settings` and is not a build setting.
+                "//command_line_option:extra_toolchains": [
                     str(Label(test_name + "_toolchain")),
                 ],
             },
