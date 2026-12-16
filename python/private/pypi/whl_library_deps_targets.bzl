@@ -522,9 +522,12 @@ def _parse_requires_dist(
             lib_deps = _added_deps(lib_deps, base_deps[key])
         ret[lib.name] = lib_deps
 
+    # The package itself is installed without the extras, so the wheels of
+    # `pkg` are the ones of the package without the extras and of the
+    # requested extras, like the libraries of the extras.
     return struct(
         libraries = ret,
-        whl = _deps_of(requested, libraries[0].excludes),
+        whl = _deps_of([""] + requested, libraries[0].excludes),
     )
 
 def _added_deps(lib_deps, base_deps):

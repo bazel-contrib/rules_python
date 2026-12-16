@@ -101,9 +101,10 @@ groups, because their `pkg` targets point to the group library.
 The `[<extra>]` targets depend on the `[]` target and add the dependencies of
 the extra, so a package with two extras, e.g. `foo[a,b]`, is used through the
 `[a]` and the `[b]` targets. There is no target for the combination of the
-extras. The targets have the `pypi_name=<name>` tag and the targets of the
-extras also have the `pypi_extra=<extra>` tag, so that they can be found with
-`bazel query 'attr(tags, "pypi_extra=a", deps(//my:target))'`.
+extras. If the package has dependencies, its libraries have the
+`pypi_name=<name>` tag and the libraries of the extras and `pkg` also have the
+`pypi_extra=<extra>` tag, so that they can be found with
+`bazel query 'attr(tags, "[\[ ]pypi_extra=a[,\]]", deps(//my:target))'`.
 
 The dependencies of the packages depend on the Python version and the platform,
 so they are in `select` expressions. `bazel query` follows every branch of
