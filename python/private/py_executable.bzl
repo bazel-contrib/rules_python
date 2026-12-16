@@ -20,6 +20,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("//python/private/toolchains:shrubbery_toolchain.bzl", "get_shrubbery_tool")
+load("//python/private/zipapp:zipper_manifest.bzl", "map_zip_empty_filenames", "map_zip_runfiles")
 load(":attr_builders.bzl", "attrb")
 load(
     ":attributes.bzl",
@@ -1133,19 +1134,6 @@ def _create_stage1_bootstrap(
 def _map_runtime_venv_symlink(entry):
     return entry.venv_path + "|" + entry.link_to_path
 
-def _zip_is_symlink(file):
-    if hasattr(file, "is_symlink"):
-        return str(int(file.is_symlink))
-    else:
-        return "-1"
-
-def _map_zip_empty_filenames(list_paths_cb):
-    return ["rf-empty|" + path for path in list_paths_cb().to_list()]
-
-def _map_zip_runfiles(file):
-    # NOTE: Use "+" for performance
-    return "rf-file|" + _zip_is_symlink(file) + "|" + file.short_path + "|" + file.path
-
 def _create_zip_file(ctx, *, output, zip_main, runfiles):
     """Create a Python zipapp (zip with __main__.py entry point)."""
     zipper = get_shrubbery_tool(ctx, "zipper", ctx.attr._zipapp_zipper)
@@ -1172,12 +1160,12 @@ def _create_zip_file(ctx, *, output, zip_main, runfiles):
     # The zipper stores declared symlinks, such as the venv interpreter of a
     # py_binary, as symlinks. It keeps the first entry for a path, so files
     # come before the empty files that they may replace.
-    manifest.add_all(runfiles.files, map_each = _map_zip_runfiles)
+    manifest.add_all(runfiles.files, map_each = map_zip_runfiles)
     manifest.add_all(
         # NOTE: Accessing runfiles.empty_filenames implicitly flattens the runfiles.
         # Smuggle a lambda in via a list to defer that flattening.
         [lambda: runfiles.empty_filenames],
-        map_each = _map_zip_empty_filenames,
+        map_each = map_zip_empty_filenames,
         allow_closure = True,
     )
     manifest.add("rf-empty|" + _INIT_PY)
