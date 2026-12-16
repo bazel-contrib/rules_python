@@ -141,10 +141,12 @@ def pkg_aliases(
         actual = ":" + PY_LIBRARY_PUBLIC_LABEL,
     )
 
+    if requires_dist and group_name:
+        # The hubs do not pass `requires_dist`, and the targets of a group
+        # package are only created from the targets of the whl repositories.
+        fail("pkg_aliases does not support requires_dist together with group_name")
+
     if requires_dist:
-        # if it has a group_name set, then it will create the impl label target in the
-        # current macro, we still need to do the aliases to the actual groups package as
-        # per below
         rules.whl_library_deps_targets(
             repo = None,
             aliases = {},  # not none

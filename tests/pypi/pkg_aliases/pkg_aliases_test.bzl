@@ -504,14 +504,6 @@ def _test_deps_and_aliases(env):
             "actual": "@repo//:extracted_whl_files",
         },
         {
-            "name": "pkg",
-            "actual": "//_groups:my_group_pkg",
-        },
-        {
-            "name": "whl",
-            "actual": "//_groups:my_group_whl",
-        },
-        {
             "name": "srcs",
             "actual": "@repo//:srcs",
             "visibility": ["//visibility:private"],
@@ -526,8 +518,6 @@ def _test_deps_and_aliases(env):
         "aliases": {},
         "dep_template": "//{name}:{target}",
         "extras": [],
-        "group_deps": ["bar", "foo"],
-        "group_name": "my_group",
         "include": [],
         "metadata_name": "foo",
         "repo": None,
@@ -538,11 +528,6 @@ def _test_deps_and_aliases(env):
     pkg_aliases(
         name = "foo",
         actual = "repo",
-        group_name = "my_group",
-        group_deps = [
-            "bar",
-            "foo",
-        ],
         requires_dist = [
             "bar",
             "baz; python_version > \"3.10\"",
@@ -584,14 +569,6 @@ def _test_deps_and_aliases_integration(env):
             "actual": "@repo//:extracted_whl_files",
         },
         {
-            "name": "pkg",
-            "actual": "//_groups:my_group_pkg",
-        },
-        {
-            "name": "whl",
-            "actual": "//_groups:my_group_whl",
-        },
-        {
             "name": "srcs",
             "actual": "@repo//:srcs",
             "visibility": ["//visibility:private"],
@@ -618,13 +595,12 @@ def _test_deps_and_aliases_integration(env):
         "deps": ["srcs", "//bar:pkg"] + select({":is_include_baz_true": ["//baz:pkg"], "//conditions:default": []}),
         "srcs": ["srcs"],
         "tags": ["pypi_name=foo"],
-        "visibility": ["//:__subpackages__"],
+        "visibility": ["//visibility:public"],
     }
 
     pkg_aliases(
         name = "foo",
         actual = "repo",
-        group_name = "my_group",
         requires_dist = [
             "bar",
             "baz; python_version > \"3.10\"",
