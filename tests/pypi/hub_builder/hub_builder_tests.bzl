@@ -980,7 +980,7 @@ _tests.append(_test_skip_python_version_without_host_interpreter)
 def _test_python_version_with_patch_version_host_interpreters(env):
     # The toolchains can be pinned to patch versions that are not the default
     # ones for the minor version. Then the minor version uses the interpreter
-    # of the latest of them instead of being skipped, and the markers are
+    # of the newest of them instead of being skipped, and the markers are
     # evaluated for its version, not for the default one.
     builder = hub_builder(
         env,
