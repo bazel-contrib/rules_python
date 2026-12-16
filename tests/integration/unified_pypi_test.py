@@ -1,9 +1,20 @@
 """Integration test for Unified PyPI Hub dynamic dependency resolution."""
 
 import contextlib
+import sys
 import unittest
 
 from tests.integration import runner
+
+_IS_WINDOWS = sys.platform == "win32"
+# The hub without `six` for the host platform.
+if _IS_WINDOWS:
+    _VENV_WITHOUT_SIX = "--@rules_python//python/config_settings:venv=pypi_b"
+else:
+    _VENV_WITHOUT_SIX = "--@rules_python//python/config_settings:venv=pypi_c"
+_FAIL_AT_EXECUTION = (
+    "--@rules_python//python/config_settings:unavailable_package_mode=fail_at_execution"
+)
 
 
 class UnifiedPypiTest(runner.TestCase):
@@ -86,10 +97,56 @@ class UnifiedPypiTest(runner.TestCase):
                     "@pypi//six:whl",
                 )
 
-    def test_platform_specific_package_rejects_unsupported_platform(self):
+    def test_platform_specific_package_is_skipped_in_wildcard_build(self):
+        build_events = self.test_tmp_dir / "skipped_build_events.json"
+        self.run_bazel(
+            "test",
+            f"--build_event_json_file={build_events}",
+            _VENV_WITHOUT_SIX,
+            "//unavailable/...",
+        )
+        self.assertIn("//unavailable:lib_test", runner.skipped_targets(build_events))
+
+    def test_platform_specific_package_fails_explicit_build(self):
+        result = self.run_bazel(
+            "build",
+            "--platforms=//:windows_x86_64",
+            "@pypi//six",
+            check=False,
+        )
+        self.assertNotEqual(result.exit_code, 0)
+        self.assert_result_matches(
+            result,
+            "is incompatible and cannot be built, but was explicitly requested",
+        )
+        self.assert_result_matches(
+            result,
+            r"pypi_b//six:_no_wheel_for_current_config .*didn't satisfy "
+            r"constraint .*//python/private/pypi:wheel_available_for_current_config",
+        )
+
+    def test_platform_specific_package_fails_at_execution(self):
+        result = self.run_bazel(
+            "build",
+            "--platforms=//:windows_x86_64",
+            _FAIL_AT_EXECUTION,
+            "@pypi//six",
+            check=False,
+        )
+        self.assertNotEqual(result.exit_code, 0)
+        self.assert_result_matches(
+            result,
+            r"ERROR: No matching wheel for current configuration's Python "
+            r"version and platform\.",
+        )
+        self.assert_result_matches(result, "unavailable_package_mode=fail_at_execution")
+
+    def test_platform_not_configured_in_hub_fails_analysis(self):
+        # The hub is not configured for the platform at all, which is still
+        # an error.
         result = self.run_bazel(
             "cquery",
-            "--platforms=//:windows_x86_64",
+            "--platforms=//:linux_s390x",
             "@pypi//six",
             check=False,
         )

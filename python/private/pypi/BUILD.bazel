@@ -16,6 +16,7 @@ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
+load("//python/private:py_interpreter_program.bzl", "py_interpreter_program")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -23,6 +24,43 @@ licenses(["notice"])
 
 exports_files(
     srcs = ["namespace_pkg_tmpl.py"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "sdist_wheel_builder_helpers",
+    srcs = ["sdist_wheel_helpers.py"],
+)
+
+py_interpreter_program(
+    name = "sdist_wheel_builder",
+    interpreter_args = ["-B"],
+    main = "sdist_wheel_builder.py",
+    visibility = ["//visibility:public"],
+)
+
+py_library(
+    name = "sdist_wheel_builder_lib",
+    srcs = [
+        "sdist_wheel_builder.py",
+        "sdist_wheel_helpers.py",
+    ],
+    imports = ["."],
+    visibility = ["//tests:__subpackages__"],
+)
+
+# No platform has this constraint value. The hub repositories use it in
+# `target_compatible_with` of the targets of the packages that have no wheel
+# for the current configuration, so that Bazel names it as the reason why a
+# target is incompatible. See also the `unavailable_package_mode` flag.
+constraint_setting(
+    name = "wheel_availability",
+    visibility = ["//visibility:private"],
+)
+
+constraint_value(
+    name = "wheel_available_for_current_config",
+    constraint_setting = ":wheel_availability",
     visibility = ["//visibility:public"],
 )
 
@@ -290,6 +328,8 @@ bzl_library(
         ":pep508_evaluate",
         ":pep508_requirement",
         "//python/private:normalize_name",
+        "@bazel_skylib//lib:types",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
@@ -363,23 +403,29 @@ bzl_library(
     srcs = ["pkg_aliases.bzl"],
     deps = [
         ":labels",
+        ":unavailable_package",
         ":whl_library_deps_targets",
         "//python/private:common_labels",
         "//python/private:text_util",
         "@bazel_skylib//lib:selects",
+        "@bazel_skylib//lib:types",
     ],
 )
 
 bzl_library(
     name = "pypi_cache",
     srcs = ["pypi_cache.bzl"],
-    deps = [":version_from_filename"],
+    deps = [
+        ":version_from_filename",
+        "@bazel_skylib//lib:types",
+    ],
 )
 
 bzl_library(
     name = "pypi_repo_utils",
     srcs = ["pypi_repo_utils.bzl"],
     deps = [
+        "//python/private:host_python_unavailable",
         "//python/private:repo_utils",
         "//python/private:util",
     ],
@@ -392,6 +438,7 @@ bzl_library(
         ":generate_group_library_build_bazel",
         "//python/private:normalize_name",
         "//python/private:text_util",
+        "@bazel_skylib//lib:types",
     ],
 )
 
@@ -401,6 +448,7 @@ bzl_library(
     deps = [
         ":argparse",
         ":whl_target_platforms",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
@@ -422,6 +470,16 @@ bzl_library(
         "//python/private:auth",
         "//python/private:envsubst",
         "//python/private:normalize_name",
+    ],
+)
+
+bzl_library(
+    name = "unavailable_package",
+    srcs = ["unavailable_package.bzl"],
+    deps = [
+        "//python/private:common_labels",
+        "//python/private:py_info",
+        "//python/private:reexports",
     ],
 )
 
@@ -499,8 +557,10 @@ bzl_library(
     name = "whl_library_alias",
     srcs = ["whl_library_alias.bzl"],
     deps = [
+        ":labels",
         ":render_pkg_aliases",
         "//python/private:full_version",
+        "//python/private:text_util",
     ],
 )
 
@@ -553,6 +613,7 @@ bzl_library(
         ":deps",
         ":patch_and_extract_whl",
         ":pypi_repo_utils",
+        ":sdist_requirement",
         ":urllib",
         ":whl_archive",
         "//python/private:auth",
@@ -671,6 +732,26 @@ bzl_library(
 )
 
 bzl_library(
+    name = "sdist_requirement",
+    srcs = ["sdist_requirement.bzl"],
+    deps = [
+        ":pep508_requirement",
+        "@pypackaging.bzl//:pypackaging",
+    ],
+)
+
+bzl_library(
+    name = "whl_metadata",
+    srcs = ["whl_metadata.bzl"],
+    deps = [
+        ":pep508_requirement",
+        "//python/private:normalize_name",
+        "@bazel_skylib//lib:types",
+        "@pypackaging.bzl//:pypackaging",
+    ],
+)
+
+bzl_library(
     name = "attrs",
     srcs = ["attrs.bzl"],
     deps = ["//python/private:envvars"],
@@ -680,6 +761,25 @@ bzl_library(
     name = "labels",
     srcs = ["labels.bzl"],
     deps = ["//python/private:normalize_name"],
+)
+
+bzl_library(
+    name = "py_sdist_wheel",
+    srcs = ["py_sdist_wheel.bzl"],
+    deps = [
+        ":py_built_wheel_info",
+        "//python/private:attr_builders",
+        "//python/private:attributes",
+        "//python/private:builders",
+        "//python/private:common",
+        "//python/private:normalize_name",
+        "//python/private:py_info",
+        "//python/private:py_interpreter_program",
+        "//python/private:reexports",
+        "//python/private:rule_builders",
+        "//python/private:toolchain_types",
+        "@pypackaging.bzl//:pypackaging",
+    ],
 )
 
 bzl_library(
@@ -723,6 +823,11 @@ bzl_library(
 )
 
 bzl_library(
+    name = "py_built_wheel_info",
+    srcs = ["py_built_wheel_info.bzl"],
+)
+
+bzl_library(
     name = "python_tag",
     srcs = ["python_tag.bzl"],
 )
@@ -735,11 +840,6 @@ bzl_library(
 bzl_library(
     name = "whl_config_setting",
     srcs = ["whl_config_setting.bzl"],
-)
-
-bzl_library(
-    name = "whl_metadata",
-    srcs = ["whl_metadata.bzl"],
 )
 
 bzl_library(

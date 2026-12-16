@@ -1,13 +1,16 @@
 ""
 
+load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//lib:types.bzl", "types")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
+load("@rules_testing//lib:unit_test.bzl", "unit_test")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
 load("//python:py_info.bzl", "PyInfo", "VenvSymlinkEntry", "VenvSymlinkKind")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private:py_info.bzl", "PyInfoBuilder")  # buildifier: disable=bzl-visibility
+load("//python/private:py_library.bzl", "get_package_and_version")  # buildifier: disable=bzl-visibility
 load("//python/private:venv_runfiles.bzl", "build_link_map", "get_venv_symlinks")  # buildifier: disable=bzl-visibility
 load("//tests/support:support.bzl", "SUPPORTS_BZLMOD")
 
@@ -45,6 +48,8 @@ def _ctx(workspace_name = "_main"):
 def _file(short_path, is_directory = False):
     return struct(
         short_path = short_path,
+        basename = paths.basename(short_path),
+        dirname = paths.dirname(short_path),
         is_directory = is_directory,
         owner = Label("//:fake_ctx"),
     )
@@ -1242,6 +1247,68 @@ def _test_tree_artifact_rule_merging_impl(env, target):
     env.expect.that_dict(merged[VenvSymlinkKind.BIN]).contains_exactly({
         "tool_a": tree_a_prefix + "bin/tool_a",
     })
+
+def _test_get_package_and_version_import_root(name):
+    unit_test(
+        name = name,
+        impl = _test_get_package_and_version_import_root_impl,
+    )
+
+def _test_get_package_and_version_import_root_impl(env):
+    test_ctx = _ctx()
+
+    # Repo-root import root (".") matches root-level .dist-info and ignores
+    # nested vendored metadata.
+    pkg, ver = get_package_and_version(
+        test_ctx,
+        [
+            _file("app-1.0.0.dist-info/METADATA"),
+            _file("app/_vendored/other-0.1.0.dist-info/METADATA"),
+        ],
+        ".",
+    )
+    env.expect.that_str(pkg).equals("app")
+    env.expect.that_str(ver).equals("1.0.0")
+
+    # External repo root import root (".") matches root-level .dist-info.
+    pkg, ver = get_package_and_version(
+        test_ctx,
+        [
+            _file("../other_repo/app-2.0.0.dist-info/METADATA"),
+            _file("../other_repo/nested/other-0.1.0.dist-info/METADATA"),
+        ],
+        ".",
+    )
+    env.expect.that_str(pkg).equals("app")
+    env.expect.that_str(ver).equals("2.0.0")
+
+    # Non-root import root matches only directly under site_packages_root,
+    # ignoring deeper vendored metadata and metadata outside the root.
+    pkg, ver = get_package_and_version(
+        test_ctx,
+        [
+            _file("outside-0.2.0.dist-info/METADATA"),
+            _file("site-packages/pkg-1.2.3.dist-info/METADATA"),
+            _file("site-packages/pkg/_vendored/dep-0.1.0.dist-info/METADATA"),
+        ],
+        "site-packages",
+    )
+    env.expect.that_str(pkg).equals("pkg")
+    env.expect.that_str(ver).equals("1.2.3")
+
+    # Metadata only outside or nested below site_packages_root yields no match.
+    pkg, ver = get_package_and_version(
+        test_ctx,
+        [
+            _file("outside-0.2.0.dist-info/METADATA"),
+            _file("site-packages/pkg/_vendored/dep-0.1.0.dist-info/METADATA"),
+        ],
+        "site-packages",
+    )
+    env.expect.that_bool(pkg == None).equals(True)
+    env.expect.that_bool(ver == None).equals(True)
+
+_tests.append(_test_get_package_and_version_import_root)
 
 def app_files_building_test_suite(name):
     test_suite(

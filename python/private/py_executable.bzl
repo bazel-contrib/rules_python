@@ -20,6 +20,12 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("//python/private/toolchains:shrubbery_toolchain.bzl", "get_shrubbery_tool")
+load(
+    "//python/private/zipapp:zipper_manifest.bzl",
+    "map_zip_empty_filenames",
+    "map_zip_runfiles",
+    "zipper_is_symlink",
+)
 load(":attr_builders.bzl", "attrb")
 load(
     ":attributes.bzl",
@@ -77,7 +83,6 @@ load(
 )
 load(
     ":toolchain_types.bzl",
-    "CC_TOOLCHAIN_TYPE",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
     "LAUNCHER_MAKER_TOOLCHAIN_TYPE",
     "SHRUBBERY_TOOLCHAIN_TYPE",
@@ -267,6 +272,10 @@ accepting arbitrary Python versions.
         "_venvs_use_declare_symlink_flag": lambda: attrb.Label(
             default = labels.VENVS_USE_DECLARE_SYMLINK,
             providers = [BuildSettingInfo],
+        ),
+        "_zipapp_zipper": lambda: attrb.Label(
+            cfg = "exec",
+            default = "//tools/zipapp:zipper",
         ),
         "_zipper": lambda: attrb.Label(
             cfg = "exec",
@@ -1161,6 +1170,78 @@ def _map_runtime_venv_symlink(entry):
 
 def _create_zip_file(ctx, *, output, zip_main, runfiles):
     """Create a Python zipapp (zip with __main__.py entry point)."""
+    zipper = get_shrubbery_tool(ctx, "zipper", ctx.attr._zipapp_zipper)
+    if not zipper.from_shrubbery_toolchain:
+        exec_tools_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN_TYPE]
+        if exec_tools_toolchain == None or exec_tools_toolchain.exec_tools.exec_runtime == None:
+            # Bazel's zipper doesn't need an exec runtime, but fails on
+            # declared symlinks in the runfiles, such as the venv interpreter
+            # of a py_binary.
+            _create_zip_file_with_bazel_zipper(
+                ctx,
+                output = output,
+                zip_main = zip_main,
+                runfiles = runfiles,
+            )
+            return
+
+    manifest = ctx.actions.args()
+    manifest.use_param_file("%s", use_always = True)
+    manifest.set_param_file_format("multiline")
+
+    manifest.add(zip_main.path, format = "regular|0|__main__.py|%s")
+
+    # The zipper stores declared symlinks, such as the venv interpreter of a
+    # py_binary, as symlinks. It keeps the first entry for a path, so files
+    # come before the empty files that they may replace.
+    manifest.add_all(runfiles.files, map_each = map_zip_runfiles)
+    manifest.add_all(
+        # NOTE: Accessing runfiles.empty_filenames implicitly flattens the runfiles.
+        # Smuggle a lambda in via a list to defer that flattening.
+        [lambda: runfiles.empty_filenames],
+        map_each = map_zip_empty_filenames,
+        allow_closure = True,
+    )
+    manifest.add("rf-empty|" + _INIT_PY)
+
+    inputs = [zip_main]
+    zip_repo_mapping_manifest = maybe_create_repo_mapping(
+        ctx = ctx,
+        runfiles = runfiles,
+    )
+    if zip_repo_mapping_manifest:
+        manifest.add(
+            zip_repo_mapping_manifest.path,
+            format = "rf-root-symlink|0|_repo_mapping|%s",
+        )
+        inputs.append(zip_repo_mapping_manifest)
+
+    zipper_args = ctx.actions.args()
+    zipper_args.add(output)
+    zipper_args.add(ctx.workspace_name, format = "--workspace-name=%s")
+    zipper_args.add(
+        str(int(_py_builtins.get_legacy_external_runfiles(ctx))),
+        format = "--legacy-external-runfiles=%s",
+    )
+    zipper_args.add("--compression=6")
+    zipper_args.add("--runfiles-dir=" + _ZIP_RUNFILES_DIRECTORY_NAME)
+    zipper_args.add(
+        "\\" if is_windows_platform(ctx) else "/",
+        format = "--target-platform-pathsep=%s",
+    )
+
+    actions_run(
+        ctx,
+        executable = zipper.executable,
+        toolchain = zipper.toolchain,
+        arguments = zipper.prefix_args + [manifest, zipper_args],
+        inputs = depset(inputs, transitive = [runfiles.files]),
+        outputs = [output],
+        mnemonic = "PythonZipper",
+        progress_message = "Building Python zip: %{label}",
+    )
+
+def _create_zip_file_with_bazel_zipper(ctx, *, output, zip_main, runfiles):
     workspace_name = ctx.workspace_name
     legacy_external_runfiles = _py_builtins.get_legacy_external_runfiles(ctx)
 
@@ -1190,7 +1271,23 @@ def _create_zip_file(ctx, *, output, zip_main, runfiles):
         allow_closure = True,
     )
 
+    label = ctx.label
+
     def map_zip_runfiles(file):
+        # Bazel's zipper reads through symlinks, so it can't store declared
+        # (relative) symlinks such as the venv interpreter of a py_binary in
+        # the runfiles. Fail with a clear message instead of a missing file
+        # error. This runs when the zip is built, not during analysis, so
+        # targets that don't build their zip are unaffected.
+        if zipper_is_symlink(file) == "1":
+            fail((
+                "Building the Python zip of {label} requires the exec tools " +
+                "toolchain with an exec runtime, because the runfiles " +
+                "contain the symlink {path}, which Bazel's zipper can't " +
+                "store. Register a `py_exec_tools_toolchain` (rules_python " +
+                "registers one with its toolchains unless " +
+                "--@rules_python//python/config_settings:exec_tools_toolchain=disabled)."
+            ).format(label = label, path = file.short_path))
         return (
             # NOTE: Use "+" for performance
             _get_zip_runfiles_path_legacy(file.short_path, workspace_name, legacy_external_runfiles) +
@@ -1301,7 +1398,6 @@ def _get_cc_details_for_binary(ctx, extra_deps):
         cc_info_for_self_link = cc_info,
         cc_info_with_extra_link_time_libraries = None,
         extra_runfiles = ctx.runfiles(),
-        # Though the rules require the CcToolchain, it isn't actually used.
         cc_toolchain = None,
         feature_config = None,
     )
@@ -1571,7 +1667,10 @@ def _maybe_add_test_main_validation(ctx, main_py, output_groups):
         output_groups["_validation"] = depset([validation_output])
 
 def _get_build_info(ctx, cc_toolchain):
-    build_info_files = py_internal.cc_toolchain_build_info_files(cc_toolchain)
+    if hasattr(py_internal, "cc_toolchain_build_info_files"):
+        build_info_files = py_internal.cc_toolchain_build_info_files(cc_toolchain)
+    else:
+        build_info_files = cc_toolchain._build_info_files
     if cc_helper.is_stamping_enabled(ctx):
         # Makes the target depend on BUILD_INFO_KEY, which helps to discover stamped targets
         # See b/326620485 for more details.
@@ -1902,7 +2001,7 @@ def _get_native_deps_details(ctx, *, semantics, cc_details, is_test):
 
     # The regular cc_common.link API can't be used because several
     # args are private-use only; see # private comments
-    py_internal.link(
+    getattr(py_internal, "link", cc_common.link)(
         name = ctx.label.name,
         actions = ctx.actions,
         linking_contexts = [cc_info.linking_context],
@@ -1921,6 +2020,11 @@ def _get_native_deps_details(ctx, *, semantics, cc_details, is_test):
         runfiles = ctx.runfiles(files = [dso]),
     )
 
+def _linkstamp_file(linkstamp):
+    if hasattr(py_internal, "linkstamp_file"):
+        return py_internal.linkstamp_file(linkstamp)
+    return linkstamp.file()
+
 def _create_shared_native_deps_dso(
         ctx,
         *,
@@ -1930,7 +2034,7 @@ def _create_shared_native_deps_dso(
         requested_features,
         cc_toolchain):
     linkstamps = [
-        py_internal.linkstamp_file(linkstamp)
+        _linkstamp_file(linkstamp)
         for linker_input in cc_info.linking_context.linker_inputs.to_list()
         for linkstamp in linker_input.linkstamps
     ]
@@ -2385,7 +2489,6 @@ def create_executable_rule_builder(implementation, **kwargs):
         toolchains = [
             ruleb.ToolchainType(TOOLCHAIN_TYPE),
             ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = False),
-            ruleb.ToolchainType(CC_TOOLCHAIN_TYPE, mandatory = False),
             ruleb.ToolchainType(SHRUBBERY_TOOLCHAIN_TYPE, mandatory = False),
         ] + ([ruleb.ToolchainType(LAUNCHER_MAKER_TOOLCHAIN_TYPE)] if rp_config.bazel_9_or_later else []),
         cfg = dict(

@@ -33,6 +33,7 @@ bzl_library(
     name = "py_zipapp_rule",
     srcs = ["py_zipapp_rule.bzl"],
     deps = [
+        ":zipper_manifest",
         "//python/private:attributes",
         "//python/private:builders",
         "//python/private:common",
@@ -46,4 +47,9 @@ bzl_library(
         "@bazel_skylib//lib:paths",
         "@rules_python_internal//:rules_python_config",
     ],
+)
+
+bzl_library(
+    name = "zipper_manifest",
+    srcs = ["zipper_manifest.bzl"],
 )

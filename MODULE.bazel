@@ -8,7 +8,7 @@ bazel_dep(name = "bazel_features", version = "1.55.0")
 bazel_dep(name = "bazel_skylib", version = "1.8.2")
 bazel_dep(name = "package_metadata", version = "0.0.13")
 bazel_dep(name = "platforms", version = "0.0.11")
-bazel_dep(name = "pypackaging.bzl", version = "0.4.0")
+bazel_dep(name = "pypackaging.bzl", version = "0.4.1")
 bazel_dep(name = "rules_cc", version = "0.2.28")
 bazel_dep(name = "toml.bzl", version = "0.4.1")
 
@@ -520,20 +520,20 @@ bazel_binaries.local(
     name = "self",
     path = "tests/integration/bazel_from_env",
 )
-bazel_binaries.download(version = "7.7.0")
-bazel_binaries.download(version = "8.5.1")
-bazel_binaries.download(version = "9.3.1")
-bazel_binaries.download(version = "10.0.0rc2")
+bazel_binaries.download(version = "7.7.3")
+bazel_binaries.download(version = "8.9.0")
+bazel_binaries.download(version = "9.3.3")
+bazel_binaries.download(version = "10.0.0rc4")
 use_repo(
     bazel_binaries,
     "bazel_binaries",
     # These don't appear necessary, but are reported as direct dependencies
     # that should be use_repo()'d, so we add them as requested
     "bazel_binaries_bazelisk",
-    "build_bazel_bazel_10_0_0rc2",
-    "build_bazel_bazel_7_7_0",
-    "build_bazel_bazel_8_5_1",
-    "build_bazel_bazel_9_3_1",
+    "build_bazel_bazel_10_0_0rc4",
+    "build_bazel_bazel_7_7_3",
+    "build_bazel_bazel_8_9_0",
+    "build_bazel_bazel_9_3_3",
     # "build_bazel_bazel_rolling",
     "build_bazel_bazel_self",
 )

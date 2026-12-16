@@ -81,6 +81,26 @@ package(default_visibility = ["//visibility:public"])
 exports_files(["requirements.bzl"])
 """
 
+def host_env(rctx, *, python_version):
+    """Return the env to evaluate the markers with for the host platform.
+
+    Args:
+        rctx: {type}`repository_ctx` the repository context.
+        python_version: {type}`str` the full version of the interpreter.
+
+    Returns:
+        {type}`dict[str, str]` the env, where the values that depend on the
+        OS and the CPU are what Python reports on the host.
+    """
+
+    # NOTE: `rctx.os.name` and `rctx.os.arch` are what Java reports, e.g.
+    # `mac os x` and `amd64`, and not the names that the env is defined for.
+    return env(
+        os = repo_utils.get_platforms_os_name(rctx),
+        arch = repo_utils.get_platforms_cpu_name(rctx),
+        python_version = python_version,
+    )
+
 def _pip_repository_impl(rctx):
     logger = repo_utils.logger(rctx)
     python_interpreter = pypi_repo_utils.resolve_python_interpreter(
@@ -98,7 +118,7 @@ def _pip_repository_impl(rctx):
     python_version = result.stdout.strip().splitlines()[-1]
     platforms = PIP_PARSE_PLATFORMS
 
-    marker_env = env(os = rctx.os.name, arch = rctx.os.arch, python_version = python_version)
+    marker_env = host_env(rctx, python_version = python_version)
     parsed_python_version = pypackaging.version.parse(python_version)
     platform_defaults = default_platforms()
     requirements_by_platform = parse_requirements(
@@ -168,9 +188,12 @@ def _pip_repository_impl(rctx):
             # ensure that only the locked distributions can be used.
             digests = sorted({src.digest: None for src in whl.srcs})
             if all(digests):
+                # NOTE: the requirement of a direct URL sdist already has its
+                # hash.
                 selected_requirements[whl.name] = " ".join([requirement.requirement_line] + [
                     "--hash={}".format(d)
                     for d in digests
+                    if "--hash={}".format(d) not in requirement.requirement_line
                 ])
 
     bzl_packages = sorted(selected_requirements.keys())

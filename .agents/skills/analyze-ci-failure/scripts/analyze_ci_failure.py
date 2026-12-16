@@ -13,6 +13,13 @@ _ANSI_ESCAPE = re.compile(
 )
 _BUILDKITE_TIMESTAMP = re.compile(r"^_?bk;t=\d+\s*")
 _HTTP_5XX_DOWNLOAD_ERROR = re.compile(r"get returned 5\d\d\b", re.IGNORECASE)
+_JVM_CRASH_LOG = re.compile(r"\bhs_err_pid\d+\.log\b", re.IGNORECASE)
+
+_BAZEL_SERVER_CRASH_ERRORS = (
+    # keep-sorted start
+    "server terminated abruptly",
+    # keep-sorted end
+)
 
 _HTTP_GATEWAY_ERRORS = (
     # keep-sorted start
@@ -37,7 +44,8 @@ _MODEXTWD_CLEANUP_ERRORS = (
 )
 
 _ERROR_KEYWORDS = (
-    _HTTP_GATEWAY_ERRORS
+    _BAZEL_SERVER_CRASH_ERRORS
+    + _HTTP_GATEWAY_ERRORS
     + _DNS_OR_GIT_MIRROR_ERRORS
     + _MODEXTWD_CLEANUP_ERRORS
     + (
@@ -212,6 +220,35 @@ def _is_repo_download_flake(errors):
     return False
 
 
+def _is_bazel_server_crash_line(line):
+    """Returns whether a single log line indicates a Bazel server or JVM crash.
+
+    Args:
+        line: Single cleaned CI log line.
+
+    Returns:
+        True if the line reports abrupt server termination or a HotSpot
+        `hs_err_pid<pid>.log` crash artifact.
+    """
+    lower_line = line.lower()
+    if any(sub in lower_line for sub in _BAZEL_SERVER_CRASH_ERRORS):
+        return True
+    return bool(_JVM_CRASH_LOG.search(line))
+
+
+def _is_bazel_server_crash(errors):
+    """Returns whether error lines indicate an abrupt Bazel server or JVM crash.
+
+    Args:
+        errors: Sequence of extracted error log lines.
+
+    Returns:
+        True if any line reports an abrupt server termination or HotSpot
+        `hs_err_pid<pid>.log` crash artifact.
+    """
+    return any(_is_bazel_server_crash_line(err) for err in errors)
+
+
 def parse_log(log_path):
     if not os.path.exists(log_path):
         return [f"Log file not found at {log_path}"]
@@ -225,10 +262,15 @@ def parse_log(log_path):
         # Strip pre-stripped `_bk;t=` / `bk;t=` prefixes in addition to APC sequences.
         clean_line = _BUILDKITE_TIMESTAMP.sub("", clean_line)
         lower_line = clean_line.lower()
-        if clean_line and any(kw in lower_line for kw in _ERROR_KEYWORDS):
+        if not clean_line:
+            continue
+        matches_keyword = any(kw in lower_line for kw in _ERROR_KEYWORDS)
+        if matches_keyword or _JVM_CRASH_LOG.search(clean_line):
             errors.append(clean_line)
 
-    return errors[:30]
+    head = errors[:30]
+    tail_crashes = [e for e in errors[30:] if _is_bazel_server_crash_line(e)]
+    return head + tail_crashes
 
 
 def create_plan(job_name, log_path, errors):
@@ -306,6 +348,13 @@ def create_plan(job_name, log_path, errors):
             "Transient Windows file-lock race while Bazel cleaned up a temporary "
             "`modextwd` module extension directory (`Permission denied`). "
             "This is an infrastructure flake, not a codebase bug."
+        )
+    elif _is_bazel_server_crash(errors):
+        is_flake = True
+        flake_reason = (
+            "Transient Bazel server or JVM crash (`Server terminated abruptly` / "
+            "`hs_err_pid<pid>.log`). Check uploaded `jvm.out` and "
+            "`hs_err_pid*.log` server log artifacts if it recurs."
         )
 
     classification = (

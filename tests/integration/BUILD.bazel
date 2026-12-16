@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("@rules_bazel_integration_test//bazel_integration_test:defs.bzl", "default_test_runner")
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
@@ -21,28 +20,16 @@ load(":integration_test.bzl", "rules_python_integration_test")
 
 licenses(["notice"])
 
-_WORKSPACE_FLAGS = [
-    "--noenable_bzlmod",
-    "--enable_workspace",
-]
-
-default_test_runner(
-    name = "workspace_test_runner",
-    bazel_cmds = [
-        "info {}".format(" ".join(_WORKSPACE_FLAGS)),
-        "test {} //...".format(" ".join(_WORKSPACE_FLAGS)),
-    ],
-    visibility = ["//visibility:public"],
-)
-
-default_test_runner(
-    name = "test_runner",
-    visibility = ["//visibility:public"],
+py_binary(
+    name = "default_test_runner",
+    srcs = ["default_test.py"],
+    main = "default_test.py",
+    deps = [":runner_lib"],
 )
 
 rules_python_integration_test(
     name = "bzlmod_lockfile_test",
-    bazel_versions = ["9.3.1"],
+    bazel_versions = ["9.3.3"],
     py_main = "bzlmod_lockfile_test.py",
 )
 
@@ -50,7 +37,7 @@ test_suite(
     name = "subset",
     tags = ["manual"],
     tests = [
-        "bzlmod_lockfile_test_bazel_9.3.1",
+        "bzlmod_lockfile_test_bazel_9.3.3",
         "local_toolchains_test_bazel_self",
         "uv_lock_test_bazel_self",
         "validate_test_main_test_bazel_self",
@@ -69,17 +56,11 @@ rules_python_integration_test(
 
 rules_python_integration_test(
     name = "local_toolchains_test",
-    env = {
-        "RULES_PYTHON_BZLMOD_DEBUG": "1",
-    },
 )
 
 rules_python_integration_test(
     name = "local_toolchains_workspace_test",
     bzlmod = False,
-    env = {
-        "RULES_PYTHON_BZLMOD_DEBUG": "1",
-    },
     workspace_path = "local_toolchains",
 )
 
@@ -122,6 +103,11 @@ rules_python_integration_test(
     py_deps = ["//python/runfiles"],
     py_main = "prebuilt_toolchain_test.py",
     target_compatible_with = SUPPORTS_BZLMOD + NOT_WINDOWS,
+)
+
+rules_python_integration_test(
+    name = "host_without_runtime_test",
+    py_main = "host_without_runtime_test.py",
 )
 
 rules_python_integration_test(

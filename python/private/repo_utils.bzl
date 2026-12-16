@@ -19,6 +19,11 @@ This code should only be loaded and used during the repository phase.
 
 load(":envvars.bzl", "envvars")
 
+# The most characters of path arguments for one `mkdir` call. Windows has the
+# smallest limit for a command line, 32767 characters including the program
+# and the quotes, so stay well below it. Other platforms allow much more.
+_MKDIR_MAX_ARGS_LEN = 24000
+
 def _is_repo_debug_enabled(mrctx):
     """Tells if debbugging output is requested during repo operatiosn.
 
@@ -336,6 +341,33 @@ def _which_describe_failure(binary_name, path):
         path_str = "\n".join(path_parts),
     )
 
+def _batch_by_length(args):
+    """Splits `args` into consecutive batches that fit a command line.
+
+    Each argument counts with its quotes and a separator. An argument that is
+    longer than `_MKDIR_MAX_ARGS_LEN` gets a batch of its own.
+
+    Args:
+        args: {type}`list[str]` The arguments, in order.
+
+    Returns:
+        {type}`list[list[str]]` The batches.
+    """
+    batches = []
+    batch = []
+    batch_len = 0
+    for arg in args:
+        arg_len = len(arg) + 3
+        if batch and batch_len + arg_len > _MKDIR_MAX_ARGS_LEN:
+            batches.append(batch)
+            batch = []
+            batch_len = 0
+        batch.append(arg)
+        batch_len += arg_len
+    if batch:
+        batches.append(batch)
+    return batches
+
 def _mkdir(mrctx, path):
     path = mrctx.path(path)
     if path.exists:
@@ -357,6 +389,38 @@ def _mkdir(mrctx, path):
         mrctx.file(placeholder)
         mrctx.delete(placeholder)
         return path
+
+def _mkdirs(mrctx, paths):
+    """Like `mkdir` for many paths, but spawns far fewer processes.
+
+    Directories outside the repository root are created with batched
+    `mkdir -p` invocations, so that e.g. a hundred directories do not take a
+    hundred process spawns. A batch holds as many paths as fit in a command
+    line. Failures are ignored, like with `mkdir`.
+
+    Args:
+        mrctx: module_ctx or repository_ctx.
+        paths: {type}`list[str]` The absolute directories to create.
+    """
+    repo_root = str(mrctx.path("."))
+    outside = []
+    for p in paths:
+        if mrctx.path(p).exists:
+            continue
+        if _is_relative_to(mrctx, p, repo_root):
+            _mkdir(mrctx, p)
+        else:
+            outside.append(p)
+
+    if not outside:
+        return
+    mkdir_bin = mrctx.which("mkdir")
+    if not mkdir_bin:
+        return
+    for batch in _batch_by_length(outside):
+        # A failed batch must not stop the later ones: failures are ignored,
+        # and each batch holds unrelated directories.
+        mrctx.execute([mkdir_bin, "-p", "--"] + batch)
 
 def _norm_path(mrctx, p):
     p = str(p)
@@ -584,6 +648,18 @@ def _rename(mrctx, src, dest):
     if res.return_code != 0:
         fail("Failed to rename {} to {}: {}".format(src, dest, res.stderr))
 
+def _platform_key(os_name, arch):
+    """Returns the `{os}_{arch}` name of a platform, e.g. `linux_x86_64`.
+
+    Args:
+        os_name: {type}`str` the OS name.
+        arch: {type}`str` the CPU name.
+
+    Returns:
+        {type}`str` the platform key.
+    """
+    return "{}_{}".format(os_name, arch)
+
 repo_utils = struct(
     # keep sorted
     execute_checked = _execute_checked,
@@ -596,7 +672,9 @@ repo_utils = struct(
     logger = _logger,
     maybe_fix_permissions = _maybe_fix_permissions,
     mkdir = _mkdir,
+    mkdirs = _mkdirs,
     norm_path = _norm_path,
+    platform_key = _platform_key,
     relative_to = _relative_to,
     is_relative_to = _is_relative_to,
     rename = _rename,

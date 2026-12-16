@@ -359,7 +359,10 @@ bzl_library(
 bzl_library(
     name = "cc_helper",
     srcs = ["cc_helper.bzl"],
-    deps = [":py_internal"],
+    deps = [
+        ":py_internal",
+        "@rules_python_internal//:cc_helper",
+    ],
 )
 
 bzl_library(
@@ -614,6 +617,7 @@ bzl_library(
         ":transition_labels",
         ":venv_runfiles",
         "//python/private/toolchains:shrubbery_toolchain",
+        "//python/private/zipapp:zipper_manifest",
         "@bazel_skylib//lib:dicts",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//lib:structs",
@@ -949,6 +953,7 @@ bzl_library(
     srcs = ["toolchains_repo.bzl"],
     deps = [
         ":envvars",
+        ":host_python_unavailable",
         ":pbs_manifest",
         ":repo_utils",
         ":text_util",
@@ -1063,6 +1068,11 @@ bzl_library(
 bzl_library(
     name = "full_version",
     srcs = ["full_version.bzl"],
+)
+
+bzl_library(
+    name = "host_python_unavailable",
+    srcs = ["host_python_unavailable.bzl"],
 )
 
 bzl_library(
