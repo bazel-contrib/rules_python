@@ -522,8 +522,6 @@ The following is good to know:
 * If the hubs download the same wheel with different settings (e.g. `netrc`,
   `auth_patterns` or `envsubst`), the settings of the hub that is defined first
   are used.
-* Set the {envvar}`RULES_PYTHON_PYPI_SHARE_WHL_REPOS` environment variable to
-  `0` to get the repositories that are not shared.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
