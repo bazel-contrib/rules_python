@@ -616,6 +616,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+# LINT.IfChange(single_use_metadata_fields)
 SINGLE_USE_METADATA_FIELDS = {
     "author",
     "author-email",
@@ -633,6 +634,10 @@ SINGLE_USE_METADATA_FIELDS = {
     "summary",
     "version",
 }
+# LINT.ThenChange(
+#     //crates/wheelmaker/src/lib.rs:single_use_metadata_fields,
+#     //python/private/py_wheel.bzl:single_use_metadata_fields,
+# )
 
 
 def parse_rfc822_metadata(

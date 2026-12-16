@@ -389,6 +389,7 @@ _DESCRIPTION_FILE_EXTENSION_TO_TYPE = {
 }
 _DEFAULT_DESCRIPTION_FILE_TYPE = "text/plain"
 
+# LINT.IfChange(single_use_metadata_fields)
 _SINGLE_USE_METADATA_FIELDS = {
     "author": True,
     "author-email": True,
@@ -406,6 +407,7 @@ _SINGLE_USE_METADATA_FIELDS = {
     "summary": True,
     "version": True,
 }
+# LINT.ThenChange(//tools/wheelmaker.py:single_use_metadata_fields)
 
 def _calculate_distinfo_dest(file, spec, num_files):
     """Calculates destination path inside .dist-info/ for extra distinfo.

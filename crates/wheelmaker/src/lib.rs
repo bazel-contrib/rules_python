@@ -48,6 +48,31 @@ const FIXED_TIMESTAMP: DateTime = DateTime::DEFAULT;
 /// * <https://github.com/pypa/installer/blob/0.7.0/src/installer/sources.py#L310-L313>
 pub const REGULAR_FILE_UNIX_MODE: u32 = 0o100777;
 
+/// Lowercased Core Metadata field names that may appear at most once in `METADATA`.
+///
+/// See <https://packaging.python.org/en/latest/specifications/core-metadata/>.
+// LINT.IfChange(single_use_metadata_fields)
+const SINGLE_USE_METADATA_FIELDS: &[&str] = &[
+    // keep-sorted start
+    "author",
+    "author-email",
+    "description-content-type",
+    "download-url",
+    "home-page",
+    "keywords",
+    "license",
+    "license-expression",
+    "maintainer",
+    "maintainer-email",
+    "metadata-version",
+    "name",
+    "requires-python",
+    "summary",
+    "version",
+    // keep-sorted end
+];
+// LINT.ThenChange(//tools/wheelmaker.py:single_use_metadata_fields)
+
 mod flags {
     // keep-sorted start
     pub const ABI: &str = "abi";
@@ -60,6 +85,7 @@ mod flags {
     pub const HELP_SHORT: char = 'h';
     pub const INPUT_FILE: &str = "input_file";
     pub const INPUT_FILE_LIST: &str = "input_file_list";
+    pub const MERGE_METADATA_FILE: &str = "merge_metadata_file";
     pub const METADATA_FILE: &str = "metadata_file";
     pub const NAME: &str = "name";
     pub const NAME_FILE: &str = "name_file";
@@ -100,6 +126,7 @@ Output and path rewriting:
 
 Wheel metadata and contents:
   --metadata_file <PATH>                 Contents of METADATA before appending description
+  --merge_metadata_file <PATH>           Path to an RFC 822 metadata file to merge into METADATA
   --description_file <PATH>              Path to the package description file
   --entry_points_file <PATH>             Path to an entry_points.txt file
   --input_file <PACKAGE_PATH;REAL_PATH>  File or directory to include in the wheel (repeatable)
@@ -341,6 +368,132 @@ pub fn expand_metadata_requires(metadata: &str) -> Result<String> {
     Ok(out)
 }
 
+/// Parses RFC 822 formatted metadata into `(key, value)` header pairs and an optional body.
+///
+/// Continuation lines (starting with a space or tab) are joined to the previous value with a
+/// single space. The body is everything after the first blank line, or `None` when it is blank.
+///
+/// # Errors
+///
+/// Returns an error if the header/body separator regex fails to compile.
+pub fn parse_rfc822_metadata(text: &str) -> Result<(Vec<(String, String)>, Option<String>)> {
+    let separator_re = Regex::new(r"\r?\n\r?\n")?;
+    let mut parts = separator_re.splitn(text, 2);
+    let header_text = parts.next().unwrap_or_default();
+    let body = parts
+        .next()
+        .filter(|body| !body.trim().is_empty())
+        .map(ToString::to_string);
+
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut current: Option<(String, Vec<String>)> = None;
+    for line in header_text.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with([' ', '\t']) {
+            if let Some((_, ref mut values)) = current {
+                values.push(line.trim_start().to_string());
+                continue;
+            }
+        }
+        if let Some((key, values)) = current.take() {
+            headers.push((key, values.join(" ")));
+        }
+        if let Some((key, value)) = line.split_once(':') {
+            current = Some((key.trim().to_string(), vec![value.trim().to_string()]));
+        }
+    }
+    if let Some((key, values)) = current {
+        headers.push((key, values.join(" ")));
+    }
+    Ok((headers, body))
+}
+
+/// Merges the RFC 822 `merge_text` into the generated `base` metadata headers.
+///
+/// Single-use fields in `merge_text` replace those in `base`, multi-use fields are appended, and
+/// a `License-Expression` in `merge_text` drops any `License` from `base`. `License-Expression`
+/// or `License-File` in `merge_text` bump `Metadata-Version` to 2.4 unless it sets one itself.
+///
+/// Returns the merged header text and the optional description body of `merge_text`.
+///
+/// # Errors
+///
+/// Returns an error if either input cannot be parsed by [`parse_rfc822_metadata`].
+pub fn merge_metadata(base: &str, merge_text: &str) -> Result<(String, Option<String>)> {
+    let (merge_headers, merge_body) = parse_rfc822_metadata(merge_text)?;
+    let (base_headers, _) = parse_rfc822_metadata(base)?;
+
+    // Insertion-ordered map of lowercased key to `(key, value)`.
+    let mut merge_single_use: Vec<(String, (String, String))> = Vec::new();
+    let mut merge_has_license_expression = false;
+    let mut merge_has_pep639 = false;
+    for (key, value) in &merge_headers {
+        let key_lower = key.to_lowercase();
+        if key_lower == "license-expression" {
+            merge_has_license_expression = true;
+        }
+        if key_lower == "license-expression" || key_lower == "license-file" {
+            merge_has_pep639 = true;
+        }
+        if SINGLE_USE_METADATA_FIELDS.contains(&key_lower.as_str()) {
+            let entry = (key.clone(), value.clone());
+            match merge_single_use.iter_mut().find(|(k, _)| *k == key_lower) {
+                Some((_, existing)) => *existing = entry,
+                None => merge_single_use.push((key_lower, entry)),
+            }
+        }
+    }
+    let has_metadata_version = merge_single_use
+        .iter()
+        .any(|(k, _)| k == "metadata-version");
+    if merge_has_pep639 && !has_metadata_version {
+        merge_single_use.push((
+            "metadata-version".to_string(),
+            ("Metadata-Version".to_string(), "2.4".to_string()),
+        ));
+    }
+
+    let mut result: Vec<(String, String)> = Vec::new();
+    let mut seen_single_use: Vec<String> = Vec::new();
+    for (key, value) in base_headers {
+        let key_lower = key.to_lowercase();
+        if key_lower == "license" && merge_has_license_expression {
+            continue;
+        }
+        if !SINGLE_USE_METADATA_FIELDS.contains(&key_lower.as_str()) {
+            result.push((key, value));
+            continue;
+        }
+        if seen_single_use.contains(&key_lower) {
+            continue;
+        }
+        match merge_single_use.iter().find(|(k, _)| *k == key_lower) {
+            Some((_, entry)) => result.push(entry.clone()),
+            None => result.push((key, value)),
+        }
+        seen_single_use.push(key_lower);
+    }
+    for (key_lower, entry) in merge_single_use {
+        if !seen_single_use.contains(&key_lower) {
+            result.push(entry);
+            seen_single_use.push(key_lower);
+        }
+    }
+    for (key, value) in merge_headers {
+        if !SINGLE_USE_METADATA_FIELDS.contains(&key.to_lowercase().as_str()) {
+            result.push((key, value));
+        }
+    }
+
+    let mut merged = String::new();
+    for (key, value) in result {
+        merged.push_str(&format!("{key}: {value}\n"));
+    }
+    Ok((merged, merge_body))
+}
+
 fn create_parent_dir(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -422,13 +575,21 @@ pub fn build_wheel(options: &Options) -> Result<()> {
     let wheel_contents = maker.wheelfile_contents();
     whl.add_string(&maker.distinfo_path("WHEEL"), wheel_contents.as_bytes())?;
 
-    let description = options
+    let mut description = options
         .description_file
         .as_deref()
         .map(read_text)
         .transpose()?;
 
-    let raw_metadata = read_text(&options.metadata_file)?;
+    let mut raw_metadata = read_text(&options.metadata_file)?;
+    if let Some(ref merge_path) = options.merge_metadata_file {
+        let (merged, merge_body) = merge_metadata(&raw_metadata, &read_text(merge_path)?)?;
+        raw_metadata = merged;
+        let has_description = description.as_deref().is_some_and(|d| !d.is_empty());
+        if !has_description && merge_body.is_some() {
+            description = merge_body;
+        }
+    }
     let expanded_metadata = expand_metadata_requires(&raw_metadata)?;
     let final_metadata = maker.format_metadata(&expanded_metadata, description.as_deref())?;
     whl.add_string(&maker.distinfo_path("METADATA"), final_metadata.as_bytes())?;
@@ -497,6 +658,7 @@ where
     let mut strip_path_prefixes: Vec<String> = Vec::new();
     let mut path_prefix = String::new();
     let mut metadata_file: Option<PathBuf> = None;
+    let mut merge_metadata_file: Option<PathBuf> = None;
     let mut description_file: Option<PathBuf> = None;
     let mut entry_points_file: Option<PathBuf> = None;
     let mut input_file: Vec<(String, PathBuf)> = Vec::new();
@@ -546,6 +708,9 @@ where
             Long(flags::METADATA_FILE) => {
                 metadata_file = Some(PathBuf::from(parser.value()?));
             }
+            Long(flags::MERGE_METADATA_FILE) => {
+                merge_metadata_file = Some(PathBuf::from(parser.value()?));
+            }
             Long(flags::DESCRIPTION_FILE) => {
                 description_file = Some(PathBuf::from(parser.value()?));
             }
@@ -593,6 +758,7 @@ where
         strip_path_prefixes,
         path_prefix,
         metadata_file,
+        merge_metadata_file,
         description_file,
         entry_points_file,
         input_file,
@@ -916,11 +1082,21 @@ impl WheelMaker {
     /// <https://packaging.python.org/en/latest/specifications/core-metadata/>.
     pub fn format_metadata(&self, metadata: &str, description: Option<&str>) -> Result<String> {
         let name_re = Regex::new(r"(?m)^Name: .*$")?;
+        let version_re = Regex::new(r"(?m)^Version: .*$\r?\n?")?;
         let replacement = format!("Name: {}", self.name);
-        let mut out = name_re
-            .replace_all(metadata, regex::NoExpand(&replacement))
-            .into_owned();
-        out.push_str(&format!("Version: {}\n\n", self.version));
+        let metadata = metadata.trim_end();
+        let with_name = if name_re.is_match(metadata) {
+            name_re
+                .replace_all(metadata, regex::NoExpand(&replacement))
+                .into_owned()
+        } else {
+            format!("{metadata}\n{replacement}")
+        };
+        let mut out = version_re
+            .replace_all(&with_name, "")
+            .trim_end()
+            .to_string();
+        out.push_str(&format!("\nVersion: {}\n\n", self.version));
         // setuptools inserts `UNKNOWN` as the description when none is provided.
         match description {
             Some(desc) if !desc.is_empty() => {
@@ -991,6 +1167,9 @@ pub struct Options {
     pub path_prefix: String,
     /// Path to the pre-formatted `METADATA` header file, relative to CWD or absolute.
     pub metadata_file: PathBuf,
+    /// Optional path to an RFC 822 metadata file merged into `METADATA`, relative to CWD or
+    /// absolute.
+    pub merge_metadata_file: Option<PathBuf>,
     /// Optional path to the package description file, relative to CWD or absolute.
     pub description_file: Option<PathBuf>,
     /// Optional path to `entry_points.txt`, relative to CWD or absolute.

@@ -1225,3 +1225,61 @@ impl Drop for TempDir {
         let _ = fs::remove_dir_all(&self.path);
     }
 }
+
+#[test]
+fn test_merge_metadata_file() {
+    let tmp = TempDir::new("merge_metadata");
+    let metadata_file = tmp.path().join("metadata.txt");
+    fs::write(
+        &metadata_file,
+        "Metadata-Version: 2.1\nName: mydist\nLicense: Apache 2.0\n\
+         Summary: Original summary\nClassifier: Topic :: Utilities\n",
+    )
+    .expect("metadata.txt should be writable");
+    let merge_file = tmp.path().join("merge.txt");
+    fs::write(
+        &merge_file,
+        "Summary: Merged summary\nLicense-Expression: MIT\nKeywords: merged,\n  folded\n\
+         Classifier: Typing :: Typed\n\nMerged description body.\n",
+    )
+    .expect("merge.txt should be writable");
+
+    let out_whl = tmp.path().join("out.whl");
+    assert_eq!(
+        run_cli([
+            "--name",
+            "mydist",
+            "--version",
+            "0.0.1",
+            "--out",
+            out_whl.to_str().expect("out_whl path should be UTF-8"),
+            "--metadata_file",
+            metadata_file
+                .to_str()
+                .expect("metadata_file path should be UTF-8"),
+            "--merge_metadata_file",
+            merge_file
+                .to_str()
+                .expect("merge_file path should be UTF-8"),
+        ]),
+        ExitCode::SUCCESS
+    );
+
+    let entries: HashMap<String, ParsedZipEntry> = read_zip_entries(&out_whl)
+        .into_iter()
+        .map(|e| (e.name.clone(), e))
+        .collect();
+    assert_eq!(
+        entries["mydist-0.0.1.dist-info/METADATA"].text(),
+        "Metadata-Version: 2.4\n\
+         Name: mydist\n\
+         Summary: Merged summary\n\
+         Classifier: Topic :: Utilities\n\
+         License-Expression: MIT\n\
+         Keywords: merged, folded\n\
+         Classifier: Typing :: Typed\n\
+         Version: 0.0.1\n\
+         \n\
+         Merged description body.\n\n"
+    );
+}
