@@ -108,12 +108,29 @@ to keep the extras.
 When the `requirements.bzl` file is vendored, there is no hub repo and the
 labels returned by the `requirement` helper point to the repositories of the
 wheels. Their `pkg` targets include the extras from the lock file and they
-have the `[]` target and the `[extra]` targets for the extras used in the lock
-file and for all of the extras that the package provides. They depend on
+have the `[]` target and the `[<extra>]` targets for the extras used in the
+lock file and for all of the extras that the package provides. They depend on
 each other with the extras from the wheel `METADATA` in the same way.
 
+The `[<extra>]` targets depend on the `[]` target and add the dependencies of
+the extra, so a package with two extras, e.g. `foo[a,b]`, is used through the
+`[a]` and the `[b]` targets. There is no target for the combination of the
+extras. The targets have the `pypi_name=<name>` tag and the targets of the
+extras also have the `pypi_extra=<extra>` tag, so that they can be found with
+`bazel query 'attr(tags, "pypi_extra=a", deps(//my:target))'`.
+
+The dependencies of the packages depend on the Python version and the platform,
+so they are in `select` expressions. `bazel query` follows every branch of
+them, so it lists the packages for all of the Python versions and the
+platforms and it needs to fetch all of them. Use `bazel cquery` with the
+platform that you build for to only follow the branches that are used, e.g.:
+
+```console
+bazel cquery --platforms=//my:linux_x86_64 'deps(//my:target)'
+```
+
 :::{versionadded} VERSION_NEXT_FEATURE
-The `[]` and `[extra]` targets were added.
+The `[]` and `[<extra>]` targets were added to the whl repositories.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE

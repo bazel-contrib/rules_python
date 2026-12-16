@@ -279,7 +279,11 @@ def pkg_aliases(
             public = PY_LIBRARY_PUBLIC_LABEL,
             label = extra_label,
             attrs = {},
-            combine = lambda name, deps: _py_library(rules, name, deps),
+            combine = lambda name, deps, public = False: _py_library(
+                rules,
+                name,
+                deps,
+            ),
         ),
         struct(
             public = WHEEL_FILE_PUBLIC_LABEL,
@@ -289,7 +293,12 @@ def pkg_aliases(
             # The targets are also `data`, because a `filegroup` does not
             # forward the `data` runfiles of its `srcs` without
             # `--incompatible_filegroup_runfiles_for_data`.
-            combine = lambda name, deps: _native.filegroup(name = name, srcs = deps, data = deps, visibility = ["//visibility:private"]),
+            combine = lambda name, deps, public = False: _native.filegroup(
+                name = name,
+                srcs = deps,
+                data = deps,
+                **({} if public else {"visibility": ["//visibility:private"]})
+            ),
         ),
     ]
     for kind in kinds if not requires_dist else []:
@@ -349,6 +358,23 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, kind, native, select)
             extra = ""
         return repo if repo in _LOCAL_TARGETS else "@{}//:{}".format(repo, kind.label(extra))
 
+    def _requested(setting, repo, extra_target):
+        # The targets of the extras that are requested on the platform, or
+        # the package without extras.
+        extras = sorted(extras_by_setting.get(setting, ()))
+        ret = [extra_target(repo, e) for e in extras]
+        return ret or [extra_target(repo, "")]
+
+    def _repo_target(repo, extra):
+        if repo in _LOCAL_TARGETS:
+            return repo
+        return "@{}//:{}".format(repo, kind.label(extra))
+
+    def _group_target(_, extra):
+        # The targets of the extras add the group library, which is the
+        # package without extras.
+        return ":" + kind.label(extra) if extra else group
+
     group = "//_groups:{}_{}".format(group_name, kind.public)
     for extra in [""] + _all_extras(extras_by_setting):
         targets = _select({s: _target(s, repo, extra) for s, repo in actual.items()})
@@ -366,32 +392,56 @@ def _pkg_targets(*, actual, extras_by_setting, group_name, kind, native, select)
                 for s, repo in actual.items()
             }))
 
-    _pkg(
-        settings = actual.keys(),
-        extras_by_setting = extras_by_setting,
+    pkg_target = _group_target if group_name else _repo_target
+    _requested_targets(
+        name = kind.public,
+        targets = {
+            s: _requested(s, repo, pkg_target)
+            for s, repo in actual.items()
+        },
         kind = kind,
         native = native,
         select = _select,
     )
 
-def _pkg(*, settings, extras_by_setting, kind, native, select):
-    """Alias `pkg` to the target of the requested extras on each platform.
+def _requested_targets(*, name, targets, kind, native, select):
+    """Create the target of the requested extras on each platform.
 
-    The target of two or more extras, e.g. `[a,b]`, combines the targets of
-    the extras.
+    It is an alias to the target of the requested extra or of the package
+    without extras, so that the target that it points to is used directly.
+    If two or more extras are requested on a platform, e.g. `[a,b]`, it
+    combines the targets of the extras, because there are no targets for the
+    combinations of the extras.
+
+    Args:
+        name: {type}`str` The name of the target.
+        targets: {type}`dict[str, list[str]]` The targets of the requested
+            extras for each config setting.
+        kind: {type}`struct` The kind of the targets, see `pkg_aliases`.
+        native: {type}`struct` The `native` module.
+        select: {type}`callable` The `select` function.
     """
-    label = lambda extras: kind.label(",".join(sorted(extras)))
-    targets = {s: ":" + label(extras_by_setting.get(s, ())) for s in settings}
-    combined = {}
-    for s in settings:
-        extras = sorted(extras_by_setting.get(s, ()))
-        if len(extras) > 1:
-            combined[label(extras)] = [":" + kind.label(e) for e in extras]
-    for name, deps in combined.items():
-        kind.combine(name, deps)
+    unique = {}
+    for deps in targets.values():
+        unique[tuple(deps)] = None
 
-    unique = {t: None for t in targets.values()}
-    native.alias(name = kind.public, actual = unique.keys()[0] if len(unique) == 1 else select(targets))
+    if len(unique) == 1:
+        deps = list(unique.keys()[0])
+        if len(deps) == 1:
+            native.alias(name = name, actual = deps[0])
+        else:
+            kind.combine(name, deps, public = True)
+        return
+
+    for deps in targets.values():
+        if len(deps) > 1:
+            kind.combine(name, select(targets), public = True)
+            return
+
+    native.alias(
+        name = name,
+        actual = select({s: deps[0] for s, deps in targets.items()}),
+    )
 
 def _py_library(rules, name, deps):
     rules.py_library(

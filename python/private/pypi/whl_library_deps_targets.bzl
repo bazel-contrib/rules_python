@@ -15,10 +15,13 @@ load(
     "WHEEL_FILE_IMPL_LABEL",
     "WHEEL_FILE_PUBLIC_LABEL",
     "extra_label",
+    "whl_extra_label",
 )
 load(":pep508_deps.bzl", "deps", "deps_cache", "parse_requires_dist")
 
 def _warn(msg):
+    # A BUILD macro runs in the loading phase, where `print` is the only way
+    # to show a warning.
     # buildifier: disable=print
     print(msg)
 
@@ -175,7 +178,9 @@ def whl_library_deps_targets(
         visibility = visibility,
         impl_vis = impl_vis,
         dep_template = dep_template,
-        tags = tags,
+        tags = _name_tag(tags, metadata_name),
+        # The lookup is deferred, because `pkg_aliases.bzl` passes `rules`
+        # without `warn`, which is safe as `provides_extra` is `None` there.
         warn = lambda msg: rules.warn(msg),
     )
 
@@ -184,9 +189,6 @@ def whl_library_deps_targets(
         # point at the srcs targets so that the group implementation can use them. We don't
         # need any of the extra targets, so just create the aliases.
         aliases = aliases | {
-            targets.pkg.name: targets.pkg.actual,
-            targets.whl.name: targets.whl.actual,
-        } | {
             lib.name: repo_label(PY_SRCS_LABEL)
             for lib in targets.libraries
         } | {
@@ -202,6 +204,19 @@ def whl_library_deps_targets(
         )
 
     if not requires_dist:
+        if targets.pkg:
+            native.alias(
+                name = targets.pkg.name,
+                actual = repo_label(PY_SRCS_LABEL),
+                tags = tags,
+                visibility = visibility,
+            )
+            native.alias(
+                name = targets.whl.name,
+                actual = repo_label(WHEEL_FILE),
+                visibility = visibility,
+            )
+
         # If there are extras, then they will be visible in requires_dist.
         return
 
@@ -215,7 +230,7 @@ def whl_library_deps_targets(
     )
 
     settings = _config_settings(
-        package_deps = package_deps,
+        package_deps = package_deps.added.values(),
         rules = rules,
         visibility = ["//visibility:private"],
     )
@@ -230,14 +245,21 @@ def whl_library_deps_targets(
     for lib in targets.libraries if hasattr(native, "filegroup") else []:
         # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
         # The transitive dependencies are available via the `data` attribute.
+        # The wheels of the extras add the wheels of the extra to the wheels
+        # of the base library.
         native.filegroup(
             name = lib.whl_name,
             srcs = [repo_label(WHEEL_FILE)],
             data = _deps(
-                deps = [],
-                package_deps = package_deps[lib.name],
+                deps = [lib.base_whl] if lib.base_whl else [],
+                package_deps = package_deps.added[lib.name],
                 settings = settings,
-                label = lambda dep: _pkg_label(dep_template, dep, WHEEL_FILE_PUBLIC_LABEL, lambda e: WHEEL_FILE_IMPL_LABEL + extra_label(e)),
+                label = lambda dep: _pkg_label(
+                    dep_template,
+                    dep,
+                    WHEEL_FILE_PUBLIC_LABEL,
+                    whl_extra_label,
+                ),
                 select = select_fn,
             ),
             visibility = whl_visibility or lib.visibility,
@@ -246,26 +268,65 @@ def whl_library_deps_targets(
     if hasattr(rules, "py_library"):
         _py_libraries(
             libraries = targets.libraries,
-            package_deps = package_deps,
+            package_deps = package_deps.added,
             settings = settings,
             srcs = repo_label(PY_SRCS_LABEL),
-            label = lambda dep: _pkg_label(dep_template, dep, PY_LIBRARY_PUBLIC_LABEL, extra_label),
+            label = lambda dep: _pkg_label(
+                dep_template,
+                dep,
+                PY_LIBRARY_PUBLIC_LABEL,
+                extra_label,
+            ),
             select = select_fn,
-            tags = tags,
             rules = rules,
         )
 
     _warn_missing_extras(
         name = metadata_name,
-        package_deps = package_deps,
+        package_deps = package_deps.full,
         used = targets.used,
         excludes = group_deps if py_library_label != PY_LIBRARY_PUBLIC_LABEL else [],
         dep_template = dep_template,
         tags = tags,
         warn = lambda msg: rules.warn(msg),
     )
-    for alias in [targets.pkg, targets.whl]:
-        native.alias(name = alias.name, actual = alias.actual, visibility = alias.visibility)
+
+    if targets.pkg and hasattr(rules, "py_library"):
+        # The `pkg` target is a library and not an alias, so that the users
+        # get the library itself, e.g. in the output of `bazel cquery`.
+        rules.py_library(
+            name = targets.pkg.name,
+            srcs = [repo_label(PY_SRCS_LABEL)],
+            deps = targets.pkg.deps,
+            precompile = "disabled",
+            tags = targets.pkg.tags,
+            visibility = targets.pkg.visibility,
+        )
+
+    if targets.whl and hasattr(native, "filegroup"):
+        # The `whl` target has the wheels of the requested extras like `pkg`
+        # and the wheel of the package is the only default output.
+        native.filegroup(
+            name = targets.whl.name,
+            srcs = [repo_label(WHEEL_FILE)],
+            data = targets.whl.deps,
+            visibility = targets.whl.visibility,
+        )
+
+def _name_tag(tags, name):
+    """Add the `pypi_name=<name>` tag if it is not in the tags.
+
+    Args:
+        tags: {type}`list[str]` The tags of the targets.
+        name: {type}`str` The package name.
+
+    Returns:
+        {type}`list[str]` The tags with the name of the package.
+    """
+    for tag in tags:
+        if tag.startswith("pypi_name="):
+            return tags
+    return tags + ["pypi_name={}".format(normalize_name(name))]
 
 def _extras_targets(
         *,
@@ -281,13 +342,51 @@ def _extras_targets(
         dep_template,
         tags,
         warn):
-    """Return the libraries of the package, one for each of its extras.
+    """Return the targets of the package, one for each of its extras.
 
     The hub selects the extras that are requested on each platform, so every
     provided extra has a target. A requested extra that is not provided has
-    no dependencies, like in `pip`, but it keeps its target and its place in
-    the name of the target with the requested extras, e.g. `[a,unknown]`, so
-    that the hub can point to it.
+    no dependencies, like in `pip`, but it keeps its target, so that the hub
+    can point to it. There are no targets for the combinations of the
+    extras, e.g. `[a,b]`, the `[a]` and `[b]` targets are used together
+    instead.
+
+    The `[<extra>]` targets depend on the package without extras and only
+    add the dependencies of the extra, so that the dependencies of the
+    package are only listed once.
+
+    Args:
+        name: {type}`str` The package name as written in the `METADATA`.
+        provides_extra: {type}`list[str] | None` The extras that the package
+            provides, `None` if they are not known.
+        extras: {type}`list[str]` The requested extras.
+        hub_extras: {type}`list[str]` The extras of the package that are
+            requested in the hub.
+        excludes: {type}`list[str]` The fellow members of the group.
+        py_library_label: {type}`str` The name of the library target that
+            includes the requested extras.
+        whl_file_label: {type}`str` The name of the target with the wheels
+            of the requested extras.
+        visibility: {type}`list[str]` The visibility of the public targets.
+        impl_vis: {type}`list[str]` The visibility of the implementation
+            targets.
+        dep_template: {type}`str` The template for the labels of the deps.
+        tags: {type}`list[str]` The tags of the targets.
+        warn: {type}`callable` The function to print the warnings.
+
+    Returns:
+        {type}`struct` with the fields:
+        * libraries: {type}`list[struct]` The libraries to create, the
+          first one is the package without the extras, which the others
+          depend on.
+        * pkg: {type}`struct | None` The `pkg` library, which depends on the
+          targets of the requested extras. In the legacy group mode it is
+          `None`, because `pkg` is the alias to the group library.
+        * whl: {type}`struct | None` The `whl` target, which has the wheels
+          of the requested extras, `None` in the legacy group mode.
+        * aliases: {type}`dict[str, str]` The aliases to create. In the
+          legacy group mode the `[]` and `_whl[]` targets are the aliases to
+          the group library.
     """
     requested_extras = sorted({normalize_name(e): None for e in extras})
     provided_extras = {normalize_name(e): None for e in provides_extra or []}
@@ -307,49 +406,127 @@ def _extras_targets(
     # so they are public and keep the dependencies on the other members.
     is_legacy = py_library_label != PY_LIBRARY_PUBLIC_LABEL
 
-    def _library(target, extras, is_member = True):
+    def _is_provided(extra):
+        return provides_extra == None or extra in provided_extras
+
+    def _library(target, extras, base = None, is_member = True):
+        is_private = is_member or not is_legacy
         return struct(
+            # {type}`str` The name of the target.
             name = target,
-            # The wheels of the library and of its dependencies.
+            # {type}`str` The name of the target with the wheels of the
+            # library and of its dependencies.
             whl_name = whl_file_label if target == py_library_label else WHEEL_FILE_IMPL_LABEL + target,
-            extras = [e for e in extras if provides_extra == None or e in provided_extras],
-            excludes = excludes if is_member or not is_legacy else [],
-            visibility = impl_vis if is_member or not is_legacy else visibility,
+            # {type}`str | None` The label of the wheels of the base library.
+            base_whl = base and base_whl,
+            # {type}`list[str]` The extras whose deps the target includes.
+            extras = [e for e in extras if _is_provided(e)],
+            # {type}`str | None` The label of the library that the target
+            # adds the dependencies of its extra to, `None` for the base
+            # library.
+            base = base,
+            # {type}`list[str]` The deps to exclude.
+            excludes = excludes if is_private else [],
+            # {type}`list[str]` The tags of the target.
+            tags = tags + [
+                "pypi_extra={}".format(e)
+                for e in extras
+            ] if base else tags,
+            # {type}`list[str]` The visibility of the target.
+            visibility = impl_vis if is_private else visibility,
         )
 
-    # The target of the requested extras is the first one, so that the names of
-    # the settings do not depend on the other extras.
-    requested = extra_label(",".join(requested_extras))
     aliases = {}
     if is_legacy:
-        # The member is only usable through the group library, so `[]` is
-        # the same as `pkg` and includes the requested extras, and so is the
-        # target of the requested extras, which the hub points to.
-        if len(requested_extras) > 1:
-            aliases[requested] = ":" + PY_LIBRARY_PUBLIC_LABEL
-        requested = py_library_label
-        pkg = struct(name = extra_label(""), actual = ":" + PY_LIBRARY_PUBLIC_LABEL, visibility = visibility)
-        whl = struct(name = WHEEL_FILE_IMPL_LABEL + extra_label(""), actual = ":" + WHEEL_FILE_PUBLIC_LABEL, visibility = visibility)
+        # The member is only usable through the group library, which includes
+        # the requested extras, so there is no target without the extras and
+        # the `[<extra>]` targets add the extra to the group library. The
+        # `[]` target, which the hub points to, is the group library.
+        base = ":" + PY_LIBRARY_PUBLIC_LABEL
+        base_whl = ":" + WHEEL_FILE_PUBLIC_LABEL
+        aliases[extra_label("")] = base
+        aliases[whl_extra_label("")] = base_whl
+        libraries = [_library(py_library_label, requested_extras)]
+        pkg = None
+        whl = None
     else:
-        pkg = struct(name = PY_LIBRARY_PUBLIC_LABEL, actual = ":" + requested, visibility = impl_vis)
-        whl = struct(name = WHEEL_FILE_PUBLIC_LABEL, actual = ":" + WHEEL_FILE_IMPL_LABEL + requested, visibility = impl_vis)
+        base = ":" + extra_label("")
+        base_whl = ":" + whl_extra_label("")
+        libraries = [_library(extra_label(""), [])]
+        pkg = struct(
+            # {type}`str` The name of the library.
+            name = PY_LIBRARY_PUBLIC_LABEL,
+            # {type}`list[str]` The targets of the requested extras.
+            deps = [
+                ":" + extra_label(e)
+                for e in requested_extras
+            ] or [base],
+            # {type}`list[str]` The tags of the library.
+            tags = tags + [
+                "pypi_extra={}".format(e)
+                for e in requested_extras
+            ],
+            # {type}`list[str]` The visibility of the library.
+            visibility = impl_vis,
+        )
+        whl = struct(
+            # {type}`str` The name of the target.
+            name = WHEEL_FILE_PUBLIC_LABEL,
+            # {type}`list[str]` The wheels of the requested extras.
+            deps = [
+                ":" + whl_extra_label(e)
+                for e in requested_extras
+            ] or [base_whl],
+            # {type}`list[str]` The visibility of the target.
+            visibility = impl_vis,
+        )
 
-    libraries = [_library(requested, requested_extras)]
     for extra in sorted(provided_extras.keys() + unknown_extras):
-        if extra_label(extra) != requested:
-            libraries.append(_library(extra_label(extra), [extra], is_member = False))
-    if not is_legacy and requested != extra_label(""):
-        libraries.append(_library(extra_label(""), []))
+        libraries.append(_library(
+            extra_label(extra),
+            [extra],
+            base = base,
+            is_member = False,
+        ))
 
     # The targets of the extras that are not requested are not used, so there
     # is nothing to warn about for them.
-    used = [requested, extra_label("")] + [extra_label(e) for e in requested_extras + list(hub_extras)]
-    return struct(libraries = libraries, requested = requested, pkg = pkg, whl = whl, used = used, aliases = aliases)
+    used = [libraries[0].name] + [
+        extra_label(e)
+        for e in requested_extras + list(hub_extras)
+    ]
+    return struct(
+        # {type}`list[struct]` The libraries to create.
+        libraries = libraries,
+        # {type}`struct | None` The `pkg` library, `None` in the legacy mode.
+        pkg = pkg,
+        # {type}`struct | None` The `whl` target, `None` in the legacy mode.
+        whl = whl,
+        # {type}`list[str]` The names of the libraries that are used.
+        used = used,
+        # {type}`dict[str, str]` The aliases to create.
+        aliases = aliases,
+    )
 
 def _warn_unknown_extras(name, unknown_extras, dep_template, tags, warn):
+    """Warn about the requested extras that the package does not provide.
+
+    Args:
+        name: {type}`str` The package name.
+        unknown_extras: {type}`list[str]` The extras that are not provided.
+        dep_template: {type}`str` The template for the labels of the deps,
+            used to get the name of the repo.
+        tags: {type}`list[str]` The tags of the targets, used to get the
+            version from the `pypi_version=` tag.
+        warn: {type}`callable` The function to print the warnings.
+    """
     repo, desc = _describe(name, dep_template, tags)
     for extra in unknown_extras:
-        warn("WARNING: {}: {} does not provide the extra '{}'".format(repo, desc, extra))
+        warn("WARNING: {}: {} does not provide the extra '{}'".format(
+            repo,
+            desc,
+            extra,
+        ))
 
 def _warn_missing_extras(*, name, package_deps, used, excludes, dep_template, tags, warn):
     # The dependencies are only known here, where the `METADATA` of the wheel
@@ -390,7 +567,30 @@ def _available_extras(hub_extras, group_deps, py_library_label):
         return hub_extras
     return dict(hub_extras or {}) | {normalize_name(m): [] for m in group_deps}
 
-def _py_libraries(*, libraries, package_deps, settings, srcs, label, select, tags, rules):
+def _py_libraries(
+        *,
+        libraries,
+        package_deps,
+        settings,
+        srcs,
+        label,
+        select,
+        rules):
+    """Create a `py_library` for each of the libraries.
+
+    All of the libraries wrap the same `srcs` target, so that there is a
+    single list of the files of the wheel.
+
+    Args:
+        libraries: {type}`list[struct]` The libraries from `_extras_targets`.
+        package_deps: {type}`dict[str, struct]` The deps of each library.
+        settings: {type}`dict[tuple[str, str], str]` The names of the config
+            settings, see `_config_settings`.
+        srcs: {type}`str` The label of the sources of the package.
+        label: {type}`callable` Returns the label of a dependency.
+        select: {type}`callable` The `select` function.
+        rules: {type}`struct` The rules to create the targets with.
+    """
     for lib in libraries:
         rules.py_library(
             name = lib.name,
@@ -399,8 +599,9 @@ def _py_libraries(*, libraries, package_deps, settings, srcs, label, select, tag
             deps = _deps(
                 # We include as deps, so that `PyInfo` and friends (e.g. `pyi_srcs`) get
                 # propagated. Just passing the target as `srcs` is not enough to propagate
-                # `pyi_srcs`, see `tests/base_rules/py_library`.
-                deps = [srcs],
+                # `pyi_srcs`, see `tests/base_rules/py_library`. The
+                # libraries of the extras get them from the base library.
+                deps = [lib.base or srcs],
                 package_deps = package_deps[lib.name],
                 settings = settings,
                 label = label,
@@ -409,7 +610,7 @@ def _py_libraries(*, libraries, package_deps, settings, srcs, label, select, tag
             # Disable precompilation on this wrapper target to prevent duplicate
             # pyc generation; the underlying PY_SRCS_LABEL target handles it.
             precompile = "disabled",
-            tags = tags,
+            tags = lib.tags,
             visibility = lib.visibility,
         )
 
@@ -421,20 +622,77 @@ def _parse_requires_dist(
         libraries,
         deps_with_extras,
         available_extras):
+    """Parse the `Requires-Dist` into the deps of each library.
+
+    Args:
+        name: {type}`str` The package name.
+        requires_dist: {type}`list[str]` The `Requires-Dist` values.
+        include: {type}`list[str]` The packages to include.
+        libraries: {type}`list[struct]` The libraries from
+            `_extras_targets`.
+        deps_with_extras: {type}`bool` Keep the extras of the dependencies.
+        available_extras: {type}`dict[str, list[str]] | None` The extras
+            that are available for each package.
+
+    Returns:
+        {type}`struct` with the fields:
+        * full: {type}`dict[str, struct]` the deps of each library keyed by
+          its name.
+        * added: {type}`dict[str, struct]` the deps of each library that are
+          not in its base library, which are the deps of the targets.
+    """
     reqs = parse_requires_dist(requires_dist)
     cache = deps_cache(include)
-    return {
-        lib.name: deps(
+
+    def _deps_of(extras, excludes):
+        return deps(
             name = normalize_name(name),
             reqs = reqs,
             cache = cache,
-            excludes = lib.excludes,
-            extras = lib.extras,
+            excludes = excludes,
+            extras = extras,
             keep_extras = deps_with_extras,
             available_extras = available_extras,
         )
-        for lib in libraries
-    }
+
+    # The deps of the package without extras for each of the `excludes`.
+    base_deps = {}
+    full = {}
+    added = {}
+    for lib in libraries:
+        full[lib.name] = _deps_of(lib.extras, lib.excludes)
+        added[lib.name] = full[lib.name]
+        if lib.base:
+            key = tuple(lib.excludes)
+            if key not in base_deps:
+                base_deps[key] = _deps_of([], lib.excludes)
+            added[lib.name] = _added_deps(full[lib.name], base_deps[key])
+
+    return struct(full = full, added = added)
+
+def _added_deps(lib_deps, base_deps):
+    """Return the deps of a library that its base library does not have.
+
+    Args:
+        lib_deps: {type}`struct` The deps of the library, see {obj}`deps`.
+        base_deps: {type}`struct` The deps of the base library.
+
+    Returns:
+        {type}`struct` with the `deps` and the `deps_select` of the library
+        that are not in the base library with the same condition.
+    """
+    added_select = {}
+    for dep, expression in lib_deps.deps_select.items():
+        if dep in base_deps.deps:
+            continue
+        if base_deps.deps_select.get(dep) == expression:
+            continue
+        added_select[dep] = expression
+
+    return struct(
+        deps = [d for d in lib_deps.deps if d not in base_deps.deps],
+        deps_select = added_select,
+    )
 
 def _config_settings(package_deps, rules, **kwargs):
     """Generate config settings for the targets.
@@ -444,7 +702,7 @@ def _config_settings(package_deps, rules, **kwargs):
     normalized name, e.g. `include_foo.2`.
 
     Args:
-        package_deps: {type}`dict[str, struct]` The deps of each target.
+        package_deps: {type}`list[struct]` The deps of the targets.
         rules: used for testing
         **kwargs: Extra kwargs to pass to the rule.
 
@@ -453,12 +711,15 @@ def _config_settings(package_deps, rules, **kwargs):
         and the marker expression.
     """
     settings = {}
-    for lib_deps in package_deps.values():
+    for lib_deps in package_deps:
         for dep, expression in lib_deps.deps_select.items():
             if (dep, expression) in settings:
                 continue
             n = len([d for d, _ in settings if d == dep])
-            settings[(dep, expression)] = "include_{}".format(dep) + (".{}".format(n + 1) if n else "")
+            setting = "include_{}".format(dep)
+            if n:
+                setting += ".{}".format(n + 1)
+            settings[(dep, expression)] = setting
             rules.env_marker_setting(
                 name = settings[(dep, expression)],
                 expression = expression,
