@@ -515,13 +515,16 @@ the Python version only have the targets that wire the dependencies of the
 wheel together, so the files of the wheel are in the runfiles under the
 `whl_<name>_<version>_<tags>` directory.
 
-The following is good to know:
-* The wheels that are modified with patches or annotations, or that have
-  {attr}`pip.parse.extra_hub_aliases`, are extracted for each hub and Python
-  version as before.
-* If the hubs download the same wheel with different settings (e.g. `netrc`,
-  `auth_patterns` or `envsubst`), the settings of the hub that is defined first
-  are used.
+The wheels are extracted for each hub and Python version when:
+* they are modified with patches or annotations, or have
+  {attr}`pip.parse.extra_hub_aliases`.
+* they have no integrity, or they are source distributions.
+
+The same wheel gets a repository with a numeric suffix, e.g.
+`whl_<name>_<version>_<tags>_2`, for each different set of extraction or
+authentication arguments, e.g. `pip_data_exclude` or `netrc`. The
+{attr}`pip.parse.experimental_index_url` of the hub that is defined first is
+used.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::

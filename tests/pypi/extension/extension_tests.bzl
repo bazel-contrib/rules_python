@@ -20,6 +20,7 @@ load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visib
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:extension.bzl", "build_config", "host_interpreters", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:platform.bzl", _plat = "platform")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:shared_whl_srcs.bzl", "shared_whl_srcs")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:mocks.bzl", "mocks")
 load(":pip_parse.bzl", _configure = "configure", _parse = "pip_parse")
@@ -878,6 +879,81 @@ simple==0.0.1 \
         })
 
 _tests.append(_test_default_index_setting)
+
+def _test_whl_extracted_once_for_python_versions(env):
+    """The wheel of each Python version of each hub is extracted once."""
+
+    def mock_simpleapi_download(*_, attr, **_kwargs):
+        digest = "sha256:deadbeef"
+        return {
+            "simple": struct(
+                whls = {
+                    digest: struct(
+                        yanked = None,
+                        filename = "simple-0.0.1-py3-none-any.whl",
+                        digest = digest,
+                        url = "https://example.org/simple-0.0.1-py3-none-any.whl",
+                    ),
+                },
+                sdists = {},
+                hashes_by_version = {},
+                index_url = attr.index_url,
+            ),
+        }
+
+    parse = []
+    for hub_name in ["pypi_a", "pypi_b"]:
+        for python_version in ["3.14", "3.15"]:
+            parse.append(_parse(
+                hub_name = hub_name,
+                python_version = python_version,
+                requirements_lock = "requirements.txt",
+            ))
+
+    mods = parse_modules(
+        module_ctx = _pypi_mock_mctx(
+            _mod(name = "my_module", parse = parse),
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {
+                "requirements.txt": """\
+simple==0.0.1 \
+    --hash=sha256:deadbeef""",
+            },
+        ),
+        available_interpreters = {
+            "python_3_14_host": "unit_test_interpreter_target",
+            "python_3_15_host": "unit_test_interpreter_target",
+        },
+        interpreter_platforms = {
+            "python_3_14_host": ["linux_x86_64"],
+            "python_3_15_host": ["linux_x86_64"],
+        },
+        minor_mapping = {"3.14": "3.14.9", "3.15": "3.15.19"},
+        simpleapi_download = mock_simpleapi_download,
+    )
+    got = shared_whl_srcs(
+        mods.whl_libraries,
+        hub_whl_map = mods.hub_whl_map,
+        extra_aliases = mods.extra_aliases,
+    )
+
+    env.expect.that_collection(got.srcs.keys()).contains_exactly([
+        "whl_simple_0_0_1_py3_none_any",
+    ])
+    want = "@whl_simple_0_0_1_py3_none_any//:metadata.json"
+    env.expect.that_dict({
+        name: args["metadata_file"]
+        for name, args in got.deps.items()
+    }).contains_exactly({
+        "pypi_a_314_simple_py3_none_any_deadbeef": want,
+        "pypi_a_315_simple_py3_none_any_deadbeef": want,
+        "pypi_b_314_simple_py3_none_any_deadbeef": want,
+        "pypi_b_315_simple_py3_none_any_deadbeef": want,
+    })
+    env.expect.that_dict(got.whl_libraries).contains_exactly({})
+
+_tests.append(_test_whl_extracted_once_for_python_versions)
 
 def _test_default_slash_only_index_url_fails(env):
     for index_url in ["/", "//"]:

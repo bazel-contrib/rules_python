@@ -17,15 +17,13 @@ load(":whl_deps_repo.bzl", "whl_deps_attrs")
 # passed to the `whl_deps_repo`.
 _DEPS_ARGS = whl_deps_attrs.keys()
 
-# The args that only influence where the wheel is downloaded from. The first
-# registration wins, because the wheel is identified by its URL, filename and
-# integrity.
+# The args that only influence where the wheel is downloaded from and that
+# are not part of the key, so the first registration wins. The auth args
+# (e.g. `netrc`) are part of the key, so that a wheel is downloaded with the
+# auth of each hub that uses it.
 _DOWNLOAD_ARGS = [
     # keep-sorted start
-    "auth_patterns",
-    "envsubst",
     "index_url",
-    "netrc",
     "urls",
     # keep-sorted end
 ]
@@ -40,18 +38,18 @@ _UNSUPPORTED_ARGS = [
 ]
 
 def shared_whl_srcs(whl_libraries, *, hub_whl_map, extra_aliases):
-    """Split the whl_library repositories into the extracted and deps repositories.
+    """Split the whl_library repos into the extracted and deps repos.
 
     The wheels that are downloaded with the Bazel downloader are extracted once
-    for each unique URL, filename and integrity combination. The arguments that
-    only control the download (e.g. `index_url` and `envsubst`) are taken
-    from the first registration of the wheel.
+    for each unique URL, filename, integrity and extraction args combination.
+    The `index_url` is taken from the first registration of the wheel.
 
     Args:
         whl_libraries: {type}`dict[str, dict[str, object]]` The `whl_library`
             repository names and the kwargs to create them with.
-        hub_whl_map: {type}`dict[str, dict[str, dict[str, object]]]` The
-            `whl_library` repository names for each package in each hub.
+        hub_whl_map: {type}`dict[str, dict[str, dict[str, list[str]]]]` The
+            `whl_library` repository names and the config settings that
+            select them for each package in each hub.
         extra_aliases: {type}`dict[str, dict[str, list[str]]]` The extra
             targets that each hub aliases for each package. These targets
             are not available in the `whl_deps_repo`, so the wheels of these
@@ -99,7 +97,7 @@ def shared_whl_srcs(whl_libraries, *, hub_whl_map, extra_aliases):
     )
 
 def _repos_with_extra_aliases(hub_whl_map, extra_aliases):
-    """Return the `whl_library` repos that have extra targets aliased by a hub."""
+    """Return the `whl_library` repos with extra targets aliased by a hub."""
     repos = {}
     for hub_name, whl_map in hub_whl_map.items():
         hub_extra_aliases = extra_aliases.get(hub_name, {})
@@ -111,7 +109,11 @@ def _repos_with_extra_aliases(hub_whl_map, extra_aliases):
     return repos
 
 def _is_shareable(args):
-    """Return True if the wheel is downloaded with the Bazel downloader."""
+    """Return True if the extracted wheel can be shared.
+
+    The wheel must be downloaded with the Bazel downloader, have an integrity
+    and not be modified by patches or annotations.
+    """
     for arg in _UNSUPPORTED_ARGS:
         if arg in args:
             return False
@@ -155,7 +157,9 @@ def _srcs_args(args):
 
     # The extras do not influence the extraction of the wheel, but the
     # requirement is mandatory.
-    srcs_args["requirement"] = requirement(args["requirement"]).name
+    srcs_args["requirement"] = normalize_name(
+        requirement(args["requirement"]).name,
+    )
 
     # Do not create the dependency targets in the extracted repo.
     srcs_args["dep_template"] = ""
@@ -189,18 +193,28 @@ def _srcs_name(filename, srcs, whl_libraries, hub_whl_map):
     # All of the python and abi tags are kept, because they are short and
     # they tell apart e.g. the `abi3` and the `abi3.abi3t` wheels. Only the
     # first of the platform tags is used, because they are long.
-    base = "_".join([
+    parts = [
         "whl",
         normalize_name(parsed.distribution),
         _escape(parsed.version),
-    ] + ([parsed.build_tag] if parsed.build_tag else []) + [
+    ]
+    if parsed.build_tag:
+        parts.append(parsed.build_tag)
+    parts.extend([
         _escape(parsed.python_tag),
         _escape(parsed.abi_tag),
         parsed.platform_tag.partition(".")[0],
     ])
+    base = "_".join(parts)
+
+    # Each taken name rules out at most one suffix, so there is always a free
+    # name within this range.
     name = base
-    for i in range(2, len(srcs) + len(whl_libraries) + len(hub_whl_map) + 3):
-        if name not in srcs and name not in whl_libraries and name not in hub_whl_map:
+    taken = len(srcs) + len(whl_libraries) + len(hub_whl_map)
+    for i in range(2, taken + 3):
+        if (name not in srcs and
+            name not in whl_libraries and
+            name not in hub_whl_map):
             break
         name = "{}_{}".format(base, i)
     return name
