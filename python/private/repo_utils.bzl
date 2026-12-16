@@ -648,6 +648,18 @@ def _rename(mrctx, src, dest):
     if res.return_code != 0:
         fail("Failed to rename {} to {}: {}".format(src, dest, res.stderr))
 
+def _platform_key(os_name, arch):
+    """Returns the `{os}_{arch}` name of a platform, e.g. `linux_x86_64`.
+
+    Args:
+        os_name: {type}`str` the OS name.
+        arch: {type}`str` the CPU name.
+
+    Returns:
+        {type}`str` the platform key.
+    """
+    return "{}_{}".format(os_name, arch)
+
 repo_utils = struct(
     # keep sorted
     execute_checked = _execute_checked,
@@ -662,6 +674,7 @@ repo_utils = struct(
     mkdir = _mkdir,
     mkdirs = _mkdirs,
     norm_path = _norm_path,
+    platform_key = _platform_key,
     relative_to = _relative_to,
     is_relative_to = _is_relative_to,
     rename = _rename,
