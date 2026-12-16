@@ -20,7 +20,12 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("//python/private/toolchains:shrubbery_toolchain.bzl", "get_shrubbery_tool")
-load("//python/private/zipapp:zipper_manifest.bzl", "map_zip_empty_filenames", "map_zip_runfiles")
+load(
+    "//python/private/zipapp:zipper_manifest.bzl",
+    "map_zip_empty_filenames",
+    "map_zip_runfiles",
+    "zipper_is_symlink",
+)
 load(":attr_builders.bzl", "attrb")
 load(
     ":attributes.bzl",
@@ -1237,7 +1242,23 @@ def _create_zip_file_with_bazel_zipper(ctx, *, output, zip_main, runfiles):
         allow_closure = True,
     )
 
+    label = ctx.label
+
     def map_zip_runfiles(file):
+        # Bazel's zipper reads through symlinks, so it can't store declared
+        # (relative) symlinks such as the venv interpreter of a py_binary in
+        # the runfiles. Fail with a clear message instead of a missing file
+        # error. This runs when the zip is built, not during analysis, so
+        # targets that don't build their zip are unaffected.
+        if zipper_is_symlink(file) == "1":
+            fail((
+                "Building the Python zip of {label} requires the exec tools " +
+                "toolchain with an exec runtime, because the runfiles " +
+                "contain the symlink {path}, which Bazel's zipper can't " +
+                "store. Register a `py_exec_tools_toolchain` (rules_python " +
+                "registers one with its toolchains unless " +
+                "--@rules_python//python/config_settings:exec_tools_toolchain=disabled)."
+            ).format(label = label, path = file.short_path))
         return (
             # NOTE: Use "+" for performance
             _get_zip_runfiles_path_legacy(file.short_path, workspace_name, legacy_external_runfiles) +
