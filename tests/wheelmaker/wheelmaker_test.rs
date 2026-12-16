@@ -1232,15 +1232,27 @@ fn test_merge_metadata_file() {
     let metadata_file = tmp.path().join("metadata.txt");
     fs::write(
         &metadata_file,
-        "Metadata-Version: 2.1\nName: mydist\nLicense: Apache 2.0\n\
-         Summary: Original summary\nClassifier: Topic :: Utilities\n",
+        concat!(
+            "Metadata-Version: 2.1\n",
+            "Name: mydist\n",
+            "License: Apache 2.0\n",
+            "Summary: Original summary\n",
+            "Classifier: Topic :: Utilities\n",
+        ),
     )
     .expect("metadata.txt should be writable");
     let merge_file = tmp.path().join("merge.txt");
     fs::write(
         &merge_file,
-        "Summary: Merged summary\nLicense-Expression: MIT\nKeywords: merged,\n  folded\n\
-         Classifier: Typing :: Typed\n\nMerged description body.\n",
+        concat!(
+            "Summary: Merged summary\n",
+            "License-Expression: MIT\n",
+            "Keywords: merged,\n",
+            "  folded\n",
+            "Classifier: Typing :: Typed\n",
+            "\n",
+            "Merged description body.\n",
+        ),
     )
     .expect("merge.txt should be writable");
 
@@ -1271,32 +1283,44 @@ fn test_merge_metadata_file() {
         .collect();
     assert_eq!(
         entries["mydist-0.0.1.dist-info/METADATA"].text(),
-        "Metadata-Version: 2.4\n\
-         Name: mydist\n\
-         Summary: Merged summary\n\
-         Classifier: Topic :: Utilities\n\
-         License-Expression: MIT\n\
-         Keywords: merged, folded\n\
-         Classifier: Typing :: Typed\n\
-         Version: 0.0.1\n\
-         \n\
-         Merged description body.\n\n"
+        concat!(
+            "Metadata-Version: 2.4\n",
+            "Name: mydist\n",
+            "Summary: Merged summary\n",
+            "Classifier: Topic :: Utilities\n",
+            "License-Expression: MIT\n",
+            "Keywords: merged, folded\n",
+            "Classifier: Typing :: Typed\n",
+            "Version: 0.0.1\n",
+            "\n",
+            "Merged description body.\n",
+            "\n",
+        )
     );
 }
 
 #[test]
 fn test_merge_metadata_drops_duplicate_multi_use_fields() {
     let (merged, body) = merge_metadata(
-        "Metadata-Version: 2.1\nName: mydist\nClassifier: Typing :: Typed\n\
-         License-File: MIT.txt\n",
+        concat!(
+            "Metadata-Version: 2.1\n",
+            "Name: mydist\n",
+            "Classifier: Typing :: Typed\n",
+            "License-File: MIT.txt\n",
+        ),
         "License-File: MIT.txt\nlicense-file: NOTICE\nClassifier: Typing :: Typed\n",
     )
     .expect("metadata should merge");
 
     assert_eq!(
         merged,
-        "Metadata-Version: 2.4\nName: mydist\nClassifier: Typing :: Typed\n\
-         License-File: MIT.txt\nlicense-file: NOTICE\n"
+        concat!(
+            "Metadata-Version: 2.4\n",
+            "Name: mydist\n",
+            "Classifier: Typing :: Typed\n",
+            "License-File: MIT.txt\n",
+            "license-file: NOTICE\n",
+        )
     );
     assert_eq!(body, None);
 }
@@ -1313,4 +1337,43 @@ fn test_merge_metadata_keeps_newer_metadata_version() {
         merged,
         "Metadata-Version: 2.5\nName: mydist\nLicense-File: MIT.txt\n"
     );
+}
+
+#[test]
+fn test_name_and_version_are_rewritten() {
+    let tmp = TempDir::new("rewrite_name_version");
+    let out_whl = tmp.path().join("out.whl");
+    for (metadata, want) in [
+        (
+            "Metadata-Version: 2.1\nname: other\nversion: 9\n",
+            "Metadata-Version: 2.1\nName: mydist\nVersion: 1.0.0\n\nUNKNOWN\n",
+        ),
+        (
+            "Metadata-Version: 2.1\n",
+            "Metadata-Version: 2.1\nName: mydist\nVersion: 1.0.0\n\nUNKNOWN\n",
+        ),
+    ] {
+        let metadata_file = tmp.path().join("metadata.txt");
+        fs::write(&metadata_file, metadata).expect("metadata.txt should be writable");
+        assert_eq!(
+            run_cli([
+                "--name",
+                "mydist",
+                "--version",
+                "1.0.0",
+                "--out",
+                out_whl.to_str().expect("out_whl path should be UTF-8"),
+                "--metadata_file",
+                metadata_file
+                    .to_str()
+                    .expect("metadata_file path should be UTF-8"),
+            ]),
+            ExitCode::SUCCESS
+        );
+        let entries: HashMap<String, ParsedZipEntry> = read_zip_entries(&out_whl)
+            .into_iter()
+            .map(|e| (e.name.clone(), e))
+            .collect();
+        assert_eq!(entries["mydist-1.0.0.dist-info/METADATA"].text(), want);
+    }
 }

@@ -654,6 +654,41 @@ def _test_extra_distinfo_files_dest_impl(env, target):
 
 _tests.append(_test_extra_distinfo_files_dest)
 
+def _test_metadata_fields_keep_generated_names(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        summary = "old summary",
+        metadata_fields = {
+            "name": ["other"],
+            "summary": ["new summary"],
+            "version": ["9.9.9"],
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_metadata_fields_keep_generated_names_impl,
+        target = name + "_subject",
+    )
+
+def _test_metadata_fields_keep_generated_names_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+
+    # `Name` and `Version` come from the attributes, and overrides keep the
+    # generated spelling of the field name.
+    action.content().split("\n").contains_exactly([
+        "Metadata-Version: 2.1",
+        "Name: mydist_test_metadata_fields_keep_generated_names",
+        "Summary: new summary",
+        "",
+    ])
+
+_tests.append(_test_metadata_fields_keep_generated_names)
+
 def py_wheel_test_suite(name):
     test_suite(
         name = name,

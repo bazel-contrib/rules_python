@@ -407,6 +407,7 @@ _LICENSES_DIR = "licenses/"
 
 # LINT.IfChange(single_use_metadata_fields)
 _SINGLE_USE_METADATA_FIELDS = {
+    # keep-sorted start
     "author": True,
     "author-email": True,
     "description-content-type": True,
@@ -422,6 +423,7 @@ _SINGLE_USE_METADATA_FIELDS = {
     "requires-python": True,
     "summary": True,
     "version": True,
+    # keep-sorted end
 }
 # LINT.ThenChange(
 #     //crates/wheelmaker/src/lib.rs:single_use_metadata_fields,
@@ -667,9 +669,9 @@ def _py_wheel_impl(ctx):
     metadata_version = "2.1"
     if ctx.attr.license_expression or license_files:
         metadata_version = "2.4"
-    for k in ctx.attr.metadata_fields.keys():
+    for k, values in ctx.attr.metadata_fields.items():
         kl = k.lower()
-        if kl in ("license-expression", "license-file"):
+        if values and kl in ("license-expression", "license-file"):
             metadata_version = "2.4"
 
     single_use = {}
@@ -773,10 +775,17 @@ def _py_wheel_impl(ctx):
     # Process metadata_fields
     for key, values in ctx.attr.metadata_fields.items():
         kl = key.lower()
+        if kl in ("name", "version"):
+            # Always taken from the `distribution` and `version` attributes.
+            continue
         if kl in _SINGLE_USE_METADATA_FIELDS:
-            if values:
-                val = ", ".join(values) if kl == "keywords" else values[0]
-                single_use[kl] = (key, val)
+            if not values:
+                continue
+            if kl in single_use:
+                # Keep the generated spelling of the field name.
+                key = single_use[kl][0]
+            val = ", ".join(values) if kl == "keywords" else values[0]
+            single_use[kl] = (key, val)
         else:
             for val in values:
                 multi_use.append((key, val))
@@ -795,11 +804,8 @@ def _py_wheel_impl(ctx):
             multi_use.append(("License-File", license_file))
 
     metadata_lines = []
-    if "metadata-version" in single_use:
-        k, v = single_use.pop("metadata-version")
-        metadata_lines.append("%s: %s" % (k, v))
-    if "name" in single_use:
-        k, v = single_use.pop("name")
+    for kl in ("metadata-version", "name"):
+        k, v = single_use.pop(kl)
         metadata_lines.append("%s: %s" % (k, v))
 
     for k, v in single_use.values():

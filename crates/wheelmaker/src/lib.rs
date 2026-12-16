@@ -465,20 +465,19 @@ pub fn merge_metadata(base: &str, merge_text: &str) -> Result<(String, Option<St
     let has_metadata_version = merge_single_use
         .iter()
         .any(|(k, _)| k == "metadata-version");
-    let mut base_version: Vec<u32> = Vec::new();
-    for (key, value) in &base_headers {
-        if key.eq_ignore_ascii_case("metadata-version") {
-            base_version = metadata_version_parts(value)?;
+    if merge_has_pep639 && !has_metadata_version {
+        let mut base_version: Vec<u32> = Vec::new();
+        for (key, value) in &base_headers {
+            if key.eq_ignore_ascii_case("metadata-version") {
+                base_version = metadata_version_parts(value)?;
+            }
         }
-    }
-    if merge_has_pep639
-        && !has_metadata_version
-        && base_version.as_slice() < PEP639_METADATA_VERSION
-    {
-        merge_single_use.push((
-            "metadata-version".to_string(),
-            ("Metadata-Version".to_string(), "2.4".to_string()),
-        ));
+        if base_version.as_slice() < PEP639_METADATA_VERSION {
+            merge_single_use.push((
+                "metadata-version".to_string(),
+                ("Metadata-Version".to_string(), "2.4".to_string()),
+            ));
+        }
     }
 
     let mut result: Vec<(String, String)> = Vec::new();
@@ -496,7 +495,8 @@ pub fn merge_metadata(base: &str, merge_text: &str) -> Result<(String, Option<St
             continue;
         }
         match merge_single_use.iter().find(|(k, _)| *k == key_lower) {
-            Some((_, entry)) => result.push(entry.clone()),
+            // Keep the base spelling of the field name.
+            Some((_, (_, merged_value))) => result.push((key, merged_value.clone())),
             None => result.push((key, value)),
         }
         seen_single_use.insert(key_lower);
@@ -1115,8 +1115,9 @@ impl WheelMaker {
     /// See <https://peps.python.org/pep-0566/> and
     /// <https://packaging.python.org/en/latest/specifications/core-metadata/>.
     pub fn format_metadata(&self, metadata: &str, description: Option<&str>) -> Result<String> {
-        let name_re = Regex::new(r"(?m)^Name: .*$")?;
-        let version_re = Regex::new(r"(?m)^Version: .*$\r?\n?")?;
+        // Field names are case-insensitive.
+        let name_re = Regex::new(r"(?im)^Name: .*$")?;
+        let version_re = Regex::new(r"(?im)^Version: .*$\r?\n?")?;
         let replacement = format!("Name: {}", self.name);
         let metadata = metadata.trim_end();
         let with_name = if name_re.is_match(metadata) {

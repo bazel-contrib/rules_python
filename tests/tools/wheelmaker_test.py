@@ -1,6 +1,7 @@
 import io
 import tempfile
 import unittest
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -294,6 +295,62 @@ class MergeMetadataTest(unittest.TestCase):
         self.assertEqual(
             merged,
             "Metadata-Version: 2.5\nName: mydist\nLicense-File: MIT.txt\n",
+        )
+
+
+class AddMetadataTest(unittest.TestCase):
+    def test_name_and_version_are_rewritten(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            metadata = tmp_dir / "METADATA"
+            metadata.write_text("Metadata-Version: 2.1\nname: other\nversion: 9\n")
+            input_list = tmp_dir / "inputs.txt"
+            input_list.write_text("")
+            out_whl = tmp_dir / "out.whl"
+            wheelmaker.main(
+                [
+                    "wheelmaker",
+                    "--name=mydist",
+                    "--version=1.0.0",
+                    f"--out={out_whl}",
+                    f"--name_file={tmp_dir / 'name.txt'}",
+                    f"--metadata_file={metadata}",
+                    f"--input_file_list={input_list}",
+                ]
+            )
+            with zipfile.ZipFile(out_whl) as zf:
+                got = zf.read("mydist-1.0.0.dist-info/METADATA").decode("utf-8")
+
+        self.assertEqual(
+            got,
+            "Metadata-Version: 2.1\nName: mydist\nVersion: 1.0.0\n\nUNKNOWN\n",
+        )
+
+    def test_name_is_appended_when_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            metadata = tmp_dir / "METADATA"
+            metadata.write_text("Metadata-Version: 2.1\n")
+            input_list = tmp_dir / "inputs.txt"
+            input_list.write_text("")
+            out_whl = tmp_dir / "out.whl"
+            wheelmaker.main(
+                [
+                    "wheelmaker",
+                    "--name=mydist",
+                    "--version=1.0.0",
+                    f"--out={out_whl}",
+                    f"--name_file={tmp_dir / 'name.txt'}",
+                    f"--metadata_file={metadata}",
+                    f"--input_file_list={input_list}",
+                ]
+            )
+            with zipfile.ZipFile(out_whl) as zf:
+                got = zf.read("mydist-1.0.0.dist-info/METADATA").decode("utf-8")
+
+        self.assertEqual(
+            got,
+            "Metadata-Version: 2.1\nName: mydist\nVersion: 1.0.0\n\nUNKNOWN\n",
         )
 
 
