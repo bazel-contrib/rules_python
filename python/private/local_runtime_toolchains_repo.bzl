@@ -14,7 +14,8 @@
 
 """Create a repository to hold a local Python toolchain definitions."""
 
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":envvars.bzl", "envvars")
+load(":repo_utils.bzl", "repo_utils")
 load(":text_util.bzl", "render")
 
 _TOOLCHAIN_TEMPLATE = """
@@ -189,7 +190,7 @@ instead of `config_settings`.
         ),
         "_rule_name": attr.string(default = "local_toolchains_repo"),
     },
-    environ = [REPO_DEBUG_ENV_VAR],
+    environ = [envvars.REPO_DEBUG],
 )
 
 def _format_toolchains_for_logging(rctx):

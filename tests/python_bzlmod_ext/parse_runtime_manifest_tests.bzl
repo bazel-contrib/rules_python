@@ -4,7 +4,7 @@ load("@bazel_skylib//lib:structs.bzl", "structs")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
-load("//python/private:pbs_manifest.bzl", "parse_filename", "parse_runtime_manifest")  # buildifier: disable=bzl-visibility
+load("//python/private:pbs_manifest.bzl", "is_astral_static_libpython_build", "parse_filename", "parse_runtime_manifest")  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -97,6 +97,47 @@ def _test_parse_filename_baseline_impl(env, target):
 
 _tests.append(_test_parse_filename_baseline)
 
+def _test_is_astral_static_libpython_build(name):
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_subject",
+    )
+    analysis_test(
+        name = name,
+        target = name + "_subject",
+        impl = _test_is_astral_static_libpython_build_impl,
+    )
+
+def _test_is_astral_static_libpython_build_impl(env, target):
+    _ = target  # @unused
+
+    github_url = "https://github.com/astral-sh/python-build-standalone/releases/download/20250517/archive.tar.gz"
+    mirror_url = "https://releases.astral.sh/github/python-build-standalone/releases/download/20250517/archive.tar.gz"
+    cutoff_filename = "cpython-3.13.4+20250517-x86_64-unknown-linux-gnu-install_only.tar.gz"
+
+    env.expect.that_bool(is_astral_static_libpython_build(
+        [github_url],
+        cutoff_filename,
+    )).equals(True)
+    env.expect.that_bool(is_astral_static_libpython_build(
+        [mirror_url],
+        cutoff_filename,
+    )).equals(True)
+    env.expect.that_bool(is_astral_static_libpython_build(
+        [github_url],
+        "cpython-3.13.3+20250516-x86_64-unknown-linux-gnu-install_only.tar.gz",
+    )).equals(False)
+    env.expect.that_bool(is_astral_static_libpython_build(
+        ["https://example.com/20250604/archive.tar.gz"],
+        cutoff_filename,
+    )).equals(False)
+    env.expect.that_bool(is_astral_static_libpython_build(
+        [github_url],
+        "custom-python.tar.gz",
+    )).equals(False)
+
+_tests.append(_test_is_astral_static_libpython_build)
+
 def _test_parse_runtime_manifest(name):
     """Sets up the manifest file parsing test.
 
@@ -140,21 +181,6 @@ ce18fdfd47c66830a40ea9b9e314a14b1636bbfd684501bc5ca1fc6d55a7933f  https://exampl
     })
 
     env.expect.that_dict(structs.to_dict(parsed[2])).contains_exactly({
-        "arch": "x86_64",
-        "archive_flavor": "full",
-        "build_flavor": "lto",
-        "build_version": "20260414",
-        "freethreaded": False,
-        "libc": "musl",
-        "location": "https://example.com/cpython-3.10.20+20260414-x86_64_v2-unknown-linux-musl-lto-full.tar.zst",
-        "microarch": "v2",
-        "os": "linux",
-        "python_version": "3.10.20",
-        "sha256": "ce18fdfd47c66830a40ea9b9e314a14b1636bbfd684501bc5ca1fc6d55a7933f",
-        "vendor": "unknown",
-    })
-
-    env.expect.that_dict(structs.to_dict(parsed[3])).contains_exactly({
         "arch": "aarch64",
         "archive_flavor": "full",
         "build_flavor": "pgo+lto",
@@ -169,7 +195,52 @@ ce18fdfd47c66830a40ea9b9e314a14b1636bbfd684501bc5ca1fc6d55a7933f  https://exampl
         "vendor": "apple",
     })
 
+    env.expect.that_dict(structs.to_dict(parsed[3])).contains_exactly({
+        "arch": "x86_64",
+        "archive_flavor": "full",
+        "build_flavor": "lto",
+        "build_version": "20260414",
+        "freethreaded": False,
+        "libc": "musl",
+        "location": "https://example.com/cpython-3.10.20+20260414-x86_64_v2-unknown-linux-musl-lto-full.tar.zst",
+        "microarch": "v2",
+        "os": "linux",
+        "python_version": "3.10.20",
+        "sha256": "ce18fdfd47c66830a40ea9b9e314a14b1636bbfd684501bc5ca1fc6d55a7933f",
+        "vendor": "unknown",
+    })
+
 _tests.append(_test_parse_runtime_manifest)
+
+def _test_parse_runtime_manifest_ranks_debug_last(name):
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_subject",
+    )
+    analysis_test(
+        name = name,
+        target = name + "_subject",
+        impl = _test_parse_runtime_manifest_ranks_debug_last_impl,
+    )
+
+def _test_parse_runtime_manifest_ranks_debug_last_impl(env, target):
+    _ = target  # @unused
+    content = """
+1111111111111111111111111111111111111111111111111111111111111111  cpython-3.11.18+20261026-ppc64le-unknown-linux-gnu-debug-full.tar.zst
+2222222222222222222222222222222222222222222222222222222222222222  cpython-3.14.10+20261026-armv7-unknown-linux-gnueabi-freethreaded+debug-full.tar.zst
+3333333333333333333333333333333333333333333333333333333333333333  cpython-3.14.10+20261026-armv7-unknown-linux-gnueabi-freethreaded+pgo+lto-full.tar.zst
+4444444444444444444444444444444444444444444444444444444444444444  cpython-3.11.18+20261026-ppc64le-unknown-linux-gnu-pgo+lto-full.tar.zst
+"""
+    parsed = parse_runtime_manifest(content)
+    got_locations = [entry.location for entry in parsed]
+    env.expect.that_collection(got_locations).contains_exactly([
+        "cpython-3.14.10+20261026-armv7-unknown-linux-gnueabi-freethreaded+pgo+lto-full.tar.zst",
+        "cpython-3.11.18+20261026-ppc64le-unknown-linux-gnu-pgo+lto-full.tar.zst",
+        "cpython-3.11.18+20261026-ppc64le-unknown-linux-gnu-debug-full.tar.zst",
+        "cpython-3.14.10+20261026-armv7-unknown-linux-gnueabi-freethreaded+debug-full.tar.zst",
+    ]).in_order()
+
+_tests.append(_test_parse_runtime_manifest_ranks_debug_last)
 
 def parse_runtime_manifest_test_suite(name):
     """Defines the test suite for manifest parsing.

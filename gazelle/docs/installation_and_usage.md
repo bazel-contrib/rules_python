@@ -113,15 +113,20 @@ gazelle_python_manifest(
     # python libraries are loaded in BUILD files.
     pip_repository_name = "pip",
 
-    # This should point to wherever we declare our python dependencies
-    # (the same as what we passed to the modules_mapping rule in WORKSPACE)
+    # This should point to the lockfile for our Python dependencies.
     # This argument is optional. If provided, the `.test` target is very
     # fast because it just has to check an integrity field. If not provided,
     # the integrity field is not added to the manifest which can help avoid
     # merge conflicts in large repos.
-    requirements = "//:requirements_lock.txt",
+    # `lockfiles` accepts one file or a list, including a `uv.lock` file.
+    lockfiles = "//:uv.lock",
 )
 ```
+
+:::{versionchanged} 2.4.0
+The `requirements` argument is deprecated in favor of `lockfiles`, which can
+refer to any dependency lockfile, including `uv.lock`.
+:::
 
 Finally, you create a target that you'll invoke to run the Gazelle tool
 with the `rules_python` extension included. This typically goes in your root
@@ -200,6 +205,35 @@ py_test(
 You can control the naming convention for test targets using the
 {term}`# gazelle:python_test_naming_convention value` directive.
 
+
+(gazelle-pytest-plugins)=
+#### Pytest plugins
+
+Gazelle resolves module-level `pytest_plugins` declarations into dependencies in
+tests, root conftests, and reusable plugin modules:
+
+```python
+pytest_plugins = ["myapp.testing.database", "myapp.testing.http"]
+```
+
+Literal strings, lists, and tuples are supported, including annotated assignments
+and pytest's comma-separated string form. Existing resolution directives and
+dependency-ignore annotations apply as they do to normal imports.
+Built-in plugin aliases such as `pytester`, `capture`, and `logging` resolve to
+their `_pytest` modules from the pytest distribution. Ignores and resolution
+overrides still match the declared alias. Ordinary imports are not remapped.
+
+Conditional declarations are included conservatively. Function/class-local
+declarations are ignored. Literal entries in mixed lists are resolved, but dynamic
+values, bytes, f-strings, and named Unicode escapes are not evaluated; use
+{ref}`annotation-include-dep` for their dependencies. This does not change pytest's
+invocation-wide plugin registration or its restriction on non-root conftests.
+
+Set the {term}`# gazelle:python_resolve_pytest_plugins bool` directive to `false`
+to turn this off for a package and its subpackages.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
 
 ### Binaries
 

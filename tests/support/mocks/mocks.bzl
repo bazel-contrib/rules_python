@@ -18,6 +18,10 @@ def _path_new(path, mock_files = None):
         _path = path,
     )
 
+def _path_str(x):
+    """Return the path string of a `string`, `Label` or mock path argument."""
+    return x._path if hasattr(x, "_path") else str(x)
+
 def _file_new(short_path, *, path = None, is_source = True, owner = None):
     """Create a mock File object.
 
@@ -102,9 +106,20 @@ def _module_new(name, *, is_root = False, **tags):
         is_root = is_root,
     )
 
+_RULES_PYTHON_REPO_NAME = Label("//:MODULE.bazel").repo_name
+
+def _fail_on_rules_python_file(x):
+    # Reading or taking the path of a file of @rules_python by Label makes
+    # --experimental_remote_repo_contents_cache materialize the whole repo.
+    # https://github.com/bazelbuild/bazel/pull/31493 avoids this for reads.
+    if (type(x) == "Label" and x.repo_name == _RULES_PYTHON_REPO_NAME and
+        (x.package + "/").startswith("python/")):
+        fail("module_ctx must not read files of @rules_python: " + str(x))
+
 def _mctx_read(self, x, watch = None):
     _ = watch  # @unused
-    path_str = x._path if hasattr(x, "_path") else str(x)
+    _fail_on_rules_python_file(x)
+    path_str = _path_str(x)
     if path_str in self.mock_files:
         return self.mock_files[path_str]
     for k, v in self.mock_files.items():
@@ -113,20 +128,21 @@ def _mctx_read(self, x, watch = None):
     fail("File not found in mock_files: " + path_str)
 
 def _mctx_path(self, x):
-    return _path_new(str(x), self.mock_files)
+    _fail_on_rules_python_file(x)
+    return _path_new(_path_str(x), self.mock_files)
 
 def _get_download_file_name(url, output = ""):
     """Compute the download file name.
 
     Args:
         url: {type}`string` The URL being downloaded.
-        output: {type}`string` The explicit output path, if any.
+        output: {type}`string | MockPath` The explicit output path, if any.
 
     Returns:
         {type}`string` The file name.
     """
     if output:
-        return str(output)
+        return _path_str(output)
     return str(url).split("?")[0].split("/")[-1]
 
 def _mctx_download(
@@ -265,7 +281,7 @@ def _mctx_new(
     return self
 
 def _rctx_read(self, x):
-    path_str = x._path if hasattr(x, "_path") else str(x)
+    path_str = _path_str(x)
     if path_str not in self.mock_files:
         fail("File not found in mock_files: " + path_str)
 
@@ -285,7 +301,7 @@ def _rctx_read(self, x):
     return val
 
 def _rctx_path(self, x):
-    return _path_new(str(x), self.mock_files)
+    return _path_new(_path_str(x), self.mock_files)
 
 def _rctx_file(self, path, content = "", executable = True, legacy_utf8 = True):
     _ = executable, legacy_utf8  # @unused
@@ -440,7 +456,18 @@ def _rctx_execute(
         custom_reporter,
     )  # @unused
     self.execute_calls.append(arguments)
-    return struct(return_code = 0, stdout = "", stderr = "")
+    if self.mock_execute_return_code_fn:
+        return_code = self.mock_execute_return_code_fn(arguments)
+    else:
+        return_code = 0
+    return struct(
+        # int: Exit status of the executed command.
+        return_code = return_code,
+        # str: Captured standard output.
+        stdout = "",
+        # str: Captured standard error.
+        stderr = "",
+    )
 
 def _rctx_symlink(self, target, link_name):
     self.mock_files[str(link_name)] = {"target": str(target), "type": "symlink"}
@@ -452,6 +479,7 @@ def _rctx_new(
         mock_which = None,
         mock_downloads = None,
         mock_extracts = None,
+        mock_execute_return_code_fn = None,
         os_name = "linux",
         arch_name = "x86_64"):
     """Create a mock repository_ctx object.
@@ -467,6 +495,8 @@ def _rctx_new(
             url to string or callable.
         mock_extracts: {type}`dict[string, dict[string, string]]` Dict mapping
             downloaded filename to a dict of extracted filename to content.
+        mock_execute_return_code_fn: {type}`callable | None` Called with the
+            `execute` arguments to get the return code; 0 if unset.
         os_name: {type}`string` The OS name.
         arch_name: {type}`string` The architecture name.
 
@@ -486,6 +516,9 @@ def _rctx_new(
         mock_which = mock_which,
         mock_downloads = mock_downloads,
         mock_extracts = mock_extracts,
+        # callable | None: Optional callback taking execute args and returning
+        # an int exit status.
+        mock_execute_return_code_fn = mock_execute_return_code_fn,
         execute_calls = [],
         report_progress_calls = [],
         attr = struct(**attr),
@@ -511,6 +544,7 @@ def _rctx_new(
         ),
         execute = lambda *a, **k: _rctx_execute(self, *a, **k),
         symlink = lambda *a, **k: _rctx_symlink(self, *a, **k),
+        watch = lambda *a, **k: None,
         report_progress = lambda *a, **k: _mrctx_report_progress(self, *a, **k),
     )
 
@@ -556,6 +590,22 @@ def _glob_new():
         glob = _glob_fn,
     )
 
+def _repo_new():
+    """Create a mock repository rule object.
+
+    Returns:
+        {type}`MockRepo` A struct with a `calls` list and a `rule` function.
+    """
+    calls = []
+
+    def _repo_fn(**kwargs):
+        calls.append(kwargs)
+
+    return struct(
+        calls = calls,
+        rule = _repo_fn,
+    )
+
 def _select_new(value, no_match_error = None):
     """A mock select function that returns the value.
 
@@ -577,6 +627,7 @@ mocks = struct(
     module = _module_new,
     path = _path_new,
     rctx = _rctx_new,
+    repo = _repo_new,
     select = _select_new,
     tag = _tag_new,
 )

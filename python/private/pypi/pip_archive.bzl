@@ -2,12 +2,14 @@
 
 load("//python/private:auth.bzl", "get_auth")
 load("//python/private:envsubst.bzl", "envsubst")
+load("//python/private:envvars.bzl", "envvars")
 load("//python/private:is_standalone_interpreter.bzl", "is_standalone_interpreter")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load(":attrs.bzl", "ATTRS", "use_isolated")
 load(":deps.bzl", "all_repo_names", "record_files")
 load(":patch_and_extract_whl.bzl", "patch_and_extract_whl")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
+load(":sdist_requirement.bzl", "local_sdist_requirement")
 load(":urllib.bzl", "urllib")
 load(":whl_archive.bzl", "whl_archive_attrs")
 
@@ -246,6 +248,7 @@ def _pip_archive_impl(rctx):
     logger = repo_utils.logger(rctx)
 
     sdist_filename = None
+    requirement = rctx.attr.requirement
     extra_pip_args = []
     extra_pip_args.extend(rctx.attr.extra_pip_args)
     if rctx.attr.urls and rctx.attr.filename:
@@ -282,6 +285,13 @@ def _pip_archive_impl(rctx):
         else:
             sdist_filename = filename
 
+            # A direct reference has to be to the file that is downloaded
+            # above, otherwise `pip` downloads it from the URL once more.
+            requirement = local_sdist_requirement(
+                requirement,
+                str(rctx.path(filename)),
+            )
+
             # It is an sdist and we need to tell PyPI to use a file in this directory
             # and, allow getting build dependencies from PYTHONPATH, which we
             # setup in this repository rule, but still download any necessary
@@ -300,7 +310,7 @@ def _pip_archive_impl(rctx):
         "-m",
         "python.private.pypi.whl_installer.wheel_installer",
         "--requirement",
-        rctx.attr.requirement,
+        requirement,
     ]
     args = _parse_optional_attrs(rctx, args, extra_pip_args)
 
@@ -338,7 +348,13 @@ def _pip_archive_impl(rctx):
     patch_and_extract_whl(rctx, whl_path = whl_path, logger = logger, sdist_filename = sdist_filename)
 
 # NOTE @aignas 2024-03-21: The usage of dict({}, **common) ensures that all args to `dict` are unique
-_attrs = whl_archive_attrs | {
+pip_archive_attrs = {
+    k: v
+    for k, v in whl_archive_attrs.items()
+    # Only the whl_file parameter is unusable in the pip_archive rule. the rest can be
+    # reused.
+    if k != "whl_file"
+} | {
     k: ATTRS[k]
     for k in [
         # used for pulling deps with pip
@@ -353,30 +369,37 @@ _attrs = whl_archive_attrs | {
         "timeout",
     ]
 } | {
-    "_python_path_entries": attr.label_list(
-        # Get the root directory of these rules and keep them as a default attribute
-        # in order to avoid unnecessary repository fetching restarts.
-        #
-        # This is very similar to what was done in https://github.com/bazelbuild/rules_go/pull/3478
-        default = [
-            Label("//:BUILD.bazel"),
-        ] + [
-            # Includes all the external dependencies from repositories.bzl
-            Label("@" + repo + "//:BUILD.bazel")
-            for repo in all_repo_names
-        ],
-    ),
-    "_python_srcs": attr.label_list(
-        # Used as a default value in a rule to ensure we fetch the dependencies.
-        default = [
-            Label("//python/private/pypi/whl_installer:wheel_installer.py"),
-            Label("//python/private/pypi/whl_installer:arguments.py"),
-        ] + record_files.values(),
+    "requirement": attr.string(
+        mandatory = True,
+        doc = """
+Python requirement string describing the package to download or build with
+`pip`.
+""",
     ),
 }
 
 pip_archive = repository_rule(
-    attrs = _attrs | {
+    attrs = pip_archive_attrs | {
+        "_python_path_entries": attr.label_list(
+            # Get the root directory of these rules and keep them as a default attribute
+            # in order to avoid unnecessary repository fetching restarts.
+            #
+            # This is very similar to what was done in https://github.com/bazelbuild/rules_go/pull/3478
+            default = [
+                Label("//:BUILD.bazel"),
+            ] + [
+                # Includes all the external dependencies from repositories.bzl
+                Label("@" + repo + "//:BUILD.bazel")
+                for repo in all_repo_names
+            ],
+        ),
+        "_python_srcs": attr.label_list(
+            # Used as a default value in a rule to ensure we fetch the dependencies.
+            default = [
+                Label("//python/private/pypi/whl_installer:wheel_installer.py"),
+                Label("//python/private/pypi/whl_installer:arguments.py"),
+            ] + record_files.values(),
+        ),
         "_rule_name": attr.string(default = "pip_archive"),
     },
     doc = """
@@ -392,10 +415,15 @@ wheel contents without building an `sdist` first.
 The whl-only pure Starlark operations have been refactored into {obj}`whl_archive` and the
 previously named {obj}`whl_library` repository became renamed to `pip_archive`.
 :::
+
+:::{versionchanged} VERSION_NEXT_PATCH
+Direct URL source distributions are built from the Bazel-downloaded archive so
+downloader configuration and credential helpers apply.
+:::
 """,
     implementation = _pip_archive_impl,
     environ = [
-        "RULES_PYTHON_PIP_ISOLATED",
-        REPO_DEBUG_ENV_VAR,
+        envvars.PIP_ISOLATED,
+        envvars.REPO_DEBUG,
     ],
 )

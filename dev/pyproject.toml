@@ -1,6 +1,7 @@
 [project]
 name = "rules_python_dev"
 version = "0.0.0"
+requires-python = ">=3.10"
 
 dependencies = [
     # NOTE: This is only used as input to create the resolved requirements.txt
@@ -11,6 +12,8 @@ dependencies = [
     "sphinx_rtd_theme >=2.0", # uv insists on downgrading for some reason
     "readthedocs-sphinx-ext",
     "absl-py",
+    # Used to test the coverage collection with coverage from a PyPI hub.
+    "coverage",
     "typing-extensions",
     "sphinx-reredirects",
     "pefile",
@@ -18,6 +21,7 @@ dependencies = [
     "macholib",
     "markupsafe",
     "pytest",
-    "pytest-bazel",
+    # >=1.0.0 for built-in test sharding and non-sandbox rootdir fixes.
+    "pytest-bazel>=1.0.0",
     "pytest-mock",
 ]

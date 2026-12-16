@@ -15,7 +15,8 @@
 """Create a repository for a locally installed Python runtime."""
 
 load(":enum.bzl", "enum")
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":envvars.bzl", "envvars")
+load(":repo_utils.bzl", "repo_utils")
 
 # buildifier: disable=name-conventions
 _OnFailure = enum(
@@ -169,7 +170,7 @@ def _local_runtime_repo_impl(rctx):
     # appropriate path.
     interpreter_path = info["base_executable"]
 
-    # NOTE: Keep in sync with recursive glob in define_local_runtime_toolchain_impl
+    # LINT.IfChange(include_path)
     include_path = rctx.path(info["include"])
 
     # The reported include path may not exist, and watching a non-existant
@@ -185,6 +186,7 @@ def _local_runtime_repo_impl(rctx):
     # appear as part of this repo.
     logger.debug(lambda: "Symlinking {} to include".format(include_path))
     rctx.symlink(include_path, "include")
+    # LINT.ThenChange(//python/private/local_runtime_repo_setup.bzl:includes)
 
     rctx.report_progress("Symlinking external Python shared libraries")
 
@@ -311,7 +313,7 @@ How to handle errors when trying to automatically determine settings.
         ),
         "_rule_name": attr.string(default = "local_runtime_repo"),
     },
-    environ = ["PATH", REPO_DEBUG_ENV_VAR, "DEVELOPER_DIR", "XCODE_VERSION"],
+    environ = ["PATH", envvars.REPO_DEBUG, "DEVELOPER_DIR", "XCODE_VERSION"],
 )
 
 def _find_python_exe_from_target(rctx):

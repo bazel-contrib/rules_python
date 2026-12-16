@@ -27,6 +27,14 @@ def _make_server_on_free_port(app):
 class UvLockIntegrationTest(runner.TestCase):
     def setUp(self):
         super().setUp()
+        # The tests edit and regenerate these, and `bazel run` writes the
+        # lock files into the workspace.
+        self.make_workspace_files_writable(
+            "pyproject.toml",
+            "requirements.txt",
+            "requirements_expected.txt",
+            "uv.lock",
+        )
 
         self.username = "testuser"
         self.password = uuid.uuid4().hex
@@ -185,6 +193,85 @@ class UvLockIntegrationTest(runner.TestCase):
         self.assertIn("my-local-pkg", contents)
         self.assertIn("--hash=sha256:", contents)
 
+    def _run_cached_lock(self, target, *args, check=True):
+        return self.run_bazel(
+            "run",
+            target,
+            "--",
+            "--default-index=" + self.server_url + "/simple/",
+            *args,
+            check=check,
+        )
+
+    def test_run_reuses_cache_offline(self):
+        for target, filename in (
+            ("//:requirements.run", "requirements.txt"),
+            ("//:project_lock.run", "uv.lock"),
+        ):
+            with self.subTest(target=target):
+                self.bazel_env["UV_CACHE_DIR"] = str(
+                    self.test_tmp_dir / (Path(filename).name + ".cache")
+                )
+                output = self.repo_root / filename
+
+                output.unlink(missing_ok=True)
+                cold = self._run_cached_lock(target, "--offline", check=False)
+                self.assertNotEqual(cold.exit_code, 0, cold.describe())
+
+                self._run_cached_lock(target)
+                expected = output.read_text()
+                self.assertIn("my-local-pkg", expected)
+
+                output.unlink()
+                self._run_cached_lock(target, "--offline")
+                self.assertEqual(expected, output.read_text())
+
+                output.unlink()
+                bypass = self._run_cached_lock(
+                    target, "--offline", "--no-cache", check=False
+                )
+                self.assertNotEqual(bypass.exit_code, 0, bypass.describe())
+
+                self.bazel_env["UV_NO_CACHE"] = "true"
+                try:
+                    bypass_env = self._run_cached_lock(target, "--offline", check=False)
+                    self.assertNotEqual(bypass_env.exit_code, 0, bypass_env.describe())
+                finally:
+                    del self.bazel_env["UV_NO_CACHE"]
+
+    def test_project_lock_run_updates_existing_lock_in_workspace(self):
+        packages_dir = self.docroot / "packages"
+        wheel_data, _, wheel_name = _create_wheel_bytes("other-local-pkg", "1.0.0")
+        (packages_dir / wheel_name).write_bytes(wheel_data)
+
+        pyproject = self.repo_root / "pyproject.toml"
+        lock_file = self.repo_root / "uv.lock"
+        pyproject.write_text(
+            '[project]\nname = "uv_lock_test"\nversion = "0.0.0"\n'
+            'dependencies = ["my-local-pkg", "other-local-pkg"]\n'
+        )
+        lock_file.unlink(missing_ok=True)
+
+        # Generate the initial lockfile in the workspace with 1.0.0 of both packages.
+        self._run_cached_lock("//:project_lock.run")
+        self.assertTrue(lock_file.exists(), "uv.lock was not written to workspace")
+        initial_lock = lock_file.read_text()
+        self.assertIn('name = "my-local-pkg"\nversion = "1.0.0"', initial_lock)
+        self.assertIn('name = "other-local-pkg"\nversion = "1.0.0"', initial_lock)
+
+        # Publish 2.0.0 of both packages to the index.
+        for name in ("my-local-pkg", "other-local-pkg"):
+            wheel_data, _, wheel_name = _create_wheel_bytes(name, "2.0.0")
+            (packages_dir / wheel_name).write_bytes(wheel_data)
+
+        # Upgrade only my-local-pkg; other-local-pkg must stay pinned at 1.0.0.
+        self._run_cached_lock(
+            "//:project_lock.run", "--upgrade-package", "my-local-pkg"
+        )
+        updated_lock = lock_file.read_text()
+        self.assertIn('name = "my-local-pkg"\nversion = "2.0.0"', updated_lock)
+        self.assertIn('name = "other-local-pkg"\nversion = "1.0.0"', updated_lock)
+
     def test_lock_update_with_custom_index(self):
         self._assert_server_requires_auth()
         self._assert_simple_api_sha256()
@@ -231,9 +318,8 @@ class UvLockIntegrationTest(runner.TestCase):
         )
         self._assert_lock_file(result)
 
-        # Copy the generated lock file to the expected location. The inner
-        # Bazel workspace is writable because it is a temporary copy created
-        # by the integration test framework.
+        # Copy the generated lock file to the expected location; setUp()
+        # made it writable.
         generated = self.repo_root / "requirements.txt"
         expected = self.repo_root / "requirements_expected.txt"
         expected.write_text(generated.read_text())

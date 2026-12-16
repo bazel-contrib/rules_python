@@ -61,21 +61,32 @@ load("@stardoc_maven//:defs.bzl", stardoc_pinned_maven_install = "pinned_maven_i
 
 stardoc_pinned_maven_install()
 
+load("//python:repositories.bzl", "py_repositories", "python_register_multi_toolchains")
+
+# This needs to be called before the internal setup, because the repository
+# rules that it loads use the dependencies defined here.
+py_repositories()
+
 load("//:internal_dev_setup.bzl", "rules_python_internal_setup")
 
 rules_python_internal_setup()
 
 load("@pythons_hub//:versions.bzl", "PYTHON_VERSIONS")
-load("//python:repositories.bzl", "py_repositories", "python_register_multi_toolchains")
-
-py_repositories()
 
 python_register_multi_toolchains(
     name = "python",
-    default_version = "3.11",
+    default_version = "3.14",
     # Integration tests verify each version, so register all of them.
     python_versions = PYTHON_VERSIONS,
 )
+
+load("//python/uv:repositories.bzl", "uv_toolchains_manifest")
+
+uv_toolchains_manifest(name = "uv_manifest")
+
+load("@uv_manifest//:dist_manifest.bzl", "uv_register_toolchains")
+
+uv_register_toolchains(name = "uv")
 
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
@@ -112,7 +123,7 @@ load("@rules_python_gazelle_plugin//:deps.bzl", _py_gazelle_deps = "gazelle_deps
 _py_gazelle_deps()
 
 # This interpreter is used for various rules_python dev-time tools
-interpreter = "@python_3_11_9_host//:python"
+interpreter = "@python_3_14_4_host//:python"
 
 #####################
 # Install twine for our own runfiles wheel publishing.
@@ -123,9 +134,7 @@ load("@rules_python//python:pip.bzl", "pip_parse")
 pip_parse(
     name = "rules_python_publish_deps",
     python_interpreter_target = interpreter,
-    requirements_darwin = "//tools/publish:requirements_darwin.txt",
-    requirements_lock = "//tools/publish:requirements_linux.txt",
-    requirements_windows = "//tools/publish:requirements_windows.txt",
+    uv_lock = "//tools/publish:uv.lock",
 )
 
 load("@rules_python_publish_deps//:requirements.bzl", "install_deps")
@@ -135,7 +144,7 @@ install_deps()
 pip_parse(
     name = "pypiserver",
     python_interpreter_target = interpreter,
-    requirements_lock = "//examples/wheel:requirements_server.txt",
+    uv_lock = "//examples/wheel:uv.lock",
 )
 
 load("@pypiserver//:requirements.bzl", install_pypiserver = "install_deps", pypiserver_requirements = "all_requirements")
@@ -148,7 +157,7 @@ install_pypiserver()
 pip_parse(
     name = "dev_pip",
     python_interpreter_target = interpreter,
-    requirements_lock = "//dev:requirements.txt",
+    uv_lock = "//dev:uv.lock",
 )
 
 load("@dev_pip//:requirements.bzl", dev_pip_requirements = "all_requirements", docs_install_deps = "install_deps")
@@ -161,7 +170,7 @@ docs_install_deps()
 pip_parse(
     name = "pypi_alpha",
     python_interpreter_target = interpreter,
-    requirements_lock = "//tests/multi_pypi/alpha:requirements.txt",
+    uv_lock = "//tests/multi_pypi/alpha:uv.lock",
 )
 
 load("@pypi_alpha//:requirements.bzl", pypi_alpha_install_deps = "install_deps", pypi_alpha_requirements = "all_requirements")
@@ -171,7 +180,7 @@ pypi_alpha_install_deps()
 pip_parse(
     name = "pypi_beta",
     python_interpreter_target = interpreter,
-    requirements_lock = "//tests/multi_pypi/beta:requirements.txt",
+    uv_lock = "//tests/multi_pypi/beta:uv.lock",
 )
 
 load("@pypi_beta//:requirements.bzl", pypi_beta_install_deps = "install_deps", pypi_beta_requirements = "all_requirements")

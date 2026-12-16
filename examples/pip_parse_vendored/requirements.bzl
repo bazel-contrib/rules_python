@@ -33,12 +33,34 @@ all_data_requirements = [
 ]
 
 _packages = [
-    ("my_project_pip_deps_vendored_certifi", "certifi==2023.7.22 --hash=sha256:539cc1d13202e33ca466e88b2807e29f4c13049d6d87031a3c110744495cb082 --hash=sha256:92d6037539857d8206b8f6ae472e8b77db8058fec5937a1ef3f54304089edbb9"),
-    ("my_project_pip_deps_vendored_charset_normalizer", "charset-normalizer==2.1.1 --hash=sha256:5a3d016c7c547f69d6f81fb0db9449ce888b418b5b9952cc5e6e66843e9dd845 --hash=sha256:83e9a75d1911279afd89352c68b45348559d1fc0506b054b346651b5e7fee29f"),
-    ("my_project_pip_deps_vendored_idna", "idna==3.4 --hash=sha256:814f528e8dead7d329833b91c5faa87d60bf71824cd12a7530b5526063d02cb4 --hash=sha256:90b77e79eaa3eba6de819a0c442c0b4ceefc341a7a2ab77d7562bf49f425c5c2"),
-    ("my_project_pip_deps_vendored_requests", "requests==2.28.1 --hash=sha256:7c5599b102feddaa661c826c56ab4fee28bfd17f5abca1ebbe3e7f19d7c97983 --hash=sha256:8fefa2a1a1365bf5520aac41836fbee479da67864514bdb821f31ce07ce65349"),
-    ("my_project_pip_deps_vendored_urllib3", "urllib3==1.26.13 --hash=sha256:47cc05d99aaa09c9e72ed5809b60e7ba354e64b59c9c173ac3018642d8bb41fc --hash=sha256:c083dd0dce68dbfbe1129d5271cb90f9447dea7d52097c6e0126120c521ddea8"),
+    ("my_project_pip_deps_vendored_certifi", "certifi==2026.11.20"),
+    ("my_project_pip_deps_vendored_charset_normalizer", "charset-normalizer==3.5.3 --hash=sha256:249bf0b6f43985c33c83adbbab0ca71246ec24c82d960fa00c4ddb2cfed25db9 --hash=sha256:61e32fdbf56f4cd25a1efa451c8b5fe886fc5e00143ccaacafdf21f301fad059 --hash=sha256:84356c7b7ddf090e3e4692cb99fc820e6189b5f6662ca7e8589f41095cc8efca --hash=sha256:96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132 --hash=sha256:a312fedd182357f2c22f066d17dcd7413b6a205ee3d063d36950e94e3019d3de --hash=sha256:b66a0e045cf859d7418f26a554509b65f21ebb6d90a95152460781939e8264f4 --hash=sha256:b8fc4fe56992b089d6177021fe6db641321bb2bc2fc7a1abf815c29a80ca2137 --hash=sha256:ea880ae1a692ae694c11bca7be74864614ff1a58bdfff4605f36d1956b4b1588 --hash=sha256:ee9de080e8d6221bbe4ba2667367b1cee0f47a53f60ffc5e431b698cd2f2b214"),
+    ("my_project_pip_deps_vendored_idna", "idna==3.20"),
+    ("my_project_pip_deps_vendored_requests", "requests==2.34.2"),
+    ("my_project_pip_deps_vendored_urllib3", "urllib3==2.8.0"),
 ]
+_package_srcs = {
+    "my_project_pip_deps_vendored_certifi": {
+        "filename": "certifi-2026.11.20-py3-none-any.whl",
+        "integrity": "sha256-dCLfJSQ3Z7mHcDGiJIyxTQndrJvu6Eb0zvPVyRkdSI8=",
+        "urls": ["https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl"],
+    },
+    "my_project_pip_deps_vendored_idna": {
+        "filename": "idna-3.20-py3-none-any.whl",
+        "integrity": "sha256-q3rnEil0VTNw8L25GeGpYLLNG8HvAnZBbYltuBwUWCw=",
+        "urls": ["https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl"],
+    },
+    "my_project_pip_deps_vendored_requests": {
+        "filename": "requests-2.34.2-py3-none-any.whl",
+        "integrity": "sha256-Kg1gwXL4OsarMeRVSQbA87NYjTe1y5ObHAYfSQfieOA=",
+        "urls": ["https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl"],
+    },
+    "my_project_pip_deps_vendored_urllib3": {
+        "filename": "urllib3-2.8.0-py3-none-any.whl",
+        "integrity": "sha256-DPPK5WjTaqlXayjfs18RMo8cuXTKdkfZR167hsdaxuM=",
+        "urls": ["https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl"],
+    },
+}
 _config = {
     "download_only": False,
     "enable_implicit_namespace_pkgs": False,
@@ -48,7 +70,7 @@ _config = {
     "isolated": True,
     "pip_data_exclude": [],
     "python_interpreter": "python3",
-    "python_interpreter_target": "@python39_host//:python",
+    "python_interpreter_target": "@python3_14_host//:python",
     "quiet": True,
     "repo": "my_project_pip_deps_vendored",
     "repo_prefix": "my_project_pip_deps_vendored_",
@@ -118,5 +140,5 @@ def install_deps(**whl_library_kwargs):
             group_deps = group_deps,
             annotation = _get_annotation(requirement),
             config_load = config_load,
-            **whl_config
+            **(whl_config | _package_srcs.get(name, {}))
         )

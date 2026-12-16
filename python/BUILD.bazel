@@ -29,31 +29,16 @@ that @rules_python//python is only concerned with the core rules.
 # gazelle:resolve starlark //python:current_py_toolchain.bzl //python:current_py_toolchain_bzl
 
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
+load("//python/private:python_toolchain_type.bzl", "python_toolchain_type")
 load(":current_py_toolchain.bzl", "current_py_toolchain")
 
 package(default_visibility = ["//visibility:public"])
 
 licenses(["notice"])
 
-filegroup(
+distribution_filegroup(
     name = "distribution",
-    srcs = glob(["**"]) + [
-        "//python/api:distribution",
-        "//python/bin:distribution",
-        "//python/cc:distribution",
-        "//python/config_settings:distribution",
-        "//python/constraints:distribution",
-        "//python/entry_points:distribution",
-        "//python/extensions:distribution",
-        "//python/local_toolchains:distribution",
-        "//python/pip_install:distribution",
-        "//python/private:distribution",
-        "//python/runfiles:distribution",
-        "//python/runtime_env_toolchains:distribution",
-        "//python/uv:distribution",
-        "//python/zipapp:distribution",
-    ],
-    visibility = ["//:__pkg__"],
 )
 
 # ========= bzl_library targets end =========
@@ -68,6 +53,7 @@ filegroup(
         "defs.bzl",
         "packaging.bzl",
         "pip.bzl",
+        "pytest_test.bzl",
         "repositories.bzl",
         "versions.bzl",
         "//python/pip_install:bzl",
@@ -80,6 +66,7 @@ filegroup(
 
 exports_files([
     "defs.bzl",
+    "pytest_test.bzl",
     "python.bzl",  # Deprecated, please use defs.bzl
 ])
 
@@ -129,9 +116,8 @@ alias(
 
 # The toolchain type for Python rules. Provides a Python 2 and/or Python 3
 # runtime.
-alias(
+python_toolchain_type(
     name = "toolchain_type",
-    actual = "@bazel_tools//tools/python:toolchain_type",
 )
 
 toolchain_type(
@@ -223,7 +209,9 @@ bzl_library(
         "//python/private:bzlmod_enabled",
         "//python/private:py_package",
         "//python/private:py_wheel",
+        "//python/private:toolchain_types",
         "//python/private:util",
+        "//python/private/toolchains:shrubbery_toolchain",
         "@bazel_skylib//rules:native_binary",
     ],
 )
@@ -411,6 +399,13 @@ alias(
     deprecation = "Use //python:py_test instead",
 )
 
+# keep
+bzl_library(
+    name = "pytest_test",
+    srcs = ["pytest_test.bzl"],
+    deps = ["//python/private/pytest_test"],
+)
+
 alias(
     name = "python_bzl",
     actual = ":python",
@@ -441,7 +436,7 @@ bzl_library(
     deps = [
         "//python/private:pbs_manifest",
         "//python/private:platform_info",
-        "//python/private:runtimes_manifest_workspace",
+        "//python/private:runtimes_manifest",
     ],
 )
 
