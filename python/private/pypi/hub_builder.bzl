@@ -95,9 +95,6 @@ def hub_builder(
         # dict[str python_version, dict[str package_name, bool use_downloader]]
         _use_downloader = {},
         _simpleapi_cache = simpleapi_cache,
-        # The uv.lock files that the hub is created from.
-        # dict[str python_version, str label]
-        _uv_locks = {},
 
         # Instance constants passed in by callers
         _config = config,
@@ -120,7 +117,6 @@ def _build(self):
         extra_aliases = {},
         exposed_packages = [],
         whl_libraries = {},
-        uv_locks = {},
         target_platforms = {},
     )
     if self._logger.failed():
@@ -165,10 +161,6 @@ def _build(self):
         # Mapping of whl_library repo names and their kwargs.
         # dict[str repo_name, dict[str, object] kwargs]
         whl_libraries = self._whl_libraries,
-
-        # The uv.lock files that the hub is created from.
-        # dict[str python_version, str label]
-        uv_locks = self._uv_locks,
         # The platforms that the hub is configured for by the Python version.
         # dict[str python_version, list[str]]
         target_platforms = {
@@ -243,8 +235,6 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
     )
     _add_group_map(self, pip_attr.experimental_requirement_cycles)
     _add_extra_aliases(self, pip_attr.extra_hub_aliases)
-    if pip_attr.uv_lock:
-        self._uv_locks[python_version] = str(pip_attr.uv_lock)
     _create_whl_repos(
         self,
         module_ctx,

@@ -27,14 +27,6 @@ For example if your whl depends on `numpy` and your Python package repo is named
     "group_name": attr.string(
         doc = "Name of the group, if any.",
     ),
-    "group_visibility": attr.string_list(
-        doc = """
-The extra visibility of the targets of a group member, which are only visible
-to the hub that the repository is created for otherwise. It is used when
-another hub reuses the repository.
-""",
-        default = [],
-    ),
     "requirement": attr.string(
         doc = """
 Python requirement string describing the package, e.g. `foo[bar]==1.0`. Only
@@ -79,7 +71,6 @@ def _whl_deps_repo_impl(rctx):
         requires_dist = metadata.requires_dist,
         group_deps = rctx.attr.group_deps,
         group_name = rctx.attr.group_name,
-        group_visibility = rctx.attr.group_visibility,
         repo = rctx.attr.repo or (
             str(rctx.attr.metadata_file) if rctx.attr.metadata_file else None
         ),

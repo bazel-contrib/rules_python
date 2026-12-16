@@ -28,7 +28,6 @@ def whl_library_deps_targets(
         include = [],
         group_deps = [],
         group_name = None,
-        group_visibility = [],
         dep_template,
         tags = [],
         visibility = ["//visibility:public"],
@@ -55,9 +54,6 @@ def whl_library_deps_targets(
             don't request them.
         include: {type}`list[str]` The list of packages to include.
         group_name: {type}`str | None` name of the dependency group (if any).
-        group_visibility: {type}`list[str]` the extra visibility of the
-            targets of a group member, which are only visible to the hub in
-            the `dep_template` otherwise.
         dep_template: {type}`str | None` The dep_template to use.
         tags: {type}`list[str]` The tags set on the targets.
         repo: {type}`str | Label | None` The BUILD.bazel label to the parent
@@ -117,9 +113,7 @@ def whl_library_deps_targets(
         py_library_label = PY_LIBRARY_PUBLIC_LABEL
         whl_file_label = WHEEL_FILE_PUBLIC_LABEL
         if group_name:
-            impl_vis = [
-                dep_template.format(name = "", target = "__subpackages__"),
-            ] + group_visibility
+            impl_vis = [dep_template.format(name = "", target = "__subpackages__")]
         else:
             impl_vis = visibility
 

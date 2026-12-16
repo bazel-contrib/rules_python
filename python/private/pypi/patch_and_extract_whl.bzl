@@ -143,7 +143,6 @@ def patch_and_extract_whl(rctx, *, whl_path, logger, sdist_filename = None, whl_
         data_exclude = rctx.attr.pip_data_exclude,
         group_deps = rctx.attr.group_deps,
         group_name = rctx.attr.group_name,
-        group_visibility = rctx.attr.group_visibility,
         namespace_package_files = namespace_package_files,
         extras = extras,
         entry_points = entry_points,
