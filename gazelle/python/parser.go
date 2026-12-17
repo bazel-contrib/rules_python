@@ -19,9 +19,12 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/bazelbuild/bazel-gazelle/label"
 	"github.com/emirpasic/gods/sets/treeset"
 	godsutils "github.com/emirpasic/gods/utils"
 	"golang.org/x/sync/errgroup"
@@ -52,17 +55,12 @@ func newPython3Parser(
 	}
 }
 
-// parseSingle parses a single Python file and returns the extracted modules
-// from the import statements as well as the parsed comments.
-func (p *python3Parser) parseSingle(pyFilename string) (*treeset.Set, map[string]*treeset.Set, *annotations, error) {
-	pyFilenames := treeset.NewWith(godsutils.StringComparator)
-	pyFilenames.Add(pyFilename)
-	return p.parse(pyFilenames)
-}
-
-// parse parses multiple Python files and returns the extracted modules from
+// parse parses a target's Python files and returns the extracted modules from
 // the import statements as well as the parsed comments.
-func (p *python3Parser) parse(pyFilenames *treeset.Set) (*treeset.Set, map[string]*treeset.Set, *annotations, error) {
+func (p *python3Parser) parse(
+	targetName string,
+	pyFilenames *treeset.Set,
+) (*treeset.Set, map[string]*treeset.Set, *annotations, error) {
 	modules := treeset.NewWith(moduleComparator)
 
 	g, ctx := errgroup.WithContext(context.Background())
@@ -92,8 +90,7 @@ func (p *python3Parser) parse(pyFilenames *treeset.Set) (*treeset.Set, map[strin
 	mainModules := make(map[string]*treeset.Set, len(chRes))
 	allAnnotations := new(annotations)
 	allAnnotations.ignore = make(map[string]struct{})
-	var includesPytestConftest bool
-	var excludesPytestConftest bool
+	var includeConftestFiles, excludeConftestFiles []string
 	for res := range chRes {
 		if res.HasMain {
 			mainModules[res.FileName] = treeset.NewWith(moduleComparator)
@@ -127,23 +124,27 @@ func (p *python3Parser) parse(pyFilenames *treeset.Set) (*treeset.Set, map[strin
 			allAnnotations.ignore[k] = v
 		}
 		allAnnotations.includeDeps = append(allAnnotations.includeDeps, annotations.includeDeps...)
-		if annotations.includePytestConftest != nil {
-			if *annotations.includePytestConftest {
-				includesPytestConftest = true
+		if value := annotations.includePytestConftest; value != nil {
+			allAnnotations.includePytestConftest = value
+			filename := filepath.ToSlash(filepath.Join(p.relPackagePath, res.FileName))
+			if *value {
+				includeConftestFiles = append(includeConftestFiles, filename)
 			} else {
-				excludesPytestConftest = true
+				excludeConftestFiles = append(excludeConftestFiles, filename)
 			}
 		}
 	}
 
-	if includesPytestConftest && excludesPytestConftest {
+	if len(includeConftestFiles) > 0 && len(excludeConftestFiles) > 0 {
+		sort.Strings(excludeConftestFiles)
+		sort.Strings(includeConftestFiles)
 		return nil, nil, nil, fmt.Errorf(
-			"conflicting values for the %q annotation across Python source files",
+			"%s has conflicting %q annotations\n  false: %s\n  true: %s",
+			label.New("", p.relPackagePath, targetName),
 			annotationKindIncludePytestConftest,
+			strings.Join(excludeConftestFiles, ", "),
+			strings.Join(includeConftestFiles, ", "),
 		)
-	}
-	if includesPytestConftest || excludesPytestConftest {
-		allAnnotations.includePytestConftest = &includesPytestConftest
 	}
 	allAnnotations.includeDeps = removeDupesFromStringTreeSetSlice(allAnnotations.includeDeps)
 

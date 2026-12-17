@@ -1,6 +1,7 @@
 ---
 expect:
   exit_code: 1
-  stderr: >-
-    gazelle: ERROR: conflicting values for the
-    "include_pytest_conftest" annotation across Python source files
+  stderr: |-
+    gazelle: ERROR: //:conftest_tests has conflicting "include_pytest_conftest" annotations
+      false: false_test.py
+      true: true_test.py

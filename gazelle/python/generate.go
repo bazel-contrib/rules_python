@@ -272,7 +272,7 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	}
 
 	appendPyLibrary := func(srcs *treeset.Set, pyLibraryTargetName string) {
-		allDeps, mainModules, annotations, err := parser.parse(srcs)
+		allDeps, mainModules, annotations, err := parser.parse(pyLibraryTargetName, srcs)
 		for name := range mainModules {
 			validFilesMap[name] = struct{}{}
 		}
@@ -397,12 +397,12 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	}
 
 	if hasPyBinaryEntryPointFile {
-		deps, _, annotations, err := parser.parseSingle(pyBinaryEntrypointFilename)
+		pyBinaryTargetName := cfg.RenderBinaryName(packageName)
+		filenames := treeset.NewWith(godsutils.StringComparator, pyBinaryEntrypointFilename)
+		deps, _, annotations, err := parser.parse(pyBinaryTargetName, filenames)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}
-
-		pyBinaryTargetName := cfg.RenderBinaryName(packageName)
 
 		// Check if a target with the same name we are generating already
 		// exists, and if it is of a different kind from the one we are
@@ -417,7 +417,6 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		}
 
 		// Add any sibling .pyi files to pyi_srcs
-		filenames := treeset.NewWith(godsutils.StringComparator, pyBinaryEntrypointFilename)
 		pyiSrcs, _ := getPyiFilenames(filenames, cfg.GeneratePyiSrcs(), args.Dir)
 
 		pyBinaryTarget := newTargetBuilder(pyBinaryKind, pyBinaryTargetName, pythonProjectRoot, args.Rel, pyFileNames, cfg.ResolveSiblingImports()).
@@ -438,7 +437,8 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 
 	var conftest *rule.Rule
 	if hasConftestFile {
-		deps, _, annotations, err := parser.parseSingle(conftestFilename)
+		filenames := treeset.NewWith(godsutils.StringComparator, conftestFilename)
+		deps, _, annotations, err := parser.parse(conftestTargetname, filenames)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}
@@ -455,7 +455,6 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		}
 
 		// Add any sibling .pyi files to pyi_srcs
-		filenames := treeset.NewWith(godsutils.StringComparator, conftestFilename)
 		pyiSrcs, _ := getPyiFilenames(filenames, cfg.GeneratePyiSrcs(), args.Dir)
 
 		conftestTarget := newTargetBuilder(pyLibraryKind, conftestTargetname, pythonProjectRoot, args.Rel, pyFileNames, cfg.ResolveSiblingImports()).
@@ -476,7 +475,7 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 
 	var pyTestTargets []*targetBuilder
 	newPyTestTargetBuilder := func(srcs *treeset.Set, pyTestTargetName string) *targetBuilder {
-		deps, _, annotations, err := parser.parse(srcs)
+		deps, _, annotations, err := parser.parse(pyTestTargetName, srcs)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}

@@ -61,9 +61,12 @@ func TestParseIncludePytestConftestAnnotations(t *testing.T) {
 				"# gazelle:include_pytest_conftest false",
 				"",
 				"# gazelle:include_pytest_conftest true",
+				"# gazelle:include_pytest_conftest true",
+				"# gazelle:include_pytest_conftest false",
 			},
-			expectErr: "conflicting values for the \"include_pytest_conftest\" annotation " +
-				"across Python source files",
+			expectErr: "//pkg:tests has conflicting \"include_pytest_conftest\" annotations\n" +
+				"  false: pkg/a_test.py, pkg/e_test.py\n" +
+				"  true: pkg/c_test.py, pkg/d_test.py",
 		},
 	}
 
@@ -71,15 +74,18 @@ func TestParseIncludePytestConftestAnnotations(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			repoRoot := t.TempDir()
+			packageDir := filepath.Join(repoRoot, "pkg")
+			require.NoError(t, os.Mkdir(packageDir, 0o700))
 			filenames := treeset.NewWith(godsutils.StringComparator)
 			for index, contents := range test.contents {
 				filename := string(rune('a'+index)) + "_test.py"
-				require.NoError(t, os.WriteFile(filepath.Join(repoRoot, filename), []byte(contents), 0o600))
+				path := filepath.Join(packageDir, filename)
+				require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 				filenames.Add(filename)
 			}
 
-			parser := newPython3Parser(repoRoot, "", func(string) bool { return false })
-			_, _, annotations, err := parser.parse(filenames)
+			parser := newPython3Parser(repoRoot, "pkg", func(string) bool { return false })
+			_, _, annotations, err := parser.parse("tests", filenames)
 			if test.expectErr != "" {
 				assert.EqualError(t, err, test.expectErr)
 				return

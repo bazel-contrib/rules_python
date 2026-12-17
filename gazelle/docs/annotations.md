@@ -200,8 +200,8 @@ py_test(
 See {gh-issue}`3076` for more information.
 
 When a {bzl:obj}`py_test` has multiple source files, the annotation may be
-omitted from some files. If multiple source files set the annotation, they must
-all set it to the same value; Gazelle reports an error if the values conflict.
+omitted from some files. If the values conflict, Gazelle reports the target
+label and lists the source files that set `false` and those that set `true`.
 
 :::{versionchanged} VERSION_NEXT_PATCH
 For multi-source {bzl:obj}`py_test` targets, annotations in different source
