@@ -15,11 +15,13 @@
 ""
 
 load("@bazel_skylib//lib:sets.bzl", "sets")
+load("@pypackaging.bzl", "pypackaging")
 load("@toml.bzl", "toml")
+load("//python/private:envvars.bzl", "envvars")
 load("//python/private:normalize_name.bzl", "normalize_name")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load("//python/private:repo_utils.bzl", "repo_utils")
 load("//python/private:text_util.bzl", "render")
-load("//python/private:version.bzl", "version")
+load(":attrs.bzl", "use_isolated")
 load(":default_platforms.bzl", "default_platforms")
 load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "host_platform", "parse_requirements", "select_requirement")
@@ -28,6 +30,21 @@ load(":pip_repository_attrs.bzl", "ATTRS")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
 load(":render_pkg_aliases.bzl", "render_pkg_aliases")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
+
+# The platforms that `pip_parse` resolves the lock files for; the host platform
+# has to be one of them for its packages to be generated.
+PIP_PARSE_PLATFORMS = [
+    "linux_aarch64",
+    "linux_arm",
+    "linux_ppc",
+    "linux_riscv64",
+    "linux_s390x",
+    "linux_x86_64",
+    "osx_aarch64",
+    "osx_x86_64",
+    "windows_aarch64",
+    "windows_x86_64",
+]
 
 _CONFIG_REPO_TEMPLATE = """"{name}__config"
     whl_config_repo(
@@ -57,34 +74,32 @@ def _get_python_interpreter_attr(rctx):
     else:
         return "python3"
 
-def use_isolated(ctx, attr):
-    """Determine whether or not to pass the pip `--isolated` flag to the pip invocation.
-
-    Args:
-        ctx: repository or module context
-        attr: attributes for the repo rule or tag extension
-
-    Returns:
-        True if --isolated should be passed
-    """
-    use_isolated = attr.isolated
-
-    # The environment variable will take precedence over the attribute
-    isolated_env = ctx.getenv("RULES_PYTHON_PIP_ISOLATED", None)
-    if isolated_env != None:
-        if isolated_env.lower() in ("0", "false"):
-            use_isolated = False
-        else:
-            use_isolated = True
-
-    return use_isolated
-
 _BUILD_FILE_CONTENTS = """\
 package(default_visibility = ["//visibility:public"])
 
 # Ensure the `requirements.bzl` source can be accessed by stardoc, since users load() from it
 exports_files(["requirements.bzl"])
 """
+
+def host_env(rctx, *, python_version):
+    """Return the env to evaluate the markers with for the host platform.
+
+    Args:
+        rctx: {type}`repository_ctx` the repository context.
+        python_version: {type}`str` the full version of the interpreter.
+
+    Returns:
+        {type}`dict[str, str]` the env, where the values that depend on the
+        OS and the CPU are what Python reports on the host.
+    """
+
+    # NOTE: `rctx.os.name` and `rctx.os.arch` are what Java reports, e.g.
+    # `mac os x` and `amd64`, and not the names that the env is defined for.
+    return env(
+        os = repo_utils.get_platforms_os_name(rctx),
+        arch = repo_utils.get_platforms_cpu_name(rctx),
+        python_version = python_version,
+    )
 
 def _pip_repository_impl(rctx):
     logger = repo_utils.logger(rctx)
@@ -101,20 +116,10 @@ def _pip_repository_impl(rctx):
         arguments = ["-c", "import sys; print(sys.version.split()[0])"],
     )
     python_version = result.stdout.strip().splitlines()[-1]
-    platforms = [
-        "linux_aarch64",
-        "linux_arm",
-        "linux_ppc",
-        "linux_riscv64",
-        "linux_s390x",
-        "linux_x86_64",
-        "osx_aarch64",
-        "osx_x86_64",
-        "windows_x86_64",
-    ]
+    platforms = PIP_PARSE_PLATFORMS
 
-    marker_env = env(os = rctx.os.name, arch = rctx.os.arch, python_version = python_version)
-    parsed_python_version = version.parse(python_version, strict = True)
+    marker_env = host_env(rctx, python_version = python_version)
+    parsed_python_version = pypackaging.version.parse(python_version)
     platform_defaults = default_platforms()
     requirements_by_platform = parse_requirements(
         rctx,
@@ -183,9 +188,12 @@ def _pip_repository_impl(rctx):
             # ensure that only the locked distributions can be used.
             digests = sorted({src.digest: None for src in whl.srcs})
             if all(digests):
+                # NOTE: the requirement of a direct URL sdist already has its
+                # hash.
                 selected_requirements[whl.name] = " ".join([requirement.requirement_line] + [
                     "--hash={}".format(d)
                     for d in digests
+                    if "--hash={}".format(d) not in requirement.requirement_line
                 ])
 
     bzl_packages = sorted(selected_requirements.keys())
@@ -433,7 +441,7 @@ See the example in rules_python/examples/pip_parse_vendored.
 """,
     implementation = _pip_repository_impl,
     environ = [
-        "RULES_PYTHON_PIP_ISOLATED",
-        REPO_DEBUG_ENV_VAR,
+        envvars.PIP_ISOLATED,
+        envvars.REPO_DEBUG,
     ],
 )

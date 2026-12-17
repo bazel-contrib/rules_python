@@ -3,15 +3,17 @@
 // Errors must be returned, not panicked; see the `rust-lint` config in .bazelrc.
 #![deny(clippy::expect_used, clippy::unwrap_used)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, System, ZIP64_BYTES_THR, ZipWriter};
+use zip_manifest::{RawManifestEntry, SymlinkMode, parse_manifest_line};
 
 /// `BufWriter` capacity for the output zip.
 ///
@@ -19,6 +21,19 @@ use zip::{CompressionMethod, DateTime, System, ZIP64_BYTES_THR, ZipWriter};
 /// enough that the many small entries of a typical zipapp coalesce into few `write` syscalls,
 /// while staying well below sizes where a bigger buffer stops paying off.
 const BLOCK_SIZE: usize = 256 * 1024;
+
+mod flags {
+    // keep-sorted start
+    pub const COMPRESSION: &str = "compression";
+    pub const HELP: &str = "help";
+    pub const HELP_SHORT: char = 'h';
+    pub const LEGACY_EXTERNAL_RUNFILES: &str = "legacy-external-runfiles";
+    pub const LINK_PACKED_RUNFILES_SYMLINKS: &str = "link-packed-runfiles-symlinks";
+    pub const RUNFILES_DIR: &str = "runfiles-dir";
+    pub const TARGET_PLATFORM_PATHSEP: &str = "target-platform-pathsep";
+    pub const WORKSPACE_NAME: &str = "workspace-name";
+    // keep-sorted end
+}
 
 /// Usage text for `--help`. `lexopt` does not generate help, so this is maintained by hand.
 const USAGE: &str = "\
@@ -28,7 +43,7 @@ Create a zip file from a manifest.
 
 Arguments:
   <manifest>  Path to the manifest file. Line formats are documented on
-              `parse_entry` in crates/zipper/src/lib.rs.
+              `parse_manifest_line` in crates/zip_manifest/src/lib.rs.
   <output>    Path to the output zip file
 
 Options:
@@ -37,6 +52,9 @@ Options:
   --legacy-external-runfiles <0|1>   Whether to use legacy external runfiles behavior [default: 0]
   --runfiles-dir <DIR>               Name of the runfiles directory [default: runfiles]
   --target-platform-pathsep <SEP>    Path separator for the target platform [default: host separator]
+  --link-packed-runfiles-symlinks <0|1>
+                                     Store runfiles symlinks to packed files as symlinks to the
+                                     packed copy [default: 0]
   -h, --help                         Print this help";
 
 /// Joins path components with `/`.
@@ -131,39 +149,10 @@ fn normalize_zip_path(path: &str) -> String {
     path.replace('\\', "/")
 }
 
-/// Parses the `is_symlink` field of a manifest line.
-fn parse_symlink_mode(value: &str) -> Result<SymlinkMode> {
-    match value {
-        "0" => Ok(SymlinkMode::Regular),
-        "1" => Ok(SymlinkMode::Symlink),
-        "-1" => Ok(SymlinkMode::Infer),
-        _ => bail!("invalid is_symlink value (expected 0, 1, or -1): {value}"),
-    }
-}
-
-/// Parses a single line of a manifest file. Returns `None` for blank lines.
+/// Parses a single line of a manifest file and resolves its destination zip path. Returns `None`
+/// for blank lines.
 ///
-/// Lines have one of the following `|`-separated formats:
-///
-/// * `regular|is_symlink|zip_path|content_path`: Stores `zip_path` at the exact
-///   zip-root-relative path given, reading its content (or symlink target) from `content_path`.
-/// * `rf-empty|runfile_path`: A `runfiles.empty_filenames` entry (such as an implicit
-///   `__init__.py`) stored as an empty file under `<runfiles_dir>/<runfiles_root_rel_path>`.
-/// * `rf-file|is_symlink|runfile_path|content_path`: A `runfiles.files` entry whose destination
-///   zip path is computed under `<runfiles_dir>` from `runfile_path` (accounting for
-///   `workspace_name` and `legacy_external_runfiles`), reading content from `content_path`.
-/// * `rf-symlink|is_symlink|runfile_symlink_path|content_path`: A `runfiles.symlinks` entry
-///   stored under `<runfiles_dir>/<workspace_name>/<runfile_symlink_path>`, reading content
-///   from `content_path`.
-/// * `rf-root-symlink|is_symlink|runfile_root_path|content_path`: A `runfiles.root_symlinks`
-///   entry stored under `<runfiles_dir>/<runfile_root_path>`, reading content from
-///   `content_path`.
-/// * `symlink|runfile_root_path|link_to_rf_path`: An explicit symlink entry stored at
-///   `<runfiles_dir>/<runfile_root_path>` whose symlink target is computed as the relative path
-///   from its parent directory to `<runfiles_dir>/<link_to_rf_path>`. Takes precedence over
-///   non-symlink entries at the same `zip_path`.
-///
-/// See [`SymlinkMode`] for the valid `is_symlink` values.
+/// Line formats are documented on [`parse_manifest_line`].
 fn parse_entry(
     line: &str,
     workspace_name: &str,
@@ -175,13 +164,9 @@ fn parse_entry(
         return Ok(None);
     }
 
-    // Closures (not values): `file(...)` builds a `File` entry and `rf_path(...)` computes a
-    // runfiles zip path. They capture the function arguments so the match arms stay short.
-    let file = |content_path: &str, is_symlink: &str| -> Result<EntryKind> {
-        Ok(EntryKind::File {
-            content_path: PathBuf::from(content_path),
-            symlink_mode: parse_symlink_mode(is_symlink)?,
-        })
+    let file = |content_path: &Path, symlink_mode: SymlinkMode| EntryKind::File {
+        content_path: content_path.to_path_buf(),
+        symlink_mode,
     };
     let rf_path = |runfile_path: &str| {
         get_zip_runfiles_path(
@@ -192,42 +177,111 @@ fn parse_entry(
         )
     };
 
-    let parts: Vec<&str> = line.split('|').collect();
-    let entry = match parts.as_slice() {
-        ["regular", is_symlink, zip_path, content_path] => ManifestEntry {
+    let entry = match parse_manifest_line(line)?.entry {
+        RawManifestEntry::Regular {
+            symlink_mode,
+            zip_path,
+            content_path,
+        } => ManifestEntry {
             zip_path: zip_path.to_string(),
-            kind: file(content_path, is_symlink)?,
+            kind: file(content_path, symlink_mode),
+            source: EntrySource::Other,
         },
-        ["rf-empty", runfile_path] => ManifestEntry {
+        RawManifestEntry::RfEmpty { runfile_path } => ManifestEntry {
             zip_path: rf_path(runfile_path),
             kind: EntryKind::Empty,
+            source: EntrySource::Other,
         },
-        ["rf-file", is_symlink, runfile_path, content_path] => ManifestEntry {
+        RawManifestEntry::RfFile {
+            symlink_mode,
+            runfile_path,
+            content_path,
+        } => ManifestEntry {
             zip_path: rf_path(runfile_path),
-            kind: file(content_path, is_symlink)?,
+            kind: file(content_path, symlink_mode),
+            source: EntrySource::RunfilesFile,
         },
-        ["rf-symlink", is_symlink, runfile_path, content_path] => ManifestEntry {
-            zip_path: unix_join(&[runfiles_dir, workspace_name, runfile_path]),
-            kind: file(content_path, is_symlink)?,
+        RawManifestEntry::RfSymlink {
+            symlink_mode,
+            runfile_symlink_path,
+            content_path,
+        } => ManifestEntry {
+            zip_path: unix_join(&[runfiles_dir, workspace_name, runfile_symlink_path]),
+            kind: file(content_path, symlink_mode),
+            source: EntrySource::RunfilesSymlink,
         },
-        ["rf-root-symlink", is_symlink, runfile_path, content_path] => ManifestEntry {
-            zip_path: unix_join(&[runfiles_dir, runfile_path]),
-            kind: file(content_path, is_symlink)?,
+        RawManifestEntry::RfRootSymlink {
+            symlink_mode,
+            runfile_root_path,
+            content_path,
+        } => ManifestEntry {
+            zip_path: unix_join(&[runfiles_dir, runfile_root_path]),
+            kind: file(content_path, symlink_mode),
+            source: EntrySource::RunfilesSymlink,
         },
-        ["symlink", runfile_path, link_to_rf_path] => {
-            let zip_path = unix_join(&[runfiles_dir, runfile_path]);
-            let link_to = unix_join(&[runfiles_dir, link_to_rf_path]);
+        RawManifestEntry::Symlink {
+            runfile_root_path,
+            link_to_runfile_root_path,
+        } => {
+            let zip_path = unix_join(&[runfiles_dir, runfile_root_path]);
+            let link_to = unix_join(&[runfiles_dir, link_to_runfile_root_path]);
             let parent = zip_path.rsplit_once('/').map_or("", |(dir, _)| dir);
             let target = relative_path(&link_to, parent);
             ManifestEntry {
                 zip_path,
                 kind: EntryKind::Symlink { target },
+                source: EntrySource::Other,
             }
         }
-        _ => bail!("unknown entry type or invalid format: {line}"),
     };
 
     Ok(Some(entry))
+}
+
+/// Turns runfiles symlinks to packed files into symlinks to the packed copy.
+///
+/// An `rf-symlink` or `rf-root-symlink` entry whose content is also stored by a winning `rf-file`
+/// entry (e.g. a venv site-packages entry that points into a pip repo) becomes a relative symlink
+/// to that `rf-file`'s zip path, instead of a second copy of the content. It keeps the precedence
+/// of a regular entry, so a file at the same zip path still wins over it.
+fn link_packed_runfiles_symlinks(entries: &mut [ManifestEntry]) {
+    let mut seen_zip_paths: HashSet<String> = HashSet::new();
+    let mut packed: HashMap<PathBuf, String> = HashMap::new();
+    for entry in entries.iter() {
+        let normalized_zip_path = normalize_components(&entry.zip_path).join("/");
+        if !seen_zip_paths.insert(normalized_zip_path.clone()) {
+            continue;
+        }
+        if let (EntrySource::RunfilesFile, EntryKind::File { content_path, .. }) =
+            (entry.source, &entry.kind)
+        {
+            packed
+                .entry(content_path.clone())
+                .or_insert(normalized_zip_path);
+        }
+    }
+    for entry in entries.iter_mut() {
+        if entry.source != EntrySource::RunfilesSymlink {
+            continue;
+        }
+        let EntryKind::File { content_path, .. } = &entry.kind else {
+            continue;
+        };
+        let Some(target) = packed.get(content_path) else {
+            continue;
+        };
+        let normalized_zip_path = normalize_components(&entry.zip_path).join("/");
+        // A link at the target's own path would point to itself.
+        if *target == normalized_zip_path {
+            continue;
+        }
+        let parent = normalized_zip_path
+            .rsplit_once('/')
+            .map_or("", |(dir, _)| dir);
+        entry.kind = EntryKind::PackedSymlink {
+            target: relative_path(target, parent),
+        };
+    }
 }
 
 fn sort_key(entry: &ManifestEntry) -> (&str, bool) {
@@ -256,6 +310,9 @@ fn read_manifest(options: &ZipOptions) -> Result<Vec<ManifestEntry>> {
         }
     }
     entries.sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
+    if options.link_packed_runfiles_symlinks {
+        link_packed_runfiles_symlinks(&mut entries);
+    }
     Ok(entries)
 }
 
@@ -318,6 +375,13 @@ fn source_symlink_target(content_path: &Path, symlink_mode: SymlinkMode) -> Resu
     Ok(None)
 }
 
+/// Tells whether a relative symlink at `zip_path` points to an entry in `packed_zip_paths`.
+fn is_packed_link_target(zip_path: &str, target: &str, packed_zip_paths: &HashSet<String>) -> bool {
+    let link_dir = zip_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let resolved = normalize_components(&format!("{link_dir}/{target}")).join("/");
+    packed_zip_paths.contains(&resolved)
+}
+
 /// Returns the Unix permission bits (`0o777` mask) to store for a file.
 ///
 /// The zip crate's `unix_permissions()` keeps only the permission bits and sets the file type
@@ -374,6 +438,7 @@ fn write_entry<W: Write + Seek>(
     entry: &ManifestEntry,
     options: &ZipOptions,
     seen: &mut HashSet<String>,
+    packed_zip_paths: &HashSet<String>,
 ) -> Result<()> {
     // Normalize slashes, otherwise the `seen` logic doesn't work correctly.
     let zip_path = normalize_zip_path(&entry.zip_path);
@@ -390,7 +455,7 @@ fn write_entry<W: Write + Seek>(
                 .with_context(adding)?;
             return Ok(());
         }
-        EntryKind::Symlink { target } => {
+        EntryKind::Symlink { target } | EntryKind::PackedSymlink { target } => {
             let target = convert_symlink_target(target, &options.platform_pathsep);
             zf.add_symlink(&zip_path, target, symlink_options())
                 .with_context(adding)?;
@@ -402,7 +467,16 @@ fn write_entry<W: Write + Seek>(
         } => (content_path, *symlink_mode),
     };
 
-    if let Some(symlink_target) = source_symlink_target(content_path, symlink_mode)? {
+    // A source symlink is kept only if its target is in the zip too, otherwise it would dangle
+    // once extracted, so store the content it points to.
+    let declared = match symlink_mode {
+        SymlinkMode::Symlink => true,
+        SymlinkMode::Infer => fs::metadata(content_path).is_err(),
+        SymlinkMode::Regular => false,
+    };
+    if let Some(symlink_target) = source_symlink_target(content_path, symlink_mode)?
+        && (declared || is_packed_link_target(&zip_path, &symlink_target, packed_zip_paths))
+    {
         let target = convert_symlink_target(&symlink_target, &options.platform_pathsep);
         zf.add_symlink(&zip_path, target, symlink_options())
             .with_context(adding)?;
@@ -424,6 +498,11 @@ fn write_entry<W: Write + Seek>(
 }
 
 /// Creates a zip file from a manifest according to `options`.
+///
+/// # Errors
+///
+/// Returns an error if `options.compress_level` exceeds `9`, the manifest cannot be read or
+/// parsed, an input file or symlink cannot be read, or writing the output zip archive fails.
 pub fn create_zip(options: &ZipOptions) -> Result<()> {
     if options.compress_level > 9 {
         bail!(
@@ -445,10 +524,14 @@ pub fn create_zip(options: &ZipOptions) -> Result<()> {
         .with_context(|| format!("creating {}", options.output_zip.display()))?;
     let out_file = BufWriter::with_capacity(BLOCK_SIZE, out_file);
     let mut zf = ZipWriter::new(out_file);
+    let packed_zip_paths: HashSet<String> = entries
+        .iter()
+        .map(|entry| normalize_components(&entry.zip_path).join("/"))
+        .collect();
     let mut seen = HashSet::new();
 
     for entry in &entries {
-        write_entry(&mut zf, entry, options, &mut seen)?;
+        write_entry(&mut zf, entry, options, &mut seen, &packed_zip_paths)?;
     }
 
     let mut inner = zf.finish().context("finishing zip")?;
@@ -456,16 +539,21 @@ pub fn create_zip(options: &ZipOptions) -> Result<()> {
     Ok(())
 }
 
-/// Parses a `0`/`1` flag value, naming `flag` in the error.
+/// Parses a `0`/`1` flag value, naming `--{flag}` in the error.
 fn parse_bool_flag(flag: &str, value: &str) -> Result<bool, lexopt::Error> {
     match value {
         "0" => Ok(false),
         "1" => Ok(true),
-        _ => Err(format!("invalid {flag} value (expected 0 or 1): {value}").into()),
+        _ => Err(format!("invalid --{flag} value (expected 0 or 1): {value}").into()),
     }
 }
 
 /// Parses command-line arguments (excluding `argv[0]`).
+///
+/// # Errors
+///
+/// Returns an error if an unknown flag is passed, a flag value is missing, non-UTF-8, or out of
+/// range, or the positional argument count is not 2 (`<manifest> <output>`).
 pub fn parse_args<I, T>(args: I) -> Result<Cli, lexopt::Error>
 where
     I: IntoIterator<Item = T>,
@@ -479,32 +567,40 @@ where
     let mut legacy_external_runfiles = false;
     let mut runfiles_dir = "runfiles".to_string();
     let mut platform_pathsep = std::path::MAIN_SEPARATOR_STR.to_string();
+    let mut link_packed_runfiles_symlinks = false;
 
     let mut parser = lexopt::Parser::from_args(args);
     while let Some(arg) = parser.next()? {
         match arg {
-            Short('h') | Long("help") => return Ok(Cli::Help),
-            Long("compression") => {
+            Short(flags::HELP_SHORT) | Long(flags::HELP) => return Ok(Cli::Help),
+            Long(flags::COMPRESSION) => {
                 compress_level = parser.value()?.parse()?;
                 if compress_level > 9 {
                     return Err(format!(
-                        "invalid --compression value (expected 0-9): {compress_level}"
+                        "invalid --{} value (expected 0-9): {compress_level}",
+                        flags::COMPRESSION
                     )
                     .into());
                 }
             }
-            Long("workspace-name") => {
+            Long(flags::WORKSPACE_NAME) => {
                 workspace_name = parser.value()?.string()?;
             }
-            Long("legacy-external-runfiles") => {
+            Long(flags::LEGACY_EXTERNAL_RUNFILES) => {
                 legacy_external_runfiles =
-                    parse_bool_flag("--legacy-external-runfiles", &parser.value()?.string()?)?;
+                    parse_bool_flag(flags::LEGACY_EXTERNAL_RUNFILES, &parser.value()?.string()?)?;
             }
-            Long("runfiles-dir") => {
+            Long(flags::RUNFILES_DIR) => {
                 runfiles_dir = parser.value()?.string()?;
             }
-            Long("target-platform-pathsep") => {
+            Long(flags::TARGET_PLATFORM_PATHSEP) => {
                 platform_pathsep = parser.value()?.string()?;
+            }
+            Long(flags::LINK_PACKED_RUNFILES_SYMLINKS) => {
+                link_packed_runfiles_symlinks = parse_bool_flag(
+                    flags::LINK_PACKED_RUNFILES_SYMLINKS,
+                    &parser.value()?.string()?,
+                )?;
             }
             Value(val) => {
                 positional.push(PathBuf::from(val));
@@ -529,12 +625,13 @@ where
         legacy_external_runfiles,
         runfiles_dir,
         platform_pathsep,
+        link_packed_runfiles_symlinks,
     }))
 }
 
 /// Parses CLI arguments (excluding `argv[0]` and subcommand name), creates the zip archive, and
 /// returns the process exit code.
-pub fn run_cli<I, T>(args: I) -> i32
+pub fn run_cli<I, T>(args: I) -> ExitCode
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
@@ -542,19 +639,19 @@ where
     let options = match parse_args(args) {
         Ok(Cli::Help) => {
             println!("{USAGE}");
-            return 0;
+            return ExitCode::SUCCESS;
         }
         Ok(Cli::Run(opts)) => opts,
         Err(msg) => {
             eprintln!("zipper: error: {msg}");
-            return 1;
+            return ExitCode::FAILURE;
         }
     };
     if let Err(err) = create_zip(&options) {
         eprintln!("zipper: error: {err:#}");
-        return 1;
+        return ExitCode::FAILURE;
     }
-    0
+    ExitCode::SUCCESS
 }
 
 /// Result of parsing the command line.
@@ -566,21 +663,7 @@ pub enum Cli {
     Run(ZipOptions),
 }
 
-/// How a `File` entry's `content_path` should be stored with respect to symlinks. Parsed from
-/// the `is_symlink` manifest field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SymlinkMode {
-    /// `"0"`: Store as a regular file read from `content_path` (unless `content_path` itself or
-    /// its sandbox target is a relative source symlink).
-    Regular,
-    /// `"1"`: Store as a symlink whose target is read via `read_link(content_path)`.
-    Symlink,
-    /// `"-1"`: Unknown at analysis time (Bazel 7 lacks `File.is_symlink`); treated as `Symlink`
-    /// when `content_path` is a dangling symlink (`fs::metadata` fails) and `Regular` otherwise.
-    Infer,
-}
-
-/// What a manifest entry stores. See [`parse_entry`] for the manifest line formats.
+/// What a manifest entry stores. See [`parse_manifest_line`] for the manifest line formats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum EntryKind {
     /// An empty regular file (`rf-empty`).
@@ -588,6 +671,10 @@ enum EntryKind {
     /// A symlink whose `target` is relative to the parent directory of `zip_path` inside the
     /// zip archive (`symlink`). Takes precedence over other kinds at the same `zip_path`.
     Symlink { target: String },
+    /// A runfiles symlink to a file that is also packed, stored as a symlink whose `target` is
+    /// relative to the parent directory of `zip_path`. Unlike `Symlink`, it has the precedence of
+    /// a regular entry. See [`link_packed_runfiles_symlinks`].
+    PackedSymlink { target: String },
     /// Content read from `content_path` on disk (relative to the current working directory or
     /// absolute), stored as a file or symlink according to `symlink_mode`.
     File {
@@ -602,6 +689,20 @@ struct ManifestEntry {
     /// Destination path inside the zip archive, relative to the zip root.
     zip_path: String,
     kind: EntryKind,
+    /// Which kind of manifest line the entry came from.
+    source: EntrySource,
+}
+
+/// The kind of manifest line an entry came from, as far as [`link_packed_runfiles_symlinks`]
+/// needs to know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntrySource {
+    /// `rf-file`.
+    RunfilesFile,
+    /// `rf-symlink` or `rf-root-symlink`.
+    RunfilesSymlink,
+    /// Any other line.
+    Other,
 }
 
 /// Configuration options for creating a zip archive.
@@ -625,4 +726,7 @@ pub struct ZipOptions {
     /// Path separator for the target platform (`"/"` on Unix, `"\\"` on Windows), used to
     /// normalize symlink target paths stored in the zip archive.
     pub platform_pathsep: String,
+    /// Whether to store `rf-symlink` and `rf-root-symlink` entries whose content is also stored
+    /// by an `rf-file` entry as relative symlinks to that entry.
+    pub link_packed_runfiles_symlinks: bool,
 }

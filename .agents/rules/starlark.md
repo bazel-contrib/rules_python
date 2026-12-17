@@ -117,6 +117,11 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   unbuilt targets do not cause loading-time failures.
 * Prefer `ctx.actions.write` over spawning a subprocess for small content known
   at analysis time.
+* **Action Option Flags (`--arg=value`)**: When a CLI accepts `--flag=value`,
+  use `args.add(val, format = "--flag=%s")` instead of
+  `args.add("--flag", val)` and `args.add_all(vals, format_each = "--flag=%s")`
+  instead of `before_each = "--flag"`. Separate tokens misparse `-` or `@`
+  values as flags or `@flagfile` paths.
 * In `genrule.cmd` or multi-line command strings, place closing triple quotes
   immediately after the last argument (`"""\n... --flag"""`) when trailing
   newlines would break chained commands.
@@ -124,6 +129,12 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   `BUILD.bazel` to `exports_files(...)` unless strictly required.
 * **No Nested List Comprehensions**: Do not write nested list comprehensions
   (`[x for y in ... for x in ...]`). Use explicit `for` loops instead.
+* **Semantic `struct` Equality**: Starlark `struct`s compare every field
+  structurally (there is no custom `__eq__`). Do not use `==` or `in` to
+  compare structs carrying non-canonical display fields (such as raw version
+  spellings or original text); write an explicit comparison helper over
+  canonical keys instead. Split distinct struct variants into separate
+  constructor helpers so structs do not carry unused variant flags.
 * **Direct Attribute Access**: Use normal attribute access (`x.field`) instead
   of `getattr(x, "field", default)` for fields defined on a provider or struct
   schema. When an object may be one of multiple provider/struct variants with
@@ -140,8 +151,18 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   callers and test fixtures.
 * **Non-Info Provider Naming**: Add `# buildifier: disable=name-conventions`
   above `provider()` declarations that do not end in `Info` (e.g. `*Fileset`).
+* **Enum Object Naming**: Define `enum(...)` and `FlagEnum(...)` objects
+  (`//python/private:enum.bzl`) using `UpperCamelCase` names
+  (`NamesLikeThis`, e.g., `PrecompileFlag`, `PrecompileAttr`) with
+  `# buildifier: disable=name-conventions` above the declaration.
 * **`config_setting` Naming**: Prefix `config_setting` names with `is_` (e.g.
   `is_linux_x86_64`), so that `select()` keys read as conditions.
+* **Injectable `_fail = fail` Callbacks**: When a Starlark function accepts an
+  injectable `_fail = fail` callback for testing, return immediately after
+  every `_fail(...)` call using the function's return convention (bare `return`
+  in void functions, `return False` in boolean validators, or `return None` in
+  value-returning functions) and guard error returns in callers so non-aborting
+  test callbacks do not execute invalid state.
 * **Explicit Required Parameters**: Declare required parameters explicitly
   instead of passing them through `**kwargs`. Document `Args:` and `Returns:`.
 * **Docstring Formatting Invariants**: Use triple-quoted strings for multi-line
@@ -150,7 +171,8 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   arguments, link to shared symbols (`{obj}`) or guides (`{ref}`) instead of
   repeating rules, and put extended examples in `docs/`.
 * When returning a `struct(...)` of fields, add a comment above each field
-  describing its value.
+  describing its value and parameterized container element types (e.g.,
+  `dict[str, list[str]]`, never bare `list` or `dict`).
 * **Workaround Comments**: Comment non-obvious workarounds with the intent, why
   the direct approach fails, and why the workaround works.
 * **No Bazel Copyright Headers**: Do not add Bazel copyright headers to new or
@@ -159,6 +181,8 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   accordance with `.editorconfig`.
   * **Long string literals**: Do not line-break long string literals (such as
     URLs or hashes) to fit line length limits; allow them to exceed the limit.
+  * **Tool pragmas**: Allow `# buildifier: disable=...` pragmas to exceed 80
+    columns when they cannot wrap.
   * **Long ternaries**: Use `if`/`else` statements when `a if cond else b`
     exceeds 80 columns (`buildifier` collapses multi-line ternaries).
 

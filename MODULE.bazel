@@ -6,9 +6,10 @@ module(
 
 bazel_dep(name = "bazel_features", version = "1.55.0")
 bazel_dep(name = "bazel_skylib", version = "1.8.2")
-bazel_dep(name = "package_metadata", version = "0.0.7")
+bazel_dep(name = "package_metadata", version = "0.0.13")
 bazel_dep(name = "platforms", version = "0.0.11")
-bazel_dep(name = "rules_cc", version = "0.2.17")
+bazel_dep(name = "pypackaging.bzl", version = "0.4.1")
+bazel_dep(name = "rules_cc", version = "0.2.28")
 bazel_dep(name = "toml.bzl", version = "0.4.1")
 
 # Those are loaded only when using py_proto_library
@@ -95,15 +96,15 @@ pip.parse(
 )
 pip.dep(name = "pytest")
 pip.dep(name = "pytest-bazel")
-pip.dep(name = "pytest-randomly")
-pip.dep(name = "pytest-shard")
 use_repo(pip, "pypi", "rules_python_publish_deps")
 
+# LINT.IfChange(rules_rust_version)
 bazel_dep(
     name = "rules_rust",
     version = "0.73.0",
     dev_dependency = TOOL_DEPS_DEV_ONLY,
 )
+# LINT.ThenChange(:rust_release_linux_sha256s)
 
 rust_crates = use_extension(
     "@rules_rust//crate_universe:extensions.bzl",
@@ -137,7 +138,7 @@ rust_crates.from_cargo(
 # rules_rust has no @rules_rust//rust/platform config_setting for Linux ppc64le,
 # so don't mark the crates as incompatible with platforms that don't match one
 # of the triples above. Such platforms get only the unconditional dependencies,
-# which suffice for anyhow, flate2, lexopt, sha2, and zip.
+# which suffice for every crate in //crates:Cargo.toml.
 rust_crates.render_config(
     generate_target_compatible_with = False,
 )
@@ -185,6 +186,17 @@ rust.repository_set(
     allocator_library = "@rules_rust//rust/private/cc:empty",
     edition = "2024",
     exec_triple = "x86_64-unknown-linux-gnu",
+    # known_shas.bzl in rules_rust omits powerpc64le and riscv64gc musl; pin
+    # them here so rust_toolchain_tools_repository marks every repo in this set
+    # reproducible and shares it via Bazel's repo contents cache.
+    # LINT.IfChange(rust_release_linux_sha256s)
+    sha256s = {
+        # keep-sorted start
+        "rust-std-1.97.1-powerpc64le-unknown-linux-musl.tar.xz": "0085770b6613425845ff5bec59d27d38d5cb0c677447936cac8d85872c6c9e59",
+        "rust-std-1.97.1-riscv64gc-unknown-linux-musl.tar.xz": "3d4b7ca701a24e092f9256c9d68e117d9a7563dbb49013946763077f4f49d66b",
+        # keep-sorted end
+    },
+    # LINT.ThenChange(:rust_release_linux_version)
     target_compatible_with = [
         "@platforms//cpu:aarch64",
         "@platforms//os:linux",
@@ -194,7 +206,9 @@ rust.repository_set(
     # rules_rust 0.73.0's default version; update it with rules_rust. The
     # default toolchain builds proc-macros, which rustc only loads if they were
     # built by the same version.
+    # LINT.IfChange(rust_release_linux_version)
     versions = ["1.97.1"],
+    # LINT.ThenChange(:rust_release_windows_version)
 )
 
 # Other targets for the same set; the first tag sets the shared attributes.
@@ -284,7 +298,9 @@ rust.repository_set(
     ],
     target_triple = "i686-pc-windows-msvc",
     # See above.
+    # LINT.IfChange(rust_release_windows_version)
     versions = ["1.97.1"],
+    # LINT.ThenChange(:rules_rust_version)
 )
 
 # Another target for the same set; the first tag sets the shared attributes.
@@ -477,24 +493,24 @@ bazel_binaries.local(
     name = "self",
     path = "tests/integration/bazel_from_env",
 )
-bazel_binaries.download(version = "7.7.0")
-bazel_binaries.download(version = "8.5.1")
-bazel_binaries.download(version = "9.3.1")
-bazel_binaries.download(version = "10.0.0rc2")
+bazel_binaries.download(version = "7.7.3")
+bazel_binaries.download(version = "8.9.0")
+bazel_binaries.download(version = "9.3.3")
+bazel_binaries.download(version = "10.0.0rc4")
 use_repo(
     bazel_binaries,
     "bazel_binaries",
     # These don't appear necessary, but are reported as direct dependencies
     # that should be use_repo()'d, so we add them as requested
     "bazel_binaries_bazelisk",
-    "build_bazel_bazel_10_0_0rc2",
-    "build_bazel_bazel_7_7_0",
-    "build_bazel_bazel_8_5_1",
-    "build_bazel_bazel_9_3_1",
+    "build_bazel_bazel_10_0_0rc4",
+    "build_bazel_bazel_7_7_3",
+    "build_bazel_bazel_8_9_0",
+    "build_bazel_bazel_9_3_3",
     # "build_bazel_bazel_rolling",
     "build_bazel_bazel_self",
 )
-# LINT.ThenChange(//version.bzl:supported_bazel_versions)
+# LINT.ThenChange(//internal_dev_setup.bzl:workspace_bazel_binaries)
 
 # TODO @aignas 2025-01-27: should this be moved to `//python/extensions:uv.bzl` or should
 # it stay as it is? I think I may prefer to move it.

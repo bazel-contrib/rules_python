@@ -14,14 +14,22 @@
 
 "Implementation of py_wheel rule"
 
+load("@pypackaging.bzl", "pypackaging")
+load(
+    "//python/private/toolchains:shrubbery_toolchain.bzl",
+    "get_shrubbery_tool",
+)
 load(":attributes.bzl", "CONFIG_SETTINGS_ATTR", "apply_config_settings_attr")
 load(":py_info.bzl", "PyInfo")
 load(":py_package.bzl", "py_package_lib")
 load(":rule_builders.bzl", "ruleb")
 load(":stamp_impl.bzl", "is_stamping_enabled")
-load(":toolchain_types.bzl", "TARGET_TOOLCHAIN_TYPE")
+load(
+    ":toolchain_types.bzl",
+    "SHRUBBERY_TOOLCHAIN_TYPE",
+    "TARGET_TOOLCHAIN_TYPE",
+)
 load(":transition_labels.bzl", "TRANSITION_LABELS")
-load(":version.bzl", "version")
 
 PyWheelInfo = provider(
     doc = "Information about a wheel produced by `py_wheel`",
@@ -141,6 +149,10 @@ For example:
 Note that Bazel's output filename cannot include the stamp information, as outputs must be known
 during the analysis phase and the stamp data is available only during the action execution.
 
+For the same reason a version with stamp format strings is used in the output filename as it is
+written, without the PEP 440 normalization. The version in the wheel and in the name of the
+wheel that the `.dist` target creates is normalized after stamping.
+
 The [`py_wheel`](#py_wheel) macro produces a `.dist`-suffix target which creates a
 `dist/` folder containing the wheel with the stamped name, suitable for publishing.
 
@@ -205,9 +217,9 @@ This prefix will be prepended **after** the paths are first stripped of the pref
 specified in `strip_path_prefixes`.
 
 For example:
-+ `"foo/" will prepend to `"bar/baz/file.py"` as `"foo/bar/baz/file.py"`
-+ `"foo_" will prepend to `"bar/baz/file.py"` as `"foo_bar/baz/file.py"`
-+ `stripping ["bar/"] and adding "foo/" will change `"bar/baz/file.py"` to `"foo/baz/file.py"`
++ `"foo/"` will prepend to `"bar/baz/file.py"` as `"foo/bar/baz/file.py"`
++ `"foo_"` will prepend to `"bar/baz/file.py"` as `"foo_bar/baz/file.py"`
++ stripping `["bar/"]` and adding `"foo/"` will change `"bar/baz/file.py"` to `"foo/baz/file.py"`
 
 :::{versionadded} 2.0.0
 The {attr}`add_path_prefix` attribute was added.
@@ -381,6 +393,26 @@ def _escape_filename_segment(segment):
             escaped += "_"
     return escaped
 
+def _normalize_version(version_str):
+    """Normalize the version as per PEP 440.
+
+    A version with the stamping placeholders, e.g. `{BUILD_TIMESTAMP}`, is
+    left as it is, because what the placeholders expand to is only known when
+    the wheel is built. The tool that builds the wheel normalizes the version
+    after stamping and writes the real file name to the name file.
+
+    Args:
+        version_str: {type}`str` the version, which may have placeholders.
+
+    Returns:
+        {type}`str` the normalized version, or `version_str` if it has
+        placeholders.
+    """
+    if "{" in version_str:
+        return version_str
+
+    return pypackaging.version.to_string(pypackaging.version.parse(version_str))
+
 def _replace_make_variables(flag, ctx):
     """Replace $(VERSION) etc make variables in flag"""
     if "$" in flag:
@@ -401,7 +433,7 @@ def _py_wheel_impl(ctx):
 
     filename_segments = [
         _escape_filename_distribution_name(ctx.attr.distribution),
-        version.normalize(version_str),
+        _normalize_version(version_str),
         _escape_filename_segment(python_tag),
         _escape_filename_segment(abi),
         _escape_filename_segment(platform),
@@ -611,12 +643,16 @@ def _py_wheel_impl(ctx):
                 final_filename + ";" + file.path,
             )
 
+    tool = get_shrubbery_tool(ctx, "wheelmaker", ctx.attr._wheelmaker)
+    prefix_args = ctx.actions.args()
+    prefix_args.add_all(tool.prefix_args)
     ctx.actions.run(
         mnemonic = "PyWheel",
         inputs = depset(direct = other_inputs, transitive = [inputs_to_package]),
         outputs = [outfile, name_file],
-        arguments = [args],
-        executable = ctx.executable._wheelmaker,
+        arguments = [prefix_args, args],
+        executable = tool.executable[DefaultInfo].files_to_run,
+        toolchain = tool.toolchain,
         # The default shell env is used to better support toolchains that look
         # up python at runtime using PATH.
         use_default_shell_env = True,
@@ -691,5 +727,6 @@ in the way they expect.
     ),
     toolchains = [
         ruleb.ToolchainType(TARGET_TOOLCHAIN_TYPE, mandatory = False),
+        ruleb.ToolchainType(SHRUBBERY_TOOLCHAIN_TYPE, mandatory = False),
     ],
 ).build()

@@ -74,6 +74,81 @@ class AnalyzeCiFailureTest(unittest.TestCase):
             errors, ["ERROR: Analysis of target '//foo:bar' failed: build failed"]
         )
 
+    def test_buildkite_apc_timestamp_prefix_stripped_from_errors(self) -> None:
+        errors, _ = self._classify_log(
+            "\x1b_bk;t=1794137028816\x07ERROR: Build did NOT complete successfully\n"
+            "_bk;t=1794137028817 FAILED: Build did NOT complete successfully\n"
+        )
+        self.assertEqual(
+            errors,
+            [
+                "ERROR: Build did NOT complete successfully",
+                "FAILED: Build did NOT complete successfully",
+            ],
+        )
+
+    def test_runner_dns_and_git_mirror_checkout_classified_as_flake(self) -> None:
+        for log_text in (
+            "fatal: unable to access 'https://github.com/bazel-contrib/rules_python.git/': Could not resolve host: github.com\n",
+            "Error: getting/updating git mirror: exit status 128\n",
+            "HTTPSConnectionPool(host='docs.python.org', port=443): Temporary failure in name resolution\n",
+        ):
+            with self.subTest(log_text=log_text):
+                _, plan = self._classify_log(log_text)
+                self.assertIn(_FLAKE_BANNER, plan)
+
+    def test_windows_modextwd_cleanup_permission_denied_classified_as_flake(
+        self,
+    ) -> None:
+        errors, plan = self._classify_log(
+            "WARNING: errors encountered while analyzing target '//tests/py_zipapp:system_python_bin'\n"
+            "Failed to clean up module context directory: C:/b/nzh6davs/modextwd/rules_rust++crate/cargo-bazel.exe (Permission denied)\n"
+        )
+        self.assertEqual(
+            errors,
+            [
+                "Failed to clean up module context directory: C:/b/nzh6davs/modextwd/rules_rust++crate/cargo-bazel.exe (Permission denied)"
+            ],
+        )
+        self.assertIn(_FLAKE_BANNER, plan)
+
+    def test_bazel_server_abrupt_termination_and_hs_err_log_classified_as_flake(
+        self,
+    ) -> None:
+        crash_line = "Server terminated abruptly (error code: 14, error message: 'Socket closed', log file: '/private/var/tmp/_bazel_buildkite/abc/server/jvm.out')"
+        hs_err_line = "2026-12-13 09:44:56 INFO   Uploading 123 bazel_server_logs/hs_err_pid4313.log (295 KiB)"
+        exit_line = "bazel build failed with exit code 37"
+        errors, plan = self._classify_log(f"{crash_line}\n{hs_err_line}\n{exit_line}\n")
+        self.assertEqual(errors, [crash_line, hs_err_line, exit_line])
+        self.assertIn(_FLAKE_BANNER, plan)
+        self.assertIn("`jvm.out`", plan)
+        self.assertIn("`hs_err_pid*.log`", plan)
+
+    def test_bazel_server_crash_kept_past_error_cap(self) -> None:
+        noise = "".join(f"ERROR: earlier issue {i}\n" for i in range(35))
+        crash_line = "Server terminated abruptly (error code: 14)"
+        errors, plan = self._classify_log(f"{noise}{crash_line}\n")
+        self.assertIn(crash_line, errors)
+        self.assertIn(_FLAKE_BANNER, plan)
+
+    def test_bazel_server_crash_variants_and_non_matches(self) -> None:
+        for log_text in (
+            "Server terminated abruptly (error code: 14)\n",
+            "hs_err_pid9999.log\n",
+        ):
+            with self.subTest(flake_log=log_text):
+                _, plan = self._classify_log(log_text)
+                self.assertIn(_FLAKE_BANNER, plan)
+
+        for log_text in (
+            "bazel build failed with exit code 37\n",
+            "ERROR: mentioned hs_err_pid*.log pattern in prose\n",
+        ):
+            with self.subTest(non_flake_log=log_text):
+                _, plan = self._classify_log(log_text)
+                self.assertIn(_CODE_BANNER, plan)
+                self.assertNotIn(_FLAKE_BANNER, plan)
+
 
 if __name__ == "__main__":
     unittest.main()

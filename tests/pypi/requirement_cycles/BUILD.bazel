@@ -1,0 +1,6 @@
+load(":fuzz_tests.bzl", "fuzz_test_suite")
+load(":requirement_cycles_tests.bzl", "requirement_cycles_test_suite")
+
+requirement_cycles_test_suite(name = "requirement_cycles_tests")
+
+fuzz_test_suite(name = "fuzz_tests")

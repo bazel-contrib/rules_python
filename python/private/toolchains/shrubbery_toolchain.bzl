@@ -47,42 +47,39 @@ def get_shrubbery_tool(ctx, subcommand, fallback):
     """Returns how to run a rules_python build tool subcommand or its fallback.
 
     Prefers the `shrubbery` binary from the `shrubbery` toolchain, if one is
-    resolved and provides it, prepending `subcommand` to its arguments.
-    Otherwise, falls back to `fallback`.
+    resolved and provides it; otherwise, falls back to `fallback`. In both
+    cases, `subcommand` is prepended to the tool's arguments.
 
     Args:
         ctx: The rule context. The rule must declare
             `SHRUBBERY_TOOLCHAIN_TYPE` as an optional toolchain.
         subcommand: {type}`str` Subcommand name passed as `argv[1]` when running
-            `shrubbery`.
+            either `shrubbery` or `fallback`.
         fallback: {type}`Target` Fallback tool target when no `shrubbery`
             toolchain is resolved.
 
     Returns:
         {type}`struct` with fields:
-        * `executable`: {type}`Target` to pass to `actions_run()`.
-        * `prefix_args`: {type}`list[str]` `[subcommand]` when resolved from
-          the `shrubbery` toolchain, else `[]`.
+        * `executable`: {type}`Target` to pass to `actions_run()` or unwrap via
+          `executable[DefaultInfo].files_to_run` for `ctx.actions.run()`.
+        * `from_shrubbery_toolchain`: {type}`bool` True when resolved from the
+          `shrubbery` toolchain.
+        * `prefix_args`: {type}`list[str]` `[subcommand]`, prepended when
+          invoking either `shrubbery` or its fallback tool.
         * `toolchain`: {type}`Label | None` the toolchain type to pass to
           `actions_run()` or `ctx.actions.run()` so the action runs on the exec
           platform the tool was built for. `None` when falling back to
           `fallback`.
     """
     toolchain = ctx.toolchains[SHRUBBERY_TOOLCHAIN_TYPE]
-    if toolchain and toolchain.shrubbery:
-        return struct(
-            # Target to pass to `actions_run()`.
-            executable = toolchain.shrubbery,
-            # Leading subcommand argument prepended when invoking `shrubbery`.
-            prefix_args = [subcommand],
-            # Toolchain type for `actions_run()` / `ctx.actions.run()`.
-            toolchain = SHRUBBERY_TOOLCHAIN_TYPE,
-        )
+    use_shrubbery = bool(toolchain and toolchain.shrubbery)
     return struct(
-        # Fallback tool target to pass to `actions_run()`.
-        executable = fallback,
-        # Empty prefix when invoking the standalone fallback tool directly.
-        prefix_args = [],
-        # `None` so fallback tools use the default exec tools or host execution.
-        toolchain = None,
+        # Target to pass to `actions_run()` or unwrap via `files_to_run`.
+        executable = toolchain.shrubbery if use_shrubbery else fallback,
+        # True when resolved from the `shrubbery` toolchain.
+        from_shrubbery_toolchain = use_shrubbery,
+        # Subcommand argument prepended for `shrubbery` and fallback tools.
+        prefix_args = [subcommand],
+        # Toolchain type for `shrubbery`; `None` for default execution.
+        toolchain = SHRUBBERY_TOOLCHAIN_TYPE if use_shrubbery else None,
     )

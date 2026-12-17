@@ -29,6 +29,55 @@ Unreleased changes are tracked as individual files in the [news/](./news)
 directory, or view the [latest generated
 changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
+{#v2-5-2}
+## [2.5.2] - 2026-12-01
+
+[2.5.2]: https://github.com/bazel-contrib/rules_python/releases/tag/2.5.2
+
+{#v2-5-2-fixed}
+### Fixed
+* (binaries/tests) (Windows) {obj}`py_binary` and {obj}`py_test` no longer need
+  the privilege to create symlinks to run on Windows 10 1809, Windows Server
+  2019 or later. If creating a symlink fails, the venv that is created at runtime
+  uses hard links, junctions or copies instead
+  ([#3792](https://github.com/bazel-contrib/rules_python/issues/3792)).
+* (binaries/tests) (Windows) {obj}`py_binary` and {obj}`py_test` work with
+  runfiles paths of 260 characters or more when `LongPathsEnabled` is off, which
+  is the default. Before, the venv created at runtime without the privilege to
+  create symlinks could be missing files, and the runfiles directory wasn't found,
+  so imports failed.
+* (bzlmod) Flattened and compacted {obj}`pip` extension facts in
+  `MODULE.bazel.lock` so Bazel's lockfile merge driver merges concurrent
+  dependency changes cleanly
+  ([#4162](https://github.com/bazel-contrib/rules_python/issues/4162)).
+* (cc) {obj}`current_py_cc_headers` and {obj}`current_py_cc_headers_abi3` no
+  longer drop the Windows Python import libraries when used by a `cc_binary` with
+  `dynamic_deps`.
+* (pypi) Allow uv lockfiles with dynamic-version workspace members to resolve
+  their dependencies in {obj}`pip.parse` ([#4533](https://github.com/bazel-contrib/rules_python/issues/4533)).
+* (pypi) The wheel `METADATA` files with CRLF line endings are now parsed
+  correctly.
+* (zipapp) Zipapps clean up extracted files even if killed during extraction.
+
+
+
+
+
+
+
+
+{#v2-5-1}
+## [2.5.1] - 2026-11-13
+
+[2.5.1]: https://github.com/bazel-contrib/rules_python/releases/tag/2.5.1
+
+{#v2-5-1-fixed}
+### Fixed
+* (binaries/tests) The {obj}`stamp` attribute no longer transitions the
+  {flag}`--stamp` flag for the whole target, so dependencies of executables with
+  `stamp = 0` or `stamp = 1` are no longer built in a separate configuration.
+
+
 {#v2-5-0}
 ## [2.5.0] - 2026-10-31
 
@@ -175,9 +224,6 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
   toolchains with the new {obj}`uv_toolchains_manifest` repository rule and
   {obj}`uv_register_toolchains` macro.
   ([#1975](https://github.com/bazel-contrib/rules_python/issues/1975))
-
-
-
 
 
 {#v2-4-6}
@@ -331,8 +377,6 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
   commands within subdirectories when generating lock files. Defaults to the
   package directory, set it to `None` or `""` to set it to the root of the repo
   ([#4029](https://github.com/bazel-contrib/rules_python/issues/4029)).
-
-
 
 
 {#v2-3-4}
@@ -527,7 +571,6 @@ Work towards [#2787](https://github.com/bazel-contrib/rules_python/issues/2787)
 and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
 
 
-
 {#v2-1-0}
 ## [2.1.0] - 2026-06-17
 
@@ -559,9 +602,9 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
 {#v2-1-0-fixed}
 ### Fixed
 * (gazelle) `py_library` and `py_test` targets with missing source files can now be
-  removed by Gazelle ([#3375](https://github.com/bazel-contrib/rules_python/issues/3375)). 
-  However `map_kind` and `alias_kind` will not be removed unless people are running a 
-  gazelle version that includes 
+  removed by Gazelle ([#3375](https://github.com/bazel-contrib/rules_python/issues/3375)).
+  However `map_kind` and `alias_kind` will not be removed unless people are running a
+  gazelle version that includes
   [bazel-gazelle#2362](https://github.com/bazel-contrib/bazel-gazelle/pull/2362)
 * (bootstrap) Fixed a potential race condition with symlink creation during
   startup.
@@ -615,7 +658,7 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
   Fixes [#3296](https://github.com/bazel-contrib/rules_python/issues/3296).
 * (gazelle) Support alias_kind directive.
   Fixes [#3183](https://github.com/bazel-contrib/rules_python/issues/3183).
-* (pypi) `package_metadata` support, fixes 
+* (pypi) `package_metadata` support, fixes
   [#2054](https://github.com/bazel-contrib/rules_python/issues/2054).
 * (coverage) Add support for python 3.14 and bump `coverage.py` to 7.10.7.
 
@@ -771,6 +814,34 @@ Other changes:
     {obj}`PyExecutableInfo.venv_interpreter_symlinks` adde
 * (wheel) Add support for `add_path_prefix` argument in `py_wheel` which can be
   used to prepend a prefix to the files in the wheel.
+
+{#v1-9-3}
+## [1.9.3] - 2026-11-17
+
+[1.9.3]: https://github.com/bazel-contrib/rules_python/releases/tag/1.9.3
+
+{#v1-9-3-changed}
+### Changed
+* (toolchains) `//python:toolchain_type` now defines the `toolchain_type`
+  directly instead of aliasing `@bazel_tools//tools/python:toolchain_type`
+  when the `bazel_features.rules._toolchain_type_in_rules_python` flag is
+  enabled (requires `bazel_features` 1.55.0, currently `False` so behavior
+  is unchanged). Backport of
+  [#4404](https://github.com/bazel-contrib/rules_python/pull/4404) in
+  [#4521](https://github.com/bazel-contrib/rules_python/pull/4521).
+
+{#v1-9-2}
+## [1.9.2] - 2026-07-28
+
+[1.9.2]: https://github.com/bazel-contrib/rules_python/releases/tag/1.9.2
+
+{#v1-9-2-fixed}
+### Fixed
+* (executables) `py_binary_rule_builder()` / `py_test_rule_builder()` (from
+  `python/api/executables.bzl`) no longer fail at analysis time with a
+  visibility error when used to construct a custom rule from an external
+  module. Fixes
+  ([#3919](https://github.com/bazel-contrib/rules_python/pull/3919)).
 
 {#v1-9-1}
 ## [1.9.1] - 2026-05-14
