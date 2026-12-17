@@ -1,0 +1,3 @@
+load(":auth_tests.bzl", "auth_test_suite")
+
+auth_test_suite(name = "auth_tests")

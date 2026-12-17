@@ -951,7 +951,7 @@ def _get_coverage_details(ctx):
         return _coverage_details(target)
 
     # The bootstrap uses the `coverage_tool` of the runtime instead.
-    runtime = _maybe_get_runtime_from_ctx(ctx)
+    runtime = _get_runtime_from_toolchain(ctx.toolchains[TOOLCHAIN_TYPE])
     if runtime.coverage_tool:
         return _coverage_details(None)
 
@@ -1727,12 +1727,23 @@ def _get_runtime_details(ctx, *, include_coverage_tool = True):
     if not flag_interpreter_path.startswith("python") and not paths.is_absolute(flag_interpreter_path):
         fail("'python_path' must be an absolute path or a name to be resolved from the system PATH (e.g., 'python', 'python3').")
 
-    effective_runtime = _maybe_get_runtime_from_ctx(ctx)
+    toolchain = ctx.toolchains[TOOLCHAIN_TYPE]
+    effective_runtime = _get_runtime_from_toolchain(toolchain)
     runtime_files = get_runtime_files(
         ctx,
         effective_runtime,
         include_coverage_tool = include_coverage_tool,
     )
+    runtime_runfiles = ctx.runfiles(transitive_files = runtime_files)
+
+    # Toolchains built without py_runtime_pair may omit this private field.
+    if (
+        hasattr(toolchain, "_py3_runtime_runfiles") and
+        toolchain._py3_runtime_runfiles != None
+    ):
+        runtime_runfiles = runtime_runfiles.merge(
+            toolchain._py3_runtime_runfiles,
+        )
 
     executable_interpreter_path = _get_interpreter_path(
         ctx,
@@ -1749,9 +1760,9 @@ def _get_runtime_details(ctx, *, include_coverage_tool = True):
         # means the interpreter should be within `runtime_files`)
         executable_interpreter_path = executable_interpreter_path,
         # runfiles: Additional runfiles specific to the runtime that should
-        # be included. For in-build runtimes, this shold include the interpreter
+        # be included. For in-build runtimes, this should include the interpreter
         # and any supporting files.
-        runfiles = ctx.runfiles(transitive_files = runtime_files),
+        runfiles = runtime_runfiles,
     )
 
 def get_runtime_files(ctx, runtime, *, include_coverage_tool = True):
@@ -1780,13 +1791,8 @@ def get_runtime_files(ctx, runtime, *, include_coverage_tool = True):
             transitive.append(runtime.coverage_files)
     return depset(direct = direct, transitive = transitive)
 
-def _maybe_get_runtime_from_ctx(ctx):
-    """Finds the PyRuntimeInfo from the toolchain or attribute, if available.
-
-    Returns:
-        A PyRuntimeInfo provider.
-    """
-    toolchain = ctx.toolchains[TOOLCHAIN_TYPE]
+def _get_runtime_from_toolchain(toolchain):
+    """Returns the validated Python 3 runtime from the selected toolchain."""
 
     if not hasattr(toolchain, "py3_runtime"):
         fail("Python toolchain field 'py3_runtime' is missing")
