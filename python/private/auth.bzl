@@ -74,36 +74,48 @@ def get_auth(ctx, urls, ctx_attr = None, _use_netrc = use_netrc, _fail = fail):
         ctx(repository_ctx or module_ctx): The extension module_ctx or
             repository rule's repository_ctx object.
         urls: A list of URLs from which assets will be downloaded.
-        ctx_attr(struct): The attributes to get the netrc from. When ctx is
-            repository_ctx, then we will attempt to use repository_ctx.attr
-            if this is not specified, otherwise we will use the specified
-            field. The module_ctx attributes are located in the tag classes
-            so it cannot be retrieved from the context.
+        ctx_attr(struct): The attributes to get `netrc` and `auth_patterns`
+            from. When `ctx` is a `repository_ctx`, `ctx.attr` is used if not
+            specified. For `module_ctx`, attributes live on tag classes and
+            must be passed explicitly. Missing `auth_patterns` defaults to `{}`;
+            non-dict values call `_fail`.
         _use_netrc: the `use_netrc` function, for testing.
         _fail: the `fail` function, for testing.
 
     Returns:
-        dict: A map of authentication parameters by URL.
+        dict | None: A map of authentication parameters by URL, or `None` if
+        `_fail` returns without aborting.
     """
 
     # module_ctx does not have attributes, as they are stored in tag classes. Whilst
     # the correct behaviour should be to pass the `attr` to the
     ctx_attr = ctx_attr or getattr(ctx, "attr", None)
+
+    # Callers such as `dist_manifest.bzl` omit `auth_patterns` when empty, and
+    # `ctx_attr` is `None` when `ctx` has no `attr`. `use_netrc` requires a
+    # dict (it calls `.items()` since Bazel 2c7604e3e4).
+    auth_patterns = {}
+    if ctx_attr != None:
+        if hasattr(ctx_attr, "auth_patterns"):
+            auth_patterns = ctx_attr.auth_patterns
+
+    # Use `type()` instead of `@bazel_skylib//lib:types.bzl`: in WORKSPACE mode
+    # `python/repositories.bzl` transitively loads this file before
+    # `py_repositories()` defines `@bazel_skylib`.
+    if type(auth_patterns) != "dict":
+        # Older Bazel `use_netrc` silently checks `host in patterns` without
+        # rejecting non-dicts, and newer Bazel's `patterns.items()` error does
+        # not name `auth_patterns`.
+        _fail("'auth_patterns' must be a dict, got {}: {}".format(
+            type(auth_patterns),
+            repr(auth_patterns),
+        ))
+        return None
+
     ctx_attr = struct(
         netrc = getattr(ctx_attr, "netrc", None),
-        # `use_netrc` needs a dict, e.g. it calls `.items()` on it since
-        # Bazel 2c7604e3e4.
-        auth_patterns = getattr(ctx_attr, "auth_patterns", None) or {},
+        auth_patterns = auth_patterns,
     )
-
-    if type(ctx_attr.auth_patterns) != "dict":
-        # All the auth goes through here, so fail early with a clear error
-        # instead of somewhere inside of `use_netrc`.
-        _fail("'auth_patterns' must be a dict, got {}: {}".format(
-            type(ctx_attr.auth_patterns),
-            repr(ctx_attr.auth_patterns),
-        ))
-        return {}
 
     if ctx_attr.netrc:
         netrc = read_netrc(ctx, ctx_attr.netrc)
