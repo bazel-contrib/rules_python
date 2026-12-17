@@ -24,6 +24,9 @@ _LEGACY_ALIASES = {
     "manylinux2014_x86_64": "manylinux_2_17_x86_64",
 }
 
+# The prefix of the platform tag matchers for the wheel tags to ignore.
+_EXCLUDE_PREFIX = "!"
+
 def _value_priority(*, tag, values):
     keys = []
     for priority, wp in enumerate(values):
@@ -81,6 +84,28 @@ def _parse_platform_tags(tags):
         replacements.get(p, p)
         for p in ret
     ]
+
+def _split_platform_tags(tags):
+    """Split the platform tag matchers into the included and excluded ones.
+
+    Args:
+        tags: {type}`list[str]` the matchers, where the excluded ones start
+            with `!`.
+
+    Returns:
+        {type}`tuple[list[str], list[str]]` the matchers to select the wheels
+        with and the matchers of the tags to ignore, without the `!`.
+    """
+    included = []
+    excluded = []
+    for tag in tags:
+        if tag.startswith(_EXCLUDE_PREFIX):
+            tag = tag[len(_EXCLUDE_PREFIX):]
+            excluded.append(_LEGACY_ALIASES.get(tag, tag))
+        else:
+            included.append(tag)
+
+    return _parse_platform_tags(included), excluded
 
 def _platform_tag_priority(*, tag, values):
     # Implements matching platform tag
@@ -171,6 +196,7 @@ def _candidates_by_priority(
         python_version,
         whl_abi_tags,
         whl_platform_tags,
+        exclude_platform_tags,
         logger):
     """Calculate the priority of each wheel
 
@@ -189,6 +215,13 @@ def _candidates_by_priority(
 
         # See https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/#compressed-tag-sets
         for platform in parsed.platform_tag.split("."):
+            if _platform_tag_priority(tag = platform, values = exclude_platform_tags) != None:
+                logger.debug(lambda: "The platform_tag in '{}' is excluded by: {}".format(
+                    whl.filename,
+                    exclude_platform_tags,
+                ))
+                continue
+
             platform = _platform_tag_priority(tag = platform, values = whl_platform_tags)
             if platform == None:
                 logger.debug(lambda: "The platform_tag in '{}' does not match given list: {}".format(
@@ -261,14 +294,16 @@ def select_whl(
             for wheels that have ABI values appearing later in the `whl_abi_tags` list.
         whl_platform_tags: {type}`list[str]` The whl platform tags to select from.
             The platform tag may contain `*` and this means that if the platform tag is
-            versioned (e.g. `manylinux`), then we will select the highest available
+            versioned (e.g. `manylinux`), then we will select the lowest available
             platform version, e.g. if `manylinux_2_17` and `manylinux_2_5` wheels are both
-            compatible, we will select `manylinux_2_17`. Otherwise for versioned platform
-            tags we select the highest *compatible* version, e.g. if `manylinux_2_6`
-            support is requested, then we would select `manylinux_2_5` in the previous
-            example. This allows us to pass the same filtering parameters when selecting
-            all of the whl dependencies irrespective of what actual platform tags they
-            contain.
+            compatible, we will select `manylinux_2_5`. A platform tag with a version is
+            the highest *compatible* version and we select the lowest version from the
+            compatible ones, e.g. if `manylinux_2_6` support is requested, then
+            `manylinux_2_17` is not considered. This allows us to pass the same filtering
+            parameters when selecting all of the whl dependencies irrespective of what
+            actual platform tags they contain. The wheel platform tags that match a value
+            starting with `!` are ignored, e.g. `!manylinux_2_5_x86_64` ignores all
+            versions up to and including `2.5`.
         limit: {type}`int` number of wheels to return. Defaults to 1.
         logger: {type}`struct` the logger instance.
 
@@ -277,12 +312,14 @@ def select_whl(
             argument or `None` if a match is not found. If the `limit` is greater than
             one, then we will return a list.
     """
+    whl_platform_tags, exclude_platform_tags = _split_platform_tags(whl_platform_tags)
     candidates = _candidates_by_priority(
         whls = whls,
         implementation_name = implementation_name,
         python_version = python_version,
         whl_abi_tags = whl_abi_tags,
-        whl_platform_tags = _parse_platform_tags(whl_platform_tags),
+        whl_platform_tags = whl_platform_tags,
+        exclude_platform_tags = exclude_platform_tags,
         logger = logger,
     )
 
