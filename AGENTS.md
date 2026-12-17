@@ -89,7 +89,9 @@ workflow `run:` blocks.
 ### PR Updates
 
 Once a PR is created, create new commits and merges. Don't use rebase or amend
-because it interferes with code review comments.
+because it interferes with code review comments. Commit message checks
+(Conventional Commits formatting and avoiding issue numbers in commits) apply
+only pre-PR; ignore branch commit history once a PR exists.
 
 ### PR descriptions
 

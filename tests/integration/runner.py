@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import hashlib
+import json
 import logging
 import os
 import os.path
@@ -260,6 +261,33 @@ def make_writable(path: pathlib.Path) -> Callable[[], None]:
         path.unlink(missing_ok=True)
 
     return remove
+
+
+def skipped_targets(build_event_json_file: pathlib.Path) -> list[str]:
+    """Returns the labels of the targets that Bazel skipped.
+
+    Bazel skips incompatible targets that a wildcard pattern matches and
+    reports each of them as an aborted `TargetComplete` build event with
+    the `SKIPPED` reason. The summary text that lists them differs between
+    Bazel versions, so read the build events instead.
+
+    Args:
+        build_event_json_file: The file written by Bazel's
+            `--build_event_json_file`.
+
+    Returns:
+        The skipped target labels in the order of their events.
+    """
+    labels = []
+    with build_event_json_file.open() as f:
+        for line in f:
+            event = json.loads(line)
+            target = event["id"].get("targetCompleted")
+            if target is None:
+                continue
+            if event.get("aborted", {}).get("reason") == "SKIPPED":
+                labels.append(target["label"])
+    return labels
 
 
 class ExecuteError(Exception):

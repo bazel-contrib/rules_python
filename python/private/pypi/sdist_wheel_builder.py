@@ -56,6 +56,16 @@ def _detect_host_os() -> str:
 
 def _detect_host_cpu() -> str:
     machine = platform.machine().lower()
+    if not machine:
+        # On Windows, platform.machine() relies on the PROCESSOR_ARCHITECTURE
+        # environment variable, which Bazel's scrubbed action environment may
+        # omit. Fall back to sysconfig.get_platform(), which is compiled into
+        # the Python interpreter (e.g. "win-amd64", "win-arm64", "win32").
+        plat = sysconfig.get_platform().lower()
+        if plat == "win32":
+            machine = "x86_32"
+        elif "-" in plat:
+            machine = plat.rsplit("-", 1)[-1]
     if machine in ("x86_64", "amd64"):
         return "x86_64"
     if machine in ("aarch64", "arm64", "arm64e"):
@@ -255,20 +265,21 @@ def _populate_scratch_bin_dir(
             if dest.exists():
                 continue
             shutil.copy2(item, dest)
-            # Avoid external `dirname` in copied POSIX sh launchers when PATH is
-            # restricted under a hermetic C++ toolchain.
+            # Avoid external `dirname` in copied POSIX shell launchers when PATH
+            # is restricted under a hermetic C++ toolchain. Read only a bounded
+            # first line so large compiled binaries (e.g. cmake, ninja) are skipped.
             if not is_windows:
                 try:
-                    raw = dest.read_bytes()
+                    with open(dest, "rb") as f:
+                        first_line = f.readline(128).rstrip()
                 except OSError:
-                    raw = b""
-                if raw.startswith(b"#!/bin/sh") and b'$(dirname "$0")' in raw:
-                    dest.write_bytes(
-                        raw.replace(
-                            b'$(dirname "$0")',
-                            str(scratch_bin_dir).encode("utf-8"),
-                        )
-                    )
+                    first_line = b""
+                if first_line.startswith(b"#!") and first_line.endswith(
+                    (b"/sh", b" sh", b"/bash", b" bash")
+                ):
+                    raw = dest.read_bytes()
+                    if b'$(dirname "$0")' in raw:
+                        dest.write_bytes(raw.replace(b'$(dirname "$0")', b"${0%/*}"))
             os.chmod(dest, os.stat(dest).st_mode | 0o755)
 
     for dist in importlib.metadata.distributions(path=python_paths):
@@ -281,6 +292,8 @@ def _populate_scratch_bin_dir(
             if not sep or not module_name or not attr_name:
                 continue
             if is_windows:
+                # Note: CreateProcess only appends .exe, so subprocess.run(["tool"])
+                # without shell=True will not find .bat launchers.
                 bat_dest = scratch_bin_dir / f"{ep.name}.bat"
                 py_dest = scratch_bin_dir / f"{ep.name}-script.py"
                 if bat_dest.exists():
@@ -293,9 +306,8 @@ def _populate_scratch_bin_dir(
                         f"    sys.exit({attr_name.strip()}())\n"
                     )
                 with open(bat_dest, "w", encoding="utf-8", newline="\r\n") as f:
-                    f.write(
-                        f'@echo off\n"{build_py_abs}" "%~dp0{ep.name}-script.py" %*\n'
-                    )
+                    escaped_py = str(build_py_abs).replace("%", "%%")
+                    f.write(f'@echo off\n"{escaped_py}" "%~dpn0-script.py" %*\n')
             else:
                 dest = scratch_bin_dir / ep.name
                 if dest.exists():
@@ -311,29 +323,6 @@ def _populate_scratch_bin_dir(
                         f"    sys.exit({attr_name.strip()}())\n"
                     )
                 os.chmod(dest, 0o755)
-
-
-def _build_ldshared(
-    compiler_bin: str,
-    base_recipe: str | None,
-    *,
-    is_darwin: bool,
-) -> str:
-    """Build LDSHARED/LDCXXSHARED preserving platform extension-link flags."""
-    quoted_compiler = shlex.quote(compiler_bin)
-    if base_recipe:
-        parts = shlex.split(base_recipe)
-        flags = parts[1:] if len(parts) > 1 else []
-    else:
-        flags = []
-    if is_darwin:
-        if "-bundle" not in flags and "-shared" not in flags:
-            flags.insert(0, "-bundle")
-        if "-undefined" not in flags:
-            flags.extend(["-undefined", "dynamic_lookup"])
-    elif "-shared" not in flags:
-        flags.insert(0, "-shared")
-    return " ".join([quoted_compiler, *(shlex.quote(f) for f in flags)])
 
 
 def _get_macos_sysroot_cflag() -> str:
@@ -352,7 +341,12 @@ def _get_macos_sysroot_cflag() -> str:
     return ""
 
 
-_REDACTED_MACRO_PREFIXES = ("-D__DATE__=", "-D__TIMESTAMP__=", "-D__TIME__=")
+def _resolve_tool(prefix: Path, raw: str) -> str:
+    """Resolve an execroot-relative tool path to an absolute path when it exists."""
+    if not raw or os.path.isabs(raw):
+        return raw
+    candidate = (prefix / raw).absolute()
+    return str(candidate) if candidate.exists() else raw
 
 
 def _absolutize_flag(prefix: Path, flag: str) -> str:
@@ -368,6 +362,12 @@ def _absolutize_flag(prefix: Path, flag: str) -> str:
                 and (prefix / p[2:]).exists()
             ):
                 new_parts.append("-L" + str((prefix / p[2:]).absolute()))
+            elif p.startswith("-") and "=" in p:
+                key, _, rel = p.partition("=")
+                if "/" in rel and not os.path.isabs(rel) and (prefix / rel).exists():
+                    new_parts.append(f"{key}={str((prefix / rel).absolute())}")
+                else:
+                    new_parts.append(p)
             elif (
                 p
                 and not p.startswith("-")
@@ -396,6 +396,19 @@ def _absolutize_flag(prefix: Path, flag: str) -> str:
     ):
         return str((prefix / flag).absolute())
     return flag
+
+
+def _absolutize_flags(prefix: Path, flags: list[str]) -> list[str]:
+    """Absolutize execroot-relative paths in a flag sequence, keeping macro operands intact."""
+    out: list[str] = []
+    prev = ""
+    for flag in flags:
+        if prev in ("-D", "-U"):
+            out.append(flag)
+        else:
+            out.append(_absolutize_flag(prefix, flag))
+        prev = flag
+    return out
 
 
 def _is_pure_python_wheel(wheel_path: Path) -> bool:
@@ -430,13 +443,12 @@ def _validate_built_wheel(
 
 
 def _sanitize_compile_flags(flags: list[str], ldflags: list[str]) -> list[str]:
-    """Strip redacted date/time macros and prefer link-action resource-dir."""
-    out = [f for f in flags if not f.startswith(_REDACTED_MACRO_PREFIXES)]
+    """Prefer the link-action resource-dir when present."""
     link_resource_dirs = [f for f in ldflags if f.startswith("-resource-dir=")]
     if not link_resource_dirs:
-        return out
+        return list(flags)
     return [
-        link_resource_dirs[-1] if f.startswith("-resource-dir=") else f for f in out
+        link_resource_dirs[-1] if f.startswith("-resource-dir=") else f for f in flags
     ]
 
 
@@ -591,12 +603,6 @@ def main() -> None:
                 strip=int(raw_strip),
             )
 
-        def _resolve_tool(prefix: Path, raw: str) -> str:
-            if not raw or os.path.isabs(raw):
-                return raw
-            candidate = (prefix / raw).absolute()
-            return str(candidate) if candidate.exists() else raw
-
         env = dict(orig_env)
         env["PYTHONHASHSEED"] = "0"
         env["PYTHONNOUSERSITE"] = "1"
@@ -623,22 +629,10 @@ def main() -> None:
         cc_bin = _resolve_tool(prefix, args.cc) if not is_cross else ""
         cxx_bin = _resolve_tool(prefix, args.cxx) if not is_cross else ""
         ar_bin = _resolve_tool(prefix, args.ar) if not is_cross else ""
-        is_darwin = sys.platform == "darwin"
         if cc_bin:
             env["CC"] = cc_bin
-            env["LDSHARED"] = _build_ldshared(
-                cc_bin,
-                sysconfig.get_config_var("LDSHARED"),
-                is_darwin=is_darwin,
-            )
         if cxx_bin:
             env["CXX"] = cxx_bin
-            env["LDCXXSHARED"] = _build_ldshared(
-                cxx_bin,
-                sysconfig.get_config_var("LDCXXSHARED")
-                or sysconfig.get_config_var("LDSHARED"),
-                is_darwin=is_darwin,
-            )
         if ar_bin:
             env["AR"] = ar_bin
         if not is_cross and args.sysroot:
@@ -662,19 +656,23 @@ def main() -> None:
             ):
                 if raw_flags:
                     resolved = " ".join(
-                        shlex.quote(_absolutize_flag(prefix, f)) for f in raw_flags
+                        shlex.quote(f) for f in _absolutize_flags(prefix, raw_flags)
                     )
                     env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
 
         cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
         if not is_cross and args.target_python_includes:
+            # Use -isystem so warnings inside Python.h don't fail -Werror builds.
+            # Note: GCC/Clang search -I before -isystem, so backends (e.g.
+            # setuptools) that pass -I for the exec interpreter's headers take
+            # precedence if a custom py_cc_toolchain provides different headers.
             for inc in args.target_python_includes:
                 inc_abs = str((prefix / inc).absolute())
-                cppflags.append(f"-I{inc_abs}")
+                cppflags.append(f"-isystem {shlex.quote(inc_abs)}")
         elif not is_cross:
             include_dir = sysconfig.get_path("include") or ""
             if include_dir and os.path.isdir(include_dir):
-                cppflags.append(f"-isystem {include_dir}")
+                cppflags.append(f"-isystem {shlex.quote(include_dir)}")
         sysroot_flag = _get_macos_sysroot_cflag()
         if (
             sysroot_flag
@@ -709,12 +707,6 @@ def main() -> None:
             env["LDFLAGS"] = (
                 f"{env['LDFLAGS']} {libdir_flag}" if env.get("LDFLAGS") else libdir_flag
             )
-
-        if cc_bin or args.target_python_includes:
-            # Prevent build backends (e.g. Meson) from querying host pkg-config
-            # (such as /usr/lib/.../python-3.x.pc -> -I/usr/include/python3.x)
-            # instead of Bazel's hermetic C++ toolchain and Python headers.
-            env.setdefault("PKG_CONFIG_LIBDIR", "")
 
         for item in args.env_vars:
             k, sep, v = item.partition("=")

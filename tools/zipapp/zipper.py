@@ -243,7 +243,14 @@ def _source_symlink_target(content_path, is_symlink_str):
     return None
 
 
-def _write_entry(zf, entry, compress_type, seen, platform_pathsep):
+def _is_packed_link_target(zip_path, target, packed_zip_paths):
+    """Tells whether a relative symlink at `zip_path` points to a packed entry."""
+    link_dir = posixpath.dirname(posixpath.normpath(zip_path))
+    resolved = posixpath.join(link_dir, normalize_zip_path(target))
+    return posixpath.normpath(resolved) in packed_zip_paths
+
+
+def _write_entry(zf, entry, compress_type, seen, platform_pathsep, packed_zip_paths):
     type_, is_symlink_str, zip_path, content_path = entry
     # Normalize slashes, otherwise the `seen` logic doesn't
     # work correctly.
@@ -281,6 +288,14 @@ def _write_entry(zf, entry, compress_type, seen, platform_pathsep):
             is_symlink_str = "0"
 
     symlink_target = _source_symlink_target(content_path, is_symlink_str)
+    # A source symlink is kept only if its target is in the zip too, otherwise
+    # it would dangle once extracted, so store the content it points to.
+    if (
+        symlink_target is not None
+        and is_symlink_str != "1"
+        and not _is_packed_link_target(zip_path, symlink_target, packed_zip_paths)
+    ):
+        symlink_target = None
     if symlink_target is not None:
         zi = zipfile.ZipInfo(zip_path)
         zi.date_time = (1980, 1, 1, 0, 0, 0)
@@ -298,6 +313,8 @@ def _write_entry(zf, entry, compress_type, seen, platform_pathsep):
         zi.compress_type = compress_type
         # Preserve permissions, otherwise execute is dropped.
         zi.external_attr = (st.st_mode & 0xFFFF) << 16
+        # Tell zipfile the size up front, so it uses ZIP64 for large files.
+        zi.file_size = st.st_size
         with open(content_path, "rb") as src, zf.open(zi, "w") as dst:
             shutil.copyfileobj(src, dst)
 
@@ -324,12 +341,17 @@ def create_zip(
         link_packed_runfiles_symlinks,
     )
 
+    packed_zip_paths = {
+        posixpath.normpath(normalize_zip_path(entry[2])) for entry in entries
+    }
     seen = set()
     with zipfile.ZipFile(
         output_zip, "w", compress_type, allowZip64=True, compresslevel=zf_level
     ) as zf:
         for entry in entries:
-            _write_entry(zf, entry, compress_type, seen, platform_pathsep)
+            _write_entry(
+                zf, entry, compress_type, seen, platform_pathsep, packed_zip_paths
+            )
 
 
 def main(argv: Sequence[str] | None = None) -> None:

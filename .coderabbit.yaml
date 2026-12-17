@@ -13,6 +13,13 @@ reviews:
   in_progress_fortune: true
   sequence_diagrams: true
   estimate_code_review_effort: true
+  # Exclude agent markdown files (rules, skills, prompts) from PR reviews to
+  # save CodeRabbit quota on changes where automated review is low value;
+  # PRs changing only those files skip review with "No files to review".
+  path_filters:
+    # keep-sorted start
+    - "!.agents/**/*.md"
+    # keep-sorted end
 
 knowledge_base:
   code_guidelines:

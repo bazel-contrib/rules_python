@@ -112,9 +112,10 @@ flags to the wheel build.
         default = {},
         doc = """
 Environment variables to set during the PEP 517 wheel build action. When a
-Bazel C++ toolchain is resolved, the default builder uses it hermetically
-(`use_default_shell_env = False`); otherwise it falls back to the host system
-toolchain (`use_default_shell_env = True`).
+Bazel C++ toolchain is resolved, `CC`, `CXX`, `AR`, `LDSHARED`, `LDCXXSHARED`,
+`CFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `CPPFLAGS` are populated from it; set
+`use_default_shell_env = False` to drop the inherited host shell environment
+for fully hermetic / RBE builds.
 """,
     ),
     "pre_build_patch_strips": lambda: attrb.IntList(
@@ -136,6 +137,16 @@ Note that git-formatted patches with `a/` and `b/` path prefixes require strip `
         doc = """
 The source distribution archive (`.tar.gz` per PEP 625, "Filename of a Source
 Distribution", or legacy `.zip` as accepted by upstream `packaging`).
+""",
+    ),
+    "use_default_shell_env": lambda: attrb.Bool(
+        default = True,
+        doc = """
+Whether the build action inherits the default shell environment (e.g. host
+`PATH` for tools such as `cargo`, `cmake`, `make`, or `git`). Set to `False`
+for fully hermetic / RBE builds when a hermetic C/C++ toolchain is configured;
+when `False`, `PKG_CONFIG_LIBDIR` is also set to `""` so build backends do not
+query host `pkg-config` files.
 """,
     ),
     "version": lambda: attrb.String(
@@ -354,7 +365,7 @@ def _py_sdist_wheel_impl(ctx):
     transitive_inputs = [build_deps.files, bootstrap_deps.files]
 
     cc_env = {}
-    if cc_toolchain:
+    if cc_toolchain and target_os != "windows":
         transitive_inputs.append(cc_toolchain.all_files)
         feature_config = cc_common.configure_features(
             ctx = ctx,
@@ -371,8 +382,14 @@ def _py_sdist_wheel_impl(ctx):
             action_name = ACTION_NAMES.cpp_compile,
         )
         use_pic = (
-            cc_common.is_enabled(feature_configuration = feature_config, feature_name = "pic") or
-            cc_common.is_enabled(feature_configuration = feature_config, feature_name = "supports_pic")
+            cc_common.is_enabled(
+                feature_configuration = feature_config,
+                feature_name = "pic",
+            ) or
+            cc_common.is_enabled(
+                feature_configuration = feature_config,
+                feature_name = "supports_pic",
+            )
         )
         compile_vars = cc_common.create_compile_variables(
             cc_toolchain = cc_toolchain,
@@ -433,14 +450,16 @@ def _py_sdist_wheel_impl(ctx):
     # Resolved in the exec configuration so cross-platform pure-Python builds
     # do not require a target-platform C++ toolchain just to analyze py_cc_toolchain.
     # Collect includes, system_includes (populated by cc_library(includes=...)
-    # on Bazel 8), and external_includes when present.
-    if CcInfo in ctx.attr._py_cc_headers:
+    # on Bazel 8), and external_includes.
+    if CcInfo in ctx.attr._py_cc_headers and target_os != "windows":
         headers_cc_info = ctx.attr._py_cc_headers[CcInfo]
         comp_ctx = headers_cc_info.compilation_context
         transitive_inputs.append(comp_ctx.headers)
-        include_depsets = [comp_ctx.includes, comp_ctx.system_includes]
-        if hasattr(comp_ctx, "external_includes"):
-            include_depsets.append(comp_ctx.external_includes)
+        include_depsets = [
+            comp_ctx.includes,
+            comp_ctx.system_includes,
+            comp_ctx.external_includes,
+        ]
         args.add_all(
             depset(transitive = include_depsets),
             uniquify = True,
@@ -451,6 +470,8 @@ def _py_sdist_wheel_impl(ctx):
         ctx.files._sdist_wheel_builder_helpers if PyInterpreterProgramInfo in ctx.attr.builder else []
     )
     action_env = dict(cc_env)
+    if not ctx.attr.use_default_shell_env and "PKG_CONFIG_LIBDIR" not in action_env:
+        action_env["PKG_CONFIG_LIBDIR"] = ""
     if helper_files:
         action_env["PYTHONDONTWRITEBYTECODE"] = "1"
         action_env["PYTHONPATH"] = helper_files[0].dirname
@@ -468,7 +489,7 @@ def _py_sdist_wheel_impl(ctx):
         outputs = [out_wheel_dir, out_wheel_file],
         mnemonic = "PySdistWheelBuild",
         progress_message = "Building wheel from sdist {} into %{{output}}".format(ctx.file.sdist.basename),
-        use_default_shell_env = not bool(cc_toolchain),
+        use_default_shell_env = ctx.attr.use_default_shell_env,
     )
 
     return [
@@ -500,21 +521,24 @@ Produces both:
   canonical PEP 427 filename.
 
 :::{note}
-When Bazel C++ (`cc_toolchain`) and Python C (`py_cc_toolchain`) toolchains are
-resolved, the default builder uses them hermetically instead of relying on an
-ambient host compiler (`use_default_shell_env`). Cross-platform builds
-(`exec != target`) are supported for platform-independent pure-Python wheels
-(`*-none-any.whl`); platform-specific wheels require building on a matching
-host platform.
+On Linux and macOS, when Bazel C++ (`cc_toolchain`) and Python C
+(`py_cc_toolchain`) toolchains are resolved, the default builder uses them for
+compiling C/C++ extensions. Bazel C/C++ toolchain integration is not yet
+supported on Windows (Windows C-extension builds are unsupported for now). Set
+`use_default_shell_env = False` to disable inheriting the host shell
+environment for fully hermetic builds. Cross-platform builds (`exec != target`)
+are supported for platform-independent pure-Python wheels (`*-none-any.whl`);
+platform-specific wheels require building on a matching host platform.
 :::
 
 :::{warning}
-When no Bazel C/C++ toolchain is resolved, C extensions fall back to the host
-compiler (`use_default_shell_env = True`). In that fallback mode, the host
-compiler, libc, and environment are not part of the action key, so a remote
-cache may share outputs between hosts with different toolchains. Configure a
-hermetic C/C++ toolchain, or use a separate remote cache per host toolchain
-(e.g. `--remote_instance_name`) or `--noremote_upload_local_results`.
+When no Bazel C/C++ toolchain is resolved (or when `use_default_shell_env` is
+`True` and an sdist invokes ambient host tools), the host compiler, libc, and
+environment are not part of the action key, so a remote cache may share outputs
+between hosts with different toolchains. Configure a hermetic C/C++ toolchain
+with `use_default_shell_env = False`, or use a separate remote cache per host
+toolchain (e.g. `--remote_instance_name`) or
+`--noremote_upload_local_results`.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE

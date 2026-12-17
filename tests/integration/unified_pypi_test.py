@@ -98,8 +98,14 @@ class UnifiedPypiTest(runner.TestCase):
                 )
 
     def test_platform_specific_package_is_skipped_in_wildcard_build(self):
-        result = self.run_bazel("test", _VENV_WITHOUT_SIX, "//unavailable/...")
-        self.assert_result_matches(result, r"//unavailable:lib_test\s+SKIPPED")
+        build_events = self.test_tmp_dir / "skipped_build_events.json"
+        self.run_bazel(
+            "test",
+            f"--build_event_json_file={build_events}",
+            _VENV_WITHOUT_SIX,
+            "//unavailable/...",
+        )
+        self.assertIn("//unavailable:lib_test", runner.skipped_targets(build_events))
 
     def test_platform_specific_package_fails_explicit_build(self):
         result = self.run_bazel(

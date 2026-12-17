@@ -264,3 +264,18 @@ def test_shared_cache_bazelrc_disabled(
 )
 def test_bazelisk_home(environ: dict[str, str], platform: str, expected: str) -> None:
     assert runner.bazelisk_home(environ, platform) == expected
+
+
+def test_skipped_targets(tmp_path: pathlib.Path) -> None:
+    lines = [
+        '{"id":{"targetConfigured":{"label":"//:skipped"}},"configured":{}}',
+        '{"id":{"targetCompleted":{"label":"//:skipped"}},'
+        '"aborted":{"reason":"SKIPPED","description":"skipped"}}',
+        '{"id":{"targetCompleted":{"label":"//:built"}},"completed":{"success":true}}',
+        '{"id":{"targetCompleted":{"label":"//:failed"}},'
+        '"aborted":{"reason":"ANALYSIS_FAILURE"}}',
+    ]
+    build_events = tmp_path / "build_events.json"
+    build_events.write_text("".join(line + "\n" for line in lines))
+
+    assert runner.skipped_targets(build_events) == ["//:skipped"]

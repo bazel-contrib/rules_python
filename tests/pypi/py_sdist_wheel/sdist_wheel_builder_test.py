@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 import sdist_wheel_builder
@@ -329,6 +330,66 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 "-O2",
             )
 
+            lib_dir = prefix / "external/toolchain/lib"
+            lib_dir.mkdir(parents=True)
+            static_lib = prefix / "external/toolchain/libfoo.a"
+            static_lib.write_bytes(b"")
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flag(
+                    prefix, "-Lexternal/toolchain/lib"
+                ),
+                f"-L{lib_dir.absolute()}",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flag(
+                    prefix,
+                    "-Wl,-Lexternal/toolchain/lib,external/toolchain/libfoo.a,--version-script=external/toolchain/libfoo.a,-rpath,$ORIGIN",
+                ),
+                f"-Wl,-L{lib_dir.absolute()},{static_lib.absolute()},--version-script={static_lib.absolute()},-rpath,$ORIGIN",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flags(
+                    prefix,
+                    ["-D", "external", "-U", "external", "-I", "external"],
+                ),
+                [
+                    "-D",
+                    "external",
+                    "-U",
+                    "external",
+                    "-I",
+                    str((prefix / "external").absolute()),
+                ],
+            )
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flag(
+                    prefix, "--gcc-toolchain=external/toolchain/lib"
+                ),
+                f"--gcc-toolchain={lib_dir.absolute()}",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._absolutize_flag(
+                    prefix, "external/toolchain/libfoo.a"
+                ),
+                str(static_lib.absolute()),
+            )
+
+            self.assertEqual(sdist_wheel_builder._resolve_tool(prefix, ""), "")
+            self.assertEqual(
+                sdist_wheel_builder._resolve_tool(prefix, "/usr/bin/gcc"),
+                "/usr/bin/gcc",
+            )
+            self.assertEqual(
+                sdist_wheel_builder._resolve_tool(
+                    prefix, "external/toolchain/libfoo.a"
+                ),
+                str(static_lib.absolute()),
+            )
+            self.assertEqual(
+                sdist_wheel_builder._resolve_tool(prefix, "nonexistent/tool"),
+                "nonexistent/tool",
+            )
+
             sanitized = sdist_wheel_builder._sanitize_compile_flags(
                 [
                     "-O2",
@@ -341,42 +402,14 @@ class SdistWheelBuilderTest(unittest.TestCase):
             )
             self.assertEqual(
                 sanitized,
-                ["-O2", "-resource-dir=external/llvm/resource"],
+                [
+                    "-O2",
+                    '-D__DATE__="redacted"',
+                    '-D__TIMESTAMP__="redacted"',
+                    '-D__TIME__="redacted"',
+                    "-resource-dir=external/llvm/resource",
+                ],
             )
-
-    def test_build_ldshared_preserves_platform_flags(self):
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/cc_wrapper.sh",
-                "clang -bundle -undefined dynamic_lookup -arch arm64",
-                is_darwin=True,
-            ),
-            "/bazel/cc_wrapper.sh -bundle -undefined dynamic_lookup -arch arm64",
-        )
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/cc_wrapper.sh",
-                None,
-                is_darwin=True,
-            ),
-            "/bazel/cc_wrapper.sh -bundle -undefined dynamic_lookup",
-        )
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/gcc",
-                "gcc -pthread -shared",
-                is_darwin=False,
-            ),
-            "/bazel/gcc -pthread -shared",
-        )
-        self.assertEqual(
-            sdist_wheel_builder._build_ldshared(
-                "/bazel/gcc",
-                None,
-                is_darwin=False,
-            ),
-            "/bazel/gcc -shared",
-        )
 
     def test_populate_scratch_bin_dir_posix_and_windows_launchers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -408,10 +441,9 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 [str(sp)],
                 is_windows=False,
             )
-            self.assertNotIn(
-                "dirname",
-                (posix_bin / "copied-cli").read_text(encoding="utf-8"),
-            )
+            copied_text = (posix_bin / "copied-cli").read_text(encoding="utf-8")
+            self.assertNotIn("dirname", copied_text)
+            self.assertIn("${0%/*}", copied_text)
             self.assertNotIn(
                 "dirname",
                 (posix_bin / "demo-cli").read_text(encoding="utf-8"),
@@ -429,6 +461,10 @@ class SdistWheelBuilderTest(unittest.TestCase):
             self.assertTrue((win_bin / "pythonw.exe").exists())
             self.assertTrue((win_bin / "demo-cli.bat").is_file())
             self.assertTrue((win_bin / "demo-cli-script.py").is_file())
+            self.assertIn(
+                '"%~dpn0-script.py"',
+                (win_bin / "demo-cli.bat").read_text(encoding="utf-8"),
+            )
 
     def test_apply_unified_patch_carries_relocated_hunk_offset(self):
         patch_text = (
@@ -467,6 +503,28 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 (exact_dir / "sample.txt").read_text(encoding="utf-8"),
                 "A\nb\nX\n",
             )
+
+    def test_detect_host_cpu_fallback_when_platform_machine_empty(self):
+        cases = (
+            ("win-amd64", "x86_64"),
+            ("win-arm64", "aarch64"),
+            ("win32", "x86_32"),
+            ("linux-x86_64", "x86_64"),
+            ("macosx-14.0-arm64", "aarch64"),
+        )
+        for sysconfig_plat, expected_cpu in cases:
+            with self.subTest(sysconfig_plat=sysconfig_plat):
+                with unittest.mock.patch.object(
+                    sdist_wheel_builder.platform, "machine", return_value=""
+                ):
+                    with unittest.mock.patch.object(
+                        sdist_wheel_builder.sysconfig,
+                        "get_platform",
+                        return_value=sysconfig_plat,
+                    ):
+                        self.assertEqual(
+                            sdist_wheel_builder._detect_host_cpu(), expected_cpu
+                        )
 
 
 if __name__ == "__main__":
