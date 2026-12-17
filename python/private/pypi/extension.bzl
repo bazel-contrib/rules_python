@@ -129,10 +129,23 @@ def build_config(
                     name = platform.replace("-", "_").lower(),
                     whl_abi_tags = tag.whl_abi_tags,
                     whl_platform_tags = tag.whl_platform_tags,
+                    whl_platform_version_preference = (
+                        tag.whl_platform_version_preference
+                    ),
                     override = mod.is_root,
                 )
 
-                if platform and not (tag.arch_name or tag.config_settings or tag.env or tag.os_name or tag.whl_abi_tags or tag.whl_platform_tags or tag.marker):
+                has_platform_config = (
+                    tag.arch_name or
+                    tag.config_settings or
+                    tag.env or
+                    tag.os_name or
+                    tag.whl_abi_tags or
+                    tag.whl_platform_tags or
+                    tag.whl_platform_version_preference or
+                    tag.marker
+                )
+                if not has_platform_config:
                     defaults["platforms"].pop(platform)
 
             if tag.index_url and not tag.index_url.rstrip("/"):
@@ -840,7 +853,8 @@ lowest available version component in the platform_tag. If the wheel platform ta
 have a version component, e.g. `linux_x86_64` or `win_amd64`, then `*` will act as a regular character.
 
 :::{note}
-Normally, the `*` in the matcher means that we will target the lowest platform version that we can
+With the default {attr}`whl_platform_version_preference`, the `*` in the
+matcher means that we will target the lowest platform version that we can
 and will give preference to whls built targeting the older versions of the platform. If you
 specify the version, then we will use the MVS (Minimal Version Selection) algorithm to select the
 compatible wheel. As such, you need to keep in mind how to configure the target platforms to
@@ -852,7 +866,7 @@ MVS matching algorithm).
 
 Common patterns:
 * To select any versioned wheel for an `<os>`, `<arch>`, use `<os>_*_<arch>`, e.g.
-  `manylinux_2_17_x86_64`.
+  `manylinux_*_x86_64`.
 * To exclude versions up to `X.Y` - **submit a PR supporting this feature**.
 * To exclude versions above `X.Y`, provide the full platform tag specifier, e.g.
   `musllinux_1_2_x86_64`, which will ensure that no wheels with `musllinux_1_3_x86_64` or higher
@@ -867,7 +881,44 @@ The matching of versioned platforms have been switched to MVS (Minimal Version S
 algorithm for easier evaluation logic and fewer surprises. The legacy platform tags are
 supported from this version without extra handling from the user.
 :::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The versions that a versioned platform tag is compatible with follow `pip`:
+macOS 11 and newer only match the `macosx_X_0` wheels, and Android only
+matches the API levels 16 and newer. See also
+{attr}`whl_platform_version_preference`.
+:::
 """,
+    ),
+    "whl_platform_version_preference": attr.string(
+        doc = """
+Which of the compatible platform versions of a {attr}`whl_platform_tags` value
+to prefer when a package has several compatible wheels:
+* `oldest` (default): prefer the wheel for the oldest platform version, which
+  is the most compatible one.
+* `newest`: prefer the wheel for the newest platform version that is still
+  compatible, like `pip` and `uv` do.
+
+Use `newest` together with versioned platform tags, e.g. `macosx_14_0_arm64`,
+to select the wheels that need a newer OS version. A `*` matcher has no upper
+version limit, so with `newest` it selects the wheel for the newest version
+that is published, which may not work on the target.
+
+For example, the `numpy` and `scipy` wheels for `macosx_14_0_arm64` use the
+Accelerate framework, whereas the older ones bundle OpenBLAS:
+
+```starlark
+pip.default(
+    platform = "osx_aarch64",
+    whl_platform_tags = ["macosx_14_0_universal2", "macosx_14_0_arm64"],
+    whl_platform_version_preference = "newest",
+)
+```
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+""",
+        values = ["", "newest", "oldest"],
     ),
 } | AUTH_ATTRS
 
