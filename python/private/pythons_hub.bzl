@@ -73,29 +73,26 @@ filegroup(name = "_has_coverage")
 {toolchains}
 """
 
-def coverage_select(*, python_versions, actual, rules_python):
+def coverage_select(*, python_versions, actual):
     """Render a select that is `actual` if the Python version has `coverage`.
 
     Args:
         python_versions: {type}`list[str]` the `X.Y` Python versions that use
             the `coverage` package from the hub.
         actual: {type}`str` the label to use for the configured versions.
-        rules_python: {type}`str` the canonical name of the `rules_python`
-            repository.
 
     Returns:
         {type}`str` the rendered label or `select`.
     """
-    sentinel = "@@{}//python/private:sentinel".format(rules_python)
+    sentinel = str(Label("//python/private:sentinel"))
     if not python_versions:
         return render.str(sentinel)
 
     conditions = {}
     for python_version in sorted(python_versions):
-        conditions["@@{}//python/config_settings:is_python_{}".format(
-            rules_python,
-            python_version,
-        )] = actual
+        conditions[str(Label(
+            "//python/config_settings:is_python_" + python_version,
+        ))] = actual
     conditions["//conditions:default"] = sentinel
     return render.select(conditions)
 
@@ -172,7 +169,6 @@ def _hub_build_file_content(rctx):
             python_version = rctx.attr.toolchain_python_versions[key],
         ))
 
-    rules_python = rctx.attr._rules_python_workspace.repo_name
     coverage_versions = coverage_host_versions(
         coverage_python_versions = rctx.attr.coverage_python_versions,
         host_compatible_repo_platforms = (
@@ -188,14 +184,12 @@ def _hub_build_file_content(rctx):
         coverage = coverage_select(
             python_versions = coverage_versions,
             actual = str(_COVERAGE),
-            rules_python = rules_python,
         ),
         has_coverage = coverage_select(
             python_versions = coverage_versions,
             actual = ":_has_coverage",
-            rules_python = rules_python,
         ),
-        rules_python = rules_python,
+        rules_python = rctx.attr._rules_python_workspace.repo_name,
     )
 
 _interpreters_bzl_template = """

@@ -201,8 +201,8 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         ))
         return
 
-    if (pip_attr.python_interpreter_target == None and
-        not pip_attr.python_interpreter):
+    python_interpreter_target = pip_attr.python_interpreter_target
+    if python_interpreter_target == None and not pip_attr.python_interpreter:
         host_interpreter = _find_host_interpreter(
             python_version = python_version,
             full_python_version = full_python_version,
@@ -229,6 +229,9 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         # the default one for the `X.Y` version, so evaluate the markers for
         # its version.
         full_python_version = host_interpreter.full_python_version
+        python_interpreter_target = (
+            self._available_interpreters[host_interpreter.name]
+        )
 
     _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
     self._platforms[python_version] = _platforms(
@@ -245,6 +248,10 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         pip_attr = pip_attr,
         python_version = python_version,
         full_python_version = full_python_version,
+        interpreter = struct(
+            target = python_interpreter_target,
+            path = pip_attr.python_interpreter,
+        ),
         enable_pipstar_extract = bool(
             self._config.enable_pipstar_extract or
             self._get_index_urls.get(python_version),
@@ -564,7 +571,9 @@ def _find_host_interpreter(
         name = _host_interpreter_name(version_str)
         if name in available_interpreters:
             return struct(
+                # str: the repository name of the interpreter.
                 name = name,
+                # str: the `X.Y.Z` version of the interpreter.
                 full_python_version = full_python_version,
             )
 
@@ -586,36 +595,10 @@ def _find_host_interpreter(
         return None
 
     return struct(
+        # str: the repository name of the interpreter.
         name = found,
+        # str: the `X.Y.Z` version of the interpreter.
         full_python_version = "{}.{}".format(python_version, found_patch),
-    )
-
-def _detect_interpreter(self, pip_attr, python_version, full_python_version):
-    python_interpreter_target = pip_attr.python_interpreter_target
-    if python_interpreter_target == None and not pip_attr.python_interpreter:
-        host_interpreter = _find_host_interpreter(
-            python_version = python_version,
-            full_python_version = full_python_version,
-            available_interpreters = self._available_interpreters,
-        )
-        if not host_interpreter:
-            fail((
-                "Unable to find interpreter for pip hub '{hub_name}' for " +
-                "python_version={version}: Make sure a corresponding " +
-                '`python.toolchain(python_version="{version}")` call exists.' +
-                "Expected to find {python_name} among registered versions:\n  {labels}"
-            ).format(
-                hub_name = self.name,
-                version = python_version,
-                python_name = _host_interpreter_name(python_version),
-                labels = "  \n".join(self._available_interpreters),
-            ))
-        name = host_interpreter.name
-        python_interpreter_target = self._available_interpreters[name]
-
-    return struct(
-        target = python_interpreter_target,
-        path = pip_attr.python_interpreter,
     )
 
 def _platforms(module_ctx, *, python_version, config, target_platforms):
@@ -681,6 +664,7 @@ def _create_whl_repos(
         pip_attr,
         python_version,
         full_python_version,
+        interpreter,
         enable_pipstar_extract = False):
     """create all of the whl repositories
 
@@ -690,6 +674,8 @@ def _create_whl_repos(
         pip_attr: {type}`struct` - the struct that comes from the tag class iteration.
         python_version: {type}`str` - the resolved python version for this pip.parse call.
         full_python_version: {type}`str` - the full X.Y.Z python version.
+        interpreter: {type}`struct` - the `target` and the `path` of the
+            interpreter to use.
         enable_pipstar_extract: {type}`bool` - enable the pipstar extraction or not.
     """
     logger = self._logger
@@ -731,13 +717,6 @@ def _create_whl_repos(
         self,
         module_ctx,
         pip_attr = pip_attr,
-    )
-
-    interpreter = _detect_interpreter(
-        self,
-        pip_attr,
-        python_version,
-        full_python_version,
     )
 
     for whl in requirements_by_platform:

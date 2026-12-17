@@ -950,10 +950,6 @@ def _get_coverage_details(ctx):
     if SentinelInfo not in target:
         return _coverage_details(target)
 
-    # Like with WORKSPACE, coverage collection is not supported on Windows.
-    if is_windows_platform(ctx):
-        return _coverage_details(None)
-
     # The bootstrap uses the `coverage_tool` of the runtime instead.
     runtime = _maybe_get_runtime_from_ctx(ctx)
     if runtime.coverage_tool:

@@ -181,26 +181,6 @@ def _test_no_toolchain_coverage_for_legacy_runtimes(name):
 
 _tests.append(_test_no_toolchain_coverage_for_legacy_runtimes)
 
-def _test_no_toolchain_coverage_on_windows(name):
-    # Like with WORKSPACE, coverage collection is not supported on Windows.
-    _coverage_test(
-        name,
-        impl = _test_no_toolchain_coverage_impl,
-        python_version = _TOOLCHAIN_COVERAGE_VERSION,
-        extra_config_settings = {
-            "//command_line_option:extra_execution_platforms": [
-                "@bazel_tools//tools:host_platform",
-                platform_targets.WINDOWS_X86_64,
-            ],
-            "//command_line_option:extra_toolchains": [CC_TOOLCHAIN],
-            "//command_line_option:platforms": [
-                platform_targets.WINDOWS_X86_64,
-            ],
-        },
-    )
-
-_tests.append(_test_no_toolchain_coverage_on_windows)
-
 def coverage_test_suite(name):
     """Create the test suite.
 

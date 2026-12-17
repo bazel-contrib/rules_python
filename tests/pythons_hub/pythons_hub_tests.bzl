@@ -5,17 +5,18 @@ load("//python/private:pythons_hub.bzl", "coverage_host_versions", "coverage_sel
 
 _tests = []
 
+_SENTINEL = str(Label("//python/private:sentinel"))
+
+def _is_python(python_version):
+    return str(Label("//python/config_settings:is_python_" + python_version))
+
 def _coverage_select(**kwargs):
-    return coverage_select(
-        actual = "@coverage//coverage",
-        rules_python = "rules_python",
-        **kwargs
-    )
+    return coverage_select(actual = "@coverage//coverage", **kwargs)
 
 def _test_coverage_select_without_versions(env):
     got = _coverage_select(python_versions = [])
 
-    env.expect.that_str(got).equals('"@@rules_python//python/private:sentinel"')
+    env.expect.that_str(got).equals('"{}"'.format(_SENTINEL))
 
 _tests.append(_test_coverage_select_without_versions)
 
@@ -25,12 +26,16 @@ def _test_coverage_select(env):
 
     env.expect.that_str(got).equals("""\
 select(
-    {
-        "@@rules_python//python/config_settings:is_python_3.11": "@coverage//coverage",
-        "@@rules_python//python/config_settings:is_python_3.12": "@coverage//coverage",
-        "//conditions:default": "@@rules_python//python/private:sentinel",
-    },
-)""")
+    {{
+        "{py311}": "@coverage//coverage",
+        "{py312}": "@coverage//coverage",
+        "//conditions:default": "{sentinel}",
+    }},
+)""".format(
+        py311 = _is_python("3.11"),
+        py312 = _is_python("3.12"),
+        sentinel = _SENTINEL,
+    ))
 
 _tests.append(_test_coverage_select)
 

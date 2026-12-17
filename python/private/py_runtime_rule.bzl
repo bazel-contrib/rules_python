@@ -105,10 +105,10 @@ WARNING: Python runtime {label} has no coverage_tool.
   For rules_python's hermetic toolchains, enable the bundled coverage.py:
     python.toolchain(configure_coverage_tool = True)           # bzlmod
     python_register_toolchains(register_coverage_tool = True)  # WORKSPACE
-  With bzlmod, it needs Python 3.9 to 3.15, a non-Windows platform and an
-  interpreter for the host. With WORKSPACE, a bundled wheel must exist for
-  this interpreter's version and platform; python/private/coverage_deps.bzl
-  lists what ships with rules_python.
+  With bzlmod, it needs Python 3.9 to 3.15 and an interpreter for the host.
+  With WORKSPACE, a bundled wheel must exist for this interpreter's version
+  and platform; python/private/coverage_deps.bzl lists what ships with
+  rules_python.
 
   Otherwise, set py_runtime.coverage_tool directly. See
   https://rules-python.readthedocs.io/en/latest/coverage.html

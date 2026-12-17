@@ -19,7 +19,7 @@ load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python:versions.bzl", "TOOL_VERSIONS")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visibility
-load("//python/private:python.bzl", "host_repos_for", "parse_modules", "uses_coverage_hub")  # buildifier: disable=bzl-visibility
+load("//python/private:python.bzl", "host_repos_for", "parse_modules")  # buildifier: disable=bzl-visibility
 load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//python/private:toolchains_repo.bzl", "get_host_impl_repo_name")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:extension.bzl", "host_interpreters")  # buildifier: disable=bzl-visibility
@@ -1327,24 +1327,6 @@ def _test_host_repos_fallback_prefers_regular_over_freethreaded(env):
     )
 
 _tests.append(_test_host_repos_fallback_prefers_regular_over_freethreaded)
-
-def _test_uses_coverage_hub(env):
-    for python_version, register_coverage_tool, want in [
-        ("3.12.4", True, True),
-        ("3.12.4", False, False),
-        # The coverage pip hub is not created for these versions.
-        ("3.8.20", True, False),
-        ("3.99.0", True, False),
-    ]:
-        env.expect.where(
-            python_version = python_version,
-            register_coverage_tool = register_coverage_tool,
-        ).that_bool(uses_coverage_hub(
-            python_version,
-            register_coverage_tool = register_coverage_tool,
-        )).equals(want)
-
-_tests.append(_test_uses_coverage_hub)
 
 def python_test_suite(name):
     """Create the test suite.

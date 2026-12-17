@@ -44,11 +44,11 @@ With Bzlmod, the bundled `coverage`:
 
 - is only added to the {obj}`py_test` and {obj}`py_binary` targets under
   `bazel coverage`;
-- supports Python 3.9 and later on all of the platforms of the toolchains;
-- is enabled per `X.Y` Python version, i.e. for all of the `X.Y.Z` toolchains,
-  including the ones of the root module;
-- is skipped on Windows and for the versions without an interpreter for the
-  host;
+- supports Python 3.9 to 3.15 on all of the platforms of the toolchains;
+- is enabled per `X.Y` Python version when any module sets it, i.e. for all of
+  the `X.Y.Z` toolchains of that `X.Y` from all modules and for any runtime of
+  that `X.Y` version without its own `coverage_tool`;
+- is skipped for the versions without an interpreter for the host;
 - is not used when the {flag}`--coverage` flag or the
   {attr}`py_runtime.coverage_tool` attribute is set.
 
@@ -72,8 +72,7 @@ many platforms toolchains are registered for but a given build never uses.
 :::{versionchanged} VERSION_NEXT_FEATURE
 With Bzlmod, the bundled `coverage` is added to the dependencies of the
 executables instead of being the {attr}`py_runtime.coverage_tool` of the
-toolchains, and it supports Python 3.9 and later on all of the platforms of
-the toolchains.
+toolchains.
 :::
 
 ## Manually configuring coverage
