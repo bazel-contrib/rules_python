@@ -1009,9 +1009,9 @@ The Python version the dependencies are targetting, in Major.Minor format
 If an interpreter isn't explicitly provided (using `python_interpreter` or
 `python_interpreter_target`), then the version specified here must have
 a corresponding `python.toolchain()` configured. For a Major.Minor version,
-the toolchains may be pinned to any patch version, and then the newest of them
-that runs on the host is used and the requirement markers are evaluated for its
-version.
+a matching Major.Minor or default-patch toolchain running on the host is used
+first; otherwise, the newest non-prerelease pinned patch toolchain running on
+the host is used, and requirement markers are evaluated for its version.
 
 :::{seealso}
 The {obj}`pyproject_toml` attribute for getting the version from a project file.
@@ -1023,8 +1023,9 @@ No longer mandatory if the {obj}`pyproject_toml` attribute or
 :::
 
 :::{versionchanged} VERSION_NEXT_PATCH
-A Major.Minor version uses the newest toolchain pinned to a patch version if
-there is no toolchain for the default patch version.
+When no matching Major.Minor or default-patch toolchain runs on the host, a
+Major.Minor version uses the newest non-prerelease pinned patch toolchain
+running on the host and evaluates requirement markers for its version.
 :::
 """,
         ),

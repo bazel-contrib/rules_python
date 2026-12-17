@@ -985,11 +985,16 @@ def _test_python_version_with_patch_version_host_interpreters(env):
     builder = hub_builder(
         env,
         available_interpreters = {
+            # Another minor version sharing `python_3_15` without the trailing
+            # underscore is not used.
+            "python_3_150_1_host": "unit_test_interpreter_target_3_150_1",
+            # Before the newest one, so a first-match lookup does not pick it.
+            "python_3_15_0_host": "unit_test_interpreter_target_3_15_0",
             "python_3_15_10_host": "unit_test_interpreter_target_3_15_10",
-            # Before the newest one, so that the order of the dict does not
-            # pick it.
+            # After the newest one (and lexicographically greater), so neither
+            # last-match nor string comparison picks the newest patch.
             "python_3_15_9_host": "unit_test_interpreter_target_3_15_9",
-            # Another minor version with the same prefix is not used.
+            # A newer minor version is not used.
             "python_3_16_1_host": "unit_test_interpreter_target_3_16_1",
         },
         minor_mapping = {
@@ -1033,13 +1038,24 @@ simple==0.0.1 ; python_full_version < "3.15.11" --hash=sha256:deadbeef
 _tests.append(_test_python_version_with_patch_version_host_interpreters)
 
 def _test_python_version_host_interpreter_lookup(env):
-    # The last two cases guard the behaviour that is kept.
     for python_version, available_interpreters, want in [
-        # The X.Y interpreter is preferred.
+        # The X.Y interpreter is preferred over pinned patches.
         (
             "3.15",
             ["python_3_15_host", "python_3_15_10_host"],
             "python_3_15_host",
+        ),
+        # The mapped default patch is preferred over newer pinned patches.
+        (
+            "3.15",
+            ["python_3_15_19_host", "python_3_15_20_host"],
+            "python_3_15_19_host",
+        ),
+        # Patch 0 is matched rather than skipped by the -1 initial sentinel.
+        (
+            "3.15",
+            ["python_3_15_0_host"],
+            "python_3_15_0_host",
         ),
         # An X.Y.Z version has no fallback to other patches.
         (
@@ -1047,7 +1063,7 @@ def _test_python_version_host_interpreter_lookup(env):
             ["python_3_15_10_host"],
             None,
         ),
-        # The pre-releases are not used.
+        # Pre-releases are not used.
         (
             "3.15",
             ["python_3_15_0rc1_host"],
