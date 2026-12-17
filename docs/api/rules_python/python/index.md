@@ -31,6 +31,23 @@ rule.
 ::::
 :::
 
+:::{bzl:target} sdist_builder_toolchain_type
+
+Identifier for the optional toolchain type for building Python source
+distributions (sdists) into wheels in Bazel build actions.
+
+Projects can register a toolchain implemented by
+{obj}`py_sdist_builder_toolchain` to plug in a custom or cross-compiling sdist
+builder.
+
+::::{note}
+This API is experimental and may change in future releases.
+::::
+
+::::{versionadded} VERSION_NEXT_FEATURE
+::::
+:::
+
 :::{bzl:target} current_py_toolchain
 
 Helper target to resolve to the consumer's current Python toolchain. This target
