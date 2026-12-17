@@ -13,32 +13,20 @@ def _coverage_select(**kwargs):
     )
 
 def _test_coverage_select_without_versions(env):
-    got = _coverage_select(
-        coverage_python_versions = [],
-        minor_mapping = {"3.12": "3.12.4"},
-    )
+    got = _coverage_select(python_versions = [])
 
     env.expect.that_str(got).equals('"@@rules_python//python/private:sentinel"')
 
 _tests.append(_test_coverage_select_without_versions)
 
 def _test_coverage_select(env):
-    got = _coverage_select(
-        coverage_python_versions = [
-            # The other toolchains of a version in the `minor_mapping` are
-            # matched as well.
-            "3.12.1",
-            "3.12.4",
-            # The version is not in the `minor_mapping`.
-            "3.11.9",
-        ],
-        minor_mapping = {"3.12": "3.12.4"},
-    )
+    # The `X.Y` config settings match all of the `X.Y.Z` toolchains.
+    got = _coverage_select(python_versions = ["3.12", "3.11"])
 
     env.expect.that_str(got).equals("""\
 select(
     {
-        "@@rules_python//python/config_settings:is_python_3.11.9": "@coverage//coverage",
+        "@@rules_python//python/config_settings:is_python_3.11": "@coverage//coverage",
         "@@rules_python//python/config_settings:is_python_3.12": "@coverage//coverage",
         "//conditions:default": "@@rules_python//python/private:sentinel",
     },
@@ -48,7 +36,7 @@ _tests.append(_test_coverage_select)
 
 def _test_coverage_host_versions(env):
     got = coverage_host_versions(
-        coverage_python_versions = ["3.11.9", "3.12.4", "3.13.1", "3.14.2"],
+        coverage_python_versions = ["3.11", "3.12", "3.13", "3.14"],
         host_compatible_repo_platforms = {
             # A custom toolchain name is not used for an `X.Y` version.
             "my_python_host": ["linux_x86_64"],
@@ -63,7 +51,7 @@ def _test_coverage_host_versions(env):
 
     # The `rules_python_coverage` pip hub skips the versions without a host
     # interpreter, so they must not select its `coverage` package.
-    env.expect.that_collection(got).contains_exactly(["3.12.4", "3.13.1"])
+    env.expect.that_collection(got).contains_exactly(["3.12", "3.13"])
 
 _tests.append(_test_coverage_host_versions)
 

@@ -134,7 +134,7 @@ def _test_runtime_coverage_tool_takes_precedence(name):
     )
     _coverage_test(
         name,
-        impl = _test_no_toolchain_coverage_impl,
+        impl = _test_runtime_coverage_tool_takes_precedence_impl,
         python_version = _TOOLCHAIN_COVERAGE_VERSION,
         extra_config_settings = {
             "//command_line_option:extra_toolchains": [
@@ -143,12 +143,20 @@ def _test_runtime_coverage_tool_takes_precedence(name):
         },
     )
 
+def _test_runtime_coverage_tool_takes_precedence_impl(env, target):
+    name = target.label.name.removesuffix("_subject")
+    runfiles = env.expect.that_target(target).runfiles()
+    runfiles.contains_predicate(
+        matching.str_endswith("/{}_coverage_tool.py".format(name)),
+    )
+    runfiles.not_contains_predicate(_TOOLCHAIN_COVERAGE)
+
+_tests.append(_test_runtime_coverage_tool_takes_precedence)
+
 def _test_no_toolchain_coverage_impl(env, target):
     env.expect.that_target(target).runfiles().not_contains_predicate(
         _TOOLCHAIN_COVERAGE,
     )
-
-_tests.append(_test_runtime_coverage_tool_takes_precedence)
 
 def _test_no_toolchain_coverage_for_legacy_runtimes(name):
     # The legacy runtimes use the bootstrap of Bazel, which can only run the

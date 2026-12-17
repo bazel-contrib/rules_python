@@ -50,39 +50,22 @@ bzl_library(
 
 # The `coverage` package that is added to the dependencies of the executables
 # when coverage is collected, see `python.toolchain.configure_coverage_tool`.
-# Coverage collection is not supported on Windows, like with WORKSPACE.
 alias(
     name = "coverage",
-    actual = select({{
-        "@platforms//os:windows": "@@{rules_python}//python/private:sentinel",
-        "//conditions:default": ":_coverage",
-    }}),
+    actual = {coverage},
     # Not actually public. Only public because it's an implicit dependency of
     # the rules built via py_binary_rule_builder() / py_test_rule_builder().
     visibility = ["//visibility:public"],
-)
-
-alias(
-    name = "_coverage",
-    actual = {coverage},
 )
 
 # Whether `:coverage` is set. Used by `py_runtime`, which cannot depend on
 # `:coverage`, because it would be a dependency cycle.
 alias(
     name = "has_coverage",
-    actual = select({{
-        "@platforms//os:windows": "@@{rules_python}//python/private:sentinel",
-        "//conditions:default": ":_has_coverage_by_version",
-    }}),
+    actual = {has_coverage},
     # Not actually public. Only public because it's an implicit dependency of
     # `py_runtime`.
     visibility = ["//visibility:public"],
-)
-
-alias(
-    name = "_has_coverage_by_version",
-    actual = {has_coverage},
 )
 
 filegroup(name = "_has_coverage")
@@ -90,22 +73,12 @@ filegroup(name = "_has_coverage")
 {toolchains}
 """
 
-def coverage_select(
-        *,
-        coverage_python_versions,
-        minor_mapping,
-        actual,
-        rules_python):
+def coverage_select(*, python_versions, actual, rules_python):
     """Render a select that is `actual` if the Python version has `coverage`.
 
-    The `rules_python_coverage` hub only has an entry per `X.Y` version, so
-    all of the `X.Y.Z` versions are matched if any of them is configured.
-
     Args:
-        coverage_python_versions: {type}`list[str]` the full Python versions
-            that use the `coverage` package from the hub.
-        minor_mapping: {type}`dict[str, str]` the `X.Y` versions that have a
-            config setting that matches all of the `X.Y.Z` versions.
+        python_versions: {type}`list[str]` the `X.Y` Python versions that use
+            the `coverage` package from the hub.
         actual: {type}`str` the label to use for the configured versions.
         rules_python: {type}`str` the canonical name of the `rules_python`
             repository.
@@ -114,22 +87,17 @@ def coverage_select(
         {type}`str` the rendered label or `select`.
     """
     sentinel = "@@{}//python/private:sentinel".format(rules_python)
-    conditions = {}
-    for python_version in coverage_python_versions:
-        major_minor, _, _ = python_version.rpartition(".")
-        setting_version = python_version
-        if major_minor in minor_mapping:
-            setting_version = major_minor
-        conditions["@@{}//python/config_settings:is_python_{}".format(
-            rules_python,
-            setting_version,
-        )] = actual
-    if not conditions:
+    if not python_versions:
         return render.str(sentinel)
 
-    return render.select(
-        dict(sorted(conditions.items())) | {"//conditions:default": sentinel},
-    )
+    conditions = {}
+    for python_version in sorted(python_versions):
+        conditions["@@{}//python/config_settings:is_python_{}".format(
+            rules_python,
+            python_version,
+        )] = actual
+    conditions["//conditions:default"] = sentinel
+    return render.select(conditions)
 
 def coverage_host_versions(
         *,
@@ -144,7 +112,7 @@ def coverage_host_versions(
     do, i.e. by the `python_X_Y_host` and `python_X_Y_Z_host` names.
 
     Args:
-        coverage_python_versions: {type}`list[str]` the full Python versions
+        coverage_python_versions: {type}`list[str]` the `X.Y` Python versions
             that use the `coverage` package from the hub.
         host_compatible_repo_platforms: {type}`dict[str, list[str]]` the host
             interpreter repos and the `{os}_{arch}` platforms of each.
@@ -167,26 +135,8 @@ def coverage_host_versions(
     return [
         python_version
         for python_version in coverage_python_versions
-        if python_version.rpartition(".")[0] in host_versions
+        if python_version in host_versions
     ]
-
-def _coverage_select(rctx, actual):
-    host_platform = repo_utils.platform_key(
-        repo_utils.get_platforms_os_name(rctx),
-        repo_utils.get_platforms_cpu_name(rctx),
-    )
-    return coverage_select(
-        coverage_python_versions = coverage_host_versions(
-            coverage_python_versions = rctx.attr.coverage_python_versions,
-            host_compatible_repo_platforms = (
-                rctx.attr.host_compatible_repo_platforms
-            ),
-            host_platform = host_platform,
-        ),
-        minor_mapping = rctx.attr.minor_mapping,
-        actual = actual,
-        rules_python = rctx.attr._rules_python_workspace.repo_name,
-    )
 
 def _hub_build_file_content(rctx):
     # Verify a precondition. If these don't match, then something went wrong.
@@ -222,11 +172,30 @@ def _hub_build_file_content(rctx):
             python_version = rctx.attr.toolchain_python_versions[key],
         ))
 
+    rules_python = rctx.attr._rules_python_workspace.repo_name
+    coverage_versions = coverage_host_versions(
+        coverage_python_versions = rctx.attr.coverage_python_versions,
+        host_compatible_repo_platforms = (
+            rctx.attr.host_compatible_repo_platforms
+        ),
+        host_platform = repo_utils.platform_key(
+            repo_utils.get_platforms_os_name(rctx),
+            repo_utils.get_platforms_cpu_name(rctx),
+        ),
+    )
     return _HUB_BUILD_FILE_TEMPLATE.format(
         toolchains = toolchain_suites_content(toolchains),
-        coverage = _coverage_select(rctx, str(_COVERAGE)),
-        has_coverage = _coverage_select(rctx, ":_has_coverage"),
-        rules_python = rctx.attr._rules_python_workspace.repo_name,
+        coverage = coverage_select(
+            python_versions = coverage_versions,
+            actual = str(_COVERAGE),
+            rules_python = rules_python,
+        ),
+        has_coverage = coverage_select(
+            python_versions = coverage_versions,
+            actual = ":_has_coverage",
+            rules_python = rules_python,
+        ),
+        rules_python = rules_python,
     )
 
 _interpreters_bzl_template = """
@@ -234,6 +203,10 @@ INTERPRETER_LABELS = {labels}
 
 # The `{{os}}_{{arch}}` platforms each interpreter has a runtime for.
 INTERPRETER_PLATFORMS = {platforms}
+
+# The `X.Y` versions that use the `coverage` package from the
+# `rules_python_coverage` pip hub.
+COVERAGE_PYTHON_VERSIONS = {coverage_python_versions}
 """
 
 _versions_bzl_template = """
@@ -265,6 +238,9 @@ def _hub_repo_impl(rctx):
                 value_repr = str,
             ),
             platforms = json.encode_indent(rctx.attr.host_compatible_repo_platforms, indent = "    "),
+            coverage_python_versions = render.list(
+                rctx.attr.coverage_python_versions,
+            ),
         ),
         executable = False,
     )
@@ -301,7 +277,7 @@ This rule also writes out the various toolchains for the different Python versio
     implementation = _hub_repo_impl,
     attrs = {
         "coverage_python_versions": attr.string_list(
-            doc = "The Python versions in the `X.Y.Z` format that use the `coverage` package from the `rules_python_coverage` pip hub.",
+            doc = "The Python versions in the `X.Y` format that use the `coverage` package from the `rules_python_coverage` pip hub.",
         ),
         "default_python_version": attr.string(
             doc = "Default Python version for the build in `X.Y` or `X.Y.Z` format.",

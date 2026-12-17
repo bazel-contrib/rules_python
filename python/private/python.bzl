@@ -281,9 +281,9 @@ def _python_impl(module_ctx):
     # list of structs; see inline struct call within the loop below.
     toolchain_impls = []
 
-    # list[str] of the full python versions that use the `coverage` package
-    # from the `rules_python_coverage` pip hub.
-    coverage_python_versions = []
+    # dict[str, None] of the `X.Y` python versions that use the `coverage`
+    # package from the `rules_python_coverage` pip hub.
+    coverage_python_versions = {}
 
     # Create the underlying python_repository repos that contain the
     # python runtimes and their toolchain implementation definitions.
@@ -328,7 +328,8 @@ def _python_impl(module_ctx):
             full_python_version,
             register_coverage_tool = kwargs["register_coverage_tool"],
         ):
-            coverage_python_versions.append(full_python_version)
+            major_minor, _, _ = full_python_version.rpartition(".")
+            coverage_python_versions[major_minor] = None
 
         host_toolchains.append(struct(
             name = toolchain_info.name,
@@ -430,7 +431,7 @@ def _python_impl(module_ctx):
         toolchain_python_versions = toolchain_python_versions,
         toolchain_set_python_version_constraints = toolchain_set_python_version_constraints,
         host_compatible_repo_platforms = host_compatible_repo_platforms,
-        coverage_python_versions = coverage_python_versions,
+        coverage_python_versions = list(coverage_python_versions),
         default_python_version = py.default_python_version,
         minor_mapping = py.config.minor_mapping,
         python_versions = list(py.config.default["tool_versions"].keys()),
@@ -1422,18 +1423,12 @@ Then the python interpreter will be available as `my_python_name`.
 Whether or not to configure the default coverage tool provided by
 `rules_python` for the compatible toolchains.
 
-The `coverage` package is added to the dependencies of the {obj}`py_test` and
-{obj}`py_binary` targets when coverage is collected, unless the
-{flag}`--coverage` flag or the {attr}`py_runtime.coverage_tool` is set. It is
-locked per `X.Y` Python version, so it is used for all of the `X.Y.Z`
-toolchains if this is set for any of them. See {doc}`/coverage` for more
-details.
+It applies to all of the `X.Y.Z` toolchains of the same `X.Y` version. See
+{doc}`/coverage` for more details.
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-The `coverage` package comes from a pip hub that is locked with a `uv.lock`
-file in `rules_python`, which has the wheels for all of the platforms of the
-toolchains. It is added to the dependencies of the executables instead of being
-the {attr}`py_runtime.coverage_tool` of the toolchains.
+The `coverage` package is added to the dependencies of the executables instead
+of being the {attr}`py_runtime.coverage_tool` of the toolchains.
 :::
 """,
         ),

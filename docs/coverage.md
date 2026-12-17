@@ -40,18 +40,17 @@ import path. If you find yourself in this situation, then set the
 {flag}`--coverage` flag to the same `coverage` (see {ref}`coverage-from-pypi`).
 :::
 
-With Bzlmod, the bundled `coverage` is a regular dependency of the
-{obj}`py_test` and {obj}`py_binary` targets, like the {flag}`--coverage` flag
-target, and it is only built and fetched when coverage is collected, but a
-`bazel query` of the implicit dependencies may fetch it. It comes from a pip hub
-that `rules_python` locks with a `uv.lock` file, which has the latest `coverage`
-version for each Python version starting from 3.9 and the wheels for all of the
-platforms of the toolchains. It is locked per `X.Y` Python version, so setting
-`configure_coverage_tool = True` for any `X.Y.Z` toolchain enables it for all of
-the toolchains of the same `X.Y` version, including the ones of the root module
-when a non-root module sets it. It is not used on Windows and for the versions
-that have no interpreter for the host. The {flag}`--coverage` flag
-and the {attr}`py_runtime.coverage_tool` attribute take precedence over it.
+With Bzlmod, the bundled `coverage`:
+
+- is only added to the {obj}`py_test` and {obj}`py_binary` targets under
+  `bazel coverage`;
+- supports Python 3.9 and later on all of the platforms of the toolchains;
+- is enabled per `X.Y` Python version, i.e. for all of the `X.Y.Z` toolchains,
+  including the ones of the root module;
+- is skipped on Windows and for the versions without an interpreter for the
+  host;
+- is not used when the {flag}`--coverage` flag or the
+  {attr}`py_runtime.coverage_tool` attribute is set.
 
 :::{note}
 With WORKSPACE, the bundled `coverage` wheel set covers CPython 3.9 through 3.14
@@ -61,17 +60,20 @@ bundled wheel, `register_coverage_tool = True` produces no coverage tool and
 `bazel coverage` emits empty lcov data unless `coverage` is provided via
 {flag}`--coverage` (see {ref}`coverage-from-pypi`) or manually configured
 (see below).
+:::
 
-{obj}`py_runtime` warns when this happens. The warning is emitted during
-analysis, for the runtime toolchain resolution selected and only when coverage
-is being collected, so it does not fire for the many platforms toolchains are
-registered for but a given build never uses.
+:::{note}
+{obj}`py_runtime` warns when the selected runtime has no coverage tool. The
+warning is emitted during analysis, for the runtime toolchain resolution
+selected and only when coverage is being collected, so it does not fire for the
+many platforms toolchains are registered for but a given build never uses.
 :::
 
 :::{versionchanged} VERSION_NEXT_FEATURE
-With Bzlmod, the bundled `coverage` comes from a `uv.lock` based pip hub and it
-is added to the dependencies of the executables instead of being the
-{attr}`py_runtime.coverage_tool` of the toolchains.
+With Bzlmod, the bundled `coverage` is added to the dependencies of the
+executables instead of being the {attr}`py_runtime.coverage_tool` of the
+toolchains, and it supports Python 3.9 and later on all of the platforms of
+the toolchains.
 :::
 
 ## Manually configuring coverage

@@ -102,7 +102,6 @@ pip.dep(name = "pytest-bazel")
 # registered toolchain are ignored.
 [
     pip.parse(
-        download_only = True,
         hub_name = "rules_python_coverage",
         python_version = python_version,
         target_platforms = ["*"],
@@ -469,7 +468,6 @@ dev_pip = use_extension(
 
 [
     dev_pip.parse(
-        download_only = True,
         hub_name = "dev_pip",
         parallel_download = False,
         python_version = python_version,

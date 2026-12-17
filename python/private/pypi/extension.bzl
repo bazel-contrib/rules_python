@@ -14,7 +14,7 @@
 
 "pip module extension for use with bzlmod"
 
-load("@pythons_hub//:interpreters.bzl", "INTERPRETER_LABELS", "INTERPRETER_PLATFORMS")
+load("@pythons_hub//:interpreters.bzl", "COVERAGE_PYTHON_VERSIONS", "INTERPRETER_LABELS", "INTERPRETER_PLATFORMS")
 load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("@toml.bzl", "toml")
@@ -156,6 +156,8 @@ def build_config(
                 # overrides, etc. Index overrides per platform could be also used here.
             )
 
+    # dict[str, dict] the decoded TOML by its content.
+    toml_cache = {}
     return struct(
         auth_patterns = defaults.get("auth_patterns", {}),
         default_hub = default_hub,
@@ -170,9 +172,16 @@ def build_config(
         enable_pipstar_extract = enable_pipstar_extract,
         # Label | None: default `pyproject.toml` from `pip.default`.
         pyproject_toml = defaults["pyproject_toml"],
-        toml_decode = toml.decode,
+        # A `uv.lock` may be used for many Python versions, so decode each
+        # file content once.
+        toml_decode = lambda content: _cached_toml_decode(toml_cache, content),
         unified_hub_requirements_bzl = unified_hub_requirements_bzl,
     )
+
+def _cached_toml_decode(cache, content):
+    if content not in cache:
+        cache[content] = toml.decode(content)
+    return cache[content]
 
 def host_interpreters(module_ctx, labels, platforms):
     """Returns the interpreters that have a runtime for the host.
@@ -301,6 +310,11 @@ You cannot use both the additive_build_content and additive_build_content_file a
         kwargs.get("interpreter_platforms", INTERPRETER_PLATFORMS),
     )
 
+    coverage_python_versions = kwargs.get(
+        "coverage_python_versions",
+        COVERAGE_PYTHON_VERSIONS,
+    )
+
     is_pypi_hub_reserved = module_ctx.getenv(
         envvars.PYPI_HUB_RESERVED,
         "0",
@@ -380,6 +394,15 @@ You cannot use both the additive_build_content and additive_build_content_file a
 
             if pip_attr.pyproject_toml and hub_name not in hub_pyproject:
                 hub_pyproject[hub_name] = pip_attr.pyproject_toml
+
+            if (
+                mod.name == "rules_python" and
+                hub_name == "rules_python_coverage" and
+                python_version not in coverage_python_versions
+            ):
+                # Not configured with `python.toolchain.configure_coverage_tool`
+                # so the hub is created without the `coverage` package.
+                continue
 
             builder.pip_parse(
                 module_ctx,

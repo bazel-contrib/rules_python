@@ -943,29 +943,40 @@ def _get_coverage_details(ctx):
           `.coveragerc` files to merge. They are filtered when the bootstrap is
           expanded, see `_map_coverage_rcfile`.
     """
-    target = ctx.attr._coverage_flag
-    runtime = _maybe_get_runtime_from_ctx(ctx)
-    if (
-        SentinelInfo in target and
-        not runtime.coverage_tool and
-        # The legacy runtimes cannot use a dependency as the coverage tool.
-        hasattr(runtime, "stage2_bootstrap_template")
-    ):
-        target = ctx.attr._toolchain_coverage
+    if not ctx.configuration.coverage_enabled or _is_tool_config(ctx):
+        return _coverage_details(None)
 
-    if (
-        not ctx.configuration.coverage_enabled or
-        _is_tool_config(ctx) or
-        SentinelInfo in target
-    ):
-        dep = None
+    target = ctx.attr._coverage_flag
+    if SentinelInfo not in target:
+        return _coverage_details(target)
+
+    # Like with WORKSPACE, coverage collection is not supported on Windows.
+    if is_windows_platform(ctx):
+        return _coverage_details(None)
+
+    # The bootstrap uses the `coverage_tool` of the runtime instead.
+    runtime = _maybe_get_runtime_from_ctx(ctx)
+    if runtime.coverage_tool:
+        return _coverage_details(None)
+
+    # The legacy runtimes cannot use a dependency as the coverage tool.
+    if not hasattr(runtime, "stage2_bootstrap_template"):
+        return _coverage_details(None)
+
+    target = ctx.attr._toolchain_coverage
+    if SentinelInfo in target:
+        return _coverage_details(None)
+
+    return _coverage_details(target)
+
+def _coverage_details(target):
+    if target == None:
         rcfiles = depset()
     else:
-        dep = target
         rcfiles = target[DefaultInfo].default_runfiles.files
     return struct(
         # Target | None; the `coverage` target to add to executable deps.
-        dep = dep,
+        dep = target,
         # depset[File]; runfiles from `dep` to scan for `.coveragerc` files.
         rcfiles = rcfiles,
     )
