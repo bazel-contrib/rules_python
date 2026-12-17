@@ -21,15 +21,19 @@ load(":flags.bzl", "FreeThreadedFlag")
 load(":py_internal.bzl", "py_internal")
 load(":py_runtime_info.bzl", "DEFAULT_STUB_SHEBANG", "PyRuntimeInfo")
 load(":reexports.bzl", "BuiltinPyRuntimeInfo")
+load(":sentinel_impl.bzl", "SentinelInfo")
 
 _py_builtins = py_internal
 _HAS_COVERAGE_FLAG = "//python/private:has_coverage_flag"
+
+# LINT.IfChange(unset_coverage_labels)
 _UNSET_COVERAGE_LABELS = (
     # keep-sorted start
     Label("//python/private:sentinel"),
     Label("//python:none"),
     # keep-sorted end
 )
+# LINT.ThenChange(//python/private/BUILD.bazel:unset_coverage_labels)
 
 # Inspects `settings[labels.COVERAGE]` via raw BuildOptions onto a bool_setting
 # so `py_runtime` can suppress `coverage_tool_missing_message` when `--coverage`
@@ -47,6 +51,21 @@ _has_coverage_flag_transition = transition(
     outputs = [_HAS_COVERAGE_FLAG],
 )
 
+def has_coverage_dep(attr):
+    """Return whether `coverage` is added to the dependencies of executables.
+
+    Args:
+        attr: {type}`struct` the `ctx.attr` of `py_runtime`.
+
+    Returns:
+        {type}`bool` whether `--coverage` is set to a target or the `coverage`
+        package of `python.toolchain.configure_coverage_tool` is used.
+    """
+    return (
+        attr._has_coverage_flag[0][BuildSettingInfo].value or
+        SentinelInfo not in attr._has_toolchain_coverage
+    )
+
 def coverage_tool_missing_message(
         *,
         coverage_enabled,
@@ -61,7 +80,9 @@ def coverage_tool_missing_message(
     Args:
         coverage_enabled: {type}`bool` whether the build is collecting coverage.
         coverage_tool: {type}`File | None` the runtime's coverage entry point.
-        has_coverage_flag: {type}`bool` whether `--coverage` is set to a target.
+        has_coverage_flag: {type}`bool` whether `--coverage` is set to a target
+            or the `coverage` package of the toolchain is added to the
+            dependencies of the executables.
         label: {type}`Label` the `py_runtime` being analyzed.
 
     Returns:
@@ -84,8 +105,10 @@ WARNING: Python runtime {label} has no coverage_tool.
   For rules_python's hermetic toolchains, enable the bundled coverage.py:
     python.toolchain(configure_coverage_tool = True)           # bzlmod
     python_register_toolchains(register_coverage_tool = True)  # WORKSPACE
-  A bundled wheel must exist for this interpreter's version and platform;
-  python/private/coverage_deps.bzl lists what ships with rules_python.
+  With bzlmod, it needs Python 3.9 to 3.15 and an interpreter for the host.
+  With WORKSPACE, a bundled wheel must exist for this interpreter's version
+  and platform; python/private/coverage_deps.bzl lists what ships with
+  rules_python.
 
   Otherwise, set py_runtime.coverage_tool directly. See
   https://rules-python.readthedocs.io/en/latest/coverage.html
@@ -182,9 +205,7 @@ def _py_runtime_impl(ctx):
     coverage_warning = coverage_tool_missing_message(
         coverage_enabled = ctx.configuration.coverage_enabled,
         coverage_tool = coverage_tool,
-        has_coverage_flag = (
-            ctx.attr._has_coverage_flag[0][BuildSettingInfo].value
-        ),
+        has_coverage_flag = has_coverage_dep(ctx.attr),
         label = ctx.label,
     )
     if coverage_warning:
@@ -492,6 +513,11 @@ The {obj}`PyRuntimeInfo.zip_main_template` field.
             "_has_coverage_flag": attr.label(
                 cfg = _has_coverage_flag_transition,
                 default = _HAS_COVERAGE_FLAG,
+            ),
+            # Whether the `coverage` package is added to the dependencies of
+            # the executables, see `python.toolchain.configure_coverage_tool`.
+            "_has_toolchain_coverage": attr.label(
+                default = "@pythons_hub//:has_coverage",
             ),
             "_py_freethreaded_flag": attr.label(
                 default = labels.PY_FREETHREADED,

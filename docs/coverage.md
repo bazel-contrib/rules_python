@@ -33,26 +33,46 @@ python_register_toolchains(
 
 :::{note}
 This will implicitly add the version of `coverage` bundled with `rules_python`
-to the dependencies of {obj}`py_test` rules when `bazel coverage` is run. If a
-target already transitively depends on a different version of `coverage`, then
-the behavior is undefined -- it is undefined which version comes first in the
-import path. If you find yourself in this situation, then set the
-{flag}`--coverage` flag to the same `coverage` (see {ref}`coverage-from-pypi`).
+to the dependencies of {obj}`py_test` and {obj}`py_binary` targets when
+`bazel coverage` is run. If a target already transitively depends on a
+different version of `coverage`, then the behavior is undefined -- it is
+undefined which version comes first in the import path. If you find yourself
+in this situation, then set the {flag}`--coverage` flag to the same `coverage`
+(see {ref}`coverage-from-pypi`).
 :::
 
+With Bzlmod, the bundled `coverage` is locked in the `uv.lock` file of
+`rules_python` and downloaded from PyPI. It:
+
+- supports Python 3.9 to 3.15 on all of the platforms of the toolchains;
+- is enabled per `X.Y` Python version when any module sets it, i.e. for all of
+  the `X.Y.Z` toolchains of that `X.Y` from all modules and for any runtime of
+  that `X.Y` version without its own `coverage_tool`;
+- is skipped for the versions without an interpreter for the host;
+- is not used when the {flag}`--coverage` flag or the
+  {attr}`py_runtime.coverage_tool` attribute is set.
+
 :::{note}
-The bundled `coverage` wheel set covers CPython 3.9 through 3.14 (with
-freethreaded variants for 3.13+), and not every platform within that range.
-When the interpreter that `bazel coverage` actually selects has no bundled
-wheel, `configure_coverage_tool = True` produces no coverage tool and
+With WORKSPACE, the bundled `coverage` wheel set covers CPython 3.9 through 3.14
+(with freethreaded variants for 3.13+), and not every platform within that
+range. When the interpreter that `bazel coverage` actually selects has no
+bundled wheel, `register_coverage_tool = True` produces no coverage tool and
 `bazel coverage` emits empty lcov data unless `coverage` is provided via
 {flag}`--coverage` (see {ref}`coverage-from-pypi`) or manually configured
 (see below).
+:::
 
-{obj}`py_runtime` warns when this happens. The warning is emitted during
-analysis, for the runtime toolchain resolution selected and only when coverage
-is being collected, so it does not fire for the many platforms toolchains are
-registered for but a given build never uses.
+:::{note}
+{obj}`py_runtime` warns when the selected runtime has no coverage tool. The
+warning is emitted during analysis, for the runtime toolchain resolution
+selected and only when coverage is being collected, so it does not fire for the
+many platforms toolchains are registered for but a given build never uses.
+:::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+With Bzlmod, the bundled `coverage` is added to the dependencies of the
+executables instead of being the {attr}`py_runtime.coverage_tool` of the
+toolchains.
 :::
 
 ## Manually configuring coverage

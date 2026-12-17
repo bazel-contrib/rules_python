@@ -40,6 +40,22 @@ load(
     "sorted_host_platforms",
 )
 
+# The `X.Y` Python versions that the `rules_python_coverage` pip hub is created
+# for in `MODULE.bazel`.
+# LINT.IfChange(coverage_python_versions)
+_COVERAGE_PYTHON_VERSIONS = [
+    # keep-sorted start numeric=yes
+    "3.9",
+    "3.10",
+    "3.11",
+    "3.12",
+    "3.13",
+    "3.14",
+    "3.15",
+    # keep-sorted end
+]
+# LINT.ThenChange(//MODULE.bazel:coverage_python_versions)
+
 def parse_modules(
         *,
         module_ctx,
@@ -70,7 +86,8 @@ def parse_modules(
             * python_version: str, full python version string
             * name: str, the base toolchain name, e.g., "python_3_10", no
               platform suffix.
-            * register_coverage_tool: bool
+            * register_coverage_tool: bool, whether the toolchain uses the
+              bundled `coverage`; only for the `_COVERAGE_PYTHON_VERSIONS`.
     """
     if module_ctx.getenv(envvars.BZLMOD_DEBUG, "0") == "1":
         debug_info = {
@@ -163,10 +180,17 @@ def parse_modules(
                     )
                 toolchain_info = None
             else:
+                # The versions that the hub is not created for do not get the
+                # `coverage` package, like the versions without the bundled
+                # wheels, instead of failing the analysis.
+                major_minor = ".".join(toolchain_version.split(".")[:2])
                 toolchain_info = struct(
                     python_version = toolchain_attr.python_version,
                     name = toolchain_name,
-                    register_coverage_tool = toolchain_attr.configure_coverage_tool,
+                    register_coverage_tool = (
+                        toolchain_attr.configure_coverage_tool and
+                        major_minor in _COVERAGE_PYTHON_VERSIONS
+                    ),
                     module = struct(name = mod.name, is_root = mod.is_root),
                 )
                 global_toolchain_versions[toolchain_version] = toolchain_info
@@ -247,6 +271,10 @@ def _python_impl(module_ctx):
     # list of structs; see inline struct call within the loop below.
     toolchain_impls = []
 
+    # dict[str, None] of the `X.Y` python versions that use the `coverage`
+    # package from the `rules_python_coverage` pip hub.
+    coverage_python_versions = {}
+
     # Create the underlying python_repository repos that contain the
     # python runtimes and their toolchain implementation definitions.
     for i, toolchain_info in enumerate(py.toolchains):
@@ -285,6 +313,10 @@ def _python_impl(module_ctx):
         )
         if not register_result.impl_repos:
             continue
+
+        if kwargs["register_coverage_tool"]:
+            major_minor, _, _ = full_python_version.rpartition(".")
+            coverage_python_versions[major_minor] = None
 
         host_toolchains.append(struct(
             name = toolchain_info.name,
@@ -386,6 +418,7 @@ def _python_impl(module_ctx):
         toolchain_python_versions = toolchain_python_versions,
         toolchain_set_python_version_constraints = toolchain_set_python_version_constraints,
         host_compatible_repo_platforms = host_compatible_repo_platforms,
+        coverage_python_versions = list(coverage_python_versions),
         default_python_version = py.default_python_version,
         minor_mapping = py.config.minor_mapping,
         python_versions = list(py.config.default["tool_versions"].keys()),
@@ -1373,7 +1406,18 @@ Then the python interpreter will be available as `my_python_name`.
     attrs = {
         "configure_coverage_tool": attr.bool(
             mandatory = False,
-            doc = "Whether or not to configure the default coverage tool provided by `rules_python` for the compatible toolchains.",
+            doc = """
+Whether or not to configure the default coverage tool provided by
+`rules_python` for the compatible toolchains.
+
+It applies to all of the `X.Y.Z` toolchains of the same `X.Y` version. See
+{doc}`/coverage` for more details.
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The `coverage` package is added to the dependencies of the executables instead
+of being the {attr}`py_runtime.coverage_tool` of the toolchains.
+:::
+""",
         ),
         "ignore_root_user_error": attr.bool(
             default = True,

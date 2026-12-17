@@ -164,6 +164,45 @@ alias(
     visibility = NOT_ACTUALLY_PUBLIC,
 )
 
+# The `coverage` package of the toolchains that are configured with
+# `python.toolchain(configure_coverage_tool = True)`. It is only resolved when
+# collecting coverage for the target config without the `coverage` flag, so
+# that it is not fetched otherwise.
+alias(
+    name = "toolchain_coverage_if_target_config",
+    actual = select({
+        ":is_target_coverage_enabled_with_none_flag": "@pythons_hub//:coverage",
+        ":is_target_coverage_enabled_without_flag": "@pythons_hub//:coverage",
+        "//conditions:default": "//python/private:sentinel",
+    }),
+    # Not actually public. Only public because it's an implicit dependency of
+    # rules built via py_binary_rule_builder() / py_test_rule_builder().
+    visibility = NOT_ACTUALLY_PUBLIC,
+)
+
+# The `coverage` flag values that mean it is not set.
+# LINT.IfChange(unset_coverage_labels)
+config_setting(
+    name = "is_target_coverage_enabled_without_flag",
+    flag_values = {
+        "//python/config_settings:coverage": "//python/private:sentinel",
+        "//python/private:bazel_config_mode": "target",
+    },
+    values = {"collect_code_coverage": "true"},
+    visibility = ["//visibility:private"],
+)
+
+config_setting(
+    name = "is_target_coverage_enabled_with_none_flag",
+    flag_values = {
+        "//python/config_settings:coverage": "//python:none",
+        "//python/private:bazel_config_mode": "target",
+    },
+    values = {"collect_code_coverage": "true"},
+    visibility = ["//visibility:private"],
+)
+# LINT.ThenChange(//python/private/py_runtime_rule.bzl:unset_coverage_labels)
+
 config_setting(
     name = "is_target_coverage_enabled",
     flag_values = {
@@ -725,6 +764,7 @@ bzl_library(
         ":py_internal",
         ":py_runtime_info",
         ":reexports",
+        ":sentinel_impl",
         "@bazel_skylib//lib:dicts",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//rules:common_settings",
@@ -845,6 +885,7 @@ bzl_library(
     srcs = ["pythons_hub.bzl"],
     deps = [
         ":pbs_manifest",
+        ":repo_utils",
         ":runtimes_manifest",
         ":text_util",
         ":toolchains_repo",
