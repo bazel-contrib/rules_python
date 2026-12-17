@@ -382,6 +382,51 @@ def _test_first_occurance_of_the_toolchain_wins(env):
 
 _tests.append(_test_first_occurance_of_the_toolchain_wins)
 
+def _test_configure_coverage_tool_python_versions(env):
+    py = parse_modules(
+        module_ctx = python_ext.mctx(
+            modules = [
+                python_ext.module(
+                    name = "my_module",
+                    is_root = True,
+                    toolchain = [
+                        python_ext.toolchain(
+                            python_version = "3.12",
+                            configure_coverage_tool = True,
+                        ),
+                        python_ext.toolchain(
+                            python_version = "3.8.20",
+                            configure_coverage_tool = True,
+                        ),
+                    ],
+                ),
+                _rules_python_module(),
+            ],
+        ),
+        logger = repo_utils.logger(verbosity_level = 0, name = "python"),
+    )
+
+    env.expect.that_collection(py.toolchains).contains_exactly([
+        struct(
+            name = "python_3_12",
+            python_version = "3.12",
+            register_coverage_tool = True,
+        ),
+        # The `coverage` package is not bundled for this version.
+        struct(
+            name = "python_3_8_20",
+            python_version = "3.8.20",
+            register_coverage_tool = False,
+        ),
+        struct(
+            name = "python_3_14",
+            python_version = "3.14",
+            register_coverage_tool = False,
+        ),
+    ])
+
+_tests.append(_test_configure_coverage_tool_python_versions)
+
 def _test_auth_overrides(env):
     py = parse_modules(
         module_ctx = python_ext.mctx(

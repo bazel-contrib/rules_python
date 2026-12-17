@@ -86,7 +86,8 @@ def parse_modules(
             * python_version: str, full python version string
             * name: str, the base toolchain name, e.g., "python_3_10", no
               platform suffix.
-            * register_coverage_tool: bool
+            * register_coverage_tool: bool, whether the toolchain uses the
+              bundled `coverage`; only for the `_COVERAGE_PYTHON_VERSIONS`.
     """
     if module_ctx.getenv(envvars.BZLMOD_DEBUG, "0") == "1":
         debug_info = {
@@ -179,10 +180,17 @@ def parse_modules(
                     )
                 toolchain_info = None
             else:
+                # The versions that the hub is not created for do not get the
+                # `coverage` package, like the versions without the bundled
+                # wheels, instead of failing the analysis.
+                major_minor = ".".join(toolchain_version.split(".")[:2])
                 toolchain_info = struct(
                     python_version = toolchain_attr.python_version,
                     name = toolchain_name,
-                    register_coverage_tool = toolchain_attr.configure_coverage_tool,
+                    register_coverage_tool = (
+                        toolchain_attr.configure_coverage_tool and
+                        major_minor in _COVERAGE_PYTHON_VERSIONS
+                    ),
                     module = struct(name = mod.name, is_root = mod.is_root),
                 )
                 global_toolchain_versions[toolchain_version] = toolchain_info
@@ -306,12 +314,8 @@ def _python_impl(module_ctx):
         if not register_result.impl_repos:
             continue
 
-        # The versions that the hub is not created for do not get the
-        # `coverage` package, like the versions without the bundled wheels,
-        # instead of failing the analysis.
-        major_minor, _, _ = full_python_version.rpartition(".")
-        if (kwargs["register_coverage_tool"] and
-            major_minor in _COVERAGE_PYTHON_VERSIONS):
+        if kwargs["register_coverage_tool"]:
+            major_minor, _, _ = full_python_version.rpartition(".")
             coverage_python_versions[major_minor] = None
 
         host_toolchains.append(struct(

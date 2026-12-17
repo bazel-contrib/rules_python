@@ -229,9 +229,7 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         # the default one for the `X.Y` version, so evaluate the markers for
         # its version.
         full_python_version = host_interpreter.full_python_version
-        python_interpreter_target = (
-            self._available_interpreters[host_interpreter.name]
-        )
+        python_interpreter_target = host_interpreter.target
 
     _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
     self._platforms[python_version] = _platforms(
@@ -560,7 +558,7 @@ def _find_host_interpreter(
             interpreters by their repository names.
 
     Returns:
-        {type}`struct | None` with the `name` of the interpreter and the
+        {type}`struct | None` with the `target` of the interpreter and the
         `full_python_version` of it, or `None` if there is none.
     """
     for version_str in [
@@ -571,8 +569,8 @@ def _find_host_interpreter(
         name = _host_interpreter_name(version_str)
         if name in available_interpreters:
             return struct(
-                # str: the repository name of the interpreter.
-                name = name,
+                # Label: the interpreter.
+                target = available_interpreters[name],
                 # str: the `X.Y.Z` version of the interpreter.
                 full_python_version = full_python_version,
             )
@@ -595,8 +593,8 @@ def _find_host_interpreter(
         return None
 
     return struct(
-        # str: the repository name of the interpreter.
-        name = found,
+        # Label: the interpreter.
+        target = available_interpreters[found],
         # str: the `X.Y.Z` version of the interpreter.
         full_python_version = "{}.{}".format(python_version, found_patch),
     )

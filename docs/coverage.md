@@ -33,17 +33,17 @@ python_register_toolchains(
 
 :::{note}
 This will implicitly add the version of `coverage` bundled with `rules_python`
-to the dependencies of {obj}`py_test` rules when `bazel coverage` is run. If a
-target already transitively depends on a different version of `coverage`, then
-the behavior is undefined -- it is undefined which version comes first in the
-import path. If you find yourself in this situation, then set the
-{flag}`--coverage` flag to the same `coverage` (see {ref}`coverage-from-pypi`).
+to the dependencies of {obj}`py_test` and {obj}`py_binary` targets when
+`bazel coverage` is run. If a target already transitively depends on a
+different version of `coverage`, then the behavior is undefined -- it is
+undefined which version comes first in the import path. If you find yourself
+in this situation, then set the {flag}`--coverage` flag to the same `coverage`
+(see {ref}`coverage-from-pypi`).
 :::
 
-With Bzlmod, the bundled `coverage`:
+With Bzlmod, the bundled `coverage` is locked in the `uv.lock` file of
+`rules_python` and downloaded from PyPI. It:
 
-- is only added to the {obj}`py_test` and {obj}`py_binary` targets under
-  `bazel coverage`;
 - supports Python 3.9 to 3.15 on all of the platforms of the toolchains;
 - is enabled per `X.Y` Python version when any module sets it, i.e. for all of
   the `X.Y.Z` toolchains of that `X.Y` from all modules and for any runtime of
