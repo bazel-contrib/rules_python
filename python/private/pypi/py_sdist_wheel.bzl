@@ -112,10 +112,10 @@ flags to the wheel build.
         default = {},
         doc = """
 Environment variables to set during the PEP 517 wheel build action. When a
-Bazel C++ toolchain is resolved, `CC`, `CXX`, `AR`, `LDSHARED`, `LDCXXSHARED`,
-`CFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `CPPFLAGS` are populated from it; set
-`use_default_shell_env = False` to drop the inherited host shell environment
-for fully hermetic / RBE builds.
+Bazel C++ toolchain is resolved, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`, and
+`LDFLAGS` are populated from it (and `CPPFLAGS` is populated from
+`py_cc_toolchain`); set `use_default_shell_env = False` to drop the inherited
+host shell environment for fully hermetic / RBE builds.
 """,
     ),
     "pre_build_patch_strips": lambda: attrb.IntList(
@@ -145,8 +145,8 @@ Distribution", or legacy `.zip` as accepted by upstream `packaging`).
 Whether the build action inherits the default shell environment (e.g. host
 `PATH` for tools such as `cargo`, `cmake`, `make`, or `git`). Set to `False`
 for fully hermetic / RBE builds when a hermetic C/C++ toolchain is configured;
-when `False`, `PKG_CONFIG_LIBDIR` is also set to `""` so build backends do not
-query host `pkg-config` files.
+when `False`, coreutils are not provided on `PATH` and `PKG_CONFIG_LIBDIR` is
+set to `""` so build backends do not query host `pkg-config` files.
 """,
     ),
     "version": lambda: attrb.String(
@@ -246,6 +246,126 @@ def _resolve_sdist_output_names(name):
         stem = name[:-len(".whl")]
         return stem + ".whldir", name
     return name + ".whldir", name + ".sdist_build.whl"
+
+def _cc_toolchain_args(ctx, cc_toolchain, args):
+    """Populates builder args for a resolved C/C++ toolchain.
+
+    Args:
+        ctx: Rule context.
+        cc_toolchain: Resolved `CcToolchainInfo`.
+        args: `ctx.actions.args()` builder to append C/C++ flags to.
+
+    Returns:
+        `struct(env = dict[str, str], transitive_inputs = list[depset[File]])`.
+    """
+    feature_config = cc_common.configure_features(
+        ctx = ctx,
+        cc_toolchain = cc_toolchain,
+        requested_features = ctx.features,
+        unsupported_features = ctx.disabled_features,
+    )
+    cc_bin = cc_common.get_tool_for_action(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.c_compile,
+    )
+    cxx_bin = cc_common.get_tool_for_action(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.cpp_compile,
+    )
+    pic_enabled = cc_common.is_enabled(
+        feature_configuration = feature_config,
+        feature_name = "pic",
+    )
+    supports_pic = cc_common.is_enabled(
+        feature_configuration = feature_config,
+        feature_name = "supports_pic",
+    )
+    use_pic = pic_enabled or supports_pic
+    compile_vars = cc_common.create_compile_variables(
+        cc_toolchain = cc_toolchain,
+        feature_configuration = feature_config,
+        use_pic = use_pic,
+    )
+    c_flags = cc_common.get_memory_inefficient_command_line(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.c_compile,
+        variables = compile_vars,
+    )
+    cxx_flags = cc_common.get_memory_inefficient_command_line(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.cpp_compile,
+        variables = compile_vars,
+    )
+    link_vars = cc_common.create_link_variables(
+        cc_toolchain = cc_toolchain,
+        feature_configuration = feature_config,
+        is_using_linker = True,
+        is_linking_dynamic_library = True,
+    )
+    cc_env = {}
+    for action_name, variables in (
+        (ACTION_NAMES.c_compile, compile_vars),
+        (ACTION_NAMES.cpp_compile, compile_vars),
+        (ACTION_NAMES.cpp_link_dynamic_library, link_vars),
+    ):
+        for k, v in cc_common.get_environment_variables(
+            feature_configuration = feature_config,
+            action_name = action_name,
+            variables = variables,
+        ).items():
+            if k not in cc_env:
+                cc_env[k] = v
+    ld_flags = cc_common.get_memory_inefficient_command_line(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.cpp_link_dynamic_library,
+        variables = link_vars,
+    )
+    static_rt_libs = cc_toolchain.static_runtime_lib(
+        feature_configuration = feature_config,
+    )
+    if cc_bin:
+        args.add(cc_bin, format = "--cc=%s")
+    if cxx_bin:
+        args.add(cxx_bin, format = "--cxx=%s")
+    if cc_toolchain.ar_executable:
+        args.add(cc_toolchain.ar_executable, format = "--ar=%s")
+    if cc_toolchain.sysroot:
+        args.add(cc_toolchain.sysroot, format = "--sysroot=%s")
+    args.add_all(c_flags, format_each = "--cflag=%s")
+    args.add_all(cxx_flags, format_each = "--cxxflag=%s")
+    args.add_all(ld_flags, format_each = "--ldflag=%s")
+    args.add_all(static_rt_libs, format_each = "--ldflag=%s")
+    return struct(
+        env = cc_env,
+        transitive_inputs = [cc_toolchain.all_files, static_rt_libs],
+    )
+
+def _py_cc_header_args(py_cc_toolchain, args):
+    """Populates builder args for Python C headers from `py_cc_toolchain`.
+
+    Collects `includes`, `system_includes` (populated by
+    `cc_library(includes=...)` on Bazel 8), and `external_includes`.
+
+    Args:
+        py_cc_toolchain: Resolved `PyCcToolchainInfo`.
+        args: `ctx.actions.args()` builder to append include flags to.
+
+    Returns:
+        `depset[File]` of Python header files.
+    """
+    headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
+    comp_ctx = headers_cc_info.compilation_context
+    include_depsets = [
+        comp_ctx.includes,
+        comp_ctx.system_includes,
+        comp_ctx.external_includes,
+    ]
+    args.add_all(
+        depset(transitive = include_depsets),
+        uniquify = True,
+        format_each = "--target-python-include=%s",
+    )
+    return comp_ctx.headers
 
 def _py_sdist_wheel_impl(ctx):
     if ctx.attr.add_libdir_to_library_search_path and "LDFLAGS" in ctx.attr.environment:
@@ -364,110 +484,20 @@ def _py_sdist_wheel_impl(ctx):
 
     cc_env = {}
     if cc_toolchain and target_os != "windows":
-        transitive_inputs.append(cc_toolchain.all_files)
-        feature_config = cc_common.configure_features(
-            ctx = ctx,
-            cc_toolchain = cc_toolchain,
-            requested_features = ctx.features,
-            unsupported_features = ctx.disabled_features,
-        )
-        cc_bin = cc_common.get_tool_for_action(
-            feature_configuration = feature_config,
-            action_name = ACTION_NAMES.c_compile,
-        )
-        cxx_bin = cc_common.get_tool_for_action(
-            feature_configuration = feature_config,
-            action_name = ACTION_NAMES.cpp_compile,
-        )
-        use_pic = (
-            cc_common.is_enabled(
-                feature_configuration = feature_config,
-                feature_name = "pic",
-            ) or
-            cc_common.is_enabled(
-                feature_configuration = feature_config,
-                feature_name = "supports_pic",
-            )
-        )
-        compile_vars = cc_common.create_compile_variables(
-            cc_toolchain = cc_toolchain,
-            feature_configuration = feature_config,
-            use_pic = use_pic,
-        )
-        c_flags = cc_common.get_memory_inefficient_command_line(
-            feature_configuration = feature_config,
-            action_name = ACTION_NAMES.c_compile,
-            variables = compile_vars,
-        )
-        cxx_flags = cc_common.get_memory_inefficient_command_line(
-            feature_configuration = feature_config,
-            action_name = ACTION_NAMES.cpp_compile,
-            variables = compile_vars,
-        )
-        link_vars = cc_common.create_link_variables(
-            cc_toolchain = cc_toolchain,
-            feature_configuration = feature_config,
-            is_using_linker = True,
-            is_linking_dynamic_library = True,
-        )
-        for action_name, env_vars in (
-            (ACTION_NAMES.c_compile, compile_vars),
-            (ACTION_NAMES.cpp_compile, compile_vars),
-            (ACTION_NAMES.cpp_link_dynamic_library, link_vars),
-        ):
-            for k, v in cc_common.get_environment_variables(
-                feature_configuration = feature_config,
-                action_name = action_name,
-                variables = env_vars,
-            ).items():
-                if k not in cc_env:
-                    cc_env[k] = v
-        ld_flags = cc_common.get_memory_inefficient_command_line(
-            feature_configuration = feature_config,
-            action_name = ACTION_NAMES.cpp_link_dynamic_library,
-            variables = link_vars,
-        )
-        static_rt_libs = cc_toolchain.static_runtime_lib(
-            feature_configuration = feature_config,
-        )
-        transitive_inputs.append(static_rt_libs)
-        if cc_bin:
-            args.add("--cc", cc_bin)
-        if cxx_bin:
-            args.add("--cxx", cxx_bin)
-        if cc_toolchain.ar_executable:
-            args.add("--ar", cc_toolchain.ar_executable)
-        if cc_toolchain.sysroot:
-            args.add("--sysroot", cc_toolchain.sysroot)
-        args.add_all(c_flags, format_each = "--cflag=%s")
-        args.add_all(cxx_flags, format_each = "--cxxflag=%s")
-        args.add_all(ld_flags, format_each = "--ldflag=%s")
-        args.add_all(static_rt_libs, format_each = "--ldflag=%s")
+        cc_result = _cc_toolchain_args(ctx, cc_toolchain, args)
+        cc_env = cc_result.env
+        transitive_inputs.extend(cc_result.transitive_inputs)
 
-    # Python C headers (include/python3.x/Python.h, pyconfig.h).
-    # Collect includes, system_includes (populated by cc_library(includes=...)
-    # on Bazel 8), and external_includes.
     if py_cc_toolchain and target_os != "windows":
-        headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
-        comp_ctx = headers_cc_info.compilation_context
-        transitive_inputs.append(comp_ctx.headers)
-        include_depsets = [
-            comp_ctx.includes,
-            comp_ctx.system_includes,
-            comp_ctx.external_includes,
-        ]
-        args.add_all(
-            depset(transitive = include_depsets),
-            uniquify = True,
-            format_each = "--target-python-include=%s",
-        )
+        transitive_inputs.append(_py_cc_header_args(py_cc_toolchain, args))
 
     helper_files = (
         ctx.files._sdist_wheel_builder_helpers if PyInterpreterProgramInfo in ctx.attr.builder else []
     )
     action_env = dict(cc_env)
-    if not ctx.attr.use_default_shell_env and "PKG_CONFIG_LIBDIR" not in action_env:
-        action_env["PKG_CONFIG_LIBDIR"] = ""
+    if not ctx.attr.use_default_shell_env:
+        if "PKG_CONFIG_LIBDIR" not in action_env:
+            action_env["PKG_CONFIG_LIBDIR"] = ""
     if helper_files:
         action_env["PYTHONDONTWRITEBYTECODE"] = "1"
         action_env["PYTHONPATH"] = helper_files[0].dirname
@@ -520,9 +550,10 @@ Produces both:
 On Linux and macOS, when Bazel C++ (`cc_toolchain`) and Python C
 (`py_cc_toolchain`) toolchains are resolved, the default builder uses them for
 compiling C/C++ extensions. Bazel C/C++ toolchain integration is not yet
-supported on Windows (Windows C-extension builds are unsupported for now). Set
+supported on Windows (Windows builds continue to use the host compiler). Set
 `use_default_shell_env = False` to disable inheriting the host shell
-environment for fully hermetic builds. It only supports building wheels
+environment for fully hermetic builds (note that coreutils are not provided on
+`PATH` in this mode). The default builder only supports building wheels
 compatible with the host platform.
 :::
 

@@ -242,113 +242,127 @@ class SdistWheelBuilderTest(unittest.TestCase):
             sdist_wheel_helpers.missing_build_backend_hint("error: oops\n"), ""
         )
 
-    def test_absolutize_and_sanitize_compile_flags(self):
+    def _make_fake_execroot(self, tmp: str):
+        prefix = pathlib.Path(tmp)
+        rel_dir = prefix / "external/llvm/resource"
+        rel_dir.mkdir(parents=True)
+        rel_sysroot = prefix / "external/sysroot"
+        rel_sysroot.mkdir(parents=True)
+        lib_dir = prefix / "external/toolchain/lib"
+        lib_dir.mkdir(parents=True)
+        static_lib = prefix / "external/toolchain/libfoo.a"
+        static_lib.write_bytes(b"")
+        return prefix, rel_dir, rel_sysroot, lib_dir, static_lib
+
+    def test_absolutize_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
-            prefix = pathlib.Path(tmp)
-            rel_dir = prefix / "external/llvm/resource"
-            rel_dir.mkdir(parents=True)
-            rel_sysroot = prefix / "external/sysroot"
-            rel_sysroot.mkdir(parents=True)
+            prefix, rel_dir, rel_sysroot, lib_dir, static_lib = (
+                self._make_fake_execroot(tmp)
+            )
+            cases = (
+                (
+                    "-resource-dir=external/llvm/resource",
+                    f"-resource-dir={rel_dir.absolute()}",
+                ),
+                (
+                    "--sysroot=external/sysroot",
+                    f"--sysroot={rel_sysroot.absolute()}",
+                ),
+                ("-O2", "-O2"),
+                ("-Lexternal/toolchain/lib", f"-L{lib_dir.absolute()}"),
+                (
+                    "-Wl,-Lexternal/toolchain/lib,external/toolchain/libfoo.a,"
+                    "--version-script=external/toolchain/libfoo.a,-rpath,$ORIGIN",
+                    f"-Wl,-L{lib_dir.absolute()},{static_lib.absolute()},"
+                    f"--version-script={static_lib.absolute()},-rpath,$ORIGIN",
+                ),
+                (
+                    "--gcc-toolchain=external/toolchain/lib",
+                    f"--gcc-toolchain={lib_dir.absolute()}",
+                ),
+                ("external/toolchain/libfoo.a", str(static_lib.absolute())),
+                (
+                    "-DFOO=external/toolchain/lib",
+                    "-DFOO=external/toolchain/lib",
+                ),
+                ("-Uexternal/toolchain/lib", "-Uexternal/toolchain/lib"),
+            )
+            for raw, expected in cases:
+                with self.subTest(flag=raw):
+                    self.assertEqual(
+                        sdist_wheel_builder._absolutize_flag(prefix, raw),
+                        expected,
+                    )
 
-            self.assertEqual(
-                sdist_wheel_builder._absolutize_flag(
-                    prefix, "-resource-dir=external/llvm/resource"
-                ),
-                f"-resource-dir={rel_dir.absolute()}",
-            )
-            self.assertEqual(
-                sdist_wheel_builder._absolutize_flag(
-                    prefix, "--sysroot=external/sysroot"
-                ),
-                f"--sysroot={rel_sysroot.absolute()}",
-            )
-            self.assertEqual(
-                sdist_wheel_builder._absolutize_flag(prefix, "-O2"),
-                "-O2",
-            )
-
-            lib_dir = prefix / "external/toolchain/lib"
-            lib_dir.mkdir(parents=True)
-            static_lib = prefix / "external/toolchain/libfoo.a"
-            static_lib.write_bytes(b"")
-            self.assertEqual(
-                sdist_wheel_builder._absolutize_flag(
-                    prefix, "-Lexternal/toolchain/lib"
-                ),
-                f"-L{lib_dir.absolute()}",
-            )
-            self.assertEqual(
-                sdist_wheel_builder._absolutize_flag(
-                    prefix,
-                    "-Wl,-Lexternal/toolchain/lib,external/toolchain/libfoo.a,--version-script=external/toolchain/libfoo.a,-rpath,$ORIGIN",
-                ),
-                f"-Wl,-L{lib_dir.absolute()},{static_lib.absolute()},--version-script={static_lib.absolute()},-rpath,$ORIGIN",
-            )
+    def test_absolutize_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, _, _, _, _ = self._make_fake_execroot(tmp)
             self.assertEqual(
                 sdist_wheel_builder._absolutize_flags(
                     prefix,
-                    ["-D", "external", "-U", "external", "-I", "external"],
+                    [
+                        "-D",
+                        "external",
+                        "-DFOO=external/toolchain/lib",
+                        "-U",
+                        "external",
+                        "-I",
+                        "external",
+                    ],
                 ),
                 [
                     "-D",
                     "external",
+                    "-DFOO=external/toolchain/lib",
                     "-U",
                     "external",
                     "-I",
                     str((prefix / "external").absolute()),
                 ],
             )
-            self.assertEqual(
-                sdist_wheel_builder._absolutize_flag(
-                    prefix, "--gcc-toolchain=external/toolchain/lib"
-                ),
-                f"--gcc-toolchain={lib_dir.absolute()}",
-            )
-            self.assertEqual(
-                sdist_wheel_builder._absolutize_flag(
-                    prefix, "external/toolchain/libfoo.a"
-                ),
-                str(static_lib.absolute()),
-            )
 
-            self.assertEqual(sdist_wheel_builder._resolve_tool(prefix, ""), "")
-            self.assertEqual(
-                sdist_wheel_builder._resolve_tool(prefix, "/usr/bin/gcc"),
-                "/usr/bin/gcc",
+    def test_resolve_tool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, _, _, _, static_lib = self._make_fake_execroot(tmp)
+            cases = (
+                ("", ""),
+                ("/usr/bin/gcc", "/usr/bin/gcc"),
+                ("external/toolchain/libfoo.a", str(static_lib.absolute())),
+                ("nonexistent/tool", "nonexistent/tool"),
             )
-            self.assertEqual(
-                sdist_wheel_builder._resolve_tool(
-                    prefix, "external/toolchain/libfoo.a"
-                ),
-                str(static_lib.absolute()),
-            )
-            self.assertEqual(
-                sdist_wheel_builder._resolve_tool(prefix, "nonexistent/tool"),
-                "nonexistent/tool",
-            )
+            for raw, expected in cases:
+                with self.subTest(raw=raw):
+                    self.assertEqual(
+                        sdist_wheel_builder._resolve_tool(prefix, raw),
+                        expected,
+                    )
 
-            sanitized = sdist_wheel_builder._sanitize_compile_flags(
-                [
-                    "-O2",
-                    '-D__DATE__="redacted"',
-                    '-D__TIMESTAMP__="redacted"',
-                    '-D__TIME__="redacted"',
-                    "-resource-dir=external/llvm/old",
-                ],
-                ["-resource-dir=external/llvm/resource"],
-            )
-            self.assertEqual(
-                sanitized,
-                [
-                    "-O2",
-                    '-D__DATE__="redacted"',
-                    '-D__TIMESTAMP__="redacted"',
-                    '-D__TIME__="redacted"',
-                    "-resource-dir=external/llvm/resource",
-                ],
-            )
+    def test_use_link_resource_dir(self):
+        compile_flags = [
+            "-O2",
+            '-D__DATE__="redacted"',
+            '-D__TIMESTAMP__="redacted"',
+            '-D__TIME__="redacted"',
+            "-resource-dir=external/llvm/old",
+        ]
+        self.assertEqual(
+            sdist_wheel_builder._use_link_resource_dir(
+                compile_flags, ["-resource-dir=external/llvm/resource"]
+            ),
+            [
+                "-O2",
+                '-D__DATE__="redacted"',
+                '-D__TIMESTAMP__="redacted"',
+                '-D__TIME__="redacted"',
+                "-resource-dir=external/llvm/resource",
+            ],
+        )
+        self.assertEqual(
+            sdist_wheel_builder._use_link_resource_dir(compile_flags, ["-O2"]),
+            compile_flags,
+        )
 
-    def test_populate_scratch_bin_dir_posix_and_windows_launchers(self):
+    def test_populate_scratch_bin_dir_generated_launcher(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
             sp = tmp_path / "site-packages"
@@ -362,46 +376,16 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 "[console_scripts]\ndemo-cli = demo_tool:main\n",
                 encoding="utf-8",
             )
-            src_bin = tmp_path / "src_bin"
-            src_bin.mkdir()
-            copied_launcher = src_bin / "copied-cli"
-            copied_launcher.write_text(
-                "#!/bin/sh\n'''exec' \"$(dirname \"$0\")/python3\" \"$0\" \"$@\"\n' '''\n",
-                encoding="utf-8",
-            )
-
             posix_bin = tmp_path / "posix_bin"
             sdist_wheel_builder._populate_scratch_bin_dir(
                 posix_bin,
                 sys.executable,
-                [src_bin],
-                [str(sp)],
-                is_windows=False,
-            )
-            copied_text = (posix_bin / "copied-cli").read_text(encoding="utf-8")
-            self.assertNotIn("dirname", copied_text)
-            self.assertIn("${0%/*}", copied_text)
-            self.assertNotIn(
-                "dirname",
-                (posix_bin / "demo-cli").read_text(encoding="utf-8"),
-            )
-
-            win_bin = tmp_path / "win_bin"
-            sdist_wheel_builder._populate_scratch_bin_dir(
-                win_bin,
-                sys.executable,
                 [],
                 [str(sp)],
-                is_windows=True,
             )
-            self.assertTrue((win_bin / "python.exe").exists())
-            self.assertTrue((win_bin / "pythonw.exe").exists())
-            self.assertTrue((win_bin / "demo-cli.bat").is_file())
-            self.assertTrue((win_bin / "demo-cli-script.py").is_file())
-            self.assertIn(
-                '"%~dpn0-script.py"',
-                (win_bin / "demo-cli.bat").read_text(encoding="utf-8"),
-            )
+            launcher_text = (posix_bin / "demo-cli").read_text(encoding="utf-8")
+            self.assertNotIn("dirname", launcher_text)
+            self.assertIn(sys.executable, launcher_text)
 
     def test_apply_unified_patch_carries_relocated_hunk_offset(self):
         patch_text = (

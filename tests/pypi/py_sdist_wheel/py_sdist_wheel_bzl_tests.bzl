@@ -12,7 +12,10 @@ load(
 )
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/toolchains:cc_toolchain.bzl", "cc_toolchain")
-load("@rules_cc//cc/toolchains:cc_toolchain_config_info.bzl", "CcToolchainConfigInfo")
+load(
+    "@rules_cc//cc/toolchains:cc_toolchain_config_info.bzl",
+    "CcToolchainConfigInfo",
+)
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
@@ -53,13 +56,19 @@ def _fake_sdist_cc_config_impl(ctx):
                     env_set(
                         actions = [ACTION_NAMES.c_compile],
                         env_entries = [
-                            env_entry(key = "FAKE_CC_ENV", value = "from_c_compile"),
+                            env_entry(
+                                key = "FAKE_CC_ENV",
+                                value = "from_c_compile",
+                            ),
                         ],
                     ),
                     env_set(
                         actions = [ACTION_NAMES.cpp_link_dynamic_library],
                         env_entries = [
-                            env_entry(key = "FAKE_LINK_ENV", value = "from_link"),
+                            env_entry(
+                                key = "FAKE_LINK_ENV",
+                                value = "from_link",
+                            ),
                         ],
                     ),
                 ],
@@ -202,7 +211,11 @@ def _test_cc_and_py_cc_toolchain_wiring(name):
                 "//tests/support/cc_toolchains:fake_py_cc_toolchain",
             ],
             "//command_line_option:platforms": [
-                str(native.package_relative_label(name + "_linux_x86_64_platform")),
+                str(
+                    native.package_relative_label(
+                        name + "_linux_x86_64_platform",
+                    ),
+                ),
             ],
         },
         impl = _test_cc_and_py_cc_toolchain_wiring_impl,
@@ -211,10 +224,14 @@ def _test_cc_and_py_cc_toolchain_wiring(name):
 
 def _test_cc_and_py_cc_toolchain_wiring_impl(env, target):
     action = env.expect.that_target(target).action_named("PySdistWheelBuild")
-    action.argv().contains_predicate(matching.contains("fake_cc"))
-    action.argv().contains_predicate(matching.contains("fake_ar"))
-    action.argv().contains("--cflag=-DFAKE_SDIST_CFLAG")
-    action.argv().contains("--cxxflag=-DFAKE_SDIST_CXXFLAG")
+    action.argv().contains_at_least([
+        "--cflag=-DFAKE_SDIST_CFLAG",
+        "--cxxflag=-DFAKE_SDIST_CXXFLAG",
+    ])
+    action.argv().contains_predicate(matching.contains("--cc="))
+    action.argv().contains_predicate(matching.str_endswith("fake_cc"))
+    action.argv().contains_predicate(matching.contains("--ar="))
+    action.argv().contains_predicate(matching.str_endswith("fake_ar"))
     action.argv().contains_predicate(
         matching.contains("--target-python-include="),
     )
