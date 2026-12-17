@@ -441,6 +441,8 @@ Values:
 ::::
 
 ::::{bzl:flag} bootstrap_impl
+:scope: universal
+
 Determine how programs implement their startup process.
 
 Values:
@@ -465,6 +467,10 @@ instead.
 :::
 
 :::{versionadded} 0.33.0
+:::
+
+:::{versionchanged} VERSION_NEXT_PATCH
+The flag also applies to tools built in the exec configuration under Bazel 10.
 :::
 
 ::::
