@@ -296,10 +296,10 @@ def select_whl(
             The platform tag may contain `*` and this means that if the platform tag is
             versioned (e.g. `manylinux`), then we will select the lowest available
             platform version, e.g. if `manylinux_2_17` and `manylinux_2_5` wheels are both
-            compatible, we will select `manylinux_2_5`. A platform tag with a version is
-            the highest *compatible* version and we select the lowest version from the
-            compatible ones, e.g. if `manylinux_2_6` support is requested, then
-            `manylinux_2_17` is not considered. This allows us to pass the same filtering
+            compatible, we will select `manylinux_2_5`. A version in the platform tag is an
+            upper bound, and we select the lowest version within it, e.g. if
+            `manylinux_2_6` support is requested, then `manylinux_2_17` is not
+            considered. This allows us to pass the same filtering
             parameters when selecting all of the whl dependencies irrespective of what
             actual platform tags they contain. The wheel platform tags that match a value
             starting with `!` are ignored, e.g. `!manylinux_2_5_x86_64` ignores all

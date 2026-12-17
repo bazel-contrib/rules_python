@@ -855,7 +855,9 @@ Common patterns:
   `manylinux_*_x86_64`.
 * To exclude versions up to and including `X.Y`, add the platform tag with a `!` prefix, e.g.
   `["manylinux_*_x86_64", "!manylinux_2_17_x86_64"]` ignores the `manylinux_2_17_x86_64` tag and
-  the older ones. If a package has no other wheel for the platform, then its sdist is used.
+  the older ones. Keep the matchers for the tags to select in the list, because it replaces the
+  default one. If a package has no other wheel for the platform, then its sdist is used, if it
+  has one.
 * To exclude versions above `X.Y`, provide the full platform tag specifier, e.g.
   `musllinux_1_2_x86_64`, which will ensure that no wheels with `musllinux_1_3_x86_64` or higher
   are selected.

@@ -576,7 +576,10 @@ def _test_exclude_platform_tags(env):
             whl_abi_tags = ["none"],
             python_version = "3.12",
         )
-        _match(env, [got], "pkg-0.0.1-py3-none-{}.whl".format(want))
+        env.expect.that_collection(
+            [got.filename] if got else [],
+            expr = str(tags),
+        ).contains_exactly(["pkg-0.0.1-py3-none-{}.whl".format(want)])
 
 _tests.append(_test_exclude_platform_tags)
 
