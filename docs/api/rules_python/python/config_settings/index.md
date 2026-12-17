@@ -441,6 +441,8 @@ Values:
 ::::
 
 ::::{bzl:flag} bootstrap_impl
+:scope: universal
+
 Determine how programs implement their startup process.
 
 Values:
