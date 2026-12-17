@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 import sdist_wheel_builder
@@ -439,6 +440,28 @@ class SdistWheelBuilderTest(unittest.TestCase):
                 (exact_dir / "sample.txt").read_text(encoding="utf-8"),
                 "A\nb\nX\n",
             )
+
+    def test_detect_host_cpu_fallback_when_platform_machine_empty(self):
+        cases = (
+            ("win-amd64", "x86_64"),
+            ("win-arm64", "aarch64"),
+            ("win32", "x86_32"),
+            ("linux-x86_64", "x86_64"),
+            ("macosx-14.0-arm64", "aarch64"),
+        )
+        for sysconfig_plat, expected_cpu in cases:
+            with self.subTest(sysconfig_plat=sysconfig_plat):
+                with unittest.mock.patch.object(
+                    sdist_wheel_builder.platform, "machine", return_value=""
+                ):
+                    with unittest.mock.patch.object(
+                        sdist_wheel_builder.sysconfig,
+                        "get_platform",
+                        return_value=sysconfig_plat,
+                    ):
+                        self.assertEqual(
+                            sdist_wheel_builder._detect_host_cpu(), expected_cpu
+                        )
 
 
 if __name__ == "__main__":
