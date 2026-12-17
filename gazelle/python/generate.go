@@ -532,6 +532,9 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		// Create one py_test target per file
 		pyTestFilenames.Each(func(index int, testFile interface{}) {
 			srcs := treeset.NewWith(godsutils.StringComparator, testFile)
+			if hasPyTestEntryPointFile {
+				srcs.Add(pyTestEntrypointFilename)
+			}
 			pyTestTargetName := strings.TrimSuffix(filepath.Base(testFile.(string)), ".py")
 			pyTestTarget := newPyTestTargetBuilder(srcs, pyTestTargetName)
 
@@ -543,7 +546,6 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 					addResolvedDependency(entrypointTarget).
 					setMain(main)
 			} else if hasPyTestEntryPointFile {
-				pyTestTarget.addSrc(pyTestEntrypointFilename)
 				pyTestTarget.setMain(pyTestEntrypointFilename)
 			}
 			pyTestTargets = append(pyTestTargets, pyTestTarget)

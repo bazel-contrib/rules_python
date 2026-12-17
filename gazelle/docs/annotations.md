@@ -200,9 +200,9 @@ py_test(
 See {gh-issue}`3076` for more information.
 
 Gazelle checks for conflicts only among the source files of a single
-{bzl:obj}`py_test`. Sources may omit the annotation. If the explicit values
-conflict, Gazelle reports the target label and lists the source files that set
-`false` and those that set `true`.
+{bzl:obj}`py_test`, including its local `__test__.py` entry point. Sources may
+omit the annotation. If the explicit values conflict, Gazelle reports the target
+label and lists the source files that set `false` and those that set `true`.
 
 :::{versionchanged} VERSION_NEXT_PATCH
 For multi-source {bzl:obj}`py_test` targets, annotations in different source
