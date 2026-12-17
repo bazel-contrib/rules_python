@@ -3,6 +3,7 @@
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
+load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load(
     "//python/private/pypi:gen_wheel_record.bzl",  # buildifier: disable=bzl-visibility
     "gen_wheel_record",
@@ -27,15 +28,26 @@ _WINDOWS_EXEC_FALLBACK_CONFIG = {
         platform_targets.WINDOWS_X86_64,
     ],
     "//command_line_option:extra_toolchains": [CC_TOOLCHAIN],
-    str(Label("//python/private/toolchains:need_shrubbery")): "no",
+    labels.NEED_SHRUBBERY: "no",
 }
 
 def _assert_runs_python_rewriter(env, target, mnemonic, exe_suffix, subcommand):
+    """Asserts that an action runs a Python rewriter instead of PowerShell.
+
+    Args:
+        env: The analysis test environment.
+        target: The target under test.
+        mnemonic: The mnemonic of the rewrite action.
+        exe_suffix: The expected suffix of the rewriter executable path,
+            ignoring a trailing `.exe`.
+        subcommand: The expected rewriter subcommand.
+    """
     action = env.expect.that_target(target).action_named(mnemonic)
     action.argv().not_contains("powershell.exe")
     argv = action.actual.argv
+    exe_path = argv[0].removesuffix(".exe")
     env.expect.where(argv = argv).that_bool(
-        argv[0].removesuffix(".exe").endswith(exe_suffix),
+        exe_path.endswith(exe_suffix),
     ).equals(True)
     env.expect.where(argv = argv).that_str(argv[1]).equals(subcommand)
 
