@@ -58,7 +58,7 @@ func newPython3Parser(
 // parse parses a target's Python files and returns the extracted modules from
 // the import statements as well as the parsed comments.
 func (p *python3Parser) parse(
-	targetName string,
+	targetKind, targetName string,
 	pyFilenames *treeset.Set,
 ) (*treeset.Set, map[string]*treeset.Set, *annotations, error) {
 	modules := treeset.NewWith(moduleComparator)
@@ -124,7 +124,7 @@ func (p *python3Parser) parse(
 			allAnnotations.ignore[k] = v
 		}
 		allAnnotations.includeDeps = append(allAnnotations.includeDeps, annotations.includeDeps...)
-		if value := annotations.includePytestConftest; value != nil {
+		if value := annotations.includePytestConftest; targetKind == pyTestKind && value != nil {
 			allAnnotations.includePytestConftest = value
 			filename := filepath.ToSlash(filepath.Join(p.relPackagePath, res.FileName))
 			if *value {

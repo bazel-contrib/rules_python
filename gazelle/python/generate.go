@@ -272,7 +272,7 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	}
 
 	appendPyLibrary := func(srcs *treeset.Set, pyLibraryTargetName string) {
-		allDeps, mainModules, annotations, err := parser.parse(pyLibraryTargetName, srcs)
+		allDeps, mainModules, annotations, err := parser.parse(pyLibraryKind, pyLibraryTargetName, srcs)
 		for name := range mainModules {
 			validFilesMap[name] = struct{}{}
 		}
@@ -399,7 +399,7 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	if hasPyBinaryEntryPointFile {
 		pyBinaryTargetName := cfg.RenderBinaryName(packageName)
 		filenames := treeset.NewWith(godsutils.StringComparator, pyBinaryEntrypointFilename)
-		deps, _, annotations, err := parser.parse(pyBinaryTargetName, filenames)
+		deps, _, annotations, err := parser.parse(pyBinaryKind, pyBinaryTargetName, filenames)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}
@@ -438,7 +438,7 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	var conftest *rule.Rule
 	if hasConftestFile {
 		filenames := treeset.NewWith(godsutils.StringComparator, conftestFilename)
-		deps, _, annotations, err := parser.parse(conftestTargetname, filenames)
+		deps, _, annotations, err := parser.parse(pyLibraryKind, conftestTargetname, filenames)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}
@@ -475,7 +475,7 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 
 	var pyTestTargets []*targetBuilder
 	newPyTestTargetBuilder := func(srcs *treeset.Set, pyTestTargetName string) *targetBuilder {
-		deps, _, annotations, err := parser.parse(pyTestTargetName, srcs)
+		deps, _, annotations, err := parser.parse(pyTestKind, pyTestTargetName, srcs)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}
