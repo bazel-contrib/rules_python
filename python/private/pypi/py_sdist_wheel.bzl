@@ -331,6 +331,11 @@ def _cc_toolchain_args(ctx, cc_toolchain, args):
         args.add(cc_toolchain.ar_executable, format = "--ar=%s")
     if cc_toolchain.sysroot:
         args.add(cc_toolchain.sysroot, format = "--sysroot=%s")
+    toolchain_path = cc_env.pop("PATH", None)
+    if toolchain_path == None:
+        toolchain_path = cc_env.pop("Path", None)
+    if toolchain_path:
+        args.add(toolchain_path, format = "--toolchain-path=%s")
     args.add_all(c_flags, format_each = "--cflag=%s")
     args.add_all(cxx_flags, format_each = "--cxxflag=%s")
     args.add_all(ld_flags, format_each = "--ldflag=%s")
@@ -483,12 +488,12 @@ def _py_sdist_wheel_impl(ctx):
     transitive_inputs = [build_deps.files, bootstrap_deps.files]
 
     cc_env = {}
-    if cc_toolchain and target_os != "windows":
+    if cc_toolchain:
         cc_result = _cc_toolchain_args(ctx, cc_toolchain, args)
         cc_env = cc_result.env
         transitive_inputs.extend(cc_result.transitive_inputs)
 
-    if py_cc_toolchain and target_os != "windows":
+    if py_cc_toolchain:
         transitive_inputs.append(_py_cc_header_args(py_cc_toolchain, args))
 
     helper_files = (
@@ -547,10 +552,8 @@ Produces both:
   canonical PEP 427 filename.
 
 :::{note}
-On Linux and macOS, when Bazel C++ (`cc_toolchain`) and Python C
-(`py_cc_toolchain`) toolchains are resolved, the default builder uses them for
-compiling C/C++ extensions. Bazel C/C++ toolchain integration is not yet
-supported on Windows (Windows builds continue to use the host compiler). Set
+When Bazel C++ (`cc_toolchain`) and Python C (`py_cc_toolchain`) toolchains are
+resolved, the default builder uses them for compiling C/C++ extensions. Set
 `use_default_shell_env = False` to disable inheriting the host shell
 environment for fully hermetic builds (note that coreutils are not provided on
 `PATH` in this mode). The default builder only supports building wheels

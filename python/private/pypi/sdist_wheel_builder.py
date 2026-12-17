@@ -239,11 +239,20 @@ def _populate_scratch_bin_dir(
     """Create a tool bin directory containing python3/python and build_deps console scripts."""
     scratch_bin_dir.mkdir(parents=True, exist_ok=True)
     build_py_abs = Path(build_python).absolute()
+    is_windows = sys.platform == "win32"
 
-    for link_name in ("python3", "python"):
+    alias_names = (
+        ("python.exe", "pythonw.exe", "python3.exe", "python", "python3")
+        if is_windows
+        else ("python3", "python")
+    )
+    for link_name in alias_names:
         dest = scratch_bin_dir / link_name
         if not dest.exists() and not dest.is_symlink():
-            dest.symlink_to(build_py_abs)
+            try:
+                dest.symlink_to(build_py_abs)
+            except OSError:
+                shutil.copy2(build_py_abs, dest)
 
     for bd_abs in bin_dirs:
         for item in sorted(bd_abs.iterdir()):
@@ -259,25 +268,50 @@ def _populate_scratch_bin_dir(
         for ep in dist.entry_points:
             if ep.group not in ("console_scripts", "gui_scripts"):
                 continue
-            dest = scratch_bin_dir / ep.name
-            if dest.exists():
-                continue
             module_name, sep, attr_name = (
                 ep.value.partition("[")[0].strip().partition(":")
             )
             if not sep or not module_name or not attr_name:
                 continue
-            with open(dest, "w", encoding="utf-8", newline="\n") as f:
-                f.write(
-                    "#!/bin/sh\n"
-                    f"'''exec' {shlex.quote(str(build_py_abs))} \"$0\" \"$@\"\n"
-                    "' '''\n"
-                    f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
-                    "if __name__ == '__main__':\n"
-                    "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
-                    f"    sys.exit({attr_name.strip()}())\n"
-                )
-            os.chmod(dest, 0o755)
+            if is_windows:
+                # Note: CreateProcess only appends .exe, so subprocess.run(["tool"])
+                # without shell=True will not find .bat launchers.
+                bat_dest = scratch_bin_dir / f"{ep.name}.bat"
+                py_dest = scratch_bin_dir / f"{ep.name}-script.py"
+                if bat_dest.exists():
+                    continue
+                with open(py_dest, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(
+                        f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
+                        "if __name__ == '__main__':\n"
+                        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+                        f"    sys.exit({attr_name.strip()}())\n"
+                    )
+                with open(bat_dest, "w", encoding="utf-8", newline="\r\n") as f:
+                    escaped_py = str(build_py_abs).replace("%", "%%")
+                    f.write(f'@echo off\n"{escaped_py}" "%~dpn0-script.py" %*\n')
+            else:
+                dest = scratch_bin_dir / ep.name
+                if dest.exists():
+                    continue
+                with open(dest, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(
+                        "#!/bin/sh\n"
+                        f"'''exec' {shlex.quote(str(build_py_abs))} \"$0\" \"$@\"\n"
+                        "' '''\n"
+                        f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
+                        "if __name__ == '__main__':\n"
+                        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+                        f"    sys.exit({attr_name.strip()}())\n"
+                    )
+                os.chmod(dest, 0o755)
+
+
+def _is_msvc_compiler(cc_bin: str) -> bool:
+    """Return True if the resolved compiler is MSVC cl.exe (or default Windows host)."""
+    if cc_bin:
+        return os.path.basename(cc_bin.replace("\\", "/")).lower() in ("cl", "cl.exe")
+    return sys.platform == "win32"
 
 
 def _get_macos_sysroot_cflag() -> str:
@@ -429,6 +463,7 @@ def main() -> None:
     parser.add_argument("--cxxflag", action="append", dest="cxxflags", default=[])
     parser.add_argument("--ldflag", action="append", dest="ldflags", default=[])
     parser.add_argument("--sysroot", default="")
+    parser.add_argument("--toolchain-path", default="")
     parser.add_argument(
         "--target-python-include",
         action="append",
@@ -528,11 +563,19 @@ def main() -> None:
         env["TEMP"] = str(work_tmp_dir)
         env["TMP"] = str(work_tmp_dir)
 
-        c_remap_flag = f"-ffile-prefix-map={scratch_dir}=."
-        for flag_var in ("CFLAGS", "CXXFLAGS"):
-            env[flag_var] = (
-                f"{env[flag_var]} {c_remap_flag}" if env.get(flag_var) else c_remap_flag
-            )
+        cc_bin = _resolve_tool(prefix, args.cc)
+        cxx_bin = _resolve_tool(prefix, args.cxx)
+        ar_bin = _resolve_tool(prefix, args.ar)
+        is_msvc = _is_msvc_compiler(cc_bin)
+
+        if not is_msvc:
+            c_remap_flag = f"-ffile-prefix-map={scratch_dir}=."
+            for flag_var in ("CFLAGS", "CXXFLAGS"):
+                env[flag_var] = (
+                    f"{env[flag_var]} {c_remap_flag}"
+                    if env.get(flag_var)
+                    else c_remap_flag
+                )
 
         rust_remap_flag = f"--remap-path-prefix={scratch_dir}=."
         env["RUSTFLAGS"] = (
@@ -541,68 +584,92 @@ def main() -> None:
             else rust_remap_flag
         )
 
-        cc_bin = _resolve_tool(prefix, args.cc)
-        cxx_bin = _resolve_tool(prefix, args.cxx)
-        ar_bin = _resolve_tool(prefix, args.ar)
-        if cc_bin:
-            env["CC"] = cc_bin
-        if cxx_bin:
-            env["CXX"] = cxx_bin
-        if ar_bin:
-            env["AR"] = ar_bin
-        if args.sysroot:
-            sysroot_abs = _resolve_tool(prefix, args.sysroot)
-            quoted_sysroot = shlex.quote(f"--sysroot={sysroot_abs}")
-            for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
-                env[var] = (
-                    f"{env[var]} {quoted_sysroot}" if env.get(var) else quoted_sysroot
-                )
-
-        # Because pip wheel runs with cwd=sdist_root (`scratch_dir/src/...`)
-        # rather than the Bazel execroot, any execroot-relative paths
-        # (`external/...`) in those flags need to be turned into absolute
-        # paths (`prefix / ...`).
-        for var, raw_flags in (
-            ("CFLAGS", _use_link_resource_dir(args.cflags, args.ldflags)),
-            ("CXXFLAGS", _use_link_resource_dir(args.cxxflags, args.ldflags)),
-            ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
-        ):
-            if raw_flags:
-                resolved = " ".join(
-                    shlex.quote(f) for f in _absolutize_flags(prefix, raw_flags)
-                )
-                env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
-
-        cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
-        if args.target_python_includes:
-            # Use -isystem so warnings inside Python.h don't fail -Werror builds.
-            # Note: GCC/Clang search -I before -isystem, so backends (e.g.
-            # setuptools) that pass -I for the exec interpreter's headers take
-            # precedence if a custom py_cc_toolchain provides different headers.
-            for inc in args.target_python_includes:
-                inc_abs = str((prefix / inc).absolute())
-                cppflags.append(f"-isystem {shlex.quote(inc_abs)}")
+        if is_msvc:
+            if cc_bin:
+                # Instruct setuptools/distutils to use the MSVC environment
+                # (PATH, INCLUDE, LIB) provided by the Bazel cc_toolchain.
+                env.setdefault("DISTUTILS_USE_SDK", "1")
+                env.setdefault("MSSdk", "1")
+            if args.target_python_includes:
+                inc_dirs = [
+                    str((prefix / inc).absolute())
+                    for inc in args.target_python_includes
+                ]
+                existing_inc = env.get("INCLUDE", "")
+                if existing_inc:
+                    inc_dirs.append(existing_inc)
+                env["INCLUDE"] = os.pathsep.join(inc_dirs)
         else:
-            include_dir = sysconfig.get_path("include") or ""
-            if include_dir and os.path.isdir(include_dir):
-                cppflags.append(f"-isystem {shlex.quote(include_dir)}")
-        sysroot_flag = _get_macos_sysroot_cflag()
-        if (
-            sysroot_flag
-            and "-isysroot" not in env.get("CPPFLAGS", "")
-            and "-isysroot" not in env.get("CFLAGS", "")
-        ):
-            cppflags.append(sysroot_flag)
-        if cppflags:
-            env["CPPFLAGS"] = " ".join(cppflags)
+            if cc_bin:
+                env["CC"] = cc_bin
+            if cxx_bin:
+                env["CXX"] = cxx_bin
+            if ar_bin:
+                env["AR"] = ar_bin
+            if args.sysroot:
+                sysroot_abs = _resolve_tool(prefix, args.sysroot)
+                quoted_sysroot = shlex.quote(f"--sysroot={sysroot_abs}")
+                for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
+                    env[var] = (
+                        f"{env[var]} {quoted_sysroot}"
+                        if env.get(var)
+                        else quoted_sysroot
+                    )
+
+            # Because pip wheel runs with cwd=sdist_root (`scratch_dir/src/...`)
+            # rather than the Bazel execroot, any execroot-relative paths
+            # (`external/...`) in those flags need to be turned into absolute
+            # paths (`prefix / ...`).
+            for var, raw_flags in (
+                ("CFLAGS", _use_link_resource_dir(args.cflags, args.ldflags)),
+                ("CXXFLAGS", _use_link_resource_dir(args.cxxflags, args.ldflags)),
+                ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
+            ):
+                if raw_flags:
+                    resolved = " ".join(
+                        shlex.quote(f) for f in _absolutize_flags(prefix, raw_flags)
+                    )
+                    env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
+
+            cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
+            if args.target_python_includes:
+                # Use -isystem so warnings inside Python.h don't fail -Werror builds.
+                # Note: GCC/Clang search -I before -isystem, so backends (e.g.
+                # setuptools) that pass -I for the exec interpreter's headers take
+                # precedence if a custom py_cc_toolchain provides different headers.
+                for inc in args.target_python_includes:
+                    inc_abs = str((prefix / inc).absolute())
+                    cppflags.append(f"-isystem {shlex.quote(inc_abs)}")
+            else:
+                include_dir = sysconfig.get_path("include") or ""
+                if include_dir and os.path.isdir(include_dir):
+                    cppflags.append(f"-isystem {shlex.quote(include_dir)}")
+            sysroot_flag = _get_macos_sysroot_cflag()
+            if (
+                sysroot_flag
+                and "-isysroot" not in env.get("CPPFLAGS", "")
+                and "-isysroot" not in env.get("CFLAGS", "")
+            ):
+                cppflags.append(sysroot_flag)
+            if cppflags:
+                env["CPPFLAGS"] = " ".join(cppflags)
 
         env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
         path_entries = [str(scratch_bin_dir)]
+        if sys.platform == "win32":
+            # Ensure Windows DLL loader can find runtime DLLs (python3*.dll,
+            # vcruntime*.dll) if interpreter aliases were copied rather than
+            # symlinked into scratch_bin_dir.
+            build_py_dir = str(Path(build_python).absolute().parent)
+            if build_py_dir not in path_entries:
+                path_entries.append(build_py_dir)
         for tool_bin in (cc_bin, cxx_bin, ar_bin):
             if tool_bin and os.path.isabs(tool_bin):
                 tool_dir = str(Path(tool_bin).parent)
                 if tool_dir not in path_entries:
                     path_entries.append(tool_dir)
+        if args.toolchain_path:
+            path_entries.append(args.toolchain_path)
         orig_path = env.get("PATH", "")
         if orig_path:
             path_entries.append(orig_path)

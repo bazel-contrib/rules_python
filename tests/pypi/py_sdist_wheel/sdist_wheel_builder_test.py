@@ -387,6 +387,35 @@ class SdistWheelBuilderTest(unittest.TestCase):
             self.assertNotIn("dirname", launcher_text)
             self.assertIn(sys.executable, launcher_text)
 
+            win_bin = tmp_path / "win_bin"
+            with unittest.mock.patch.object(
+                sdist_wheel_builder.sys, "platform", "win32"
+            ):
+                sdist_wheel_builder._populate_scratch_bin_dir(
+                    win_bin,
+                    sys.executable,
+                    [],
+                    [str(sp)],
+                )
+            self.assertTrue((win_bin / "python.exe").exists())
+            self.assertTrue((win_bin / "pythonw.exe").exists())
+            self.assertTrue((win_bin / "demo-cli.bat").is_file())
+            self.assertTrue((win_bin / "demo-cli-script.py").is_file())
+            self.assertIn(
+                '"%~dpn0-script.py"',
+                (win_bin / "demo-cli.bat").read_text(encoding="utf-8"),
+            )
+
+    def test_is_msvc_compiler(self):
+        self.assertTrue(
+            sdist_wheel_builder._is_msvc_compiler(r"C:\VS\bin\HostX64\x64\cl.exe")
+        )
+        self.assertTrue(sdist_wheel_builder._is_msvc_compiler("CL.EXE"))
+        self.assertFalse(sdist_wheel_builder._is_msvc_compiler("/usr/bin/gcc"))
+        self.assertFalse(
+            sdist_wheel_builder._is_msvc_compiler("external/llvm/bin/clang.exe")
+        )
+
     def test_apply_unified_patch_carries_relocated_hunk_offset(self):
         patch_text = (
             "--- a/sample.txt\n"

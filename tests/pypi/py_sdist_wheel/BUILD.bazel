@@ -101,10 +101,6 @@ genrule(
 py_sdist_wheel(
     name = "sdist_cext_a.whldir",
     sdist = ":gen_cext_sdist",
-    target_compatible_with = select({
-        "@platforms//os:windows": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
 )
 
 filegroup(
@@ -116,10 +112,6 @@ filegroup(
 py_sdist_wheel(
     name = "sdist_cext_b.whldir",
     sdist = ":gen_cext_sdist",
-    target_compatible_with = select({
-        "@platforms//os:windows": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
 )
 
 filegroup(
@@ -138,10 +130,6 @@ pytest_test(
         ":sdist_cext_b.whldir",
         ":sdist_cext_b_whldir_fg",
     ],
-    target_compatible_with = select({
-        "@platforms//os:windows": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
     deps = ["//python/runfiles"],
 )
 

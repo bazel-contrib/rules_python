@@ -60,6 +60,10 @@ def _fake_sdist_cc_config_impl(ctx):
                                 key = "FAKE_CC_ENV",
                                 value = "from_c_compile",
                             ),
+                            env_entry(
+                                key = "PATH",
+                                value = "/fake/toolchain/bin",
+                            ),
                         ],
                     ),
                     env_set(
@@ -227,6 +231,7 @@ def _test_cc_and_py_cc_toolchain_wiring_impl(env, target):
     action.argv().contains_at_least([
         "--cflag=-DFAKE_SDIST_CFLAG",
         "--cxxflag=-DFAKE_SDIST_CXXFLAG",
+        "--toolchain-path=/fake/toolchain/bin",
     ])
     action.argv().contains_predicate(matching.contains("--cc="))
     action.argv().contains_predicate(matching.str_endswith("fake_cc"))
@@ -249,6 +254,7 @@ def _test_cc_and_py_cc_toolchain_wiring_impl(env, target):
         "FAKE_LINK_ENV": "from_link",
         "PKG_CONFIG_LIBDIR": "",
     })
+    action.env().keys().not_contains("PATH")
 
 _tests.append(_test_cc_and_py_cc_toolchain_wiring)
 
