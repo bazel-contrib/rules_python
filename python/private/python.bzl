@@ -15,31 +15,45 @@
 "Python toolchain module extensions for use with bzlmod."
 
 load("@bazel_features//:features.bzl", "bazel_features")
-load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "PLATFORMS")
+load("@pypackaging.bzl", "pypackaging")
+load("//python:versions.bzl", "DEFAULT_RELEASE_BASE_URLS", "FREETHREADED", "PLATFORMS")
 load(":auth.bzl", "AUTH_ATTRS")
+load(":envvars.bzl", "envvars")
 load(":full_version.bzl", "full_version")
-load(":pbs_manifest.bzl", "parse_runtime_manifest")
+load(
+    ":pbs_manifest.bzl",
+    "ARCHIVE_FLAVORS",
+    "manifest_entry_platform_keys",
+    "manifest_entry_sort_key",
+    "parse_runtime_manifest",
+)
 load(":platform_info.bzl", "platform_info")
 load(":pyproject_utils.bzl", "read_pyproject", "version_from_requires_python")
 load(":python_register_toolchains.bzl", "python_register_toolchains")
 load(":pythons_hub.bzl", "hub_repo")
 load(":repo_utils.bzl", "repo_utils")
+load(":runtimes_manifest.bzl", "MANIFEST_TEXT")
 load(
     ":toolchains_repo.bzl",
     "host_compatible_python_repo",
     "multi_toolchain_aliases",
-    "sorted_host_platform_names",
     "sorted_host_platforms",
 )
-load(":version.bzl", "version")
 
-def parse_modules(*, module_ctx, logger = None, _fail = fail):
+def parse_modules(
+        *,
+        module_ctx,
+        logger = None,
+        _fail = fail,
+        _default_runtime_manifest = MANIFEST_TEXT):
     """Parse the modules and return a struct for registrations.
 
     Args:
         module_ctx: {type}`module_ctx` module context.
         logger: {type}`repo_utils.logger` A logger to use.
         _fail: {type}`function` the failure function, mainly for testing.
+        _default_runtime_manifest: {type}`str` the built-in runtimes manifest,
+            only overridden for testing.
 
     Returns:
         A struct with the following attributes:
@@ -58,7 +72,7 @@ def parse_modules(*, module_ctx, logger = None, _fail = fail):
               platform suffix.
             * register_coverage_tool: bool
     """
-    if module_ctx.getenv("RULES_PYTHON_BZLMOD_DEBUG", "0") == "1":
+    if module_ctx.getenv(envvars.BZLMOD_DEBUG, "0") == "1":
         debug_info = {
             "toolchains_registered": [],
         }
@@ -78,7 +92,12 @@ def parse_modules(*, module_ctx, logger = None, _fail = fail):
     # Map of string Major.Minor or Major.Minor.Patch to the toolchain_info struct
     global_toolchain_versions = {}
 
-    config = _get_toolchain_config(mctx = module_ctx, modules = module_ctx.modules, _fail = _fail)
+    config = _get_toolchain_config(
+        mctx = module_ctx,
+        modules = module_ctx.modules,
+        default_runtime_manifest = _default_runtime_manifest,
+        _fail = _fail,
+    )
 
     default_python_version = _compute_default_python_version(module_ctx)
 
@@ -221,29 +240,12 @@ def _python_impl(module_ctx):
     # For all other processing (after parsing the modules) let's use a single logger.
     logger = repo_utils.logger(module_ctx, "python", mod = module_ctx.modules[0])
 
-    # Host compatible runtime repos
-    # dict[str version, struct] where struct has:
-    # * full_python_version: str
-    # * platform: platform_info struct
-    # * platform_name: str platform name
-    # * impl_repo_name: str repo name of the runtime's python_repository() repo
-    all_host_compatible_impls = {}
-
-    # Host compatible repos that still need to be created because, when
-    # creating the actual runtime repo, there wasn't a host-compatible
-    # variant defined for it.
-    # dict[str reponame, struct] where struct has:
-    # * compatible_version: str, e.g. 3.10 or 3.10.1. The version the host
-    #   repo should be compatible with
-    # * full_python_version: str, e.g. 3.10.1, the full python version of
-    #   the toolchain that still needs a host repo created.
-    needed_host_repos = {}
+    # list of structs with the name, versions and runtime repos of each
+    # toolchain, for its host repo.
+    host_toolchains = []
 
     # list of structs; see inline struct call within the loop below.
     toolchain_impls = []
-
-    # list[str] of the repo names for host compatible repos
-    all_host_compatible_repo_names = []
 
     # Create the underlying python_repository repos that contain the
     # python runtimes and their toolchain implementation definitions.
@@ -256,7 +258,8 @@ def _python_impl(module_ctx):
             minor_mapping = py.config.minor_mapping,
             fail_on_err = False,
         )
-        if not full_python_version:
+        if (not full_python_version or
+            full_python_version not in py.config.default["tool_versions"]):
             logger.info(lambda: (
                 "The actual toolchain for python_version '{version}' " +
                 "has not been registered, but was requested, please configure a toolchain " +
@@ -283,7 +286,12 @@ def _python_impl(module_ctx):
         if not register_result.impl_repos:
             continue
 
-        host_platforms = {}
+        host_toolchains.append(struct(
+            name = toolchain_info.name,
+            compatible_version = toolchain_info.python_version,
+            full_python_version = full_python_version,
+            impl_repos = register_result.impl_repos,
+        ))
         for repo_name, (platform_name, platform_info) in register_result.impl_repos.items():
             toolchain_impls.append(struct(
                 # str: The base name to use for the toolchain() target
@@ -301,81 +309,17 @@ def _python_impl(module_ctx):
                 # The last toolchain is the default; it can't have version constraints
                 set_python_version_constraint = is_last,
             ))
-            if _is_compatible_with_host(module_ctx, platform_info):
-                host_compat_entry = struct(
-                    full_python_version = full_python_version,
-                    platform = platform_info,
-                    platform_name = platform_name,
-                    impl_repo_name = repo_name,
-                )
-                host_platforms[platform_name] = host_compat_entry
-                all_host_compatible_impls.setdefault(full_python_version, []).append(
-                    host_compat_entry,
-                )
-                parsed_version = version.parse(full_python_version)
-                all_host_compatible_impls.setdefault(
-                    "{}.{}".format(*parsed_version.release[0:2]),
-                    [],
-                ).append(host_compat_entry)
 
-        host_repo_name = toolchain_info.name + "_host"
-        if host_platforms:
-            all_host_compatible_repo_names.append(host_repo_name)
-            host_platforms = sorted_host_platforms(host_platforms)
-            entries = host_platforms.values()
-            host_compatible_python_repo(
-                name = host_repo_name,
-                base_name = host_repo_name,
-                # NOTE: Order matters. The first found to be compatible is
-                # (usually) used.
-                platforms = host_platforms.keys(),
-                os_names = {str(i): e.platform.os_name for i, e in enumerate(entries)},
-                arch_names = {str(i): e.platform.arch for i, e in enumerate(entries)},
-                python_versions = {str(i): e.full_python_version for i, e in enumerate(entries)},
-                impl_repo_names = {str(i): e.impl_repo_name for i, e in enumerate(entries)},
-            )
-        else:
-            needed_host_repos[host_repo_name] = struct(
-                compatible_version = toolchain_info.python_version,
-                full_python_version = full_python_version,
-            )
+    host_repos = host_repos_for(host_toolchains)
+    for host_repo in host_repos:
+        host_compatible_python_repo(**host_repo.kwargs)
 
-    if needed_host_repos:
-        for key, entries in all_host_compatible_impls.items():
-            all_host_compatible_impls[key] = sorted(
-                entries,
-                reverse = True,
-                key = lambda e: version.key(version.parse(e.full_python_version)),
-            )
-
-    for host_repo_name, info in needed_host_repos.items():
-        choices = []
-        if info.compatible_version not in all_host_compatible_impls:
-            logger.warn("No host compatible runtime found compatible with version {}".format(info.compatible_version))
-            continue
-
-        choices = all_host_compatible_impls[info.compatible_version]
-        platform_keys = [
-            # We have to prepend the offset because the same platform
-            # name might occur across different versions
-            "{}_{}".format(i, entry.platform_name)
-            for i, entry in enumerate(choices)
-        ]
-        platform_keys = sorted_host_platform_names(platform_keys)
-
-        all_host_compatible_repo_names.append(host_repo_name)
-        host_compatible_python_repo(
-            name = host_repo_name,
-            base_name = host_repo_name,
-            platforms = platform_keys,
-            impl_repo_names = {
-                str(i): entry.impl_repo_name
-                for i, entry in enumerate(choices)
-            },
-            os_names = {str(i): entry.platform.os_name for i, entry in enumerate(choices)},
-            arch_names = {str(i): entry.platform.arch for i, entry in enumerate(choices)},
-            python_versions = {str(i): entry.full_python_version for i, entry in enumerate(choices)},
-        )
+    # dict[str repo name, list[str]] of the host compatible repos and the
+    # `{os}_{arch}` platforms each has a runtime for.
+    host_compatible_repo_platforms = {
+        host_repo.name: host_repo.platforms
+        for host_repo in sorted(host_repos, key = lambda r: r.name)
+    }
 
     # list[str] The infix to use for the resulting toolchain() `name` arg.
     toolchain_names = []
@@ -441,7 +385,7 @@ def _python_impl(module_ctx):
         toolchain_platform_keys = toolchain_platform_keys,
         toolchain_python_versions = toolchain_python_versions,
         toolchain_set_python_version_constraints = toolchain_set_python_version_constraints,
-        host_compatible_repo_names = sorted(all_host_compatible_repo_names),
+        host_compatible_repo_platforms = host_compatible_repo_platforms,
         default_python_version = py.default_python_version,
         minor_mapping = py.config.minor_mapping,
         python_versions = list(py.config.default["tool_versions"].keys()),
@@ -468,10 +412,171 @@ def _python_impl(module_ctx):
     else:
         return None
 
-def _is_compatible_with_host(mctx, platform_info):
-    os_name = repo_utils.get_platforms_os_name(mctx)
-    cpu_name = repo_utils.get_platforms_cpu_name(mctx)
-    return platform_info.os_name == os_name and platform_info.arch == cpu_name
+def host_repos_for(toolchains):
+    """Computes the host repo of each toolchain.
+
+    Every platform's runtime is listed, so the result does not depend on the
+    host; the repo picks the host's runtime when it is fetched.
+
+    Args:
+        toolchains: list of structs with `name`, `compatible_version`,
+            `full_python_version` and `impl_repos`, the
+            `python_register_toolchains` result.
+
+    Returns:
+        list of structs with:
+        * `name`: {type}`str` the host repo name.
+        * `kwargs`: {type}`dict` the `host_compatible_python_repo` arguments.
+        * `platforms`: {type}`list[str]` the sorted, unique `{os}_{arch}`
+          names that the repo has a runtime for. The pip extension uses
+          them to skip the versions that can't run on the host, without
+          fetching the host repo.
+    """
+    by_version = _runtimes_by_version(toolchains)
+    result = []
+    for toolchain in toolchains:
+        own = _own_runtimes(toolchain)
+
+        # LINT.IfChange(host_repo_own_runtimes_first)
+        # NOTE: Order matters. The first found to be compatible is
+        # (usually) used.
+        platforms = sorted_host_platforms(own)
+        for i, entry in enumerate(_fallback_runtimes(toolchain, by_version)):
+            # We have to prepend the offset because the same platform
+            # name might occur across different versions.
+            key = _unique_key(
+                "{}_{}".format(i, entry.platform_name),
+                prefix = i,
+                taken = platforms,
+                max_tries = len(own),
+            )
+            platforms[key] = entry
+
+        # LINT.ThenChange(//python/private/toolchains_repo.bzl:host_repo_own_runtimes_first)
+        result.append(_host_repo(toolchain.name + "_host", platforms))
+    return result
+
+def _own_runtimes(toolchain):
+    """Returns the toolchain's runtimes.
+
+    Args:
+        toolchain: {type}`struct` a `host_repos_for` toolchain.
+
+    Returns:
+        {type}`dict[str, struct]` the runtimes by platform name.
+    """
+    return {
+        platform_name: struct(
+            full_python_version = toolchain.full_python_version,
+            platform = platform_info,
+            platform_name = platform_name,
+            impl_repo_name = repo_name,
+        )
+        for repo_name, (platform_name, platform_info) in toolchain.impl_repos.items()
+    }
+
+def _runtimes_by_version(toolchains):
+    """Indexes every runtime by its full and its major.minor version.
+
+    Args:
+        toolchains: {type}`list[struct]` the `host_repos_for` toolchains.
+
+    Returns:
+        {type}`dict[str, list[struct]]` the runtimes in registration order.
+    """
+    by_version = {}
+    for toolchain in toolchains:
+        release = pypackaging.version.parse(toolchain.full_python_version).release
+        minor_version = "{}.{}".format(*release[0:2])
+        for entry in _own_runtimes(toolchain).values():
+            by_version.setdefault(toolchain.full_python_version, []).append(entry)
+            by_version.setdefault(minor_version, []).append(entry)
+    return by_version
+
+def _fallback_runtimes(toolchain, by_version):
+    """Returns the other runtimes of the toolchain's compatible version.
+
+    They serve the hosts that the toolchain has no runtime for: newest
+    release first and, within a release, in registration order, except that
+    a freethreaded build never comes before a regular one.
+
+    Args:
+        toolchain: {type}`struct` a `host_repos_for` toolchain.
+        by_version: {type}`dict[str, list[struct]]` the
+            `_runtimes_by_version` result.
+
+    Returns:
+        {type}`list[struct]` the runtimes in fallback order.
+    """
+
+    # dict[str full version, list[struct]] in registration order.
+    releases = {}
+    for e in by_version.get(toolchain.compatible_version, []):
+        if e.full_python_version != toolchain.full_python_version:
+            releases.setdefault(e.full_python_version, []).append(e)
+    result = []
+    for version in sorted(
+        releases,
+        reverse = True,
+        key = lambda v: pypackaging.version.parse(v).key,
+    ):
+        # A stable sort, so the registration order stays otherwise.
+        result.extend(sorted(
+            releases[version],
+            key = lambda e: 1 if FREETHREADED in e.platform_name else 0,
+        ))
+    return result
+
+def _unique_key(key, *, prefix, taken, max_tries):
+    """Prefixes `key` with `prefix` until it is not in `taken`.
+
+    An own platform may be named like a fallback key; it keeps the name.
+    Each extra prefix makes a new key, and there are only `max_tries` own
+    names to collide with.
+
+    Args:
+        key: {type}`str` the key to use if it is free.
+        prefix: {type}`int` the prefix to add on a collision.
+        taken: {type}`dict[str, Any]` the keys in use.
+        max_tries: {type}`int` the number of keys that can collide.
+
+    Returns:
+        {type}`str` a key that is not in `taken`.
+    """
+    for _ in range(max_tries):
+        if key not in taken:
+            break
+        key = "{}_{}".format(prefix, key)
+    return key
+
+def _host_repo(name, platforms):
+    """Returns a `host_repos_for` result entry.
+
+    Args:
+        name: {type}`str` the host repo name.
+        platforms: {type}`dict[str, struct]` the runtimes by platform key,
+            in the order the repo tries them.
+
+    Returns:
+        {type}`struct` see `host_repos_for`.
+    """
+    entries = platforms.values()
+    return struct(
+        name = name,
+        kwargs = dict(
+            name = name,
+            base_name = name,
+            platforms = list(platforms.keys()),
+            os_names = {str(i): e.platform.os_name for i, e in enumerate(entries)},
+            arch_names = {str(i): e.platform.arch for i, e in enumerate(entries)},
+            python_versions = {str(i): e.full_python_version for i, e in enumerate(entries)},
+            impl_repo_names = {str(i): e.impl_repo_name for i, e in enumerate(entries)},
+        ),
+        platforms = sorted({
+            repo_utils.platform_key(e.platform.os_name, e.platform.arch): None
+            for e in entries
+        }),
+    )
 
 def _one_or_the_same(first, second, *, onerror = None):
     if not first:
@@ -552,13 +657,13 @@ def _fail_multiple_default_toolchains_in_module(mod, toolchain_attrs):
     ))
 
 def _validate_version(version_str, *, _fail = fail):
-    v = version.parse(version_str, strict = True, _fail = _fail)
+    v = pypackaging.version.try_parse(version_str)
     if v == None:
-        # Only reachable in tests
+        _fail("The 'python_version' attribute needs to be a valid PEP 440 version, got: '{}'".format(version_str))
         return False
 
     if len(v.release) < 3:
-        _fail("The 'python_version' attribute needs to specify the full version in at least 'X.Y.Z' format, got: '{}'".format(v.string))
+        _fail("The 'python_version' attribute needs to specify the full version in at least 'X.Y.Z' format, got: '{}'".format(version_str))
         return False
 
     return True
@@ -569,6 +674,14 @@ def _process_single_version_overrides(*, tag, _fail = fail, default):
 
     available_versions = default["tool_versions"]
     kwargs = default.setdefault("kwargs", {})
+
+    if tag.python_version not in available_versions:
+        if not (tag.sha256 and tag.urls):
+            _fail((
+                "When introducing a new python_version '{}', 'sha256' and " +
+                "'urls' must be specified"
+            ).format(tag.python_version))
+            return
 
     if tag.sha256 or tag.urls:
         if not (tag.sha256 and tag.urls):
@@ -584,12 +697,18 @@ def _process_single_version_overrides(*, tag, _fail = fail, default):
                 return
 
     sha256 = dict(tag.sha256) or available_versions[tag.python_version]["sha256"]
-    override = {
-        "sha256": sha256,
-        "strip_prefix": {
+    if tag.urls:
+        strip_prefix = {
             platform: tag.strip_prefix
             for platform in sha256
-        },
+        }
+    else:
+        # The archives are not overridden, so keep their strip_prefix, which
+        # differs between the archive flavors.
+        strip_prefix = available_versions[tag.python_version]["strip_prefix"]
+    override = {
+        "sha256": sha256,
+        "strip_prefix": strip_prefix,
         "url": {
             platform: list(tag.urls)
             for platform in tag.sha256
@@ -612,6 +731,8 @@ def _process_single_version_overrides(*, tag, _fail = fail, default):
         kwargs.setdefault(tag.python_version, {})["distutils_content"] = tag.distutils_content
     if tag.distutils:
         kwargs.setdefault(tag.python_version, {})["distutils"] = tag.distutils
+    if tag.libpython and tag.libpython != "auto":
+        kwargs.setdefault(tag.python_version, {})["libpython"] = tag.libpython
 
 def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
     if not _validate_version(tag.python_version, _fail = _fail):
@@ -641,6 +762,8 @@ def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
 
     if tag.urls:
         available_versions[tag.python_version].setdefault("url", {})[tag.platform] = tag.urls
+    if tag.libpython and tag.libpython != "auto":
+        available_versions[tag.python_version].setdefault("libpython", {})[tag.platform] = tag.libpython
 
     # If platform is customized, or doesn't exist, (re)define one.
     if ((tag.target_compatible_with or tag.target_settings or tag.os_name or tag.arch) or
@@ -688,6 +811,30 @@ def _process_single_version_platform_overrides(*, tag, _fail = fail, default):
 
         default["platforms"] = override_first
 
+def _is_invalid_minor_version(version_str):
+    """Checks whether a `minor_mapping` key is invalid.
+
+    Args:
+        version_str: {type}`str` the `minor_mapping` key to check.
+
+    Returns:
+        {type}`bool` True if `version_str` is not a valid minor version key.
+    """
+    parsed = pypackaging.version.try_parse(version_str)
+    if parsed == None:
+        return True
+
+    # Single-segment keys (e.g. "3") are allowed for backwards compatibility.
+    if len(parsed.release) > 2:
+        return True
+
+    return any([
+        parsed.pre,
+        parsed.post,
+        parsed.dev,
+        parsed.local,
+    ])
+
 def _process_global_overrides(*, tag, default, _fail = fail):
     if tag.available_python_versions:
         available_versions = default["tool_versions"]
@@ -705,12 +852,19 @@ def _process_global_overrides(*, tag, default, _fail = fail):
 
     if tag.minor_mapping:
         for minor_version, full_version in tag.minor_mapping.items():
-            parsed = version.parse(minor_version, strict = True, _fail = _fail)
-            if len(parsed.release) > 2 or parsed.pre or parsed.post or parsed.dev or parsed.local:
-                fail("Expected the key to be of `X.Y` format but got `{}`".format(parsed.string))
+            if _is_invalid_minor_version(minor_version):
+                _fail((
+                    "Expected the `minor_mapping` key to be of `X.Y` " +
+                    "format but got `{}`"
+                ).format(minor_version))
+                return
 
-            # Ensure that the version is valid
-            version.parse(full_version, strict = True, _fail = _fail)
+            if pypackaging.version.try_parse(full_version) == None:
+                _fail((
+                    "Expected the `minor_mapping` value to be a valid " +
+                    "PEP 440 version but got `{}`"
+                ).format(full_version))
+                return
 
         default["minor_mapping"] = tag.minor_mapping
 
@@ -719,6 +873,7 @@ def _process_global_overrides(*, tag, default, _fail = fail):
 
     forwarded_attrs = sorted(AUTH_ATTRS) + [
         "base_urls",
+        "libpython",
         "register_all_versions",
     ]
     for key in forwarded_attrs:
@@ -746,27 +901,17 @@ def _override_defaults(*overrides, modules, _fail = fail, default):
 
             override.fn(tag = tag, _fail = _fail, default = default)
 
-def _manifest_entry_sort_key(entry):
-    flavor_rank = {"full": 3, "install_only": 1, "install_only_stripped": 2}.get(entry.archive_flavor, 4)
-    microarch = entry.microarch
-    if not microarch:
-        microarch_rank = 0
-    elif microarch.startswith("v") and microarch[1:].isdigit():
-        microarch_rank = int(microarch[1:])
-    else:
-        microarch_rank = 999
-    return (flavor_rank, microarch_rank)
-
 def _populate_from_pbs_manifest(
         *,
         mctx,
         add_runtime_manifest_urls = [],
         add_runtime_manifest_files = [],
+        add_runtime_manifest_contents = [],
         runtime_manifest_sha = "",
         base_urls = [],
         available_versions,
         _fail):
-    manifest_contents = []
+    manifest_contents = list(add_runtime_manifest_contents)
 
     if add_runtime_manifest_urls:
         manifest_path = mctx.path("runtime_manifest")
@@ -794,11 +939,9 @@ def _populate_from_pbs_manifest(
     for content in manifest_contents:
         entries.extend(parse_runtime_manifest(content))
 
-    # We don't model archive_flavor via flags yet, so have to pick one.
-    # Preference is given to install_only because its smaller
     entries = sorted(
         entries,
-        key = _manifest_entry_sort_key,
+        key = manifest_entry_sort_key,
     )
 
     for entry in entries:
@@ -817,30 +960,48 @@ def _populate_from_pbs_manifest(
         if matched_platform not in PLATFORMS:
             continue
 
-        if entry.archive_flavor not in ["install_only", "install_only_stripped", "full"]:
+        if entry.archive_flavor not in ARCHIVE_FLAVORS:
             continue
 
         v_dict = available_versions.setdefault(py_version, {})
-        if matched_platform in v_dict.get("sha256", {}):
-            continue
-
         if "://" in location:
             urls = [location]
         else:
-            urls = ["{}/{}".format(b_url, location) for b_url in base_download_urls]
+            urls = []
+            for b_url in base_download_urls:
+                if ("/" not in location and
+                    entry.build_version and
+                    b_url in DEFAULT_RELEASE_BASE_URLS):
+                    urls.append(
+                        "{}/{}/{}".format(b_url, entry.build_version, location),
+                    )
+                else:
+                    urls.append("{}/{}".format(b_url, location))
 
         strip_prefix = "python/install" if entry.archive_flavor == "full" else "python"
 
-        v_dict.setdefault("sha256", {})[matched_platform] = sha256
-        v_dict.setdefault("url", {})[matched_platform] = urls
-        v_dict.setdefault("strip_prefix", {})[matched_platform] = strip_prefix
+        # The plain platform key gets the preferred archive; the flavor
+        # specific key (if any) gets the archive of that flavor.
+        for platform_key in manifest_entry_platform_keys(entry, matched_platform):
+            if platform_key in v_dict.get("sha256", {}):
+                continue
+            v_dict.setdefault("sha256", {})[platform_key] = sha256
+            v_dict.setdefault("url", {})[platform_key] = urls
+            v_dict.setdefault("strip_prefix", {})[platform_key] = strip_prefix
 
-def _get_toolchain_config(*, mctx, modules, _fail = fail):
+def _get_toolchain_config(
+        *,
+        mctx,
+        modules,
+        default_runtime_manifest,
+        _fail = fail):
     """Computes the configs for toolchains.
 
     Args:
         mctx: The module context.
         modules: The modules from module_ctx
+        default_runtime_manifest: The contents of the built-in runtimes
+            manifest.
         _fail: Function to call for failing; only used for testing.
 
     Returns:
@@ -859,43 +1020,30 @@ def _get_toolchain_config(*, mctx, modules, _fail = fail):
 
     # Items that can be overridden
     available_versions = {}
+    root_module = modules[0] if modules else None
+    root_overrides = root_module.tags.override if root_module and root_module.is_root else []
+
     _populate_from_pbs_manifest(
         mctx = mctx,
-        add_runtime_manifest_files = [Label("//python/private:runtimes_manifest.txt")],
+        # Loaded rather than read by Label, so the remote repo contents cache
+        # does not have to materialize this repo.
+        add_runtime_manifest_contents = [default_runtime_manifest],
         base_urls = DEFAULT_RELEASE_BASE_URLS,
         available_versions = available_versions,
         _fail = _fail,
     )
 
-    # Check for add_runtime_manifest_urls or add_runtime_manifest_files in override tags in root module
-    root_module = modules[0] if modules else None
-    if root_module and root_module.is_root:
-        for tag in root_module.tags.override:
-            if tag.add_runtime_manifest_urls or tag.add_runtime_manifest_files:
-                _populate_from_pbs_manifest(
-                    mctx = mctx,
-                    add_runtime_manifest_urls = tag.add_runtime_manifest_urls,
-                    add_runtime_manifest_files = tag.add_runtime_manifest_files,
-                    runtime_manifest_sha = tag.runtime_manifest_sha,
-                    base_urls = tag.base_urls,
-                    available_versions = available_versions,
-                    _fail = _fail,
-                )
-
-    # Check for add_runtime_manifest_urls or add_runtime_manifest_files in override tags in root module
-    root_module = modules[0] if modules else None
-    if root_module and root_module.is_root:
-        for tag in root_module.tags.override:
-            if tag.add_runtime_manifest_urls or tag.add_runtime_manifest_files:
-                _populate_from_pbs_manifest(
-                    mctx = mctx,
-                    add_runtime_manifest_urls = tag.add_runtime_manifest_urls,
-                    add_runtime_manifest_files = tag.add_runtime_manifest_files,
-                    runtime_manifest_sha = tag.runtime_manifest_sha,
-                    base_urls = tag.base_urls,
-                    available_versions = available_versions,
-                    _fail = _fail,
-                )
+    for tag in root_overrides:
+        if tag.add_runtime_manifest_urls or tag.add_runtime_manifest_files:
+            _populate_from_pbs_manifest(
+                mctx = mctx,
+                add_runtime_manifest_urls = tag.add_runtime_manifest_urls,
+                add_runtime_manifest_files = tag.add_runtime_manifest_files,
+                runtime_manifest_sha = tag.runtime_manifest_sha,
+                base_urls = tag.base_urls,
+                available_versions = available_versions,
+                _fail = _fail,
+            )
 
     default = {
         "base_urls": DEFAULT_RELEASE_BASE_URLS,
@@ -935,11 +1083,11 @@ def _get_toolchain_config(*, mctx, modules, _fail = fail):
 
     versions = {}
     for version_string in available_versions:
-        v = version.parse(version_string, strict = True)
+        v = pypackaging.version.parse(version_string)
         versions.setdefault(
             "{}.{}".format(v.release[0], v.release[1]),
             [],
-        ).append((version.key(v), v.string))
+        ).append((v.key, pypackaging.version.to_string(v)))
 
     minor_mapping = {
         major_minor: max(subset)[1]
@@ -1348,6 +1496,19 @@ dependencies are introduced.
             doc = """Deprecated; do not use. This attribute has no effect.""",
             mandatory = False,
         ),
+        "libpython": attr.string(
+            default = "auto",
+            doc = """Whether to include shared libpython files.
+
+Valid values are `auto`, `include`, and `exclude`. With `auto`, recognized
+Astral Python Standalone builds from 20250517 onward exclude the shared
+libraries; other runtimes retain them.
+
+:::{versionadded} 2.4.0
+:::
+""",
+            values = ["auto", "include", "exclude"],
+        ),
         "minor_mapping": attr.string_dict(
             mandatory = False,
             doc = """\
@@ -1424,6 +1585,19 @@ class.
                   "Either {attr}`distutils` or {attr}`distutils_content` can be specified, but not both.",
             mandatory = False,
         ),
+        "libpython": attr.string(
+            default = "auto",
+            doc = """Whether to include shared libpython files.
+
+Valid values are `auto`, `include`, and `exclude`. With `auto`, recognized
+Astral Python Standalone builds from 20250517 onward exclude the shared
+libraries; other runtimes retain them.
+
+:::{versionadded} 2.4.0
+:::
+""",
+            values = ["auto", "include", "exclude"],
+        ),
         "patch_strip": attr.int(
             mandatory = False,
             doc = "Same as the --strip argument of Unix patch.",
@@ -1492,6 +1666,19 @@ Docs for [Registering custom runtimes]
 The coverage tool to be used for a particular Python interpreter. This can override
 `rules_python` defaults.
 """,
+        ),
+        "libpython": attr.string(
+            default = "auto",
+            doc = """Whether to include shared libpython files.
+
+Valid values are `auto`, `include`, and `exclude`. With `auto`, recognized
+Astral Python Standalone builds from 20250517 onward exclude the shared
+libraries; other runtimes retain them.
+
+:::{versionadded} 2.4.0
+:::
+""",
+            values = ["auto", "include", "exclude"],
         ),
         "os_name": attr.string(
             doc = """
@@ -1599,7 +1786,7 @@ python = module_extension(
         "single_version_platform_override": _single_version_platform_override,
         "toolchain": _toolchain,
     },
-    environ = ["RULES_PYTHON_BZLMOD_DEBUG"],
+    environ = [envvars.BZLMOD_DEBUG],
 )
 
 _DEBUG_BUILD_CONTENT = """

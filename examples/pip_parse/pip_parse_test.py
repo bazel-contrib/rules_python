@@ -45,7 +45,7 @@ class PipInstallTest(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        self.assertEqual(proc.stdout.decode("utf-8").strip(), "yamllint 1.28.0")
+        self.assertEqual(proc.stdout.decode("utf-8").strip(), "yamllint 1.38.0")
 
     def test_data(self):
         actual = os.environ.get("WHEEL_DATA_CONTENTS")
@@ -74,13 +74,13 @@ class PipInstallTest(unittest.TestCase):
         self.assertListEqual(
             actual,
             [
-                "site-packages/requests-2.33.0.dist-info/INSTALLER",
-                "site-packages/requests-2.33.0.dist-info/METADATA",
-                "site-packages/requests-2.33.0.dist-info/RECORD",
-                "site-packages/requests-2.33.0.dist-info/WHEEL",
-                "site-packages/requests-2.33.0.dist-info/licenses/LICENSE",
-                "site-packages/requests-2.33.0.dist-info/licenses/NOTICE",
-                "site-packages/requests-2.33.0.dist-info/top_level.txt",
+                "site-packages/requests-2.34.2.dist-info/INSTALLER",
+                "site-packages/requests-2.34.2.dist-info/METADATA",
+                "site-packages/requests-2.34.2.dist-info/RECORD",
+                "site-packages/requests-2.34.2.dist-info/WHEEL",
+                "site-packages/requests-2.34.2.dist-info/licenses/LICENSE",
+                "site-packages/requests-2.34.2.dist-info/licenses/NOTICE",
+                "site-packages/requests-2.34.2.dist-info/top_level.txt",
             ],
         )
 

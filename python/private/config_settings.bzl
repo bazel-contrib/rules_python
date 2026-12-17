@@ -17,8 +17,9 @@
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@pypackaging.bzl", "pypackaging")
+load(":common_labels.bzl", "labels")
 load(":text_util.bzl", "render")
-load(":version.bzl", "version")
 load(":visibility.bzl", "NOT_ACTUALLY_PUBLIC")
 
 _PYTHON_VERSION_FLAG = Label("//python/config_settings:python_version")
@@ -59,6 +60,14 @@ def construct_config_settings(
     _python_version_flag(
         name = _PYTHON_VERSION_FLAG.name,
         build_setting_default = default_version,
+        # Propagate the flag into exec configurations so exec tools (e.g. the
+        # precompiler) use the target's Python version. Bazel 10 resets
+        # Starlark flags in exec configurations unless they have universal
+        # scope (https://github.com/bazelbuild/bazel/issues/26909). It's set
+        # here, not as an attr default, because Bazel ignores scope attr
+        # defaults for flags set on the command line
+        # (https://github.com/bazelbuild/bazel/issues/31806).
+        scope = "universal",
         visibility = ["//visibility:public"],
     )
 
@@ -117,8 +126,8 @@ def construct_config_settings(
     # minor versions that could match instead.
     first_minor = None
     for minor in minor_mapping.keys():
-        ver = version.parse(minor)
-        if first_minor == None or version.is_lt(ver, first_minor):
+        ver = pypackaging.version.parse(minor)
+        if first_minor == None or ver.key < first_minor.key:
             first_minor = ver
 
         native.config_setting(
@@ -129,7 +138,7 @@ def construct_config_settings(
 
     # This is a compatibility layer to ensure that `select` statements don't break out right
     # when the toolchains for EOL minor versions are no longer registered.
-    compat_lowest_version = version.parse(compat_lowest_version)
+    compat_lowest_version = pypackaging.version.parse(compat_lowest_version)
     for minor in range(compat_lowest_version.release[-1], first_minor.release[-1]):
         native.alias(
             name = "is_python_3.{}".format(minor),
@@ -179,6 +188,15 @@ def construct_config_settings(
         visibility = NOT_ACTUALLY_PUBLIC,
     )
 
+    # NOTE: The py_pbs_distribution flag reports `auto` as `install_only`, so
+    # the install_only setting also matches the default.
+    for distribution in ["install_only", "install_only_stripped", "full"]:
+        native.config_setting(
+            name = "_is_py_pbs_distribution_" + distribution,
+            flag_values = {labels.PY_PBS_DISTRIBUTION: distribution},
+            visibility = NOT_ACTUALLY_PUBLIC,
+        )
+
 def _python_version_flag_impl(ctx):
     value = ctx.build_setting_value
     return [
@@ -196,13 +214,18 @@ def _python_version_flag_impl(ctx):
 _python_version_flag = rule(
     implementation = _python_version_flag_impl,
     build_setting = config.string(flag = True),
-    attrs = {},
+    attrs = {
+        # Read by Bazel, not the implementation, to decide whether the flag
+        # propagates into exec configurations. No default because Bazel only
+        # honors an explicitly set value; see construct_config_settings.
+        "scope": attr.string(),
+    },
 )
 
 def _python_version_major_minor_flag_impl(ctx):
     input = _flag_value(ctx.attr._python_version_flag)
     if input:
-        ver = version.parse(input)
+        ver = pypackaging.version.parse(input)
         value = "{}.{}".format(ver.release[0], ver.release[1])
     else:
         value = ""

@@ -1,8 +1,8 @@
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//python:py_library.bzl", "py_library")
+load("//python:pytest_test.bzl", "pytest_test")
 load("//tests/support:py_reconfig.bzl", "py_reconfig_test")
 load("//tests/support:support.bzl", "SUPPORTS_BZLMOD")
-load("//tests/support/pytest_test:pytest_test.bzl", "pytest_test")
 
 py_library(
     name = "user_lib",
@@ -38,11 +38,15 @@ py_reconfig_test(
     venvs_site_packages = "yes",
     deps = [
         ":closer_lib",
+        # Listed before vendored_dist, so its mislabelled entries would be seen
+        # first.
+        "//tests/venv_site_packages_libs/dist_info_vendorer",
         "//tests/venv_site_packages_libs/nested_with_pth",
         "//tests/venv_site_packages_libs/nspkg_alpha",
         "//tests/venv_site_packages_libs/nspkg_beta",
         "//tests/venv_site_packages_libs/pkgutil_top",
         "//tests/venv_site_packages_libs/pkgutil_top_sub",
+        "//tests/venv_site_packages_libs/vendored_dist",
         "@other//nspkg_delta",
         "@other//nspkg_gamma",
         "@other//nspkg_single",

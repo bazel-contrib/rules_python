@@ -4,18 +4,29 @@ module(
     compatibility_level = 1,
 )
 
-bazel_dep(name = "bazel_features", version = "1.21.0")
+bazel_dep(name = "bazel_features", version = "1.55.0")
 bazel_dep(name = "bazel_skylib", version = "1.8.2")
-bazel_dep(name = "package_metadata", version = "0.0.7")
+bazel_dep(name = "package_metadata", version = "0.0.13")
 bazel_dep(name = "platforms", version = "0.0.11")
-bazel_dep(name = "rules_cc", version = "0.2.17")
+bazel_dep(name = "pypackaging.bzl", version = "0.4.1")
+bazel_dep(name = "rules_cc", version = "0.2.28")
 bazel_dep(name = "toml.bzl", version = "0.4.1")
 
 # Those are loaded only when using py_proto_library
 # Use py_proto_library directly from protobuf repository
 bazel_dep(name = "protobuf", version = "29.0-rc2", repo_name = "com_google_protobuf")
 
+# False in git so source checkouts build and enable Rust tools by default;
+# rewritten to True in release archives (which bundle prebuilt binaries).
+TOOL_DEPS_DEV_ONLY = False
+
 rules_python_config = use_extension("//python/extensions:config.bzl", "config")
+rules_python_config.internal_configure(
+    tool_deps_dev_only = TOOL_DEPS_DEV_ONLY,
+)
+rules_python_config.explicit_init_py(
+    default = True,
+)
 use_repo(
     rules_python_config,
     "pypi__build",
@@ -31,10 +42,14 @@ use_repo(
     "pypi__pyproject_hooks",
     "pypi__setuptools",
     "pypi__tomli",
+    "pypi__typing_extensions",
     "pypi__wheel",
     "pypi__zipp",
     "rules_python_internal",
+    "rules_python_tools",
 )
+
+register_toolchains("@rules_python_tools//toolchains:all")
 
 # We need to do another use_extension call to expose the "pythons_hub"
 # repo.
@@ -69,11 +84,6 @@ pip = use_extension("//python/extensions:pip.bzl", "pip")
 pip.parse(
     hub_name = "rules_python_publish_deps",
     python_version = "3.14",
-    requirements_by_platform = {
-        "//tools/publish:requirements_darwin.txt": "osx_*",
-        "//tools/publish:requirements_linux.txt": "linux_*",
-        "//tools/publish:requirements_windows.txt": "windows_*",
-    },
     target_platforms = [
         "linux_aarch64",
         "linux_x86_64",
@@ -82,8 +92,57 @@ pip.parse(
         "windows_aarch64",
         "windows_x86_64",
     ],
+    uv_lock = "//tools/publish:uv.lock",
 )
-use_repo(pip, "rules_python_publish_deps")
+pip.dep(name = "pytest")
+pip.dep(name = "pytest-bazel")
+use_repo(pip, "pypi", "rules_python_publish_deps")
+
+# LINT.IfChange(rules_rust_version)
+bazel_dep(
+    name = "rules_rust",
+    version = "0.73.0",
+    dev_dependency = TOOL_DEPS_DEV_ONLY,
+)
+# LINT.ThenChange(:rust_release_linux_sha256s)
+
+rust_crates = use_extension(
+    "@rules_rust//crate_universe:extensions.bzl",
+    "crate",
+    dev_dependency = TOOL_DEPS_DEV_ONLY,
+)
+
+# The crates must build for every platform in dev/platforms. Conditional
+# dependencies are resolved for these triples; rules_rust matches them by CPU
+# and OS, e.g. i686-unknown-linux-gnu also matches the i686-unknown-linux-musl
+# platform. Direct dependencies live in //crates:Cargo.toml so Dependabot can
+# track Cargo updates and security alerts.
+rust_crates.from_cargo(
+    cargo_lockfile = "//crates:Cargo.lock",
+    lockfile = "//crates:Cargo.Bazel.lock",
+    manifests = ["//crates:Cargo.toml"],
+    supported_platform_triples = [
+        "aarch64-apple-darwin",
+        "aarch64-pc-windows-msvc",
+        "aarch64-unknown-linux-gnu",
+        "armv7-unknown-linux-gnueabi",
+        "i686-pc-windows-msvc",
+        "i686-unknown-linux-gnu",
+        "riscv64gc-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "x86_64-unknown-linux-gnu",
+    ],
+)
+
+# rules_rust has no @rules_rust//rust/platform config_setting for Linux ppc64le,
+# so don't mark the crates as incompatible with platforms that don't match one
+# of the triples above. Such platforms get only the unconditional dependencies,
+# which suffice for every crate in //crates:Cargo.toml.
+rust_crates.render_config(
+    generate_target_compatible_with = False,
+)
+use_repo(rust_crates, "crates")
 
 # ===== DEV ONLY DEPS AND SETUP BELOW HERE =====
 bazel_dep(name = "sphinxdocs", version = "0.0.0", dev_dependency = True)
@@ -98,19 +157,161 @@ bazel_dep(name = "rules_shell", version = "0.3.0", dev_dependency = True)
 bazel_dep(name = "rules_multirun", version = "0.9.0", dev_dependency = True)
 bazel_dep(name = "bazel_ci_rules", version = "1.0.0", dev_dependency = True)
 bazel_dep(name = "rules_pkg", version = "1.2.0", dev_dependency = True)
-bazel_dep(name = "rules_rust", version = "0.73.0", dev_dependency = True)
+bazel_dep(name = "toolchains_buildbuddy", version = "0.0.4", dev_dependency = True)
 
-rust_crates = use_extension(
-    "@rules_rust//crate_universe:extensions.bzl",
-    "crate",
+buildbuddy = use_extension(
+    "@toolchains_buildbuddy//:extensions.bzl",
+    "buildbuddy",
     dev_dependency = True,
 )
-rust_crates.spec(
-    package = "sha2",
-    version = "0.10.8",
+buildbuddy.platform(buildbuddy_container_image = "UBUNTU24_04_IMAGE")
+
+rust = use_extension(
+    "@rules_rust//rust:extensions.bzl",
+    "rust",
+    dev_dependency = True,
 )
-rust_crates.from_specs()
-use_repo(rust_crates, "crates")
+rust.toolchain(edition = "2024")
+
+# Rust toolchains to build the release artifacts for Linux from Linux x86_64;
+# see dev/release_artifacts. They target musl, which Rust can link statically
+# with its bundled rust-lld, so no C cross toolchain is needed.
+rust.repository_set(
+    # rules_rust also registers an x86_64 to x86_64 toolchain from this set, in
+    # name order with its default ones, so the name must sort after
+    # rust_linux_x86_64 for the default x86_64 toolchain to take precedence.
+    name = "rust_release_linux",
+    # The default allocator library needs a C toolchain for the target platform,
+    # but there isn't one. This one is what rules_rust uses for e.g. Windows.
+    allocator_library = "@rules_rust//rust/private/cc:empty",
+    edition = "2024",
+    exec_triple = "x86_64-unknown-linux-gnu",
+    # known_shas.bzl in rules_rust omits powerpc64le and riscv64gc musl; pin
+    # them here so rust_toolchain_tools_repository marks every repo in this set
+    # reproducible and shares it via Bazel's repo contents cache.
+    # LINT.IfChange(rust_release_linux_sha256s)
+    sha256s = {
+        # keep-sorted start
+        "rust-std-1.97.1-powerpc64le-unknown-linux-musl.tar.xz": "0085770b6613425845ff5bec59d27d38d5cb0c677447936cac8d85872c6c9e59",
+        "rust-std-1.97.1-riscv64gc-unknown-linux-musl.tar.xz": "3d4b7ca701a24e092f9256c9d68e117d9a7563dbb49013946763077f4f49d66b",
+        # keep-sorted end
+    },
+    # LINT.ThenChange(:rust_release_linux_version)
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:linux",
+        "//dev/platforms:musl",
+    ],
+    target_triple = "aarch64-unknown-linux-musl",
+    # rules_rust 0.73.0's default version; update it with rules_rust. The
+    # default toolchain builds proc-macros, which rustc only loads if they were
+    # built by the same version.
+    # LINT.IfChange(rust_release_linux_version)
+    versions = ["1.97.1"],
+    # LINT.ThenChange(:rust_release_windows_version)
+)
+
+# Other targets for the same set; the first tag sets the shared attributes.
+rust.repository_set(
+    name = "rust_release_linux",
+    target_compatible_with = [
+        "@platforms//cpu:armv7",
+        "@platforms//os:linux",
+        "//dev/platforms:musl",
+    ],
+    target_triple = "armv7-unknown-linux-musleabihf",
+)
+rust.repository_set(
+    name = "rust_release_linux",
+    target_compatible_with = [
+        "@platforms//cpu:x86_32",
+        "@platforms//os:linux",
+        "//dev/platforms:musl",
+    ],
+    target_triple = "i686-unknown-linux-musl",
+)
+rust.repository_set(
+    name = "rust_release_linux",
+    target_compatible_with = [
+        "@platforms//cpu:ppc64le",
+        "@platforms//os:linux",
+        "//dev/platforms:musl",
+    ],
+    target_triple = "powerpc64le-unknown-linux-musl",
+)
+rust.repository_set(
+    name = "rust_release_linux",
+    target_compatible_with = [
+        "@platforms//cpu:riscv64",
+        "@platforms//os:linux",
+        "//dev/platforms:musl",
+    ],
+    target_triple = "riscv64gc-unknown-linux-musl",
+)
+rust.repository_set(
+    name = "rust_release_linux",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+        "//dev/platforms:musl",
+    ],
+    target_triple = "x86_64-unknown-linux-musl",
+)
+use_repo(
+    rust,
+    "rust_release_linux__aarch64-unknown-linux-musl__stable",
+    "rust_release_linux__armv7-unknown-linux-musleabihf__stable",
+    "rust_release_linux__i686-unknown-linux-musl__stable",
+    "rust_release_linux__powerpc64le-unknown-linux-musl__stable",
+    "rust_release_linux__riscv64gc-unknown-linux-musl__stable",
+    "rust_release_linux__x86_64-unknown-linux-musl__stable",
+)
+
+# Registered here so that they take precedence over rules_rust's default
+# toolchains, e.g. its Linux x86_64 to aarch64 one also matches the aarch64
+# musl platform.
+register_toolchains(
+    "@rust_release_linux__aarch64-unknown-linux-musl__stable//:toolchain",
+    "@rust_release_linux__armv7-unknown-linux-musleabihf__stable//:toolchain",
+    "@rust_release_linux__i686-unknown-linux-musl__stable//:toolchain",
+    "@rust_release_linux__powerpc64le-unknown-linux-musl__stable//:toolchain",
+    "@rust_release_linux__riscv64gc-unknown-linux-musl__stable//:toolchain",
+    "@rust_release_linux__x86_64-unknown-linux-musl__stable//:toolchain",
+    dev_dependency = True,
+)
+
+# Rust toolchains to cross-compile the release artifacts for 32-bit and Arm
+# Windows from Windows x86_64, with MSVC's cross tools; the Arm one needs
+# Visual Studio's optional ARM64 build tools. Unlike the Linux ones, they
+# aren't registered here: no default toolchain targets these platforms from
+# Windows x86_64, and rules_rust registers them.
+rust.repository_set(
+    # As above, its x86_64 toolchain's name must sort after the default one's.
+    # On Windows, rules_rust names toolchains after a hash of the full name:
+    # rw-1886791612 for this one, after rust_windows_x86_64's rw-1704990954.
+    name = "rust_release_windows",
+    edition = "2024",
+    exec_triple = "x86_64-pc-windows-msvc",
+    target_compatible_with = [
+        "@platforms//cpu:x86_32",
+        "@platforms//os:windows",
+    ],
+    target_triple = "i686-pc-windows-msvc",
+    # See above.
+    # LINT.IfChange(rust_release_windows_version)
+    versions = ["1.97.1"],
+    # LINT.ThenChange(:rules_rust_version)
+)
+
+# Another target for the same set; the first tag sets the shared attributes.
+rust.repository_set(
+    name = "rust_release_windows",
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:windows",
+    ],
+    target_triple = "aarch64-pc-windows-msvc",
+)
 
 bazel_dep(name = "other", version = "0", dev_dependency = True)
 bazel_dep(name = "another_module", version = "0", dev_dependency = True)
@@ -188,6 +389,16 @@ dev_python.override(
     register_all_versions = True,
 )
 
+# For testing the coverage collection with the bundled coverage tool.
+# See //tests/coverage:coverage_collection_test
+#
+# NOTE: A full version is used so that the toolchain is named after it and does
+# not shadow the toolchains that are checked in //tests/toolchains.
+dev_python.toolchain(
+    configure_coverage_tool = True,
+    python_version = "3.12.16",
+)
+
 # For testing an arbitrary runtime triggered by a custom flag.
 # See //tests/toolchains:custom_platform_toolchain_test
 dev_python.single_version_platform_override(
@@ -204,6 +415,25 @@ dev_python.single_version_platform_override(
     urls = ["https://github.com/astral-sh/python-build-standalone/releases/download/20250115/cpython-3.13.1+20250115-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"],
 )
 
+# For testing a debug (`Py_DEBUG`) runtime.
+# See //tests/toolchains:debug_runtime_test
+#
+# NOTE: 3.14.10, the newest 3.14, would break //tests/toolchains:build_test.
+dev_python.single_version_platform_override(
+    platform = "linux-x86-debug",
+    python_version = "3.14.4",
+    sha256 = "65db1c71f78ac00553e6353f730ff2f942cc18a5758f5d99c77fd4be5d7719de",
+    strip_prefix = "python/install",
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    target_settings = [
+        "@@//tests/support:is_custom_runtime_linux-x86-debug",
+    ],
+    urls = ["https://github.com/astral-sh/python-build-standalone/releases/download/20260414/cpython-3.14.4+20260414-x86_64-unknown-linux-gnu-debug-full.tar.zst"],
+)
+
 dev_pip = use_extension(
     "//python/extensions:pip.bzl",
     "pip",
@@ -216,7 +446,6 @@ dev_pip = use_extension(
         hub_name = "dev_pip",
         parallel_download = False,
         python_version = python_version,
-        requirements_lock = "//dev:requirements.txt",
         # Ensure that we are setting up the following platforms
         target_platforms = [
             "{os}_{arch}",
@@ -237,19 +466,19 @@ dev_pip.parse(
     download_only = True,
     hub_name = "pypiserver",
     python_version = "3.14",
-    requirements_lock = "//examples/wheel:requirements_server.txt",
+    uv_lock = "//examples/wheel:uv.lock",
 )
 dev_pip.parse(
     hub_name = "pypi_alpha",
     python_version = "3.14",
-    requirements_lock = "//tests/multi_pypi/alpha:requirements.txt",
+    uv_lock = "//tests/multi_pypi/alpha:uv.lock",
 )
 dev_pip.parse(
     hub_name = "pypi_beta",
     python_version = "3.14",
-    requirements_lock = "//tests/multi_pypi/beta:requirements.txt",
+    uv_lock = "//tests/multi_pypi/beta:uv.lock",
 )
-use_repo(dev_pip, "dev_pip", "pypi", "pypi_alpha", "pypi_beta", "pypiserver")
+use_repo(dev_pip, "dev_pip", "pypi_alpha", "pypi_beta", "pypiserver")
 
 # Bazel integration test setup below
 
@@ -259,26 +488,29 @@ bazel_binaries = use_extension(
     dev_dependency = True,
 )
 
-# Keep in sync with //:version.bzl
+# LINT.IfChange(bazel_binaries)
 bazel_binaries.local(
     name = "self",
     path = "tests/integration/bazel_from_env",
 )
-bazel_binaries.download(version = "7.7.0")
-bazel_binaries.download(version = "8.5.1")
-bazel_binaries.download(version = "9.1.0")
+bazel_binaries.download(version = "7.7.3")
+bazel_binaries.download(version = "8.9.0")
+bazel_binaries.download(version = "9.3.3")
+bazel_binaries.download(version = "10.0.0rc4")
 use_repo(
     bazel_binaries,
     "bazel_binaries",
     # These don't appear necessary, but are reported as direct dependencies
     # that should be use_repo()'d, so we add them as requested
     "bazel_binaries_bazelisk",
-    "build_bazel_bazel_7_7_0",
-    "build_bazel_bazel_8_5_1",
-    "build_bazel_bazel_9_1_0",
+    "build_bazel_bazel_10_0_0rc4",
+    "build_bazel_bazel_7_7_3",
+    "build_bazel_bazel_8_9_0",
+    "build_bazel_bazel_9_3_3",
     # "build_bazel_bazel_rolling",
     "build_bazel_bazel_self",
 )
+# LINT.ThenChange(//internal_dev_setup.bzl:workspace_bazel_binaries)
 
 # TODO @aignas 2025-01-27: should this be moved to `//python/extensions:uv.bzl` or should
 # it stay as it is? I think I may prefer to move it.
@@ -287,11 +519,15 @@ uv = use_extension("//python/uv:uv.bzl", "uv")
 # Here is how we can define platforms for the `uv` binaries - this will affect
 # all of the downstream callers because we are using the extension without
 # `dev_dependency = True`.
+# LINT.IfChange(uv_defaults)
 uv.default(
     base_url = "https://github.com/astral-sh/uv/releases/download",
     manifest_filename = "dist-manifest.json",
-    version = "0.11.2",
+    version = "0.13.5",
 )
+
+# LINT.ThenChange(//python/uv/private/uv_defaults.bzl:uv_defaults)
+# LINT.IfChange(uv_platforms)
 uv.default(
     compatible_with = [
         "@platforms//os:macos",
@@ -348,6 +584,8 @@ uv.default(
     ],
     platform = "x86_64-unknown-linux-gnu",
 )
+
+# LINT.ThenChange(//python/uv/private/uv_defaults.bzl:uv_platforms)
 use_repo(uv, "uv")
 
 register_toolchains("@uv//:all")
@@ -358,7 +596,7 @@ uv_dev = use_extension(
     dev_dependency = True,
 )
 uv_dev.configure(
-    version = "0.11.2",
+    version = "0.13.5",
 )
 
 flag_alias(

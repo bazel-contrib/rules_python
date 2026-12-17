@@ -27,6 +27,9 @@ _WORKSPACE_NAME = "%workspace_name%"
 _SELF_RUNFILES_RELATIVE_PATH = "%site_init_runfiles_path%"
 # Runfiles-relative path to the coverage tool entry point, if any.
 _COVERAGE_TOOL = "%coverage_tool%"
+# True if the coverage package is importable from the dependencies, i.e. when
+# --@rules_python//python/config_settings:coverage is set.
+_COVERAGE_FROM_DEPS = "%coverage_from_deps%" == "1"
 # True if the runfiles root should be added to sys.path
 _ADD_RUNFILES_ROOT_TO_SYS_PATH = "%add_runfiles_root_to_sys_path%" == "1"
 _INTERPRETER_ACTUAL_PATH = "%interpreter_actual_path%"
@@ -53,36 +56,8 @@ _print_verbose("import_all:", _IMPORT_ALL)
 _print_verbose("workspace_name:", _WORKSPACE_NAME)
 _print_verbose("self_runfiles_path:", _SELF_RUNFILES_RELATIVE_PATH)
 _print_verbose("coverage_tool:", _COVERAGE_TOOL)
+_print_verbose("coverage_from_deps:", _COVERAGE_FROM_DEPS)
 _print_verbose("interpreter_actual_path:", _INTERPRETER_ACTUAL_PATH)
-
-
-def _find_runfiles_root():
-    # Give preference to the environment variables
-    runfiles_dir = os.environ.get("RUNFILES_DIR", None)
-    if not runfiles_dir:
-        runfiles_manifest_file = os.environ.get("RUNFILES_MANIFEST_FILE", "")
-        if runfiles_manifest_file.endswith(
-            ".runfiles_manifest"
-        ) or runfiles_manifest_file.endswith(".runfiles/MANIFEST"):
-            runfiles_dir = runfiles_manifest_file[:-9]
-
-    # Be defensive: the runfiles dir should contain ourselves. If it doesn't,
-    # then it must not be our runfiles directory.
-    if runfiles_dir and os.path.exists(
-        os.path.join(runfiles_dir, _SELF_RUNFILES_RELATIVE_PATH)
-    ):
-        return runfiles_dir
-
-    num_dirs_to_runfiles_root = _SELF_RUNFILES_RELATIVE_PATH.count("/") + 1
-    runfiles_root = os.path.dirname(__file__)
-    for _ in range(num_dirs_to_runfiles_root):
-        runfiles_root = os.path.dirname(runfiles_root)
-    return runfiles_root
-
-
-_RUNFILES_ROOT = _find_runfiles_root()
-
-_print_verbose("runfiles_root:", _RUNFILES_ROOT)
 
 
 def _is_windows():
@@ -112,6 +87,39 @@ def _get_windows_path_with_unc_prefix(path):
     if path.startswith("\\\\"):
         return extended_path_prefix + "UNC\\" + path[2:]
     return extended_path_prefix + path
+
+
+def _find_runfiles_root():
+    # Give preference to the environment variables
+    runfiles_dir = os.environ.get("RUNFILES_DIR", None)
+    if not runfiles_dir:
+        runfiles_manifest_file = os.environ.get("RUNFILES_MANIFEST_FILE", "")
+        if runfiles_manifest_file.endswith(
+            ".runfiles_manifest"
+        ) or runfiles_manifest_file.endswith(".runfiles/MANIFEST"):
+            runfiles_dir = runfiles_manifest_file[:-9]
+
+    # Be defensive: the runfiles dir should contain ourselves. If it doesn't,
+    # then it must not be our runfiles directory.
+    # Without the \\?\ prefix, exists() is False for paths that are too long,
+    # unless LongPathsEnabled is set.
+    if runfiles_dir and os.path.exists(
+        _get_windows_path_with_unc_prefix(
+            os.path.join(runfiles_dir, _SELF_RUNFILES_RELATIVE_PATH)
+        )
+    ):
+        return runfiles_dir
+
+    num_dirs_to_runfiles_root = _SELF_RUNFILES_RELATIVE_PATH.count("/") + 1
+    runfiles_root = os.path.dirname(__file__)
+    for _ in range(num_dirs_to_runfiles_root):
+        runfiles_root = os.path.dirname(runfiles_root)
+    return runfiles_root
+
+
+_RUNFILES_ROOT = _find_runfiles_root()
+
+_print_verbose("runfiles_root:", _RUNFILES_ROOT)
 
 
 def _install_windows_extension_finder():
@@ -210,6 +218,10 @@ def _setup_sys_path():
     # NOTE: Coverage is added last to allow user dependencies to override it.
     coverage_setup = False
     if os.environ.get("COVERAGE_DIR"):
+        if _COVERAGE_FROM_DEPS:
+            # The import paths were already added along with the other deps.
+            _print_verbose_coverage("Using coverage from deps")
+            return True
         cov_tool = _COVERAGE_TOOL
         if cov_tool:
             _print_verbose_coverage(f"Using toolchain coverage_tool {cov_tool}")
@@ -273,7 +285,11 @@ def _fixup_stdlib_paths():
     runtime root inside runfiles across sys.path, sys prefixes, and
     site.PREFIXES.
     """
-    if not _INTERPRETER_ACTUAL_PATH or os.path.isabs(_INTERPRETER_ACTUAL_PATH):
+    if (
+        not _INTERPRETER_ACTUAL_PATH
+        or os.path.isabs(_INTERPRETER_ACTUAL_PATH)
+        or "/" not in _INTERPRETER_ACTUAL_PATH
+    ):
         return
     if not _RUNFILES_ROOT:
         return
@@ -295,7 +311,7 @@ def _fixup_stdlib_paths():
         norm = _norm_path(path_str)
         return norm == runfiles_norm or norm.startswith(runfiles_prefix)
 
-    target_root = _get_windows_path_with_unc_prefix(runtime_root)
+    target_root = runtime_root
     if _is_windows():
         target_root = target_root.replace("/", os.sep)
 

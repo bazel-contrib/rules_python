@@ -9,11 +9,15 @@ load(
     "ExecToolsToolchainFlag",
     "FreeThreadedFlag",
     "LibcFlag",
+    "PbsDistributionFlag",
     "PrecompileFlag",
     "PrecompileSourceRetentionFlag",
+    "PyiDepsToRunfilesFlag",
+    "UnavailablePackageModeFlag",
     "ValidateTestMainFlag",
     "VenvsSitePackages",
     "VenvsUseDeclareSymlinkFlag",
+    "pbs_distribution_flag",
     rp_string_flag = "string_flag",
 )
 load("//python/private:visibility.bzl", "NOT_ACTUALLY_PUBLIC")  # buildifier: disable=bzl-visibility
@@ -38,6 +42,7 @@ construct_config_settings(
         ":pip_whl_osx_version",
         ":py_freethreaded",
         ":py_linux_libc",
+        ":py_pbs_distribution",
     ],
     minor_mapping = MINOR_MAPPING,
     versions = PYTHON_VERSIONS,
@@ -87,6 +92,14 @@ string_flag(
 )
 
 string_flag(
+    name = "pyi_deps_to_runfiles",
+    build_setting_default = PyiDepsToRunfilesFlag.AUTO,
+    values = PyiDepsToRunfilesFlag.flag_values(),
+    # NOTE: Only public because it's an implicit dependency
+    visibility = NOT_ACTUALLY_PUBLIC,
+)
+
+string_flag(
     name = "precompile_source_retention",
     build_setting_default = PrecompileSourceRetentionFlag.AUTO,
     values = sorted(PrecompileSourceRetentionFlag.__members__.values()),
@@ -105,6 +118,12 @@ rp_string_flag(
     values = sorted(BootstrapImplFlag.__members__.values()),
     # NOTE: Only public because it's an implicit dependency
     visibility = NOT_ACTUALLY_PUBLIC,
+)
+
+label_flag(
+    name = "coverage",
+    build_setting_default = "//python/private:sentinel",
+    visibility = ["//visibility:public"],
 )
 
 label_flag(
@@ -137,6 +156,12 @@ string_flag(
     visibility = ["//visibility:public"],
 )
 
+pbs_distribution_flag(
+    name = "py_pbs_distribution",
+    build_setting_default = PbsDistributionFlag.AUTO,
+    visibility = ["//visibility:public"],
+)
+
 alias(
     name = "is_py_freethreaded",
     actual = ":_is_py_freethreaded_yes",
@@ -156,6 +181,7 @@ alias(
 string_flag(
     name = "venvs_use_declare_symlink",
     build_setting_default = VenvsUseDeclareSymlinkFlag.YES,
+    scope = "universal",
     values = VenvsUseDeclareSymlinkFlag.flag_values(),
     visibility = ["//visibility:public"],
 )
@@ -189,6 +215,22 @@ config_setting(
         ":venvs_site_packages": VenvsSitePackages.YES,
     },
     # NOTE: Only public because it is used in whl_library repos.
+    visibility = NOT_ACTUALLY_PUBLIC,
+)
+
+string_flag(
+    name = "unavailable_package_mode",
+    build_setting_default = UnavailablePackageModeFlag.INCOMPATIBLE,
+    values = UnavailablePackageModeFlag.flag_values(),
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "_is_unavailable_package_mode_fail_at_execution",
+    flag_values = {
+        ":unavailable_package_mode": UnavailablePackageModeFlag.FAIL_AT_EXECUTION,
+    },
+    # NOTE: Only public because it is used in pip hub repos.
     visibility = NOT_ACTUALLY_PUBLIC,
 )
 

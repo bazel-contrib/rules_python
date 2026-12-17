@@ -16,6 +16,7 @@
 
 load("//python:versions.bzl", "PLATFORMS")
 load(":pbs_manifest.bzl", "parse_runtime_manifest")
+load(":runtimes_manifest.bzl", "MANIFEST_TEXT")
 load(":text_util.bzl", "render")
 load(":toolchains_repo.bzl", "toolchain_suites_content")
 
@@ -86,6 +87,9 @@ def _hub_build_file_content(rctx):
 
 _interpreters_bzl_template = """
 INTERPRETER_LABELS = {labels}
+
+# The `{{os}}_{{arch}}` platforms each interpreter has a runtime for.
+INTERPRETER_PLATFORMS = {platforms}
 """
 
 _versions_bzl_template = """
@@ -111,18 +115,21 @@ def _hub_repo_impl(rctx):
             labels = render.dict(
                 {
                     name: 'Label("@{}//:python")'.format(name)
-                    for name in rctx.attr.host_compatible_repo_names
+                    # Same keys as `INTERPRETER_PLATFORMS`.
+                    for name in rctx.attr.host_compatible_repo_platforms
                 },
                 value_repr = str,
             ),
+            platforms = json.encode_indent(rctx.attr.host_compatible_repo_platforms, indent = "    "),
         ),
         executable = False,
     )
 
     python_versions = rctx.attr.python_versions
     if not python_versions and not rctx.attr.toolchain_python_versions:
-        content = rctx.read(rctx.path(Label("//python/private:runtimes_manifest.txt")))
-        entries = parse_runtime_manifest(content)
+        # Loaded rather than read by Label, so the remote repo contents cache
+        # does not have to materialize this repo.
+        entries = parse_runtime_manifest(MANIFEST_TEXT)
         python_versions_str = render.list(sorted({getattr(e, "python_version", ""): None for e in entries if getattr(e, "python_version", "")}))
 
     else:
@@ -153,8 +160,8 @@ This rule also writes out the various toolchains for the different Python versio
             doc = "Default Python version for the build in `X.Y` or `X.Y.Z` format.",
             mandatory = True,
         ),
-        "host_compatible_repo_names": attr.string_list(
-            doc = "Names of `host_compatible_python_repo` repos.",
+        "host_compatible_repo_platforms": attr.string_list_dict(
+            doc = "The `host_compatible_python_repo` repos, and the `{os}_{arch}` platforms each has a runtime for.",
             mandatory = True,
         ),
         "minor_mapping": attr.string_dict(

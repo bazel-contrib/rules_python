@@ -124,6 +124,8 @@ _tests.append(test_parent_child_relationship_of_namespace_and_nested_standard_pk
 def test_recognized_all_nonstandard_module_types(env):
     srcs = [
         "ayy/my_module.pyc",
+        "ayy/regular/__init__.pyc",
+        "ayy/regular/other.pyc",
         "bee/ccc/dee/eee.so",
         "eff/jee/aych.pyd",
     ]
@@ -140,6 +142,19 @@ def test_recognized_all_nonstandard_module_types(env):
     env.expect.that_collection(got).contains_exactly(expected)
 
 _tests.append(test_recognized_all_nonstandard_module_types)
+
+def test_bytecode_initializer_file_labels(env):
+    srcs = [
+        "site-packages/relative/module.py",
+        ":site-packages/relative/__init__.pyc",
+        "site-packages/absolute/module.py",
+        "//:site-packages/absolute/__init__.pyc",
+        "site-packages/namespace/module.py",
+    ]
+    got = get_files(srcs = srcs, root = "site-packages")
+    env.expect.that_collection(got).contains_exactly(["site-packages/namespace"])
+
+_tests.append(test_bytecode_initializer_file_labels)
 
 def test_skips_ignored_directories(env):
     srcs = [
@@ -167,33 +182,36 @@ def _test_create_inits(env):
         "nested/root/foo/buu/__init__.py",
         "nested/root/foo/buu/bii.py",
     ]
-    copy_file_calls = []
+    write_init_calls = []
     template = Label("//python/private/pypi:namespace_pkg_tmpl.py")
 
     got = create_inits(
         srcs = srcs,
         root = "nested/root",
-        copy_file = lambda **kwargs: copy_file_calls.append(kwargs),
+        write_init = lambda **kwargs: write_init_calls.append(kwargs),
     )
     env.expect.that_collection(got).contains_exactly([
         call["out"]
-        for call in copy_file_calls
+        for call in write_init_calls
     ])
-    env.expect.that_collection(copy_file_calls).contains_exactly([
+    env.expect.that_collection(write_init_calls).contains_exactly([
         {
             "name": "_cp_0_namespace",
             "out": "nested/root/foo/__init__.py",
-            "src": template,
+            "substitutions": {},
+            "template": template,
         },
         {
             "name": "_cp_1_namespace",
             "out": "nested/root/foo/bar/__init__.py",
-            "src": template,
+            "substitutions": {},
+            "template": template,
         },
         {
             "name": "_cp_2_namespace",
             "out": "nested/root/foo/bee/__init__.py",
-            "src": template,
+            "substitutions": {},
+            "template": template,
         },
     ])
 

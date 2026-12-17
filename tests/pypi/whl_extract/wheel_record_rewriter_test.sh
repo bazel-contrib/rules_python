@@ -5,6 +5,17 @@ REWRITER="$1"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+run_raw() {
+  case "$REWRITER" in
+    *.ps1)
+      powershell.exe -ExecutionPolicy Bypass -NoProfile -File "$REWRITER" "$@"
+      ;;
+    *)
+      "$REWRITER" "$@"
+      ;;
+  esac
+}
+
 run_rewriter() {
   case "$REWRITER" in
     *.ps1)
@@ -17,10 +28,12 @@ run_rewriter() {
         in_file="$(cygpath -w "$in_file")"
         out_file="$(cygpath -w "$out_file")"
       fi
-      powershell.exe -ExecutionPolicy Bypass -NoProfile -File "$REWRITER" "$in_file" "$out_file" "$platform_type" "$data_dir" "$@"
+      powershell.exe -ExecutionPolicy Bypass -NoProfile \
+        -File "$REWRITER" wheel_record_rewriter \
+        "$in_file" "$out_file" "$platform_type" "$data_dir" "$@"
       ;;
     *)
-      "$REWRITER" "$@"
+      "$REWRITER" wheel_record_rewriter "$@"
       ;;
   esac
 }
@@ -126,3 +139,23 @@ foo-1.0.dist-info/RECORD,,
 EOF
 
 diff -u --strip-trailing-cr "$EXPECTED_WIN_NO_REWRITE" "$WIN_OUT_NO_REWRITE"
+
+# Test subcommand validation
+if run_raw >"$TMP_DIR/out" 2>"$TMP_DIR/err"; then
+  echo "Expected non-zero exit when subcommand is missing" >&2
+  exit 1
+fi
+grep -q "Usage:" "$TMP_DIR/err"
+
+for bad_sub in wrong_subcommand WHEEL_RECORD_REWRITER HELP; do
+  if run_raw "$bad_sub" >"$TMP_DIR/out" 2>"$TMP_DIR/err"; then
+    echo "Expected non-zero exit for invalid subcommand: $bad_sub" >&2
+    exit 1
+  fi
+  grep -q "unknown subcommand" "$TMP_DIR/err"
+done
+
+for help_arg in -h --help help; do
+  run_raw "$help_arg" >"$TMP_DIR/out" 2>"$TMP_DIR/err"
+  grep -q "Usage:" "$TMP_DIR/out"
+done

@@ -25,6 +25,7 @@ del sys.path[0]
 
 import os  # noqa: E402
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import stat  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
@@ -103,27 +104,53 @@ def get_windows_path_with_unc_prefix(path):
     if not IS_WINDOWS or sys.version_info[0] < 3:
         return path
 
-    # Starting in Windows 10, version 1607(OS build 14393), MAX_PATH limitations have been
-    # removed from common Win32 file and directory functions.
-    # Related doc: https://docs.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=cmd#enable-long-paths-in-windows-10-version-1607-and-later
-    import platform
-
-    if platform.win32_ver()[1] >= "10.0.14393":
-        return path
-
     # import sysconfig only now to maintain python 2.6 compatibility
     import sysconfig
 
     if sysconfig.get_platform() == "mingw":
         return path
 
-    # Lets start the unicode fun
     unicode_prefix = "\\\\?\\"
     if path.startswith(unicode_prefix):
         return path
 
     # os.path.abspath returns a normalized absolute path
-    return unicode_prefix + os.path.abspath(path)
+    path = os.path.abspath(path)
+    # Only add the prefix when it's needed, so that other paths, e.g. __file__,
+    # are unchanged: the prefix turns off normalization, e.g. of "..". 248 is
+    # the limit for directories.
+    if len(path) < 248 or _long_paths_enabled():
+        return path
+    if path.startswith("\\\\"):
+        return unicode_prefix + "UNC\\" + path[2:]
+    return unicode_prefix + path
+
+
+_long_paths_enabled_result = None
+
+
+def _long_paths_enabled():
+    """Returns whether LongPathsEnabled is set, which is off by default."""
+    global _long_paths_enabled_result
+    if _long_paths_enabled_result is None:
+        # Read the registry instead of calling RtlAreLongPathsEnabled() through
+        # ctypes. ctypes needs to load _ctypes.pyd, and LongPathsEnabled doesn't
+        # apply to loading DLLs, so the import fails when Python itself is under
+        # a long path, e.g. in runfiles. winreg is built in, so it always works.
+        # python.exe opts in to long paths, so the registry value is enough.
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\FileSystem",
+            ) as key:
+                _long_paths_enabled_result = bool(
+                    winreg.QueryValueEx(key, "LongPathsEnabled")[0]
+                )
+        except (ImportError, OSError):
+            _long_paths_enabled_result = False
+    return _long_paths_enabled_result
 
 
 def search_path(name):
@@ -227,11 +254,63 @@ def create_runfiles_root():
     else:
         extract_root = tempfile.mkdtemp("", "Bazel.runfiles_")
 
+    # LINT.IfChange(runfiles_root_structure)
     extract_zip(dirname(__file__), extract_root)
     print_verbose("extracted to:", extract_root)
     # IMPORTANT: Later code does `rm -fr` on dirname(runfiles_root) -- it's
     # important that deletion code be in sync with this directory structure
     return join(extract_root, "runfiles")
+    # LINT.ThenChange(:runfiles_root_cleanup)
+
+
+def run_subprocess(subprocess_argv, env, cwd):
+    if IS_WINDOWS:
+        return subprocess.call(subprocess_argv, env=env, cwd=cwd)
+
+    child = None
+    pending_signals = []
+
+    def forward_signal(signum, _frame):
+        if child is None:
+            pending_signals.append(signum)
+        else:
+            try:
+                # Keep wait() as the sole child reaper. Popen.send_signal() may call
+                # poll(), which can race wait() and lose the child's exit status.
+                os.kill(child.pid, signum)
+            except ProcessLookupError:
+                pass
+
+    previous_handlers = {}
+    for name in ("SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM"):
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            # Ignored signals must remain ignored across the child exec.
+            if signal.getsignal(signum) != signal.SIG_IGN:
+                previous_handlers[signum] = signal.signal(signum, forward_signal)
+
+    try:
+        child = subprocess.Popen(subprocess_argv, env=env, cwd=cwd)
+        for signum in pending_signals:
+            forward_signal(signum, None)
+        ret_code = child.wait()
+    finally:
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
+
+    if ret_code < 0:
+        return 128 - ret_code
+    return ret_code
+
+
+def remove_readonly(function, path, _exc_info):
+    # Windows won't unlink extracted files whose archived mode is read-only.
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        function(path)
+    except OSError as error:
+        # Cleanup errors must not replace the application's exit status.
+        print_verbose("cleanup: failed to remove:", path, error)
 
 
 def execute_file(
@@ -269,24 +348,28 @@ def execute_file(
     #   workspace after the process finishes so control must return here.
     try:
         subprocess_argv = [python_program]
-        if not EXTRACT_ROOT:
-            subprocess_argv.append(f"-XRULES_PYTHON_ZIP_DIR={dirname(runfiles_root)}")
         subprocess_argv.append(main_filename)
         subprocess_argv += args
         print_verbose("subprocess env:", mapping=env)
         print_verbose("subprocess cwd:", workspace)
         print_verbose("subprocess argv:", values=subprocess_argv)
-        ret_code = subprocess.call(subprocess_argv, env=env, cwd=workspace)
+        ret_code = run_subprocess(subprocess_argv, env=env, cwd=workspace)
         print_verbose("subprocess exit code:", ret_code)
         sys.exit(ret_code)
     finally:
         if not EXTRACT_ROOT:
+            # LINT.IfChange(runfiles_root_cleanup)
             # NOTE: dirname() is called because create_runfiles_root() creates a
             # sub-directory within a temporary directory, and we want to remove the
             # whole temporary directory.
             extract_root = dirname(runfiles_root)
             print_verbose("cleanup: rmtree: ", extract_root)
-            shutil.rmtree(extract_root, True)
+            if IS_WINDOWS:
+                # onerror is supported by older bootstrap interpreters too.
+                shutil.rmtree(extract_root, onerror=remove_readonly)
+            else:
+                shutil.rmtree(extract_root, True)
+            # LINT.ThenChange(:runfiles_root_structure)
 
 
 def finish_venv_setup(runfiles_root):

@@ -18,14 +18,15 @@ load("//python/private:common_labels.bzl", "labels")
 load("//python/private:py_executable_info.bzl", "PyExecutableInfo")
 load("//python/private:py_internal.bzl", "py_internal")
 load("//python/private:py_runtime_info.bzl", "PyRuntimeInfo")
-load("//python/private:toolchain_types.bzl", "EXEC_TOOLS_TOOLCHAIN_TYPE", "LAUNCHER_MAKER_TOOLCHAIN_TYPE")
+load("//python/private:toolchain_types.bzl", "EXEC_TOOLS_TOOLCHAIN_TYPE", "LAUNCHER_MAKER_TOOLCHAIN_TYPE", "SHRUBBERY_TOOLCHAIN_TYPE")
 load("//python/private:transition_labels.bzl", "TRANSITION_LABELS")
-
-def _is_symlink(f):
-    if hasattr(f, "is_symlink"):
-        return str(int(f.is_symlink))
-    else:
-        return "-1"
+load("//python/private/toolchains:shrubbery_toolchain.bzl", "get_shrubbery_tool")
+load(
+    ":zipper_manifest.bzl",
+    "map_zip_empty_filenames",
+    "map_zip_runfiles",
+    "zipper_is_symlink",
+)
 
 def _create_zipapp_main_py(ctx, py_runtime, py_executable, stage2_bootstrap, runfiles, explicit_symlinks):
     venv_python_exe = py_executable.venv_python_exe
@@ -66,10 +67,16 @@ def _create_zipapp_main_py(ctx, py_runtime, py_executable, stage2_bootstrap, run
     inputs.add(py_runtime.zip_main_template)
     _build_manifest(ctx, hash_files_manifest, runfiles, explicit_symlinks, inputs)
 
+    zip_main_maker = get_shrubbery_tool(
+        ctx,
+        "zip_main_maker",
+        ctx.attr._zip_main_maker,
+    )
     actions_run(
         ctx,
-        executable = ctx.attr._zip_main_maker,
-        arguments = [args, hash_files_manifest],
+        executable = zip_main_maker.executable,
+        toolchain = zip_main_maker.toolchain,
+        arguments = zip_main_maker.prefix_args + [args, hash_files_manifest],
         inputs = inputs.build(),
         outputs = [zip_main_py],
         mnemonic = "PyZipAppCreateMainPy",
@@ -77,17 +84,11 @@ def _create_zipapp_main_py(ctx, py_runtime, py_executable, stage2_bootstrap, run
     )
     return zip_main_py
 
-def _map_zip_empty_filenames(list_paths_cb):
-    return ["rf-empty|" + path for path in list_paths_cb().to_list()]
-
-def _map_zip_runfiles(file):
-    return "rf-file|" + _is_symlink(file) + "|" + file.short_path + "|" + file.path
-
 def _map_zip_symlinks(entry):
-    return "rf-symlink|" + _is_symlink(entry.target_file) + "|" + entry.path + "|" + entry.target_file.path
+    return "rf-symlink|" + zipper_is_symlink(entry.target_file) + "|" + entry.path + "|" + entry.target_file.path
 
 def _map_zip_root_symlinks(entry):
-    return "rf-root-symlink|" + _is_symlink(entry.target_file) + "|" + entry.path + "|" + entry.target_file.path
+    return "rf-root-symlink|" + zipper_is_symlink(entry.target_file) + "|" + entry.path + "|" + entry.target_file.path
 
 def _map_explicit_symlinks(entry):
     return "symlink|" + entry.runfiles_path + "|" + entry.link_to_path
@@ -97,11 +98,11 @@ def _build_manifest(ctx, manifest, runfiles, explicit_symlinks, inputs):
         # NOTE: Accessing runfiles.empty_filenames materializes them. A lambda
         # is used to defer that.
         [lambda: runfiles.empty_filenames],
-        map_each = _map_zip_empty_filenames,
+        map_each = map_zip_empty_filenames,
         allow_closure = True,
     )
 
-    manifest.add_all(runfiles.files, map_each = _map_zip_runfiles)
+    manifest.add_all(runfiles.files, map_each = map_zip_runfiles)
     manifest.add_all(runfiles.symlinks, map_each = _map_zip_symlinks)
     manifest.add_all(runfiles.root_symlinks, map_each = _map_zip_root_symlinks)
     manifest.add_all(explicit_symlinks, map_each = _map_explicit_symlinks)
@@ -176,10 +177,18 @@ def _create_zip(ctx, py_runtime, py_executable, stage2_bootstrap):
     is_windows = is_windows_platform(ctx)
     zipper_args.add("\\" if is_windows else "/", format = "--target-platform-pathsep=%s")
 
+    # Store runfiles symlinks to packed files (e.g. the venv site-packages
+    # entries that point into pip repos) as symlinks, not second copies. Not on
+    # Windows, where creating symlinks when extracting needs extra privileges.
+    if not is_windows:
+        zipper_args.add("--link-packed-runfiles-symlinks=1")
+
+    zipper = get_shrubbery_tool(ctx, "zipper", ctx.attr._zipper)
     actions_run(
         ctx,
-        executable = ctx.attr._zipper,
-        arguments = [manifest, zipper_args],
+        executable = zipper.executable,
+        toolchain = zipper.toolchain,
+        arguments = zipper.prefix_args + [manifest, zipper_args],
         inputs = inputs.build(),
         outputs = [output],
         mnemonic = "PyZipAppCreateZip",
@@ -225,10 +234,16 @@ def _create_self_executable_zip(ctx, preamble, zip_file):
     args.add(preamble)
     args.add(zip_file)
     args.add(pyz)
+    exe_zip_maker = get_shrubbery_tool(
+        ctx,
+        "exe_zip_maker",
+        ctx.attr._exe_zip_maker,
+    )
     actions_run(
         ctx,
-        executable = ctx.attr._exe_zip_maker,
-        arguments = [args],
+        executable = exe_zip_maker.executable,
+        toolchain = exe_zip_maker.toolchain,
+        arguments = exe_zip_maker.prefix_args + [args],
         inputs = depset([preamble, zip_file]),
         outputs = [pyz],
         mnemonic = "PyZipAppCreateExecutableZip",
@@ -396,7 +411,10 @@ Whether the output should be an executable zip file.
     ),
 } if not rp_config.bazel_9_or_later else {})
 
-_TOOLCHAINS = [EXEC_TOOLS_TOOLCHAIN_TYPE] + ([LAUNCHER_MAKER_TOOLCHAIN_TYPE] if rp_config.bazel_9_or_later else [])
+_TOOLCHAINS = [
+    EXEC_TOOLS_TOOLCHAIN_TYPE,
+    config_common.toolchain_type(SHRUBBERY_TOOLCHAIN_TYPE, mandatory = False),
+] + ([LAUNCHER_MAKER_TOOLCHAIN_TYPE] if rp_config.bazel_9_or_later else [])
 
 _COMMON_RULE_DOC = """
 

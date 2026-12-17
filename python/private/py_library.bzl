@@ -36,6 +36,7 @@ load(
     "create_py_info",
     "filter_to_direct_sources",
     "filter_to_py_srcs",
+    "runfiles_root_path",
 )
 load(":common_labels.bzl", "labels")
 load(":flags.bzl", "AddSrcsToRunfilesFlag", "PrecompileFlag", "VenvsSitePackages")
@@ -51,7 +52,6 @@ load(
     TOOLCHAIN_TYPE = "TARGET_TOOLCHAIN_TYPE",
 )
 load(":venv_runfiles.bzl", "get_venv_symlinks")
-load(":version.bzl", "version")
 
 LIBRARY_ATTRS = dicts.add(
     COMMON_ATTRS,
@@ -223,19 +223,43 @@ Source files are no longer added to the runfiles directly.
 :::
 """
 
-def _get_package_and_version(ctx):
+def get_package_and_version(ctx, data_files, site_packages_root):
     """Return package name and version
 
     If the package comes from PyPI then it will have a `.dist-info` as part of `data`, which
     allows us to get the name of the package and its version.
+
+    Only the `.dist-info` directly under `site_packages_root` counts. Some
+    wheels vendor other distributions' metadata deeper down (e.g. `py` vendors
+    `iniconfig`, `ray` vendors `idna`), and other metadata can sit outside the
+    import root; neither names this library.
+
+    Args:
+        ctx: {type}`ctx` the current target ctx.
+        data_files: {type}`list[File]` the files in the library's `data`
+            attribute.
+        site_packages_root: {type}`str` the repo-relative import root, without
+            a trailing slash.
+
+    Returns:
+        {type}`tuple[str | None, str | None]` the distribution name, lowercased
+        with runs of `-`, `_` and `.` turned into `_` (e.g. `google_cloud_storage`),
+        and the version as it is spelled in the name of the `.dist-info`
+        directory; `(None, None)` without a `.dist-info/METADATA` file.
     """
     dist_info_metadata = None
-    for d in ctx.files.data:
+    for d in data_files:
         # work on case insensitive FSes
         if d.basename.lower() != "metadata":
             continue
 
-        if d.dirname.endswith(".dist-info"):
+        if not d.dirname.endswith(".dist-info"):
+            continue
+
+        rf_root_path = runfiles_root_path(ctx, d.short_path)
+        _, _, repo_rel_path = rf_root_path.partition("/")
+        dist_info_root = paths.dirname(paths.dirname(repo_rel_path))
+        if paths.normalize(dist_info_root) == site_packages_root:
             dist_info_metadata = d
 
     if not dist_info_metadata:
@@ -250,15 +274,13 @@ def _get_package_and_version(ctx):
     package, _, version_str = package.rpartition("-")
     return (
         normalize_name(package),  # will have no dashes
-        version.normalize(version_str),  # will have no dashes either
+        version_str,  # will have no dashes either
     )
 
 def _get_imports_and_venv_symlinks(ctx):
     imports = depset()
     venv_symlinks = []
     if VenvsSitePackages.is_enabled(ctx):
-        package, version_str = _get_package_and_version(ctx)
-
         # NOTE: Already a list, but buildifier thinks its a depset and
         # adds to_list() calls later.
         imports = list(ctx.attr.imports)
@@ -281,6 +303,11 @@ def _get_imports_and_venv_symlinks(ctx):
                 imports[0],
                 site_packages_root,
             ))
+        package, version_str = get_package_and_version(
+            ctx,
+            ctx.files.data,
+            site_packages_root,
+        )
         venv_symlinks = get_venv_symlinks(
             ctx,
             ctx.files.srcs + ctx.files.data + ctx.files.pyi_srcs,

@@ -60,6 +60,13 @@ def _test_mctx(env):
     env.expect.that_bool(res.success).equals(True)
     env.expect.that_str(mctx.read(mocks.path("out.txt"))).equals("downloaded")
 
+    # A path from `mctx.path` is the same file as its string.
+    out = mctx.path("path_out.txt")
+    env.expect.that_str(mctx.path(out).basename).equals("path_out.txt")
+    res = mctx.download("http://example.com", output = out)
+    env.expect.that_bool(res.success).equals(True)
+    env.expect.that_str(mctx.read("path_out.txt")).equals("downloaded")
+
     # Test report progress
     mctx.report_progress("doing something")
     env.expect.that_collection(mctx.report_progress_calls).contains_exactly([
@@ -123,6 +130,15 @@ def _test_module_and_tags(env):
     env.expect.that_str(mod.tags.my_tag[0].attr1).equals("val1")
 
 _tests.append(_test_module_and_tags)
+
+def _test_repo(env):
+    r = mocks.repo()
+    r.rule(name = "my_repo", urls = ["https://example.com"])
+    env.expect.that_collection(r.calls).contains_exactly([
+        {"name": "my_repo", "urls": ["https://example.com"]},
+    ])
+
+_tests.append(_test_repo)
 
 def _test_select(env):
     res = mocks.select({"//conditions:default": "val"})

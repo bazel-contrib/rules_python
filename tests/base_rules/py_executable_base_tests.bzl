@@ -13,6 +13,7 @@
 # limitations under the License.
 """Tests common to py_binary and py_test (executable rules)."""
 
+load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
 load("@rules_python//python:py_runtime_info.bzl", RulesPythonPyRuntimeInfo = "PyRuntimeInfo")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
@@ -24,11 +25,19 @@ load("//python:py_library.bzl", "py_library")
 load("//python/private:common.bzl", "maybe_builtin_build_python_zip")  # buildifier: disable=bzl-visibility
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private:reexports.bzl", "BuiltinPyRuntimeInfo")  # buildifier: disable=bzl-visibility
+load("//python/private:toolchain_types.bzl", "CC_TOOLCHAIN_TYPE")  # buildifier: disable=bzl-visibility
 load("//tests/base_rules:base_tests.bzl", "create_base_tests")
 load("//tests/base_rules:util.bzl", "WINDOWS_ATTR", pt_util = "util")
 load("//tests/support:py_executable_info_subject.bzl", "PyExecutableInfoSubject")
 load("//tests/support:support.bzl", "CC_TOOLCHAIN", "CROSSTOOL_TOP")
 load("//tests/support/platforms:platforms.bzl", "platform_targets")
+
+def _failing_cc_toolchain_impl(_ctx):
+    fail("py_binary/py_test must not depend on the C++ toolchain")
+
+_failing_cc_toolchain = rule(
+    implementation = _failing_cc_toolchain_impl,
+)
 
 _tests = []
 
@@ -131,6 +140,87 @@ def _test_config_settings_extra_toolchains_impl(env, target):
     env.expect.that_target(target).has_provider(PyInfo)
 
 _tests.append(_test_config_settings_extra_toolchains)
+
+def _test_config_settings_label_value_relative_to_caller(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+        config_settings = {
+            # The values are relative to the package of the caller.
+            "@rules_python//python/config_settings:coverage": (
+                ":" + name + "_coverage"
+            ),
+            "@rules_python//python/config_settings:debugger": (
+                ":" + name + "_debugger"
+            ),
+        },
+    )
+    rt_util.helper_target(
+        py_library,
+        name = name + "_coverage",
+        srcs = [name + "_coverage.py"],
+    )
+    rt_util.helper_target(
+        py_library,
+        name = name + "_debugger",
+        srcs = [name + "_debugger.py"],
+    )
+    analysis_test(
+        name = name,
+        impl = _test_config_settings_label_value_relative_to_caller_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:collect_code_coverage": True,
+        },
+    )
+
+def _test_config_settings_label_value_relative_to_caller_impl(env, target):
+    env.expect.that_target(target).runfiles().contains_at_least([
+        "{workspace}/{package}/{test_name}_coverage.py",
+        "{workspace}/{package}/{test_name}_debugger.py",
+    ])
+
+_tests.append(_test_config_settings_label_value_relative_to_caller)
+
+def _test_config_settings_label_value_select(name, config):
+    # The values of a select() can't be resolved by the macro, so canonical
+    # label strings are used.
+    coverage = str(native.package_relative_label(":" + name + "_coverage"))
+    debugger = str(native.package_relative_label(":" + name + "_debugger"))
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+        config_settings = select({
+            "//conditions:default": {
+                "@rules_python//python/config_settings:coverage": coverage,
+                "@rules_python//python/config_settings:debugger": debugger,
+            },
+        }),
+    )
+    rt_util.helper_target(
+        py_library,
+        name = name + "_coverage",
+        srcs = [name + "_coverage.py"],
+    )
+    rt_util.helper_target(
+        py_library,
+        name = name + "_debugger",
+        srcs = [name + "_debugger.py"],
+    )
+    analysis_test(
+        name = name,
+        impl = _test_config_settings_label_value_relative_to_caller_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:collect_code_coverage": True,
+        },
+    )
+
+_tests.append(_test_config_settings_label_value_select)
 
 def _test_cross_compile_to_unix(name, config):
     rt_util.helper_target(
@@ -271,6 +361,112 @@ def _test_debugger_impl(env, targets):
     # Ensure that tools don't inherit debugger.
     env.expect.that_target(targets.exec_target).runfiles().not_contains(
         "{workspace}/{package}/{test_name}_debugger.py",
+    )
+
+def _test_coverage_flag(name, config):
+    rt_util.helper_target(
+        py_library,
+        name = name + "_coverage",
+        imports = ["."],
+        srcs = [rt_util.empty_file(name + "_coverage.py")],
+    )
+
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [rt_util.empty_file(name + "_subject.py")],
+        config_settings = {
+            labels.COVERAGE: ":" + name + "_coverage",
+        },
+    )
+
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject_omit_source",
+        srcs = [rt_util.empty_file(name + "_subject_omit_source.py")],
+        config_settings = {
+            labels.COVERAGE: ":" + name + "_coverage",
+            labels.PRECOMPILE: "force_enabled",
+            labels.PRECOMPILE_SOURCE_RETENTION: "omit_source",
+        },
+    )
+
+    analysis_test(
+        name = name,
+        impl = _test_coverage_flag_impl,
+        targets = {
+            "exec_target": name + "_subject",
+            "target": name + "_subject",
+            "target_omit_source": name + "_subject_omit_source",
+        },
+        attrs = {
+            "exec_target": attr.label(cfg = "exec"),
+        },
+        config_settings = {
+            "//command_line_option:collect_code_coverage": True,
+            labels.PYTHON_VERSION: "3.13",
+        },
+    )
+
+_tests.append(_test_coverage_flag)
+
+def _test_coverage_flag_impl(env, targets):
+    meta = env.expect.meta.derive(
+        format_str_kwargs = {"package": targets.target.label.package},
+    )
+    expected_import = meta.format_str("{workspace}/{package}")
+
+    # 1. Coverage-enabled target gets the coverage dep and its imports.
+    env.expect.that_target(targets.target).runfiles().contains_at_least([
+        "{workspace}/{package}/{test_name}_coverage.py",
+    ])
+    env.expect.that_collection(
+        targets.target[PyInfo].imports.to_list(),
+    ).contains(expected_import)
+
+    # 2. Sourceless precompilation retains the coverage dep and its imports.
+    env.expect.that_target(targets.target_omit_source).runfiles().contains_predicate(
+        matching.str_matches("*_coverage.py*"),
+    )
+    env.expect.that_collection(
+        targets.target_omit_source[PyInfo].imports.to_list(),
+    ).contains(expected_import)
+
+    # 3. Exec-config tools do not inherit the coverage dep.
+    env.expect.that_target(targets.exec_target).runfiles().not_contains(
+        "{workspace}/{package}/{test_name}_coverage.py",
+    )
+
+def _test_coverage_flag_disabled(name, config):
+    rt_util.helper_target(
+        py_library,
+        name = name + "_coverage",
+        srcs = [rt_util.empty_file(name + "_coverage.py")],
+    )
+
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [rt_util.empty_file(name + "_subject.py")],
+        config_settings = {
+            labels.COVERAGE: ":" + name + "_coverage",
+        },
+    )
+
+    analysis_test(
+        name = name,
+        impl = _test_coverage_flag_disabled_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:collect_code_coverage": False,
+        },
+    )
+
+_tests.append(_test_coverage_flag_disabled)
+
+def _test_coverage_flag_disabled_impl(env, target):
+    env.expect.that_target(target).runfiles().not_contains(
+        "{workspace}/{package}/{test_name}_coverage.py",
     )
 
 def _test_default_main_can_be_generated(name, config):
@@ -428,6 +624,85 @@ def _test_default_outputs_impl(env, target):
         executable = target[DefaultInfo].files_to_run.executable
         env.expect.that_file(first_default_output).equals(executable)
 
+def _test_legacy_runtime_bootstrap(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_legacy_runtime_bootstrap_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:extra_toolchains": [
+                str(Label("//tests/support:legacy_py_runtime_toolchain")),
+                CC_TOOLCHAIN,
+            ],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+            labels.BUILD_PYTHON_ZIP: False,
+        } | maybe_builtin_build_python_zip("false"),
+    )
+
+_tests.append(_test_legacy_runtime_bootstrap)
+
+def _test_legacy_runtime_bootstrap_impl(env, target):
+    t = env.expect.that_target(target)
+    env.expect.that_bool(
+        target[PyExecutableInfo].stage2_bootstrap == None,
+    ).equals(True)
+    exe = target[DefaultInfo].files_to_run.executable
+    exe_subs = t.action_generating(exe.short_path).actual.substitutions
+    env.expect.that_str(exe_subs["%coverage_tool%"]).equals("")
+    env.expect.that_str(exe_subs["%main%"]).contains("main.py")
+
+def _test_legacy_runtime_coverage_flag_fails(name, config):
+    rt_util.helper_target(
+        py_library,
+        name = name + "_coverage",
+        srcs = [rt_util.empty_file(name + "_coverage.py")],
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+        config_settings = {
+            labels.COVERAGE: ":" + name + "_coverage",
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_legacy_runtime_coverage_flag_fails_impl,
+        target = name + "_subject",
+        expect_failure = True,
+        config_settings = {
+            "//command_line_option:collect_code_coverage": True,
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:extra_toolchains": [
+                str(Label("//tests/support:legacy_py_runtime_toolchain")),
+                CC_TOOLCHAIN,
+            ],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+            labels.BUILD_PYTHON_ZIP: False,
+        } | maybe_builtin_build_python_zip("false"),
+    )
+
+_tests.append(_test_legacy_runtime_coverage_flag_fails)
+
+def _test_legacy_runtime_coverage_flag_fails_impl(env, target):
+    env.expect.that_target(target).failures().contains_predicate(
+        matching.str_matches("*--coverage flag*legacy*"),
+    )
+
 def _test_name_cannot_end_in_py(name, config):
     rt_util.helper_target(
         config.rule,
@@ -496,6 +771,62 @@ def _test_main_module_bootstrap_script_impl(env, target):
 
 _tests.append(_test_main_module_bootstrap_script)
 
+def _test_no_cc_toolchain_dependency(name, config):
+    rt_util.helper_target(
+        native.constraint_setting,
+        name = name + "_constraint_setting",
+    )
+    rt_util.helper_target(
+        native.constraint_value,
+        name = name + "_constraint_value",
+        constraint_setting = ":" + name + "_constraint_setting",
+    )
+    rt_util.helper_target(
+        native.platform,
+        name = name + "_platform",
+        constraint_values = HOST_CONSTRAINTS + [":" + name + "_constraint_value"],
+    )
+    rt_util.helper_target(
+        _failing_cc_toolchain,
+        name = name + "_cc_toolchain_impl",
+    )
+    rt_util.helper_target(
+        native.toolchain,
+        name = name + "_cc_toolchain",
+        target_compatible_with = [":" + name + "_constraint_value"],
+        toolchain = ":" + name + "_cc_toolchain_impl",
+        toolchain_type = CC_TOOLCHAIN_TYPE,
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_no_cc_toolchain_dependency_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                str(native.package_relative_label(":" + name + "_platform")),
+            ],
+            "//command_line_option:extra_toolchains": [
+                CC_TOOLCHAIN,
+                str(native.package_relative_label(":" + name + "_cc_toolchain")),
+            ],
+            "//command_line_option:platforms": [
+                str(native.package_relative_label(":" + name + "_platform")),
+            ],
+        },
+    )
+
+def _test_no_cc_toolchain_dependency_impl(env, target):
+    env.expect.that_target(target).has_provider(PyInfo)
+
+_tests.append(_test_no_cc_toolchain_dependency)
+
 def _test_py_runtime_info_provided(name, config):
     rt_util.helper_target(
         config.rule,
@@ -518,6 +849,249 @@ def _test_py_runtime_info_provided_impl(env, target):
         env.expect.that_target(target).has_provider(BuiltinPyRuntimeInfo)
 
 _tests.append(_test_py_runtime_info_provided)
+
+def _test_pyi_deps_in_runfiles_when_flag_enabled(name, config):
+    rt_util.helper_target(
+        py_library,
+        name = name + "_types",
+        srcs = [rt_util.empty_file(name + "_type_stub.py")],
+    )
+    rt_util.helper_target(
+        py_library,
+        name = name + "_lib",
+        srcs = [rt_util.empty_file(name + "_lib.py")],
+        pyi_deps = [name + "_types"],
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [name + "_main.py"],
+        main = name + "_main.py",
+        deps = [name + "_lib"],
+    )
+    analysis_test(
+        name = name,
+        impl = _test_pyi_deps_in_runfiles_when_flag_enabled_impl,
+        target = name + "_subject",
+        config_settings = {
+            labels.PYI_DEPS_TO_RUNFILES: "yes",
+        },
+    )
+
+def _test_pyi_deps_in_runfiles_when_flag_enabled_impl(env, target):
+    target = env.expect.that_target(target)
+    target.runfiles().contains_at_least([
+        "{workspace}/{package}/{test_name}_main.py",
+        "{workspace}/{package}/{test_name}_lib.py",
+        "{workspace}/{package}/{test_name}_type_stub.py",
+    ])
+
+_tests.append(_test_pyi_deps_in_runfiles_when_flag_enabled)
+
+def _test_pyi_deps_not_in_runfiles(name, config):
+    rt_util.helper_target(
+        py_library,
+        name = name + "_types",
+        srcs = [rt_util.empty_file(name + "_type_stub.py")],
+    )
+    rt_util.helper_target(
+        py_library,
+        name = name + "_lib",
+        srcs = [rt_util.empty_file(name + "_lib.py")],
+        pyi_deps = [name + "_types"],
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [name + "_main.py"],
+        main = name + "_main.py",
+        deps = [name + "_lib"],
+    )
+    analysis_test(
+        name = name,
+        impl = _test_pyi_deps_not_in_runfiles_impl,
+        target = name + "_subject",
+    )
+
+def _test_pyi_deps_not_in_runfiles_impl(env, target):
+    target = env.expect.that_target(target)
+    target.runfiles().contains_at_least([
+        "{workspace}/{package}/{test_name}_main.py",
+        "{workspace}/{package}/{test_name}_lib.py",
+    ])
+    target.runfiles().not_contains(
+        "{workspace}/{package}/{test_name}_type_stub.py",
+    )
+
+_tests.append(_test_pyi_deps_not_in_runfiles)
+
+def _test_pyi_deps_not_in_runfiles_opt_mode(name, config):
+    rt_util.helper_target(
+        py_library,
+        name = name + "_types",
+        srcs = [rt_util.empty_file(name + "_type_stub.py")],
+    )
+    rt_util.helper_target(
+        py_library,
+        name = name + "_lib",
+        srcs = [rt_util.empty_file(name + "_lib.py")],
+        pyi_deps = [name + "_types"],
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [name + "_main.py"],
+        main = name + "_main.py",
+        deps = [name + "_lib"],
+    )
+    analysis_test(
+        name = name,
+        impl = _test_pyi_deps_not_in_runfiles_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:compilation_mode": "opt",
+        },
+    )
+
+_tests.append(_test_pyi_deps_not_in_runfiles_opt_mode)
+
+def _test_pyi_deps_not_in_runfiles_when_flag_disabled(name, config):
+    rt_util.helper_target(
+        py_library,
+        name = name + "_types",
+        srcs = [rt_util.empty_file(name + "_type_stub.py")],
+    )
+    rt_util.helper_target(
+        py_library,
+        name = name + "_lib",
+        srcs = [rt_util.empty_file(name + "_lib.py")],
+        pyi_deps = [name + "_types"],
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [name + "_main.py"],
+        main = name + "_main.py",
+        deps = [name + "_lib"],
+    )
+    analysis_test(
+        name = name,
+        impl = _test_pyi_deps_not_in_runfiles_impl,
+        target = name + "_subject",
+        config_settings = {
+            labels.PYI_DEPS_TO_RUNFILES: "no",
+        },
+    )
+
+_tests.append(_test_pyi_deps_not_in_runfiles_when_flag_disabled)
+
+def _stamp_test_subject(name, config, *, stamp):
+    native.config_setting(
+        name = name + "_stamp_enabled",
+        values = {"stamp": "1"},
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [rt_util.empty_file(name + "_subject.py")],
+        data = select({
+            ":" + name + "_stamp_enabled": [rt_util.empty_file(name + "_stamp_on.txt")],
+            "//conditions:default": [rt_util.empty_file(name + "_stamp_off.txt")],
+        }),
+        stamp = stamp,
+    )
+
+def _test_stamp_disabled_keeps_deps_config(name, config):
+    _stamp_test_subject(name, config, stamp = 0)
+    analysis_test(
+        name = name,
+        impl = _test_stamp_disabled_keeps_deps_config_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:stamp": True,
+        },
+    )
+
+def _test_stamp_disabled_keeps_deps_config_impl(env, target):
+    target = env.expect.that_target(target)
+    target.runfiles().contains_predicate(
+        matching.str_endswith(target.meta.format_str("/{test_name}_stamp_on.txt")),
+    )
+    target.runfiles().not_contains("{workspace}/volatile-status.txt")
+    target.runfiles().not_contains("{workspace}/stable-status.txt")
+
+_tests.append(_test_stamp_disabled_keeps_deps_config)
+
+def _test_stamp_enabled_keeps_deps_config(name, config):
+    _stamp_test_subject(name, config, stamp = 1)
+    analysis_test(
+        name = name,
+        impl = _test_stamp_enabled_keeps_deps_config_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:stamp": False,
+        },
+    )
+
+def _test_stamp_enabled_keeps_deps_config_impl(env, target):
+    target = env.expect.that_target(target)
+    target.runfiles().contains_predicate(
+        matching.str_endswith(target.meta.format_str("/{test_name}_stamp_off.txt")),
+    )
+    target.runfiles().contains_at_least([
+        "{workspace}/volatile-status.txt",
+        "{workspace}/stable-status.txt",
+    ])
+
+_tests.append(_test_stamp_enabled_keeps_deps_config)
+
+def _test_stamp_auto_with_stamp_flag(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [rt_util.empty_file(name + "_subject.py")],
+        stamp = -1,
+    )
+    analysis_test(
+        name = name,
+        impl = _test_stamp_auto_with_stamp_flag_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:stamp": True,
+        },
+    )
+
+def _test_stamp_auto_with_stamp_flag_impl(env, target):
+    target = env.expect.that_target(target)
+    target.runfiles().contains_at_least([
+        "{workspace}/volatile-status.txt",
+        "{workspace}/stable-status.txt",
+    ])
+
+_tests.append(_test_stamp_auto_with_stamp_flag)
+
+def _test_stamp_auto_without_stamp_flag(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [rt_util.empty_file(name + "_subject.py")],
+        stamp = -1,
+    )
+    analysis_test(
+        name = name,
+        impl = _test_stamp_auto_without_stamp_flag_impl,
+        target = name + "_subject",
+        config_settings = {
+            "//command_line_option:stamp": False,
+        },
+    )
+
+def _test_stamp_auto_without_stamp_flag_impl(env, target):
+    target = env.expect.that_target(target)
+    target.runfiles().not_contains("{workspace}/volatile-status.txt")
+    target.runfiles().not_contains("{workspace}/stable-status.txt")
+
+_tests.append(_test_stamp_auto_without_stamp_flag)
 
 def _test_venv_output_prefix_with_path_separators(name, config):
     rt_util.helper_target(
@@ -557,6 +1131,29 @@ def _test_venv_output_prefix_with_path_separators_impl(env, targets):
         target.runfiles().contains_predicate(matching.str_matches(venv_file))
 
 _tests.append(_test_venv_output_prefix_with_path_separators)
+
+def _test_venv_runfiles(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = [name + "_main.py"],
+        main = name + "_main.py",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_venv_runfiles_impl,
+        target = name + "_subject",
+    )
+
+def _test_venv_runfiles_impl(env, target):
+    venv_runfiles = env.expect.that_target(target).provider(
+        PyExecutableInfo,
+        factory = PyExecutableInfoSubject.new,
+    ).venv_runfiles()
+    venv_runfiles.contains_predicate(matching.str_matches("*_subject.venv/*site-packages/bazel.pth"))
+    venv_runfiles.not_contains_predicate(matching.str_endswith("_main.py"))
+
+_tests.append(_test_venv_runfiles)
 
 def _test_windows_target_with_path_separators(name, config):
     rt_util.helper_target(

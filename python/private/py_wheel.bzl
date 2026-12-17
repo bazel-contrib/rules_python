@@ -14,13 +14,22 @@
 
 "Implementation of py_wheel rule"
 
+load("@pypackaging.bzl", "pypackaging")
+load(
+    "//python/private/toolchains:shrubbery_toolchain.bzl",
+    "get_shrubbery_tool",
+)
 load(":attributes.bzl", "CONFIG_SETTINGS_ATTR", "apply_config_settings_attr")
 load(":py_info.bzl", "PyInfo")
 load(":py_package.bzl", "py_package_lib")
 load(":rule_builders.bzl", "ruleb")
 load(":stamp_impl.bzl", "is_stamping_enabled")
+load(
+    ":toolchain_types.bzl",
+    "SHRUBBERY_TOOLCHAIN_TYPE",
+    "TARGET_TOOLCHAIN_TYPE",
+)
 load(":transition_labels.bzl", "TRANSITION_LABELS")
-load(":version.bzl", "version")
 
 PyWheelInfo = provider(
     doc = "Information about a wheel produced by `py_wheel`",
@@ -36,7 +45,17 @@ PyWheelInfo = provider(
 _distribution_attrs = {
     "abi": attr.string(
         default = "none",
-        doc = "Python ABI tag. 'none' for pure-Python wheels.",
+        doc = """
+Python ABI tag. 'none' for pure-Python wheels.
+
+Supports make variables, e.g. `abi = "$(PY_WHEEL_ABI_TAG)"`. See
+{rule}`py_runtime_pair` for variables provided by the Python toolchain.
+
+:::{versionchanged} 2.5.0
+Python toolchain make variables (such as `$(PY_WHEEL_ABI_TAG)`) are available by
+default.
+:::
+""",
     ),
     "compress": attr.bool(
         default = True,
@@ -59,7 +78,7 @@ For the available keys, see <https://bazel.build/docs/user-manual#workspace-stat
     ),
     "platform": attr.string(
         default = "any",
-        doc = """\
+        doc = """
 Supported platform. Use 'any' for pure-Python wheel.
 
 If you have included platform-specific data, such as a .pyd or .so
@@ -75,11 +94,27 @@ platform = select({
     "//platforms:linux_x86_64": "manylinux2014_x86_64",
 })
 `
+
+Supports make variables.
+
+:::{versionchanged} 2.5.0
+Supports make variables.
+:::
 """,
     ),
     "python_tag": attr.string(
         default = "py3",
-        doc = "Supported Python version(s), eg `py3`, `cp35.cp36`, etc",
+        doc = """
+Supported Python version(s), eg `py3`, `cp35.cp36`, etc.
+
+Supports make variables, e.g. `python_tag = "$(PY_WHEEL_PYTHON_TAG)"`. See
+{rule}`py_runtime_pair` for variables provided by the Python toolchain.
+
+:::{versionchanged} 2.5.0
+Python toolchain make variables (such as `$(PY_WHEEL_PYTHON_TAG)`) are available
+by default.
+:::
+""",
     ),
     "stamp": attr.int(
         doc = """\
@@ -113,6 +148,10 @@ For example:
 
 Note that Bazel's output filename cannot include the stamp information, as outputs must be known
 during the analysis phase and the stamp data is available only during the action execution.
+
+For the same reason a version with stamp format strings is used in the output filename as it is
+written, without the PEP 440 normalization. The version in the wheel and in the name of the
+wheel that the `.dist` target creates is normalized after stamping.
 
 The [`py_wheel`](#py_wheel) macro produces a `.dist`-suffix target which creates a
 `dist/` folder containing the wheel with the stamped name, suitable for publishing.
@@ -178,9 +217,9 @@ This prefix will be prepended **after** the paths are first stripped of the pref
 specified in `strip_path_prefixes`.
 
 For example:
-+ `"foo/" will prepend to `"bar/baz/file.py"` as `"foo/bar/baz/file.py"`
-+ `"foo_" will prepend to `"bar/baz/file.py"` as `"foo_bar/baz/file.py"`
-+ `stripping ["bar/"] and adding "foo/" will change `"bar/baz/file.py"` to `"foo/baz/file.py"`
++ `"foo/"` will prepend to `"bar/baz/file.py"` as `"foo/bar/baz/file.py"`
++ `"foo_"` will prepend to `"bar/baz/file.py"` as `"foo_bar/baz/file.py"`
++ stripping `["bar/"]` and adding `"foo/"` will change `"bar/baz/file.py"` to `"foo/baz/file.py"`
 
 :::{versionadded} 2.0.0
 The {attr}`add_path_prefix` attribute was added.
@@ -257,9 +296,16 @@ be moved under that directory.
                'e.g `{{"Bug Tracker": "http://bitbucket.org/tarek/distribute/issues/"}}`'),
     ),
     "python_requires": attr.string(
-        doc = (
-            "Python versions required by this distribution, e.g. '>=3.5,<3.7'"
-        ),
+        doc = """
+Python versions required by this distribution, e.g. '>=3.5,<3.7'.
+
+Supports make variables, e.g. `python_requires = "==$(PY_MAJOR_DOT_MINOR).*"`.
+See {rule}`py_runtime_pair` for variables provided by the Python toolchain.
+
+:::{versionchanged} 2.5.0
+Supports make variables.
+:::
+""",
         default = "",
     ),
     "strip_path_prefixes": attr.string_list(
@@ -347,6 +393,26 @@ def _escape_filename_segment(segment):
             escaped += "_"
     return escaped
 
+def _normalize_version(version_str):
+    """Normalize the version as per PEP 440.
+
+    A version with the stamping placeholders, e.g. `{BUILD_TIMESTAMP}`, is
+    left as it is, because what the placeholders expand to is only known when
+    the wheel is built. The tool that builds the wheel normalizes the version
+    after stamping and writes the real file name to the name file.
+
+    Args:
+        version_str: {type}`str` the version, which may have placeholders.
+
+    Returns:
+        {type}`str` the normalized version, or `version_str` if it has
+        placeholders.
+    """
+    if "{" in version_str:
+        return version_str
+
+    return pypackaging.version.to_string(pypackaging.version.parse(version_str))
+
 def _replace_make_variables(flag, ctx):
     """Replace $(VERSION) etc make variables in flag"""
     if "$" in flag:
@@ -360,15 +426,17 @@ def _input_file_to_arg(input_file):
 
 def _py_wheel_impl(ctx):
     abi = _replace_make_variables(ctx.attr.abi, ctx)
+    platform = _replace_make_variables(ctx.attr.platform, ctx)
+    python_requires = _replace_make_variables(ctx.attr.python_requires, ctx)
     python_tag = _replace_make_variables(ctx.attr.python_tag, ctx)
     version_str = _replace_make_variables(ctx.attr.version, ctx)
 
     filename_segments = [
         _escape_filename_distribution_name(ctx.attr.distribution),
-        version.normalize(version_str),
+        _normalize_version(version_str),
         _escape_filename_segment(python_tag),
         _escape_filename_segment(abi),
-        _escape_filename_segment(ctx.attr.platform),
+        _escape_filename_segment(platform),
     ]
 
     outfile = ctx.actions.declare_file("-".join(filename_segments) + ".whl")
@@ -402,7 +470,7 @@ def _py_wheel_impl(ctx):
     args.add("--version", version_str)
     args.add("--python_tag", python_tag)
     args.add("--abi", abi)
-    args.add("--platform", ctx.attr.platform)
+    args.add("--platform", platform)
     args.add("--out", outfile)
     args.add("--name_file", name_file)
     args.add_all(ctx.attr.strip_path_prefixes, format_each = "--strip_path_prefix=%s")
@@ -450,8 +518,8 @@ def _py_wheel_impl(ctx):
     for c in ctx.attr.classifiers:
         metadata_contents.append("Classifier: %s" % c)
 
-    if ctx.attr.python_requires:
-        metadata_contents.append("Requires-Python: %s" % ctx.attr.python_requires)
+    if python_requires:
+        metadata_contents.append("Requires-Python: %s" % python_requires)
 
     if ctx.attr.requires and ctx.attr.requires_file:
         fail("`requires` and `requires_file` are mutually exclusive. Please update {}".format(ctx.label))
@@ -575,12 +643,16 @@ def _py_wheel_impl(ctx):
                 final_filename + ";" + file.path,
             )
 
+    tool = get_shrubbery_tool(ctx, "wheelmaker", ctx.attr._wheelmaker)
+    prefix_args = ctx.actions.args()
+    prefix_args.add_all(tool.prefix_args)
     ctx.actions.run(
         mnemonic = "PyWheel",
         inputs = depset(direct = other_inputs, transitive = [inputs_to_package]),
         outputs = [outfile, name_file],
-        arguments = [args],
-        executable = ctx.executable._wheelmaker,
+        arguments = [prefix_args, args],
+        executable = tool.executable[DefaultInfo].files_to_run,
+        toolchain = tool.toolchain,
         # The default shell env is used to better support toolchains that look
         # up python at runtime using PATH.
         use_default_shell_env = True,
@@ -640,7 +712,7 @@ def _transition_wheel_impl(settings, attr):
 
 py_wheel = ruleb.Rule(
     implementation = py_wheel_lib.implementation,
-    doc = """\
+    doc = """
 Internal rule used by the [py_wheel macro](#py_wheel).
 
 These intentionally have the same name to avoid sharp edges with Bazel macros.
@@ -653,4 +725,8 @@ in the way they expect.
         inputs = TRANSITION_LABELS,
         outputs = TRANSITION_LABELS,
     ),
+    toolchains = [
+        ruleb.ToolchainType(TARGET_TOOLCHAIN_TYPE, mandatory = False),
+        ruleb.ToolchainType(SHRUBBERY_TOOLCHAIN_TYPE, mandatory = False),
+    ],
 ).build()
