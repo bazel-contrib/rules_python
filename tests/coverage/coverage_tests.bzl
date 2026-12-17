@@ -137,8 +137,12 @@ def _test_runtime_coverage_tool_takes_precedence(name):
         impl = _test_runtime_coverage_tool_takes_precedence_impl,
         python_version = _TOOLCHAIN_COVERAGE_VERSION,
         extra_config_settings = {
+            # Setting this replaces the toolchains from the command line, so
+            # include a C++ toolchain, which e.g. the RBE CI jobs register
+            # that way.
             "//command_line_option:extra_toolchains": [
                 str(native.package_relative_label(name + "_toolchain")),
+                CC_TOOLCHAIN,
             ],
         },
     )
