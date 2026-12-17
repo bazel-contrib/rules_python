@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Unit tests for analyze_ci_failure.py."""
 
+import io
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import analyze_ci_failure
 
@@ -148,6 +152,30 @@ class AnalyzeCiFailureTest(unittest.TestCase):
                 _, plan = self._classify_log(log_text)
                 self.assertIn(_CODE_BANNER, plan)
                 self.assertNotIn(_FLAKE_BANNER, plan)
+
+    @mock.patch.object(subprocess, "run", autospec=True)
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_send_message_prints_without_agentapi(
+        self, mock_which: mock.MagicMock, mock_run: mock.MagicMock
+    ) -> None:
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            sent = analyze_ci_failure.send_message("conv", "Title", "Body")
+        self.assertFalse(sent)
+        mock_which.assert_called_once_with("agentapi")
+        mock_run.assert_not_called()
+        self.assertEqual(stdout.getvalue(), "=== Title ===\nBody\n")
+
+    @mock.patch.object(subprocess, "run", autospec=True)
+    @mock.patch.object(shutil, "which", autospec=True, return_value="/usr/bin/agentapi")
+    def test_send_message_uses_agentapi(
+        self, mock_which: mock.MagicMock, mock_run: mock.MagicMock
+    ) -> None:
+        mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
+        sent = analyze_ci_failure.send_message("conv", "Title", "Body")
+        self.assertTrue(sent)
+        mock_run.assert_called_once_with(
+            ["agentapi", "send-message", "--title=Title", "conv", "Body"]
+        )
 
 
 if __name__ == "__main__":

@@ -235,27 +235,15 @@ def _populate_scratch_bin_dir(
     build_python: str,
     bin_dirs: list[Path],
     python_paths: list[str],
-    *,
-    is_windows: bool | None = None,
 ) -> None:
     """Create a tool bin directory containing python3/python and build_deps console scripts."""
     scratch_bin_dir.mkdir(parents=True, exist_ok=True)
     build_py_abs = Path(build_python).absolute()
-    if is_windows is None:
-        is_windows = sys.platform == "win32"
 
-    alias_names = (
-        ("python.exe", "pythonw.exe", "python3.exe", "python", "python3")
-        if is_windows
-        else ("python3", "python")
-    )
-    for link_name in alias_names:
+    for link_name in ("python3", "python"):
         dest = scratch_bin_dir / link_name
         if not dest.exists() and not dest.is_symlink():
-            try:
-                dest.symlink_to(build_py_abs)
-            except OSError:
-                shutil.copy2(build_py_abs, dest)
+            dest.symlink_to(build_py_abs)
 
     for bd_abs in bin_dirs:
         for item in sorted(bd_abs.iterdir()):
@@ -265,64 +253,31 @@ def _populate_scratch_bin_dir(
             if dest.exists():
                 continue
             shutil.copy2(item, dest)
-            # Avoid external `dirname` in copied POSIX shell launchers when PATH
-            # is restricted under a hermetic C++ toolchain. Read only a bounded
-            # first line so large compiled binaries (e.g. cmake, ninja) are skipped.
-            if not is_windows:
-                try:
-                    with open(dest, "rb") as f:
-                        first_line = f.readline(128).rstrip()
-                except OSError:
-                    first_line = b""
-                if first_line.startswith(b"#!") and first_line.endswith(
-                    (b"/sh", b" sh", b"/bash", b" bash")
-                ):
-                    raw = dest.read_bytes()
-                    if b'$(dirname "$0")' in raw:
-                        dest.write_bytes(raw.replace(b'$(dirname "$0")', b"${0%/*}"))
             os.chmod(dest, os.stat(dest).st_mode | 0o755)
 
     for dist in importlib.metadata.distributions(path=python_paths):
         for ep in dist.entry_points:
             if ep.group not in ("console_scripts", "gui_scripts"):
                 continue
+            dest = scratch_bin_dir / ep.name
+            if dest.exists():
+                continue
             module_name, sep, attr_name = (
                 ep.value.partition("[")[0].strip().partition(":")
             )
             if not sep or not module_name or not attr_name:
                 continue
-            if is_windows:
-                # Note: CreateProcess only appends .exe, so subprocess.run(["tool"])
-                # without shell=True will not find .bat launchers.
-                bat_dest = scratch_bin_dir / f"{ep.name}.bat"
-                py_dest = scratch_bin_dir / f"{ep.name}-script.py"
-                if bat_dest.exists():
-                    continue
-                with open(py_dest, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(
-                        f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
-                        "if __name__ == '__main__':\n"
-                        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
-                        f"    sys.exit({attr_name.strip()}())\n"
-                    )
-                with open(bat_dest, "w", encoding="utf-8", newline="\r\n") as f:
-                    escaped_py = str(build_py_abs).replace("%", "%%")
-                    f.write(f'@echo off\n"{escaped_py}" "%~dpn0-script.py" %*\n')
-            else:
-                dest = scratch_bin_dir / ep.name
-                if dest.exists():
-                    continue
-                with open(dest, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(
-                        "#!/bin/sh\n"
-                        f"'''exec' {shlex.quote(str(build_py_abs))} \"$0\" \"$@\"\n"
-                        "' '''\n"
-                        f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
-                        "if __name__ == '__main__':\n"
-                        "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
-                        f"    sys.exit({attr_name.strip()}())\n"
-                    )
-                os.chmod(dest, 0o755)
+            with open(dest, "w", encoding="utf-8", newline="\n") as f:
+                f.write(
+                    "#!/bin/sh\n"
+                    f"'''exec' {shlex.quote(str(build_py_abs))} \"$0\" \"$@\"\n"
+                    "' '''\n"
+                    f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
+                    "if __name__ == '__main__':\n"
+                    "    sys.argv[0] = re.sub(r'(-script\\.pyw|\\.exe)?$', '', sys.argv[0])\n"
+                    f"    sys.exit({attr_name.strip()}())\n"
+                )
+            os.chmod(dest, 0o755)
 
 
 def _get_macos_sysroot_cflag() -> str:
@@ -349,52 +304,34 @@ def _resolve_tool(prefix: Path, raw: str) -> str:
     return str(candidate) if candidate.exists() else raw
 
 
+def _absolutize_operand(prefix: Path, rel: str) -> str | None:
+    """Return the absolute path for an existing execroot-relative operand, or None."""
+    if rel and not os.path.isabs(rel) and (prefix / rel).exists():
+        return str((prefix / rel).absolute())
+    return None
+
+
 def _absolutize_flag(prefix: Path, flag: str) -> str:
     """Turn execroot-relative paths in a compiler/linker flag into absolute paths."""
+    if flag.startswith(("-D", "-U")):
+        return flag
     if flag.startswith("-Wl,"):
         parts = flag[4:].split(",")
-        new_parts = []
-        for p in parts:
-            if (
-                p.startswith("-L")
-                and len(p) > 2
-                and not os.path.isabs(p[2:])
-                and (prefix / p[2:]).exists()
-            ):
-                new_parts.append("-L" + str((prefix / p[2:]).absolute()))
-            elif p.startswith("-") and "=" in p:
-                key, _, rel = p.partition("=")
-                if "/" in rel and not os.path.isabs(rel) and (prefix / rel).exists():
-                    new_parts.append(f"{key}={str((prefix / rel).absolute())}")
-                else:
-                    new_parts.append(p)
-            elif (
-                p
-                and not p.startswith("-")
-                and not os.path.isabs(p)
-                and (prefix / p).exists()
-            ):
-                new_parts.append(str((prefix / p).absolute()))
-            else:
-                new_parts.append(p)
-        return "-Wl," + ",".join(new_parts)
+        return "-Wl," + ",".join(_absolutize_flag(prefix, p) for p in parts)
     for opt in ("--sysroot=", "-resource-dir=", "-isystem", "-I", "-L", "-B"):
         if flag.startswith(opt) and len(flag) > len(opt):
-            rel = flag[len(opt) :]
-            if not os.path.isabs(rel) and (prefix / rel).exists():
-                return opt + str((prefix / rel).absolute())
-            return flag
+            resolved = _absolutize_operand(prefix, flag[len(opt) :])
+            return opt + resolved if resolved is not None else flag
     if flag.startswith("-") and "=" in flag:
         key, _, rel = flag.partition("=")
-        if "/" in rel and not os.path.isabs(rel) and (prefix / rel).exists():
-            return f"{key}={str((prefix / rel).absolute())}"
-    if (
-        flag
-        and not flag.startswith("-")
-        and not os.path.isabs(flag)
-        and (prefix / flag).exists()
-    ):
-        return str((prefix / flag).absolute())
+        if "/" in rel:
+            resolved = _absolutize_operand(prefix, rel)
+            if resolved is not None:
+                return f"{key}={resolved}"
+    if flag and not flag.startswith("-"):
+        resolved = _absolutize_operand(prefix, flag)
+        if resolved is not None:
+            return resolved
     return flag
 
 
@@ -442,8 +379,13 @@ def _validate_built_wheel(
         )
 
 
-def _sanitize_compile_flags(flags: list[str], ldflags: list[str]) -> list[str]:
-    """Prefer the link-action resource-dir when present."""
+def _use_link_resource_dir(flags: list[str], ldflags: list[str]) -> list[str]:
+    """Replace compile -resource-dir with the link action's value when present.
+
+    Some hermetic LLVM toolchains (e.g. toolchains_llvm) emit a different
+    `-resource-dir=` on compile actions than on dynamic-link actions; using
+    the link action's value keeps compile and link flags consistent.
+    """
     link_resource_dirs = [f for f in ldflags if f.startswith("-resource-dir=")]
     if not link_resource_dirs:
         return list(flags)
@@ -637,11 +579,10 @@ def main() -> None:
             env["AR"] = ar_bin
         if not is_cross and args.sysroot:
             sysroot_abs = _resolve_tool(prefix, args.sysroot)
+            quoted_sysroot = shlex.quote(f"--sysroot={sysroot_abs}")
             for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
                 env[var] = (
-                    f"{env[var]} --sysroot={sysroot_abs}"
-                    if env.get(var)
-                    else f"--sysroot={sysroot_abs}"
+                    f"{env[var]} {quoted_sysroot}" if env.get(var) else quoted_sysroot
                 )
 
         # Because pip wheel runs with cwd=sdist_root (`scratch_dir/src/...`)
@@ -650,8 +591,8 @@ def main() -> None:
         # paths (`prefix / ...`).
         if not is_cross:
             for var, raw_flags in (
-                ("CFLAGS", _sanitize_compile_flags(args.cflags, args.ldflags)),
-                ("CXXFLAGS", _sanitize_compile_flags(args.cxxflags, args.ldflags)),
+                ("CFLAGS", _use_link_resource_dir(args.cflags, args.ldflags)),
+                ("CXXFLAGS", _use_link_resource_dir(args.cxxflags, args.ldflags)),
                 ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
             ):
                 if raw_flags:
@@ -685,13 +626,6 @@ def main() -> None:
 
         env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
         path_entries = [str(scratch_bin_dir)]
-        if sys.platform == "win32":
-            # Ensure Windows DLL loader can find runtime DLLs (python3*.dll,
-            # vcruntime*.dll) if interpreter aliases were copied rather than
-            # symlinked into scratch_bin_dir.
-            build_py_dir = str(Path(build_python).absolute().parent)
-            if build_py_dir not in path_entries:
-                path_entries.append(build_py_dir)
         for tool_bin in (cc_bin, cxx_bin, ar_bin):
             if tool_bin and os.path.isabs(tool_bin):
                 tool_dir = str(Path(tool_bin).parent)
