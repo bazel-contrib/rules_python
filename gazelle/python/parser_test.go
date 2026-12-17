@@ -84,7 +84,7 @@ func TestParseIncludePytestConftestAnnotations(t *testing.T) {
 				filenames.Add(filename)
 			}
 
-			parser := newPython3Parser(repoRoot, "pkg", func(string) bool { return false })
+			parser := newPython3Parser(repoRoot, "pkg", func(string) bool { return false }, false)
 			_, _, annotations, err := parser.parse(pyTestKind, "tests", filenames)
 			if test.expectErr != "" {
 				assert.EqualError(t, err, test.expectErr)

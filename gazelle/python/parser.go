@@ -40,6 +40,7 @@ type python3Parser struct {
 	// The function that determines if a dependency is ignored from a Gazelle
 	// directive. It's the signature of pythonconfig.Config.IgnoresDependency.
 	ignoresDependency func(dep string) bool
+	perFileGeneration bool
 }
 
 // newPython3Parser constructs a new python3Parser.
@@ -47,11 +48,13 @@ func newPython3Parser(
 	repoRoot string,
 	relPackagePath string,
 	ignoresDependency func(dep string) bool,
+	perFileGeneration bool,
 ) *python3Parser {
 	return &python3Parser{
 		repoRoot:          repoRoot,
 		relPackagePath:    relPackagePath,
 		ignoresDependency: ignoresDependency,
+		perFileGeneration: perFileGeneration,
 	}
 }
 
@@ -92,14 +95,30 @@ func (p *python3Parser) parse(
 	allAnnotations.ignore = make(map[string]struct{})
 	var includeConftestFiles, excludeConftestFiles []string
 	for res := range chRes {
-		if res.HasMain {
-			mainModules[res.FileName] = treeset.NewWith(moduleComparator)
-		}
 		annotations, err := annotationsFromComments(res.Comments)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("failed to parse annotations: %w", err)
 		}
 
+		if value := annotations.includePytestConftest; targetKind == pyTestKind && value != nil {
+			allAnnotations.includePytestConftest = value
+			filename := filepath.ToSlash(filepath.Join(p.relPackagePath, res.FileName))
+			if *value {
+				includeConftestFiles = append(includeConftestFiles, filename)
+			} else {
+				excludeConftestFiles = append(excludeConftestFiles, filename)
+			}
+		}
+
+		// A shared entry point can import sibling tests. Inheriting its
+		// dependencies would make those tests depend on each other.
+		if targetKind == pyTestKind && p.perFileGeneration && res.FileName == pyTestEntrypointFilename {
+			continue
+		}
+
+		if res.HasMain {
+			mainModules[res.FileName] = treeset.NewWith(moduleComparator)
+		}
 		for _, m := range res.Modules {
 			// Check for ignored dependencies set via an annotation to the Python
 			// module.
@@ -119,20 +138,11 @@ func (p *python3Parser) parse(
 			}
 		}
 
-		// Collect all annotations from each file into a single annotations struct.
+		// Collect dependency annotations from each file.
 		for k, v := range annotations.ignore {
 			allAnnotations.ignore[k] = v
 		}
 		allAnnotations.includeDeps = append(allAnnotations.includeDeps, annotations.includeDeps...)
-		if value := annotations.includePytestConftest; targetKind == pyTestKind && value != nil {
-			allAnnotations.includePytestConftest = value
-			filename := filepath.ToSlash(filepath.Join(p.relPackagePath, res.FileName))
-			if *value {
-				includeConftestFiles = append(includeConftestFiles, filename)
-			} else {
-				excludeConftestFiles = append(excludeConftestFiles, filename)
-			}
-		}
 	}
 
 	if len(includeConftestFiles) > 0 && len(excludeConftestFiles) > 0 {

@@ -248,7 +248,9 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		}
 	}
 
-	parser := newPython3Parser(args.Config.RepoRoot, args.Rel, cfg.IgnoresDependency)
+	parser := newPython3Parser(
+		args.Config.RepoRoot, args.Rel, cfg.IgnoresDependency, cfg.PerFileGeneration(),
+	)
 	visibility := cfg.Visibility()
 
 	var result language.GenerateResult
