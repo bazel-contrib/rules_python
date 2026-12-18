@@ -3,6 +3,7 @@
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -80,6 +81,30 @@ _ERROR_KEYWORDS = (
         # keep-sorted end
     )
 )
+
+
+# LINT.IfChange(send_message)
+def send_message(conv_id: str, title: str, message: str) -> bool:
+    """Sends `message` to a conversation, or prints it without `agentapi`.
+
+    Args:
+        conv_id: Conversation ID to notify.
+        title: Notification title.
+        message: Notification body.
+
+    Returns:
+        True if `agentapi` delivered the message, False otherwise. Without
+        `agentapi`, the message goes to stdout for a harness watching the
+        output.
+    """
+    if shutil.which("agentapi") is None:
+        print(f"=== {title} ===\n{message}", flush=True)
+        return False
+    cmd = ["agentapi", "send-message", f"--title={title}", conv_id, message]
+    return subprocess.run(cmd).returncode == 0
+
+
+# LINT.ThenChange(//.agents/skills/monitor-ci-results/scripts/monitor_remote_ci.py:send_message)
 
 
 def fetch_log(job_name, build_id, job_id, output_path):
@@ -426,16 +451,7 @@ def main():
         f"Raw CI Log Path: `{log_path}`"
     )
 
-    res = subprocess.run(
-        [
-            "agentapi",
-            "send-message",
-            "--title=CI Failure Analysis Plan",
-            args.conv_id,
-            msg,
-        ]
-    )
-    if res.returncode != 0:
+    if not send_message(args.conv_id, "CI Failure Analysis Plan", msg):
         print(f"❌ Failed to send agentapi message. Printing plan directly:\n{plan}")
 
 

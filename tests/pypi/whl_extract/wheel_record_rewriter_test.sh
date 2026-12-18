@@ -6,36 +6,11 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 run_raw() {
-  case "$REWRITER" in
-    *.ps1)
-      powershell.exe -ExecutionPolicy Bypass -NoProfile -File "$REWRITER" "$@"
-      ;;
-    *)
-      "$REWRITER" "$@"
-      ;;
-  esac
+  "$REWRITER" "$@"
 }
 
 run_rewriter() {
-  case "$REWRITER" in
-    *.ps1)
-      in_file="$1"
-      out_file="$2"
-      platform_type="$3"
-      data_dir="$4"
-      shift 4
-      if command -v cygpath >/dev/null 2>&1; then
-        in_file="$(cygpath -w "$in_file")"
-        out_file="$(cygpath -w "$out_file")"
-      fi
-      powershell.exe -ExecutionPolicy Bypass -NoProfile \
-        -File "$REWRITER" wheel_record_rewriter \
-        "$in_file" "$out_file" "$platform_type" "$data_dir" "$@"
-      ;;
-    *)
-      "$REWRITER" wheel_record_rewriter "$@"
-      ;;
-  esac
+  "$REWRITER" wheel_record_rewriter "$@"
 }
 
 INPUT="$TMP_DIR/input_RECORD"
