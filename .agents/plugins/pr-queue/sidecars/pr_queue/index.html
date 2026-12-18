@@ -301,6 +301,19 @@
       border-color: rgba(88, 166, 255, 0.3);
     }
 
+    .banner-warn {
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      border-color: rgba(210, 153, 34, 0.35);
+    }
+
+    .banner-content {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
     .summary-strip {
       display: flex;
       flex-direction: column;
@@ -635,6 +648,18 @@
       <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/state_store.py:pr_queue_config_fields) -->
     </section>
 
+    <div
+      id="refresh-status-banner"
+      class="banner banner-warn hidden"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="banner-content">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="refresh-status-text"></span>
+      </div>
+    </div>
+
     <div id="error-banner" class="banner banner-error hidden" role="alert">
       <span id="error-text"></span>
       <button id="error-dismiss-btn" type="button" class="subtle">Dismiss</button>
@@ -758,10 +783,39 @@
     }
   </script>
   <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/server.py:uptime_format) -->
+  <!-- LINT.IfChange(queue_retry_budget) -->
+  <script>
+    "use strict";
+
+    // Covers a single worst-case backend refresh (5x30s + 30s jittered backoff = 180s)
+    // plus 20s headroom. Note: concurrent refreshes from other clients serialize on
+    // `_refresh_lock`, and any shorter host-side `window.sidecar.fetch` timeout applies.
+    const QUEUE_FETCH_TIMEOUT_MS = 200000;
+  </script>
+  <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/fetch_pr_queue.py:queue_retry_budget) -->
+  <!-- LINT.IfChange(refresh_status_phases) -->
+  <script>
+    "use strict";
+
+    const REFRESH_PHASE_WAITING = "waiting";
+    const REFRESH_PHASE_RETRYING = "retrying";
+  </script>
+  <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/server.py:refresh_status_phases) -->
 
   <script>
     (function () {
       "use strict";
+
+      // Poll every 750ms only while a queue request is in flight so fast cache
+      // hits and normal refreshes (<750ms) issue zero extra status calls while
+      // multi-second retries update within a second.
+      const REFRESH_STATUS_POLL_MS = 750;
+      // Tick the local countdown at 250ms (4 Hz) so `Retrying in Ns...` stays
+      // crisp without drifting near whole-second boundaries.
+      const REFRESH_COUNTDOWN_TICK_MS = 250;
+      // Bound each lightweight loopback status poll to 5s so a stalled probe
+      // never blocks subsequent status updates or outlives a retry wait.
+      const REFRESH_STATUS_TIMEOUT_MS = 5000;
 
       const state = {
         config: null,
@@ -770,6 +824,7 @@
         launchingPr: null,
         reviewOptions: {},
         lookupSeq: 0,
+        refreshRetryState: null,
         serverPid: 0,
         serverUptimeBaseSec: null,
         serverUptimeSyncedMs: 0,
@@ -798,6 +853,8 @@
         cfgExclApproved: document.getElementById("cfg-excl-approved"),
         cfgExclAuthored: document.getElementById("cfg-excl-authored"),
         cfgExclDrafts: document.getElementById("cfg-excl-drafts"),
+        refreshStatusBanner: document.getElementById("refresh-status-banner"),
+        refreshStatusText: document.getElementById("refresh-status-text"),
         errorBanner: document.getElementById("error-banner"),
         errorText: document.getElementById("error-text"),
         errorDismissBtn: document.getElementById("error-dismiss-btn"),
@@ -815,7 +872,7 @@
 
       async function apiFetch(relPath, options = {}) {
         const cleanPath = relPath.replace(/^\//, "");
-        // Exceeds backend 3x30s gh retry budget plus jittered backoff (~92s).
+        // Exceeds default 3x30s gh retry budget plus jittered backoff (~92s).
         const timeoutMs = options.timeoutMs ?? 100000;
         const { timeoutMs: _ignored, ...fetchOpts } = options;
         const runner =
@@ -1462,21 +1519,167 @@
         }
       }
 
+      function renderRefreshRetryStatus(refresh) {
+        const info = state.refreshRetryState;
+        const active =
+          state.loading &&
+          info &&
+          (info.phase === REFRESH_PHASE_WAITING ||
+            info.phase === REFRESH_PHASE_RETRYING);
+        if (!active) {
+          el.refreshStatusBanner.classList.add("hidden");
+          el.refreshStatusText.textContent = "";
+          if (state.loading) {
+            el.refreshBtn.textContent = refresh ? "Refreshing..." : "Loading...";
+          }
+          return;
+        }
+        const target = info.target || "PR queue";
+        const hasCounts = info.maxAttempts > 0 && info.attempt > 0;
+        let btnText = "Retrying...";
+        let bannerText = `Retrying ${target}...`;
+        if (info.phase === REFRESH_PHASE_WAITING) {
+          const remainingSec = Math.max(
+            0,
+            Math.ceil((info.retryUntilMs - Date.now()) / 1000)
+          );
+          const nextAttempt = hasCounts
+            ? Math.min(info.maxAttempts, info.attempt + 1)
+            : 0;
+          const nextLabel = hasCounts ? ` ${nextAttempt}/${info.maxAttempts}` : "";
+          const attemptLabel = hasCounts
+            ? `attempt ${info.attempt}/${info.maxAttempts}`
+            : "retry";
+          const detail = info.error ? `: ${info.error}` : "";
+          if (remainingSec > 0) {
+            btnText = `Retry${nextLabel} (${remainingSec}s)...`;
+            bannerText =
+              `Fetching ${target} failed (${attemptLabel}${detail}). ` +
+              `Retrying in ${remainingSec}s...`;
+          } else {
+            btnText = `Retrying${nextLabel}...`;
+            bannerText = hasCounts
+              ? `Retrying ${target} (attempt ${nextAttempt}/${info.maxAttempts})...`
+              : `Retrying ${target}...`;
+          }
+        } else if (hasCounts) {
+          btnText = `Retrying ${info.attempt}/${info.maxAttempts}...`;
+          bannerText =
+            `Retrying ${target} (attempt ${info.attempt}/${info.maxAttempts})...`;
+        }
+        el.refreshBtn.textContent = btnText;
+        el.refreshStatusText.textContent = bannerText;
+        el.refreshStatusBanner.classList.remove("hidden");
+      }
+
+      function startRefreshStatusPolling(refresh) {
+        let stopped = false;
+        let pollTimer = null;
+        let tickTimer = null;
+
+        const syncCountdownTimer = () => {
+          const info = state.refreshRetryState;
+          const shouldTick =
+            !stopped &&
+            info &&
+            info.phase === REFRESH_PHASE_WAITING &&
+            info.retryUntilMs > Date.now();
+          if (shouldTick && tickTimer === null) {
+            tickTimer = setTimeout(() => {
+              tickTimer = null;
+              if (stopped) return;
+              renderRefreshRetryStatus(refresh);
+              syncCountdownTimer();
+            }, REFRESH_COUNTDOWN_TICK_MS);
+          } else if (!shouldTick && tickTimer !== null) {
+            clearTimeout(tickTimer);
+            tickTimer = null;
+          }
+        };
+
+        const scheduleNext = () => {
+          if (stopped) return;
+          pollTimer = setTimeout(pollOnce, REFRESH_STATUS_POLL_MS);
+        };
+
+        const pollOnce = async () => {
+          pollTimer = null;
+          if (stopped) return;
+          let status = null;
+          try {
+            status = await apiFetch("api/queue/status", {
+              timeoutMs: REFRESH_STATUS_TIMEOUT_MS,
+            });
+          } catch (err) {
+            // Keep polling; the main queue request surfaces fatal failures.
+            console.debug("Refresh status poll failed:", err);
+            scheduleNext();
+            return;
+          }
+          if (stopped) return;
+          if (
+            status.in_progress &&
+            (status.phase === REFRESH_PHASE_WAITING ||
+              status.phase === REFRESH_PHASE_RETRYING)
+          ) {
+            const retryInSec =
+              typeof status.retry_in_seconds === "number" &&
+              status.retry_in_seconds > 0
+                ? status.retry_in_seconds
+                : 0;
+            state.refreshRetryState = {
+              phase: status.phase,
+              attempt: asSafeInt(status.attempt),
+              maxAttempts: asSafeInt(status.max_attempts),
+              target: typeof status.target === "string" ? status.target : "",
+              error: typeof status.error === "string" ? status.error : "",
+              retryUntilMs: Date.now() + retryInSec * 1000,
+            };
+          } else {
+            state.refreshRetryState = null;
+          }
+          renderRefreshRetryStatus(refresh);
+          syncCountdownTimer();
+          scheduleNext();
+        };
+
+        // Delay the first poll so fast cache hits and quick refreshes send zero extra calls.
+        scheduleNext();
+        return () => {
+          stopped = true;
+          if (pollTimer !== null) {
+            clearTimeout(pollTimer);
+            pollTimer = null;
+          }
+          if (tickTimer !== null) {
+            clearTimeout(tickTimer);
+            tickTimer = null;
+          }
+        };
+      }
+
       async function loadQueue(refresh) {
         if (state.loading) return;
         state.loading = true;
+        state.refreshRetryState = null;
         el.refreshBtn.disabled = true;
-        el.refreshBtn.textContent = refresh ? "Refreshing..." : "Loading...";
+        renderRefreshRetryStatus(refresh);
         if (refresh) {
           showError("");
         }
+        const stopPolling = startRefreshStatusPolling(refresh);
         try {
-          const data = await apiFetch(`api/queue?refresh=${refresh ? "1" : "0"}`);
+          const data = await apiFetch(`api/queue?refresh=${refresh ? "1" : "0"}`, {
+            timeoutMs: QUEUE_FETCH_TIMEOUT_MS,
+          });
           renderQueue(data);
         } catch (err) {
           showError(err.message);
         } finally {
+          stopPolling();
           state.loading = false;
+          state.refreshRetryState = null;
+          renderRefreshRetryStatus(refresh);
           el.refreshBtn.disabled = false;
           el.refreshBtn.textContent = "↻ Refresh";
         }
