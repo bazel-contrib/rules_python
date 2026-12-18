@@ -21,7 +21,6 @@ unnecessary files when all that are needed are flag definitions.
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//python/private:common_labels.bzl", "labels")
 load(":env_marker_info.bzl", "EnvMarkerInfo")
-load(":flag_value.bzl", "flag_value")
 load(
     ":pep508_env.bzl",
     "os_select_map",
@@ -67,7 +66,7 @@ def _env_marker_config_impl(ctx):
     # https://peps.python.org/pep-0730/#platform
     platform_release = ctx.attr.platform_release
     if platform_release == "USE_OSX_VERSION_FLAG":
-        platform_release = flag_value(ctx.attr._pip_whl_osx_version_flag)
+        platform_release = _get_flag(ctx.attr._pip_whl_osx_version_flag)
     env["platform_release"] = platform_release
 
     # NOTE: We intentionally do not call set_missing_env_defaults() here because
@@ -86,3 +85,10 @@ _env_marker_config = rule(
         ),
     },
 )
+
+def _get_flag(t):
+    if config_common.FeatureFlagInfo in t:
+        return t[config_common.FeatureFlagInfo].value
+    if BuildSettingInfo in t:
+        return t[BuildSettingInfo].value
+    fail("Should not occur: {} does not have necessary providers")

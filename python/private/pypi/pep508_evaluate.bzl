@@ -80,8 +80,10 @@ def evaluate_prepared(marker, *, prepared, cache = None):
         {type}`bool` If the marker is compatible with the env.
     """
     if cache == None:
-        cache = {}
+        return pypackaging.markers.evaluate_prepared(
+            pypackaging.markers.parse(marker),
+            prepared,
+        )
     if marker not in cache:
         cache[marker] = pypackaging.markers.parse(marker)
-
     return pypackaging.markers.evaluate_prepared(cache[marker], prepared)

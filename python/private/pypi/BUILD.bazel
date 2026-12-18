@@ -188,17 +188,10 @@ bzl_library(
 )
 
 bzl_library(
-    name = "flag_value",
-    srcs = ["flag_value.bzl"],
-    deps = ["@bazel_skylib//rules:common_settings"],
-)
-
-bzl_library(
     name = "flags",
     srcs = ["flags.bzl"],
     deps = [
         ":env_marker_info",
-        ":flag_value",
         ":pep508_env",
         ":prepared_env_marker",
         "//python/private:common_labels",
@@ -374,7 +367,6 @@ bzl_library(
         ":hash",
         ":parse_requirements",
         ":pep508_env",
-        ":pep508_evaluate",
         ":pip_repository_attrs",
         ":pypi_repo_utils",
         ":render_pkg_aliases",
@@ -784,7 +776,6 @@ bzl_library(
     srcs = ["prepared_env_marker.bzl"],
     deps = [
         ":env_marker_info",
-        ":flag_value",
         ":pep508_env",
         ":pep508_evaluate",
         ":prepared_env_marker_info",

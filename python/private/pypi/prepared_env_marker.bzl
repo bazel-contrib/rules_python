@@ -4,7 +4,6 @@ load("@pypackaging.bzl", "pypackaging")
 load("//python/private:common_labels.bzl", "labels")
 load("//python/private:toolchain_types.bzl", "TARGET_TOOLCHAIN_TYPE")
 load(":env_marker_info.bzl", "EnvMarkerInfo")
-load(":flag_value.bzl", "flag_value")
 load(":pep508_env.bzl", "set_missing_env_defaults")
 load(":pep508_evaluate.bzl", "prepare")
 load(":prepared_env_marker_info.bzl", "PreparedEnvMarkerInfo")
@@ -15,8 +14,13 @@ def _prepared_env_marker_impl(ctx):
     runtime = ctx.toolchains[TARGET_TOOLCHAIN_TYPE].py3_runtime
 
     if "python_version" not in env:
-        if runtime.interpreter_version_info:
-            version_info = runtime.interpreter_version_info
+        version_info = runtime.interpreter_version_info
+        has_version = (
+            version_info and
+            version_info.major != None and
+            version_info.minor != None
+        )
+        if has_version:
             env["python_version"] = "{major}.{minor}".format(
                 major = version_info.major,
                 minor = version_info.minor,
@@ -24,22 +28,20 @@ def _prepared_env_marker_impl(ctx):
             full_version = pypackaging.markers.format_full_version(
                 version_info,
             )
-            env["python_full_version"] = full_version
-            env["implementation_version"] = full_version
         else:
-            env["python_version"] = flag_value(
-                ctx.attr._python_version_major_minor_flag,
-            )
-            full_version = flag_value(ctx.attr._python_full_version_flag)
-            env["python_full_version"] = full_version
-            env["implementation_version"] = full_version
+            major_minor_flag = ctx.attr._python_version_major_minor_flag
+            full_version_flag = ctx.attr._python_full_version_flag
+            feature_flag = config_common.FeatureFlagInfo
+            env["python_version"] = major_minor_flag[feature_flag].value
+            full_version = full_version_flag[feature_flag].value
+        env["python_full_version"] = full_version
+        env["implementation_version"] = full_version
 
     if "implementation_name" not in env and runtime.implementation_name:
         env["implementation_name"] = runtime.implementation_name
 
     set_missing_env_defaults(env)
     return [PreparedEnvMarkerInfo(
-        env = env,
         prepared = prepare(env),
     )]
 

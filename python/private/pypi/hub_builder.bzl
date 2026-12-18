@@ -11,7 +11,7 @@ load(":attrs.bzl", "use_isolated")
 load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "parse_requirements")
 load(":pep508_env.bzl", "env")
-load(":pep508_evaluate.bzl", "evaluate_prepared", "prepare")
+load(":pep508_evaluate.bzl", "evaluate")
 load(":python_tag.bzl", "python_tag")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
 load(":urllib.bzl", "urllib")
@@ -613,18 +613,11 @@ def _platforms(module_ctx, *, python_version, config, target_platforms):
             python_version = pypackaging.version.to_string(python_version),
         )
 
-        prepared_env = prepare(env_)
-        if values.marker and not evaluate_prepared(
-            values.marker,
-            prepared = prepared_env,
-        ):
+        if values.marker and not evaluate(values.marker, env = env_):
             continue
 
         platforms[key] = struct(
             env = env_,
-            # struct: the `env` prepared by `pep508_evaluate.prepare` for the
-            # strict evaluation of many markers.
-            prepared_env = prepared_env,
             triple = "{}_{}_{}".format(abi, values.os_name, values.arch_name),
             whl_abi_tags = [
                 v.format(

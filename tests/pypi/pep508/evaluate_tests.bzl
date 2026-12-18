@@ -15,7 +15,12 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:pep508_evaluate.bzl", "evaluate", "evaluate_prepared", "prepare")  # buildifier: disable=bzl-visibility
+load(
+    "//python/private/pypi:pep508_evaluate.bzl",
+    "evaluate",
+    "evaluate_prepared",
+    "prepare",
+)  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -32,7 +37,8 @@ def _check_evaluate(env, expr, expected, values, strict = True):
         return
 
     # The prepared env and the parsed markers from the cache give the same
-    # result.
+    # result when reused.
+    prepared = prepare(values)
     parsed_markers = {}
     for _ in range(2):
         env.expect.where(
@@ -42,7 +48,7 @@ def _check_evaluate(env, expr, expected, values, strict = True):
         ).that_bool(
             evaluate_prepared(
                 expr,
-                prepared = prepare(values),
+                prepared = prepared,
                 cache = parsed_markers,
             ),
         ).equals(expected)
@@ -243,7 +249,9 @@ def _evaluate_partial_can_be_evaluated_again(env):
         "extra == 'foo' and '\\\\' not in os_name": "\"\\\\\" not in os_name",
         "extra == 'foo' and '\\d' not in os_name": "\"\\\\d\" not in os_name",
         "extra == 'foo' and '\\n' not in os_name": "\"\\n\" not in os_name",
-        "extra == 'foo' and '\\x27\"' not in os_name": "\"'\\x22\" not in os_name",
+        "extra == 'foo' and '\\x27\"' not in os_name": (
+            "\"'\\x22\" not in os_name"
+        ),
     }.items():
         got = evaluate(input, env = {"extra": "foo"}, strict = False)
         env.expect.that_str(got).equals(want)
@@ -393,11 +401,11 @@ def _evaluate_set_values(env):
     for input, want in {
         "'dev' in dependency_groups": True,
         "'dev' not in dependency_groups": False,
-        "'test' in dependency_groups": False,
-        "'test' not in dependency_groups": True,
         "'foo' in extras": False,
         "'foo' not in extras": True,
-    }.items():  # buildifier: @unsorted-dict-items
+        "'test' in dependency_groups": False,
+        "'test' not in dependency_groups": True,
+    }.items():
         _check_evaluate(env, input, want, marker_env)
         _check_evaluate(env, input, want, marker_env, strict = False)
 

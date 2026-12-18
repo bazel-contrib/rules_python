@@ -26,7 +26,6 @@ load(":default_platforms.bzl", "default_platforms")
 load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "host_platform", "parse_requirements", "select_requirement")
 load(":pep508_env.bzl", "env")
-load(":pep508_evaluate.bzl", "prepare")
 load(":pip_repository_attrs.bzl", "ATTRS")
 load(":pypi_repo_utils.bzl", "pypi_repo_utils")
 load(":render_pkg_aliases.bzl", "render_pkg_aliases")
@@ -120,7 +119,6 @@ def _pip_repository_impl(rctx):
     platforms = PIP_PARSE_PLATFORMS
 
     marker_env = host_env(rctx, python_version = python_version)
-    prepared_marker_env = prepare(marker_env)
     parsed_python_version = pypackaging.version.parse(python_version)
     platform_defaults = default_platforms()
     requirements_by_platform = parse_requirements(
@@ -139,9 +137,6 @@ def _pip_repository_impl(rctx):
         platforms = {
             p: struct(
                 env = marker_env,
-                # struct: the `env` prepared by `pep508_evaluate.prepare` for
-                # the strict evaluation of many markers.
-                prepared_env = prepared_marker_env,
                 # The tags are used to select the wheels from the `uv.lock` file.
                 whl_abi_tags = [
                     tag.format(
