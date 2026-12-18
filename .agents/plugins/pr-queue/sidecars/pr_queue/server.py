@@ -234,6 +234,7 @@ _CAVEMAN_STOPWORDS = frozenset(
     }
 )
 _LOGGER = logging.getLogger("pr_queue.server")
+_HttpResponse = tuple[HTTPStatus, str, bytes, dict[str, str]]
 
 
 # =============================================================================
@@ -1587,6 +1588,9 @@ class PrQueueHttpServer:
         self.sidecar_token = token
         self._preload_candidates = tuple(preload_candidates)
         self._allow_unauthenticated = allow_unauthenticated
+        self._restart_scheduled = False
+        self._restart_handle: asyncio.Handle | None = None
+        self._close_task: asyncio.Task[None] | None = None
         self._server: asyncio.AbstractServer | None = None
         self.server_port: int = self._port
         self._client_tasks: set[asyncio.Task[None]] = set()
@@ -1608,23 +1612,68 @@ class PrQueueHttpServer:
         await self.start()
         assert self._server is not None  # type assert
         try:
-            async with self._server:
-                await self._server.serve_forever()
+            # Avoid `async with self._server`, which awaits `wait_closed()`
+            # before `_client_tasks` are cancelled and can hang on idle sockets.
+            await self._server.serve_forever()
         finally:
-            self._server = None
             await self.close()
 
-    async def close(self) -> None:
-        """Stops accepting connections and cancels any open client tasks."""
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
-        pending = list(self._client_tasks)
+    def _on_close_done(self, task: asyncio.Task[None]) -> None:
+        with contextlib.suppress(asyncio.CancelledError):
+            exc = task.exception()
+            if exc is not None:
+                _LOGGER.warning(
+                    "Error closing server: %s",
+                    sanitize_log_text(exc),
+                )
+
+    def _start_close(self) -> asyncio.Task[None]:
+        if self._close_task is None:
+            self._close_task = asyncio.create_task(self._close_impl())
+            self._close_task.add_done_callback(self._on_close_done)
+        return self._close_task
+
+    async def _close_impl(self) -> None:
+        srv = self._server
+        self._server = None
+        if srv is not None:
+            srv.close()
+        current = asyncio.current_task()
+        pending = [task for task in self._client_tasks if task is not current]
         for task in pending:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+        # Cancel client tasks before `wait_closed()` so Python 3.12+ does not
+        # deadlock waiting for idle or in-flight client sockets to close.
+        if srv is not None:
+            await srv.wait_closed()
+
+    async def close(self) -> None:
+        """Stops accepting connections and cancels any open client tasks."""
+        self._restart_scheduled = True
+        if self._restart_handle is not None:
+            self._restart_handle.cancel()
+            self._restart_handle = None
+        await asyncio.shield(self._start_close())
+
+    def _schedule_restart(self) -> None:
+        if self._restart_scheduled or self._restart_handle is not None:
+            return
+        self._restart_handle = asyncio.get_running_loop().call_soon(
+            self._trigger_restart
+        )
+
+    def _trigger_restart(self) -> None:
+        self._restart_handle = None
+        if self._restart_scheduled:
+            return
+        self._restart_scheduled = True
+        _LOGGER.info(
+            "PR Queue sidecar restart requested; terminating PID %d.",
+            os.getpid(),
+        )
+        self._start_close()
 
     def _accept_client(
         self,
@@ -2056,12 +2105,15 @@ class PrQueueHttpServer:
 
     async def _dispatch_post(
         self, path: str, headers: Mapping[str, str], raw_body: bytes
-    ) -> tuple[HTTPStatus, str, bytes, dict[str, str]]:
+    ) -> tuple[_HttpResponse, bool]:
         media_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if media_type != "application/json":
-            return self._json_http_response(
-                HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
-                {"ok": False, "error": "Content-Type must be application/json."},
+            return (
+                self._json_http_response(
+                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                    {"ok": False, "error": "Content-Type must be application/json."},
+                ),
+                False,
             )
 
         try:
@@ -2070,26 +2122,51 @@ class PrQueueHttpServer:
                 conv_id = parse_str_field(body, "conversationId", "")
                 if not conv_id:
                     raise PrQueueError("`conversationId` must be a non-empty string.")
-                return self._json_http_response(
-                    HTTPStatus.OK,
-                    await self.service.get_conversation_metadata(conv_id),
+                return (
+                    self._json_http_response(
+                        HTTPStatus.OK,
+                        await self.service.get_conversation_metadata(conv_id),
+                    ),
+                    False,
                 )
 
             if path == "/api/config":
                 updated = await self.service.update_config(body)
-                return self._json_http_response(
-                    HTTPStatus.OK, {"ok": True, "config": updated}
+                return (
+                    self._json_http_response(
+                        HTTPStatus.OK, {"ok": True, "config": updated}
+                    ),
+                    False,
                 )
 
             if path == "/api/review":
-                return await self._handle_review(body)
+                return (await self._handle_review(body), False)
+
+            if path == "/api/restart":
+                return (
+                    self._json_http_response(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "restarting": True,
+                            **self.service.server_runtime_info(),
+                        },
+                    ),
+                    True,
+                )
         except (PrQueueError, FetchError) as exc:
-            return self._json_http_response(
-                HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)}
+            return (
+                self._json_http_response(
+                    HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)}
+                ),
+                False,
             )
 
-        return self._json_http_response(
-            HTTPStatus.NOT_FOUND, {"error": f"Unknown route: {path}"}
+        return (
+            self._json_http_response(
+                HTTPStatus.NOT_FOUND, {"error": f"Unknown route: {path}"}
+            ),
+            False,
         )
 
     async def _dispatch_request(
@@ -2098,11 +2175,14 @@ class PrQueueHttpServer:
         target: str,
         headers: Mapping[str, str],
         raw_body: bytes,
-    ) -> tuple[HTTPStatus, str, bytes, dict[str, str]]:
+    ) -> tuple[_HttpResponse, bool]:
         if not self._is_allowed_host(headers):
-            return self._json_http_response(
-                HTTPStatus.FORBIDDEN,
-                {"ok": False, "error": "Invalid or disallowed Host header."},
+            return (
+                self._json_http_response(
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "Invalid or disallowed Host header."},
+                ),
+                False,
             )
         parsed = urlparse(target)
         path = parsed.path
@@ -2110,24 +2190,34 @@ class PrQueueHttpServer:
         if (is_api_route or method == "POST") and self._is_cross_site_browser_request(
             headers
         ):
-            return self._json_http_response(
-                HTTPStatus.FORBIDDEN,
-                {"ok": False, "error": "Cross-site requests are not permitted."},
+            return (
+                self._json_http_response(
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "Cross-site requests are not permitted."},
+                ),
+                False,
             )
         if (is_api_route or method == "POST") and not self._token_valid(headers):
-            return self._json_http_response(
-                HTTPStatus.FORBIDDEN,
-                {"ok": False, "error": "Missing or invalid X-Sidecar-Token."},
+            return (
+                self._json_http_response(
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "Missing or invalid X-Sidecar-Token."},
+                ),
+                False,
             )
         if method in ("GET", "HEAD"):
-            return await self._dispatch_get(
+            response = await self._dispatch_get(
                 path, parse_qs(parsed.query, keep_blank_values=True)
             )
+            return (response, False)
         if method == "POST":
             return await self._dispatch_post(path, headers, raw_body)
-        return self._json_http_response(
-            HTTPStatus.METHOD_NOT_ALLOWED,
-            {"error": f"Method not allowed: {method}"},
+        return (
+            self._json_http_response(
+                HTTPStatus.METHOD_NOT_ALLOWED,
+                {"error": f"Method not allowed: {method}"},
+            ),
+            False,
         )
 
     async def _send_response(
@@ -2164,6 +2254,7 @@ class PrQueueHttpServer:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
+        trigger_restart = False
         try:
             try:
                 req_meta = await self._read_http_headers(reader)
@@ -2193,9 +2284,10 @@ class PrQueueHttpServer:
 
             extra_headers: dict[str, str] = {}
             try:
-                status, ctype, payload, extra_headers = await self._dispatch_request(
+                response, trigger_restart = await self._dispatch_request(
                     method, target, headers, raw_body
                 )
+                status, ctype, payload, extra_headers = response
             # Boundary: return 500 JSON instead of dropping the socket.
             except Exception as exc:
                 _LOGGER.error(
@@ -2220,6 +2312,8 @@ class PrQueueHttpServer:
             writer.close()
             with contextlib.suppress(OSError, asyncio.CancelledError):
                 await writer.wait_closed()
+            if trigger_restart:
+                self._schedule_restart()
 
 
 # =============================================================================
