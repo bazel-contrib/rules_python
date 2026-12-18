@@ -375,6 +375,13 @@ fn source_symlink_target(content_path: &Path, symlink_mode: SymlinkMode) -> Resu
     Ok(None)
 }
 
+/// Tells whether a relative symlink at `zip_path` points to an entry in `packed_zip_paths`.
+fn is_packed_link_target(zip_path: &str, target: &str, packed_zip_paths: &HashSet<String>) -> bool {
+    let link_dir = zip_path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let resolved = normalize_components(&format!("{link_dir}/{target}")).join("/");
+    packed_zip_paths.contains(&resolved)
+}
+
 /// Returns the Unix permission bits (`0o777` mask) to store for a file.
 ///
 /// The zip crate's `unix_permissions()` keeps only the permission bits and sets the file type
@@ -431,6 +438,7 @@ fn write_entry<W: Write + Seek>(
     entry: &ManifestEntry,
     options: &ZipOptions,
     seen: &mut HashSet<String>,
+    packed_zip_paths: &HashSet<String>,
 ) -> Result<()> {
     // Normalize slashes, otherwise the `seen` logic doesn't work correctly.
     let zip_path = normalize_zip_path(&entry.zip_path);
@@ -459,7 +467,16 @@ fn write_entry<W: Write + Seek>(
         } => (content_path, *symlink_mode),
     };
 
-    if let Some(symlink_target) = source_symlink_target(content_path, symlink_mode)? {
+    // A source symlink is kept only if its target is in the zip too, otherwise it would dangle
+    // once extracted, so store the content it points to.
+    let declared = match symlink_mode {
+        SymlinkMode::Symlink => true,
+        SymlinkMode::Infer => fs::metadata(content_path).is_err(),
+        SymlinkMode::Regular => false,
+    };
+    if let Some(symlink_target) = source_symlink_target(content_path, symlink_mode)?
+        && (declared || is_packed_link_target(&zip_path, &symlink_target, packed_zip_paths))
+    {
         let target = convert_symlink_target(&symlink_target, &options.platform_pathsep);
         zf.add_symlink(&zip_path, target, symlink_options())
             .with_context(adding)?;
@@ -507,10 +524,14 @@ pub fn create_zip(options: &ZipOptions) -> Result<()> {
         .with_context(|| format!("creating {}", options.output_zip.display()))?;
     let out_file = BufWriter::with_capacity(BLOCK_SIZE, out_file);
     let mut zf = ZipWriter::new(out_file);
+    let packed_zip_paths: HashSet<String> = entries
+        .iter()
+        .map(|entry| normalize_components(&entry.zip_path).join("/"))
+        .collect();
     let mut seen = HashSet::new();
 
     for entry in &entries {
-        write_entry(&mut zf, entry, options, &mut seen)?;
+        write_entry(&mut zf, entry, options, &mut seen, &packed_zip_paths)?;
     }
 
     let mut inner = zf.finish().context("finishing zip")?;

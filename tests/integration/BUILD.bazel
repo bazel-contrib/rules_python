@@ -28,6 +28,16 @@ py_binary(
 )
 
 rules_python_integration_test(
+    name = "bootstrap_impl_exec_config_test",
+    # Older Bazel versions pass Starlark flags to the exec configuration
+    # regardless of scope, so only Bazel 10+ can regress.
+    bazel_versions = ["10.0.0rc4"],
+    py_main = "bootstrap_impl_exec_config_test.py",
+    # Windows forces the system_python bootstrap.
+    target_compatible_with = NOT_WINDOWS,
+)
+
+rules_python_integration_test(
     name = "bzlmod_lockfile_test",
     bazel_versions = ["9.3.3"],
     py_main = "bzlmod_lockfile_test.py",
@@ -124,6 +134,11 @@ rules_python_integration_test(
     py_deps = ["//python/runfiles"],
     py_main = "prebuilt_toolchain_test.py",
     target_compatible_with = SUPPORTS_BZLMOD + NOT_WINDOWS,
+)
+
+rules_python_integration_test(
+    name = "host_without_runtime_test",
+    py_main = "host_without_runtime_test.py",
 )
 
 rules_python_integration_test(

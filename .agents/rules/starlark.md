@@ -129,6 +129,12 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   `BUILD.bazel` to `exports_files(...)` unless strictly required.
 * **No Nested List Comprehensions**: Do not write nested list comprehensions
   (`[x for y in ... for x in ...]`). Use explicit `for` loops instead.
+* **Semantic `struct` Equality**: Starlark `struct`s compare every field
+  structurally (there is no custom `__eq__`). Do not use `==` or `in` to
+  compare structs carrying non-canonical display fields (such as raw version
+  spellings or original text); write an explicit comparison helper over
+  canonical keys instead. Split distinct struct variants into separate
+  constructor helpers so structs do not carry unused variant flags.
 * **Direct Attribute Access**: Use normal attribute access (`x.field`) instead
   of `getattr(x, "field", default)` for fields defined on a provider or struct
   schema. When an object may be one of multiple provider/struct variants with
@@ -175,6 +181,8 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   accordance with `.editorconfig`.
   * **Long string literals**: Do not line-break long string literals (such as
     URLs or hashes) to fit line length limits; allow them to exceed the limit.
+  * **Tool pragmas**: Allow `# buildifier: disable=...` pragmas to exceed 80
+    columns when they cannot wrap.
   * **Long ternaries**: Use `if`/`else` statements when `a if cond else b`
     exceeds 80 columns (`buildifier` collapses multi-line ternaries).
 

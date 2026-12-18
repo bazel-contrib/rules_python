@@ -72,11 +72,15 @@ def _py_runtime_pair_impl(ctx):
     else:
         py2_runtime = None
 
-    if ctx.attr.py3_runtime != None:
-        py3_runtime = _get_py_runtime_info(ctx.attr.py3_runtime)
+    py3_runtime_runfiles = None
+    runtime_target = ctx.attr.py3_runtime
+    if runtime_target != None:
+        py3_runtime = _get_py_runtime_info(runtime_target)
         if py3_runtime.python_version != "PY3":
             fail("The Python runtime in the 'py3_runtime' attribute did not have " +
                  "version 'PY3'")
+        if py3_runtime.interpreter:
+            py3_runtime_runfiles = runtime_target[DefaultInfo].default_runfiles
     else:
         py3_runtime = None
 
@@ -95,6 +99,8 @@ def _py_runtime_pair_impl(ctx):
             py2_runtime = py2_runtime,
             py3_runtime = py3_runtime,
             template_vars = template_vars,
+            # PyRuntimeInfo.files cannot represent runfiles symlinks.
+            _py3_runtime_runfiles = py3_runtime_runfiles,
             **extra_kwargs
         ),
         template_vars,

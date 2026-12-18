@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -23,6 +24,30 @@ def check_cli(cmd_name):
         return True
     except Exception:
         return False
+
+
+# LINT.IfChange(send_message)
+def send_message(conv_id: str, title: str, message: str) -> bool:
+    """Sends `message` to a conversation, or prints it without `agentapi`.
+
+    Args:
+        conv_id: Conversation ID to notify.
+        title: Notification title.
+        message: Notification body.
+
+    Returns:
+        True if `agentapi` delivered the message, False otherwise. Without
+        `agentapi`, the message goes to stdout for a harness watching the
+        output.
+    """
+    if shutil.which("agentapi") is None:
+        print(f"=== {title} ===\n{message}", flush=True)
+        return False
+    cmd = ["agentapi", "send-message", f"--title={title}", conv_id, message]
+    return subprocess.run(cmd).returncode == 0
+
+
+# LINT.ThenChange(//.agents/skills/analyze-ci-failure/scripts/analyze_ci_failure.py:send_message)
 
 
 def get_pr_checks(pr_number):
@@ -288,15 +313,7 @@ def main():
                                     f"retry-ci-job skill (`retry_ci_jobs.py --pr {args.pr} "
                                     "--unblock`)."
                                 )
-                                subprocess.run(
-                                    [
-                                        "agentapi",
-                                        "send-message",
-                                        "--title=CI Job Blocked",
-                                        args.conv_id,
-                                        msg,
-                                    ]
-                                )
+                                send_message(args.conv_id, "CI Job Blocked", msg)
                             monitored[jkey_blocked] = time.time()
                             with open(state_file, "w") as f:
                                 json.dump(monitored, f)
@@ -311,15 +328,7 @@ def main():
                             f"Log URL: {log_url}\n\n"
                             f"Action required: Start a subagent to run the analyze-ci-failure skill for '{jname}' with build ID '{build_id}' and job ID '{jid}'."
                         )
-                        subprocess.run(
-                            [
-                                "agentapi",
-                                "send-message",
-                                "--title=CI Job Failed",
-                                args.conv_id,
-                                msg,
-                            ]
-                        )
+                        send_message(args.conv_id, "CI Job Failed", msg)
                         monitored[jkey] = time.time()
                         with open(state_file, "w") as f:
                             json.dump(monitored, f)
@@ -334,15 +343,7 @@ def main():
                     f"Link: {link}\n\n"
                     f"The user must confirm whether to run the CI jobs."
                 )
-                subprocess.run(
-                    [
-                        "agentapi",
-                        "send-message",
-                        "--title=CI Check Blocked",
-                        args.conv_id,
-                        msg,
-                    ]
-                )
+                send_message(args.conv_id, "CI Check Blocked", msg)
                 monitored[f"gh_blocked_{name}"] = time.time()
                 with open(state_file, "w") as f:
                     json.dump(monitored, f)
@@ -384,15 +385,7 @@ def main():
                         f"analyze-ci-failure skill for '{name}' with link "
                         f"'{link}' and job ID '{job_id}'."
                     )
-                    subprocess.run(
-                        [
-                            "agentapi",
-                            "send-message",
-                            "--title=CI Check Failed",
-                            args.conv_id,
-                            msg,
-                        ]
-                    )
+                    send_message(args.conv_id, "CI Check Failed", msg)
                 monitored[gh_key] = time.time()
                 with open(state_file, "w") as f:
                     json.dump(monitored, f)
