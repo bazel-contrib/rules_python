@@ -144,6 +144,70 @@ def _test_py_runtime_pair_and_binary_impl(env, target):
 
 _tests.append(_test_py_runtime_pair_and_binary)
 
+def _interpreter_with_symlinks_impl(ctx):
+    interpreter = ctx.actions.declare_file(ctx.label.name)
+    ctx.actions.write(interpreter, "", is_executable = True)
+    return [DefaultInfo(
+        executable = interpreter,
+        runfiles = ctx.runfiles(
+            symlinks = {"interpreter_link": ctx.file.data},
+            root_symlinks = {"root_interpreter_link": ctx.file.data},
+        ),
+    )]
+
+_interpreter_with_symlinks = rule(
+    implementation = _interpreter_with_symlinks_impl,
+    executable = True,
+    attrs = {"data": attr.label(allow_single_file = True)},
+)
+
+def _test_interpreter_runfiles(name):
+    rt_util.helper_target(
+        _interpreter_with_symlinks,
+        name = name + "_interpreter",
+        data = "file1.txt",
+    )
+    rt_util.helper_target(
+        py_runtime,
+        name = name + "_runtime",
+        interpreter = name + "_interpreter",
+        python_version = "PY3",
+    )
+    rt_util.helper_target(
+        py_runtime_pair,
+        name = name + "_pair",
+        py3_runtime = name + "_runtime",
+    )
+    native.toolchain(
+        name = name + "_toolchain",
+        toolchain = name + "_pair",
+        toolchain_type = "//python:toolchain_type",
+    )
+    rt_util.helper_target(
+        py_binary,
+        name = name + "_subject",
+        srcs = [name + "_subject.py"],
+    )
+    analysis_test(
+        name = name,
+        target = name + "_subject",
+        impl = _test_interpreter_runfiles_impl,
+        config_settings = {
+            "//command_line_option:extra_toolchains": [
+                "//tests/py_runtime_pair:{}_toolchain".format(name),
+                CC_TOOLCHAIN,
+            ],
+        },
+    )
+
+def _test_interpreter_runfiles_impl(env, target):
+    env.expect.that_target(target).runfiles().contains_at_least([
+        "{workspace}/interpreter_link",
+        "root_interpreter_link",
+    ])
+
+_tests.append(_test_interpreter_runfiles)
+
 def _template_var_info_factory(value, meta):
     return subjects.struct(
         value,

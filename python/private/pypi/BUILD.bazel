@@ -91,10 +91,7 @@ py_binary(
 
 alias(
     name = "venv_shebang_rewriter",
-    actual = select({
-        "@platforms//os:windows": "venv_shebang_rewriter.ps1",
-        "//conditions:default": "venv_shebang_rewriter_py",
-    }),
+    actual = "venv_shebang_rewriter_py",
     visibility = ["//visibility:public"],
 )
 
@@ -107,10 +104,7 @@ py_binary(
 
 alias(
     name = "wheel_record_rewriter",
-    actual = select({
-        "@platforms//os:windows": "wheel_record_rewriter.ps1",
-        "//conditions:default": "wheel_record_rewriter_py",
-    }),
+    actual = "wheel_record_rewriter_py",
     visibility = ["//visibility:public"],
 )
 
@@ -425,6 +419,7 @@ bzl_library(
     name = "pypi_repo_utils",
     srcs = ["pypi_repo_utils.bzl"],
     deps = [
+        "//python/private:host_python_unavailable",
         "//python/private:repo_utils",
         "//python/private:util",
     ],

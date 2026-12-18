@@ -217,9 +217,9 @@ This prefix will be prepended **after** the paths are first stripped of the pref
 specified in `strip_path_prefixes`.
 
 For example:
-+ `"foo/" will prepend to `"bar/baz/file.py"` as `"foo/bar/baz/file.py"`
-+ `"foo_" will prepend to `"bar/baz/file.py"` as `"foo_bar/baz/file.py"`
-+ `stripping ["bar/"] and adding "foo/" will change `"bar/baz/file.py"` to `"foo/baz/file.py"`
++ `"foo/"` will prepend to `"bar/baz/file.py"` as `"foo/bar/baz/file.py"`
++ `"foo_"` will prepend to `"bar/baz/file.py"` as `"foo_bar/baz/file.py"`
++ stripping `["bar/"]` and adding `"foo/"` will change `"bar/baz/file.py"` to `"foo/baz/file.py"`
 
 :::{versionadded} 2.0.0
 The {attr}`add_path_prefix` attribute was added.
