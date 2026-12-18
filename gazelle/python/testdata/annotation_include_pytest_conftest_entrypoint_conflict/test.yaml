@@ -1,0 +1,7 @@
+---
+expect:
+  exit_code: 1
+  stderr: |-
+    gazelle: ERROR: //:example_test has conflicting "include_pytest_conftest" annotations
+      false: __test__.py
+      true: example_test.py
