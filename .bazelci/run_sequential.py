@@ -417,18 +417,23 @@ def _run_cleanup(
         started_bazel: Whether setup or a Bazel step may have started a server.
     """
     if started_bazel:
-        # Best-effort: `check=False` ensures git cleanup still runs and never
-        # masks an earlier task failure (e.g. if Bazel failed to launch).
-        shutdown = subprocess.run(
-            ["bazel", *bazelci.common_startup_flags(), "shutdown"],
-            check=False,
-            env=env,
-        )
-        if shutdown.returncode:
-            print(
-                f"Warning: bazel shutdown exited with code {shutdown.returncode}",
-                flush=True,
+        # Best-effort: `check=False` and catching `OSError` ensure git cleanup
+        # still runs and never masks an earlier task failure (e.g. if Bazel
+        # failed to launch).
+        try:
+            shutdown = subprocess.run(
+                ["bazel", *bazelci.common_startup_flags(), "shutdown"],
+                check=False,
+                env=env,
             )
+        except OSError as e:
+            print(f"Warning: failed to launch bazel shutdown: {e}", flush=True)
+        else:
+            if shutdown.returncode:
+                print(
+                    f"Warning: bazel shutdown exited with code {shutdown.returncode}",
+                    flush=True,
+                )
 
     cleanup_commands = (
         ["git", "checkout", "--", "."],

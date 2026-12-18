@@ -348,6 +348,34 @@ def test_run_task_preserves_primary_error_when_cleanup_fails(
     assert exc_info.value.primary.returncode == 1
 
 
+def test_run_task_continues_git_cleanup_when_bazel_shutdown_raises_oserror(
+    tmp_path: pathlib.Path,
+) -> None:
+    (tmp_path / "examples" / "bzlmod").mkdir(parents=True)
+    bazelci = _make_bazelci()
+    task: run_sequential._TaskConfig = {
+        "working_directory": "examples/bzlmod",
+        "shell_commands": ["echo ok"],
+    }
+    commands: list[object] = []
+
+    def fake_run(args, **kwargs):
+        commands.append(args)
+        if isinstance(args, list) and args[:2] == ["bazel", "shutdown"]:
+            raise FileNotFoundError("bazel not found")
+        return _ok_result()
+
+    with mock.patch.object(run_sequential, "_REPO_ROOT", tmp_path), mock.patch.object(
+        subprocess, "run", side_effect=fake_run
+    ):
+        run_sequential._run_task(bazelci, "ubuntu2204", task, downstream=False)
+
+    assert commands[-2:] == [
+        ["git", "checkout", "--", "."],
+        ["git", "clean", "--force", "--quiet", "-d", "-x", "--", "."],
+    ]
+
+
 def test_run_task_skips_bazel_shutdown_when_not_started(
     tmp_path: pathlib.Path,
 ) -> None:
