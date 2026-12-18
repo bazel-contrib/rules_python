@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+import pytest
+
 from dev.bazelci import presubmit_flags
 from python.runfiles import runfiles
 
@@ -30,3 +32,37 @@ def test_presubmit_has_no_flag_problems():
     assert not problems, (
         f"Fix these tasks in {presubmit_flags.PRESUBMIT_PATH}:\n" + "\n".join(problems)
     )
+
+
+def test_sequential_tasks_are_validated():
+    tasks = presubmit_flags.load_tasks(
+        "\n".join(
+            [
+                "tasks: {}",
+                ".sequential_tasks:",
+                "  examples:",
+                "    bad_task:",
+                "      build_flags:",
+                '        - "--keep_going"',
+            ]
+        )
+    )
+
+    assert _find_problems(tasks) == [
+        'bad_task: build_flags isn\'t a mapping of `? "--flag"` keys'
+    ]
+
+
+def test_duplicate_sequential_task_id_raises():
+    with pytest.raises(ValueError, match="Duplicate task id 'dup'"):
+        presubmit_flags.load_tasks(
+            "\n".join(
+                [
+                    "tasks:",
+                    "  dup: {}",
+                    ".sequential_tasks:",
+                    "  bcr:",
+                    "    dup: {}",
+                ]
+            )
+        )
