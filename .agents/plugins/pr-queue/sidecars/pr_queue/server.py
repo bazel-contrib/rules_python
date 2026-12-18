@@ -1051,7 +1051,12 @@ class PrQueueService:
         self._gh_runner = gh_runner
         self._refresh_lock = asyncio.Lock()
         self._launch_locks: dict[str, asyncio.Lock] = {}
-        self._cached_queue: dict[str, object] | None = None
+        self._cached_queue: dict[str, object] | None = self._load_matching_disk_cache(
+            store.get_config().repo
+        )
+        # Cache resolved `gh api user` login in memory to avoid repeating the
+        # lookup on every refresh/PR lookup when `cfg.user` is blank.
+        self._cached_viewer = ""
         self._config_generation = 0
         self._started_monotonic = time.monotonic()
         self._started_at = (
@@ -1111,6 +1116,8 @@ class PrQueueService:
         self._store.save_config(new_cfg)
         self._config_generation += 1
         self._cached_queue = None
+        if new_cfg.user != current["user"]:
+            self._cached_viewer = ""
         return await self.get_config_payload()
 
     def _attach_triggered_metadata(
@@ -1131,6 +1138,19 @@ class PrQueueService:
                 if isinstance(item, dict)
             ]
         return enriched
+
+    def _load_matching_disk_cache(self, repo: str) -> dict[str, object] | None:
+        disk_cache = self._store.get_disk_cache()
+        if (
+            disk_cache is None
+            or str(disk_cache.get("repo") or "").lower() != repo.lower()
+            or not isinstance(disk_cache.get("prs"), list)
+        ):
+            return None
+        hydrated = dict(disk_cache)
+        hydrated["error"] = ""
+        hydrated["stale_cache"] = False
+        return hydrated
 
     def _cached_queue_response(self, cache: Mapping[str, object]) -> dict[str, object]:
         cached = self._attach_triggered_metadata(cache)
@@ -1156,10 +1176,11 @@ class PrQueueService:
 
             cfg = self._store.get_config()
             start_gen = self._config_generation
+            effective_user = cfg.user or self._cached_viewer
             try:
                 result = await self._fetcher(
                     repo=cfg.repo,
-                    user=cfg.user,
+                    user=effective_user,
                     max_age_days=cfg.max_age_days,
                     review_requested_only=cfg.review_requested_only,
                     exclude_approved_by_me=cfg.exclude_approved_by_me,
@@ -1184,6 +1205,8 @@ class PrQueueService:
             payload["stale_cache"] = False
             if start_gen == self._config_generation:
                 self._cached_queue = payload
+                if not cfg.user and result.viewer:
+                    self._cached_viewer = result.viewer
                 await asyncio.to_thread(self._store.save_disk_cache, payload)
             enriched = self._attach_triggered_metadata(payload)
             enriched["from_cache"] = False
@@ -1193,11 +1216,13 @@ class PrQueueService:
     def _build_fallback_queue_payload(
         self, cfg: PrQueueConfig, exc: FetchError
     ) -> dict[str, object]:
-        fallback = self._cached_queue or self._store.get_disk_cache()
+        fallback = self._cached_queue
         if (
-            fallback is not None
-            and str(fallback.get("repo") or "").lower() == cfg.repo.lower()
+            fallback is None
+            or str(fallback.get("repo") or "").lower() != cfg.repo.lower()
         ):
+            fallback = self._load_matching_disk_cache(cfg.repo)
+        if fallback is not None:
             enriched = self._cached_queue_response(fallback)
             enriched["error"] = str(exc)
             enriched["stale_cache"] = True
@@ -1220,11 +1245,17 @@ class PrQueueService:
         return empty_payload
 
     async def _resolve_viewer(self, cfg: PrQueueConfig) -> str:
-        viewer = cfg.user
-        if not viewer:
-            with contextlib.suppress(FetchError):
-                viewer = await get_current_gh_user_async(runner=self._gh_runner)
-        return viewer
+        viewer = cfg.user.strip()
+        if viewer:
+            return viewer
+        if self._cached_viewer:
+            return self._cached_viewer
+        with contextlib.suppress(FetchError):
+            resolved = await get_current_gh_user_async(runner=self._gh_runner)
+            if resolved:
+                self._cached_viewer = resolved
+            return resolved
+        return ""
 
     async def _collect_pr_conversations(
         self, repo: str, pr_number: int

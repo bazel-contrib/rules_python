@@ -45,16 +45,19 @@ _PR_LIST_JSON_FIELDS = (
 )
 PR_JSON_FIELDS = f"{_PR_LIST_JSON_FIELDS},statusCheckRollup"
 
-# Allow enough time for large PR lists over slower networks.
+# Base timeout for PR lists; retries escalate across 15s, 30s, and 45s.
 _GH_LIST_TIMEOUT_SECONDS = 30
 # Identity lookups are tiny single-endpoint API calls.
 _GH_USER_TIMEOUT_SECONDS = 15
 # Cap at 3 attempts so transient GitHub 5xx blips recover within UI budgets.
 _RETRY_MAX_ATTEMPTS = 3
-# Start at 0.5s to give remote gateways brief recovery room before retry 2.
-_RETRY_BASE_DELAY_SECONDS = 0.5
-# Cap backoff at 1.0s (reached on attempt 2) to avoid multi-second UI stalls.
-_RETRY_MAX_DELAY_SECONDS = 1.0
+# Scale per-attempt `gh` timeouts (e.g. 15s, 30s, 45s for a 30s base) so hung
+# calls fail fast while slow links get headroom within the same total budget.
+_RETRY_TIMEOUT_MULTIPLIERS = (0.5, 1.0, 1.5)
+# Start at 1.5s to give remote gateways brief recovery room before retry 2.
+_RETRY_BASE_DELAY_SECONDS = 1.5
+# Cap backoff at 4.0s (attempt 2 sleeps ~3.0s) to give hiccups room to clear.
+_RETRY_MAX_DELAY_SECONDS = 4.0
 _SECONDS_PER_DAY = 86400
 # Place unrecognized action buckets after all explicit queue priority buckets.
 _DEFAULT_ACTION_PRIORITY = 99
@@ -612,8 +615,29 @@ def compute_age_days(timestamp: str, now: datetime.datetime) -> int:
     return int(delta_seconds // _SECONDS_PER_DAY)
 
 
+def _format_gh_command_label(args: Sequence[str]) -> str:
+    """Builds a concise `gh` label for logs/errors without dumping large payloads."""
+    if len(args) >= 2 and args[0] == "pr" and args[1] == "list":
+        parts = ["gh", "pr", "list"]
+        idx = 2
+        while idx < len(args):
+            arg = args[idx]
+            if arg.startswith(("--repo=", "--state=", "--limit=")):
+                parts.append(arg)
+            elif arg in ("--repo", "--state", "--limit") and idx + 1 < len(args):
+                parts.extend((arg, args[idx + 1]))
+                idx += 1
+            elif arg == "--search" or arg.startswith("--search="):
+                parts.append("--search=...")
+                if arg == "--search" and idx + 1 < len(args):
+                    idx += 1
+            idx += 1
+        return " ".join(parts)
+    return f"gh {' '.join(args[:3])}"
+
+
 async def _run_gh_once_async(args: Sequence[str], timeout_seconds: int) -> str:
-    label = f"gh {' '.join(args[:3])}"
+    label = _format_gh_command_label(args)
     returncode, stdout, stderr = await run_subprocess_async(
         ["gh", *args],
         label=label,
@@ -628,11 +652,31 @@ async def _run_gh_once_async(args: Sequence[str], timeout_seconds: int) -> str:
     return stdout
 
 
+def _attempt_timeout_seconds(base_timeout_seconds: int, attempt_index: int) -> int:
+    multiplier = _RETRY_TIMEOUT_MULTIPLIERS[
+        min(attempt_index, len(_RETRY_TIMEOUT_MULTIPLIERS) - 1)
+    ]
+    return max(1, round(base_timeout_seconds * multiplier))
+
+
 async def run_gh_command_async(args: Sequence[str], timeout_seconds: int) -> str:
-    """Runs a `gh` subprocess under asyncio with bounded transient retries."""
-    label = f"gh {' '.join(args[:3])}"
+    """Runs a `gh` subprocess under asyncio with bounded transient retries.
+
+    Scales per-attempt timeouts around `timeout_seconds` (e.g. 15s, 30s, 45s
+    for a 30s base) so hung calls fail fast while slow links get headroom
+    within the same total budget.
+    """
+    label = _format_gh_command_label(args)
+    attempt = 0
+
+    async def _attempt() -> str:
+        nonlocal attempt
+        per_attempt_timeout = _attempt_timeout_seconds(timeout_seconds, attempt)
+        attempt += 1
+        return await _run_gh_once_async(args, per_attempt_timeout)
+
     return await retry_async(
-        lambda: _run_gh_once_async(args, timeout_seconds),
+        _attempt,
         is_retryable=lambda exc: (
             isinstance(exc, FetchError) and is_transient_error(str(exc))
         ),

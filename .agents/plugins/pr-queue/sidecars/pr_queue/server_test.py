@@ -24,6 +24,21 @@ import server
 import state_store
 
 _SIDECAR_DIR = Path(server.__file__).resolve().parent
+# Avoid real multi-second backoff sleeps during intentional LS RPC failure tests
+# so `server_test` stays well within Bazel's `size = "small"` (60s) timeout.
+_RETRY_DELAY_PATCHER = mock.patch.object(
+    fetch_pr_queue, "_retry_delay_seconds", return_value=0.0
+)
+
+
+def setUpModule() -> None:
+    """Disables retry backoff sleeps across server unit tests."""
+    _RETRY_DELAY_PATCHER.start()
+
+
+def tearDownModule() -> None:
+    """Restores retry backoff helper after server unit tests complete."""
+    _RETRY_DELAY_PATCHER.stop()
 
 
 def _make_service(
@@ -356,7 +371,8 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             svc = _make_service(root, store, fetcher=fake_fetcher)
             await svc.get_queue(refresh=True)
 
-            # Simulate an older disk cache entry missing `days_since_update`.
+            # Simulate an older disk cache entry missing `days_since_update` and
+            # carrying prior stale/error flags.
             disk_cache = store.get_disk_cache()
             assert isinstance(disk_cache, dict)  # type assert
             cached_prs = disk_cache["prs"]
@@ -365,12 +381,20 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             )  # type assert
             cached_prs[0].pop("days_since_update", None)
             cached_prs[0]["stale_days"] = 4
+            disk_cache["stale_cache"] = True
+            disk_cache["error"] = "stale prior error"
             store.save_disk_cache(disk_cache)
 
-            # New service instance simulates restart with empty memory cache.
+            # New service instance hydrates the matching disk cache without fetching.
             should_fail = True
             svc2 = _make_service(root, store, fetcher=fake_fetcher)
-            resp = await svc2.get_queue(refresh=False)
+            hydrated = await svc2.get_queue(refresh=False)
+            self.assertTrue(hydrated["from_cache"])
+            self.assertFalse(hydrated["stale_cache"])
+            self.assertEqual(hydrated["error"], "")
+
+            # An explicit refresh failure falls back to the cached entry as stale.
+            resp = await svc2.get_queue(refresh=True)
             self.assertTrue(resp["stale_cache"])
             self.assertIn("network down", str(resp["error"]))
             prs = resp["prs"]
@@ -380,6 +404,90 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first_pr["number"], 42)
             self.assertIsInstance(first_pr["days_since_update"], int)
             self.assertGreater(int(str(first_pr["days_since_update"])), 0)
+
+    async def test_cold_start_ignores_mismatched_or_incomplete_disk_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            fetch_calls = 0
+
+            async def fake_fetcher(**kwargs: object) -> fetch_pr_queue.PrQueueResult:
+                nonlocal fetch_calls
+                fetch_calls += 1
+                return fetch_pr_queue.PrQueueResult(
+                    repo=str(kwargs["repo"]),
+                    viewer="alice",
+                    prs=[],
+                    stale_prs=[],
+                    skipped_drafts=0,
+                    skipped_authored=0,
+                    skipped_approved=0,
+                    max_age_days=30,
+                )
+
+            store.save_disk_cache({"repo": "other/repo", "prs": []})
+            svc_mismatch = _make_service(root, store, fetcher=fake_fetcher)
+            resp_mismatch = await svc_mismatch.get_queue(refresh=False)
+            self.assertFalse(resp_mismatch["from_cache"])
+            self.assertEqual(fetch_calls, 1)
+
+            store.save_disk_cache({"repo": "bazel-contrib/rules_python"})
+            svc_incomplete = _make_service(root, store, fetcher=fake_fetcher)
+            resp_incomplete = await svc_incomplete.get_queue(refresh=False)
+            self.assertFalse(resp_incomplete["from_cache"])
+            self.assertEqual(fetch_calls, 2)
+
+    async def test_caches_resolved_viewer_across_refreshes_and_lookups(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            seen_users: list[str] = []
+            user_rpc_calls = 0
+
+            async def fake_fetcher(**kwargs: object) -> fetch_pr_queue.PrQueueResult:
+                user_arg = str(kwargs["user"])
+                seen_users.append(user_arg)
+                return fetch_pr_queue.PrQueueResult(
+                    repo="bazel-contrib/rules_python",
+                    viewer=user_arg or "alice",
+                    prs=[],
+                    stale_prs=[],
+                    skipped_drafts=0,
+                    skipped_authored=0,
+                    skipped_approved=0,
+                    max_age_days=30,
+                )
+
+            async def fake_gh_runner(args: Sequence[str], _timeout: int) -> str:
+                nonlocal user_rpc_calls
+                if list(args[:2]) == ["api", "user"]:
+                    user_rpc_calls += 1
+                    return "carol\n"
+                raise AssertionError(f"Unexpected gh command: {args}")
+
+            svc = _make_service(
+                root, store, fetcher=fake_fetcher, gh_runner=fake_gh_runner
+            )
+            await svc.get_queue(refresh=False)
+            await svc.get_queue(refresh=True)
+            self.assertEqual(seen_users, ["", "alice"])
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "alice")
+            self.assertEqual(user_rpc_calls, 0)
+
+            # UI filter saves always include `"user": ""`; unchanged user keeps cache.
+            await svc.update_config({"user": "", "exclude_drafts": False})
+            await svc.get_queue(refresh=False)
+            self.assertEqual(seen_users[-1], "alice")
+
+            # Changing configured user clears cached auto-detected viewer.
+            await svc.update_config({"user": "bob"})
+            await svc.get_queue(refresh=False)
+            self.assertEqual(seen_users[-1], "bob")
+
+            await svc.update_config({"user": ""})
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "carol")
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "carol")
+            self.assertEqual(user_rpc_calls, 1)
 
     async def test_returns_empty_error_payload_on_cold_cache_fetch_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

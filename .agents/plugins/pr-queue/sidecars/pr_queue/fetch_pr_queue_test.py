@@ -442,6 +442,72 @@ class FetchPrQueueAsyncTest(unittest.IsolatedAsyncioTestCase):
             await fetch_pr_queue.run_gh_command_async(["api", "user"], 10)
         self.assertEqual(auth_calls, 1)
 
+    async def test_run_gh_command_escalates_timeouts_across_retries(self) -> None:
+        for base_timeout, expected in (
+            (30, [15, 30, 45]),
+            (15, [8, 15, 22]),
+            (1, [1, 1, 2]),
+        ):
+            seen_timeouts: list[int] = []
+
+            async def always_times_out(_args: object, timeout: int) -> str:
+                seen_timeouts.append(timeout)
+                raise fetch_pr_queue.FetchError(
+                    f"`gh pr list` timed out after {timeout}s"
+                )
+
+            with self.subTest(base_timeout=base_timeout):
+                with mock.patch.object(
+                    fetch_pr_queue, "_run_gh_once_async", side_effect=always_times_out
+                ), mock.patch.object(
+                    fetch_pr_queue.asyncio, "sleep", return_value=None
+                ), self.assertRaises(fetch_pr_queue.FetchError):
+                    await fetch_pr_queue.run_gh_command_async(
+                        ["pr", "list"], base_timeout
+                    )
+                self.assertEqual(seen_timeouts, expected)
+
+    def test_format_gh_command_label_includes_pr_list_bounds(self) -> None:
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(
+                [
+                    "pr",
+                    "list",
+                    "--repo=bazel-contrib/rules_python",
+                    "--state",
+                    "open",
+                    "--limit",
+                    "100",
+                    "--json",
+                    "number,title,body",
+                ]
+            ),
+            "gh pr list --repo=bazel-contrib/rules_python --state open --limit 100",
+        )
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(
+                [
+                    "pr",
+                    "list",
+                    "--repo",
+                    "owner/repo",
+                    "--state=closed",
+                    "--limit=25",
+                    "--search=label:docs",
+                ]
+            ),
+            "gh pr list --repo owner/repo --state=closed --limit=25 --search=...",
+        )
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(["api", "user", "--jq", ".login"]),
+            "gh api user --jq",
+        )
+
+    def test_retry_delay_seconds_escalates_and_caps(self) -> None:
+        with mock.patch.object(fetch_pr_queue.random, "uniform", return_value=1.0):
+            delays = [fetch_pr_queue._retry_delay_seconds(i) for i in range(4)]
+        self.assertEqual(delays, [1.5, 3.0, 4.0, 4.0])
+
     def test_subprocess_error_uses_demarcated_blocks(self) -> None:
         msg = fetch_pr_queue.format_subprocess_error("gh pr list", 2, "out", "err")
         self.assertIn("==================== STDOUT BEGIN ====================", msg)

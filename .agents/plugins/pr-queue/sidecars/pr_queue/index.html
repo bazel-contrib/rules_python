@@ -815,8 +815,8 @@
 
       async function apiFetch(relPath, options = {}) {
         const cleanPath = relPath.replace(/^\//, "");
-        // Exceeds backend 3x30s gh retry budget plus jittered backoff (~92s).
-        const timeoutMs = options.timeoutMs ?? 100000;
+        // Exceeds backend 15s/30s/45s gh retry budget plus jittered backoff (~95s).
+        const timeoutMs = options.timeoutMs ?? 105000;
         const { timeoutMs: _ignored, ...fetchOpts } = options;
         const runner =
           window.sidecar && typeof window.sidecar.fetch === "function"
@@ -1543,9 +1543,9 @@
               approve_and_merge: approveAndMerge,
               source_conversation_id: sourceConversationId,
             }),
-            // Covers worst-case sequential retries: two 3x60s git fetches (~364s),
-            // uncached gh user+view lookups (~94s), local git (30s), and LS RPCs (~65s).
-            timeoutMs: 560000,
+            // Covers worst-case sequential retries: two 3x60s git fetches (~370s),
+            // uncached gh user+view lookups (~100s), local git (30s), and LS RPCs (~72s).
+            timeoutMs: 585000,
           });
           let statusMsg =
             `Started review chat for PR #${prNumber}${modeSuffix} ` +
