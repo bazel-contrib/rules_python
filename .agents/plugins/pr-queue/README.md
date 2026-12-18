@@ -1,7 +1,8 @@
 # PR Queue Plugin
 
-Side panel UI (`sidecar://pr-queue/pr_queue/`) showing pending GitHub pull
-requests with buttons to launch manual code reviews in isolated Git worktrees.
+Plugin UI (accessible from the left sidebar or the auxiliary side pane via
+`sidecar://pr-queue/pr_queue/`) showing pending GitHub pull requests with
+buttons to launch manual code reviews in isolated Git worktrees.
 
 ## Behavior
 
