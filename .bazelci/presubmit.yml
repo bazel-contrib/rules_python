@@ -330,7 +330,9 @@ buildifier:
     # We don't run pip_parse_vendored under Windows as the file checked in is
     # generated from a repository rule containing OS-specific rendered paths.
 
-# Only .bazelci/run_sequential.py expands this matrix, for `.sequential_tasks`.
+# `.bazelci/run_sequential.py` expands `matrix.bazel` and validates `--platform`
+# against `matrix.platform` for `${{ platform }}` tasks in `.sequential_tasks`;
+# adding or removing a platform also requires updating `sequential_*` below.
 matrix:
   # LINT.IfChange(bcr_matrix)
   platform:
@@ -379,17 +381,17 @@ tasks:
     name: "BCR: Bazel 7.x, 8.x, 9.x"
     platform: debian13
     shell_commands:
-      - "python3 .bazelci/run_sequential.py --group=bcr --platform=debian13"
+      - "./.bazelci/run_sequential.py --group=bcr --platform=debian13"
   sequential_bcr_macos_arm64:
     name: "BCR: Bazel 7.x, 8.x, 9.x"
     platform: macos_arm64
     shell_commands:
-      - "python3 .bazelci/run_sequential.py --group=bcr --platform=macos_arm64"
+      - "./.bazelci/run_sequential.py --group=bcr --platform=macos_arm64"
   sequential_bcr_ubuntu:
     name: "BCR: Bazel 7.x, 8.x, 9.x"
     platform: ubuntu2204
     shell_commands:
-      - "python3 .bazelci/run_sequential.py --group=bcr --platform=ubuntu2204"
+      - "./.bazelci/run_sequential.py --group=bcr --platform=ubuntu2204"
   sequential_bcr_windows:
     name: "BCR: Bazel 7.x, 8.x, 9.x"
     platform: windows
@@ -620,17 +622,17 @@ tasks:
     name: "examples"
     platform: debian13
     shell_commands:
-      - "python3 .bazelci/run_sequential.py --group=examples --platform=debian13"
+      - "./.bazelci/run_sequential.py --group=examples --platform=debian13"
   sequential_examples_macos_arm64:
     name: "examples"
     platform: macos_arm64
     shell_commands:
-      - "python3 .bazelci/run_sequential.py --group=examples --platform=macos_arm64"
+      - "./.bazelci/run_sequential.py --group=examples --platform=macos_arm64"
   sequential_examples_ubuntu:
     name: "examples"
     platform: ubuntu2204
     shell_commands:
-      - "python3 .bazelci/run_sequential.py --group=examples --platform=ubuntu2204"
+      - "./.bazelci/run_sequential.py --group=examples --platform=ubuntu2204"
   sequential_examples_windows:
     name: "examples"
     platform: windows

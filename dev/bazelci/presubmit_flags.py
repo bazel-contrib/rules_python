@@ -26,8 +26,21 @@ FLAG_ATTRS = (
 
 
 def load_tasks(text: str) -> dict[str, dict[str, object]]:
-    """Returns the tasks of a presubmit.yml, with YAML merges resolved."""
-    return yaml.safe_load(text)["tasks"]
+    """Returns all tasks of a presubmit.yml, with YAML merges resolved.
+
+    Includes both top-level `tasks` and grouped tasks under
+    `.sequential_tasks` so flag checks and diffs cover sequential jobs too.
+    """
+    config = yaml.safe_load(text)
+    tasks: dict[str, dict[str, object]] = dict(config["tasks"])
+    for group_name, group in config.get(".sequential_tasks", {}).items():
+        for task_id, task in group.items():
+            if task_id in tasks:
+                raise ValueError(
+                    f"Duplicate task id {task_id!r} in .sequential_tasks.{group_name}"
+                )
+            tasks[task_id] = task
+    return tasks
 
 
 def diff_tasks(

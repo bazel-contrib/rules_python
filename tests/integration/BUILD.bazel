@@ -37,12 +37,14 @@ test_suite(
     name = "subset",
     tags = ["manual"],
     tests = [
+        # keep-sorted start
         "bzlmod_lockfile_test_bazel_9.3.3",
         "compile_pip_external_repo_test_bazel_self",
         "compile_pip_requirements_test_bazel_self",
         "local_toolchains_test_bazel_self",
         "uv_lock_test_bazel_self",
         "validate_test_main_test_bazel_self",
+        # keep-sorted end
     ],
 )
 
@@ -60,7 +62,7 @@ rules_python_integration_test(
 
 rules_python_integration_test(
     name = "compile_pip_external_repo_test",
-    extra_workspace_paths = ["compile_pip_requirements"],
+    data = [":compile_pip_requirements_test_workspace_files"],
     py_main = "compile_pip_external_repo_test.py",
     workspace_path = "compile_pip_requirements_test_from_external_repo",
 )
@@ -68,7 +70,7 @@ rules_python_integration_test(
 rules_python_integration_test(
     name = "compile_pip_external_repo_workspace_test",
     bzlmod = False,
-    extra_workspace_paths = ["compile_pip_requirements"],
+    data = [":compile_pip_requirements_test_workspace_files"],
     py_main = "compile_pip_external_repo_test.py",
     workspace_path = "compile_pip_requirements_test_from_external_repo",
 )
