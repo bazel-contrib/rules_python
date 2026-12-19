@@ -547,6 +547,90 @@ def _test_multiple_mvs_match_override_less_specific(env):
 
 _tests.append(_test_multiple_mvs_match_override_less_specific)
 
+def _test_exclude_platform_tags(env):
+    whls = [
+        "pkg-0.0.1-py3-none-any.whl",
+        "pkg-0.0.1-py3-none-macosx_11_0_arm64.whl",
+        "pkg-0.0.1-py3-none-macosx_12_0_arm64.whl",
+        "pkg-0.0.1-py3-none-macosx_14_0_arm64.whl",
+        "pkg-0.0.1-py3-none-macosx_15_0_arm64.whl",
+        "pkg-0.0.1-py3-none-macosx_11_0_universal2.whl",
+    ]
+    for tags, want in {
+        # All versions up to the excluded one are ignored
+        ("macosx_*_arm64", "!macosx_12_0_arm64"): "macosx_14_0_arm64",
+        # The order does not matter
+        ("!macosx_12_0_arm64", "macosx_*_arm64"): "macosx_14_0_arm64",
+        # The excluded version does not have to exist
+        ("macosx_*_arm64", "!macosx_14_5_arm64"): "macosx_15_0_arm64",
+        # Both of the bounds
+        ("macosx_14_0_arm64", "!macosx_13_0_arm64"): "macosx_14_0_arm64",
+        # The other matchers are not affected
+        ("macosx_*_universal2", "macosx_*_arm64", "!macosx_*_arm64"): "macosx_11_0_universal2",
+        # Nothing else is left
+        ("any", "macosx_14_0_arm64", "!macosx_14_0_arm64"): "any",
+    }.items():
+        got = _select_whl(
+            whls = whls,
+            whl_platform_tags = list(tags),
+            whl_abi_tags = ["none"],
+            python_version = "3.12",
+        )
+        env.expect.that_collection(
+            [got.filename] if got else [],
+            expr = str(tags),
+        ).contains_exactly(["pkg-0.0.1-py3-none-{}.whl".format(want)])
+
+_tests.append(_test_exclude_platform_tags)
+
+def _test_exclude_platform_tags_no_match(env):
+    got = _select_whl(
+        whls = ["pkg-0.0.1-py3-none-macosx_11_0_arm64.whl"],
+        whl_platform_tags = ["macosx_*_arm64", "!macosx_13_0_arm64"],
+        whl_abi_tags = ["none"],
+        python_version = "3.12",
+    )
+    env.expect.that_bool(got == None).equals(True)
+
+_tests.append(_test_exclude_platform_tags_no_match)
+
+def _test_exclude_platform_tags_legacy_and_compressed(env):
+    got = _select_whl(
+        whls = [
+            "pkg-0.0.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+            # One of the tags is not excluded
+            "pkg-0.0.1-py3-none-manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+            "pkg-0.0.1-py3-none-manylinux_2_34_x86_64.whl",
+        ],
+        whl_platform_tags = ["manylinux_*_x86_64", "!manylinux2014_x86_64"],
+        whl_abi_tags = ["none"],
+        python_version = "3.12",
+        limit = 3,
+    )
+    _match(
+        env,
+        got,
+        "pkg-0.0.1-py3-none-manylinux_2_34_x86_64.whl",
+        "pkg-0.0.1-py3-none-manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+    )
+
+_tests.append(_test_exclude_platform_tags_legacy_and_compressed)
+
+def _test_exclude_platform_tags_unversioned(env):
+    got = _select_whl(
+        whls = [
+            "pkg-0.0.1-py3-none-any.whl",
+            "pkg-0.0.1-py3-none-linux_x86_64.whl",
+        ],
+        whl_platform_tags = ["any", "linux_x86_64", "!linux_x86_64"],
+        whl_abi_tags = ["none"],
+        python_version = "3.12",
+        limit = 2,
+    )
+    _match(env, got, "pkg-0.0.1-py3-none-any.whl")
+
+_tests.append(_test_exclude_platform_tags_unversioned)
+
 def _test_android(env):
     got = _select_whl(
         whls = [
