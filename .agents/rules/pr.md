@@ -15,6 +15,9 @@ Before drafting any pull request description, strictly adhere to the rules in
   rules are injected into context whenever PR workflows run.
 
 ## Commit & PR Types
+
+Apply these prefixes to PR titles and pre-PR commits (ignore branch commit
+titles once a PR exists):
 * `fix:` / `feat:`: User-visible changes ONLY.
 * `build:` / `build(release):`: Internal release tooling
   (`dev/release/`), developer workflows, and build scripts. Always
@@ -34,6 +37,9 @@ Before drafting any pull request description, strictly adhere to the rules in
 * Once a Pull Request is created, always make new commits or merge commits.
 * **NEVER** amend or rebase commits on an active PR branch to avoid breaking
   code review threads.
+* **Ignore Commit History Once a PR Exists**: Commit message checks apply only
+  pre-PR. Once a PR is created, ignore branch commit history during review,
+  since GitHub squash-merges using the PR title and description.
 * **PR Metadata Discrepancies**: If a PR title or description diverges from
   the branch's actual scope (including stale benchmark numbers after follow-up
   commits), notify the user of the discrepancy and ask for confirmation before
@@ -59,7 +65,8 @@ Before drafting any pull request description, strictly adhere to the rules in
   conceptual level.
 * **Issue References**: Reference issues in PR descriptions (e.g., `Work towards
   #<issue>`), never in commit messages; rebasing commits with `#<issue>` spams
-  the issue.
+  the issue. Once a PR exists, ignore `#<issue>` references in existing branch
+  commits.
 * **Stacked Pull Requests**:
   * **Same-repo** (head and base branches both in `rules_python`): Base each
     child PR on its parent branch (`--base <parent-branch>`), register the PRs

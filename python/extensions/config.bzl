@@ -96,6 +96,8 @@ def _config_impl(module_ctx):
         explicit_init_py_modules = explicit_init_py_modules,
         tool_deps_dev_only = tool_deps_dev_only,
         toolchain_type_in_rules_python = bazel_features.rules._toolchain_type_in_rules_python,
+        # The bzlmod rules_cc is new enough to have `cc_helper`.
+        use_rules_cc_cc_helper = True,
     )
 
     pypi_deps()

@@ -76,3 +76,17 @@ or when monitoring CI after PR updates:
    use the subagent and skill orchestration instead. During sustained `504`
    outages, verify HTTP `GET` liveness with `schedule` timer backoff before
    retrying. Continue monitoring without pausing to ask the user.
+
+### Without `agentapi`
+
+`agentapi` is often not installed. Check with `command -v agentapi`. Without
+it, the scripts print each notification to stdout as a `=== <title> ===`
+block instead of sending it:
+
+1. Run `monitor_remote_ci.py` as a background task of the harness and watch
+   its output for `=== CI ` lines (e.g. with a `Monitor` tool). Pass any
+   placeholder as the conversation ID.
+2. Or poll by hand with `gh pr checks <pr_number> --repo
+   bazel-contrib/rules_python` until no check is pending.
+3. Read a failed Buildkite job log with `bk job log <job_uuid> --no-timestamps`
+   and pass the failure to the `analyze-ci-failure` skill.

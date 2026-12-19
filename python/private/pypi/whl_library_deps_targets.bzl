@@ -65,7 +65,8 @@ def whl_library_deps_targets(
         visibility: {type}`list[str]` The visibility of the targets.
         native: {type}`native` The native struct for overriding in tests.
         rules: {type}`struct` A struct with references to rules for creating
-            targets.
+            targets. The tests can also pass the `select` function to inspect
+            the conditional dependencies.
     """
     repo_label = Label(repo).same_package_label if repo else (lambda x: x)
     if aliases == None:
@@ -148,6 +149,13 @@ def whl_library_deps_targets(
         visibility = ["//visibility:private"],
     )
 
+    # Default `rules` structs and existing test mocks omit `select` when they
+    # do not inspect conditional dependencies.
+    if hasattr(rules, "select"):
+        select_fn = rules.select
+    else:
+        select_fn = select
+
     if hasattr(native, "filegroup"):
         # We include the whl file as srcs so that `$(location :whl)` expands to the whl file.
         # The transitive dependencies are available via the `data` attribute.
@@ -158,6 +166,7 @@ def whl_library_deps_targets(
                 deps = [],
                 package_deps = package_deps,
                 tmpl = dep_template.format(name = "{}", target = WHEEL_FILE_PUBLIC_LABEL),
+                select = select_fn,
             ),
             visibility = impl_vis,
         )
@@ -174,6 +183,7 @@ def whl_library_deps_targets(
                 deps = [repo_label(PY_SRCS_LABEL)],
                 package_deps = package_deps,
                 tmpl = dep_template.format(name = "{}", target = PY_LIBRARY_PUBLIC_LABEL),
+                select = select_fn,
             ),
             # Disable precompilation on this wrapper target to prevent duplicate
             # pyc generation; the underlying PY_SRCS_LABEL target handles it.
@@ -213,7 +223,7 @@ def _config_settings(dependencies_with_markers, rules, **kwargs):
             **kwargs
         )
 
-def _deps(deps, package_deps, tmpl):
+def _deps(deps, package_deps, tmpl, select):
     deps = [] + deps + [tmpl.format(d) for d in sorted(package_deps.deps)]
 
     for dep in package_deps.deps_select:
