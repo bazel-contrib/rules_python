@@ -31,6 +31,14 @@ _custom_env_markers = rule(
     implementation = _custom_env_markers_impl,
 )
 
+def _configured_env_markers_impl(ctx):
+    return [EnvMarkerInfo(env = dict(ctx.attr.env))]
+
+_configured_env_markers = rule(
+    implementation = _configured_env_markers_impl,
+    attrs = {"env": attr.string_dict()},
+)
+
 _tests = []
 
 def _test_custom_env_markers(name):
@@ -203,6 +211,84 @@ def _test_full_version_from_toolchain_impl(env, target):
         _expect_marker_str(env, prepared, var, value)
 
 _tests.append(_test_full_version_from_toolchain)
+
+def _test_configured_python_version_keys(name):
+    # The configured keys of `pip_env_marker_config` and the expected values
+    # of the three version keys; the missing ones come from the toolchain.
+    cases = {
+        "full_version_only": ({
+            "python_full_version": "3.12.1",
+        }, {
+            "implementation_version": "3.12.4",
+            "python_full_version": "3.12.1",
+            "python_version": "3.12",
+        }),
+        "version_only": ({
+            "python_version": "3.12",
+        }, {
+            "implementation_version": "3.12.4",
+            "python_full_version": "3.12.4",
+            "python_version": "3.12",
+        }),
+    }
+
+    py_runtime(
+        name = name + "_runtime",
+        interpreter_path = "/fake/python3",
+        interpreter_version_info = {
+            "major": "3",
+            "micro": "4",
+            "minor": "12",
+        },
+        tags = ["manual"],
+    )
+    py_runtime_pair(
+        name = name + "_runtime_pair",
+        py3_runtime = name + "_runtime",
+        tags = ["manual"],
+    )
+    native.toolchain(
+        name = name + "_toolchain",
+        tags = ["manual"],
+        toolchain = name + "_runtime_pair",
+        toolchain_type = TARGET_TOOLCHAIN_TYPE,
+    )
+
+    tests = []
+    for case_name, (configured, expected) in cases.items():
+        test_name = name + "_" + case_name
+        tests.append(test_name)
+        _configured_env_markers(
+            name = test_name + "_env",
+            env = configured,
+            tags = ["manual"],
+        )
+        analysis_test(
+            name = test_name,
+            impl = _test_configured_python_version_keys_impl,
+            target = labels.PIP_ENV_MARKER_PREPARED,
+            config_settings = {
+                # NOTE: `labels.EXTRA_TOOLCHAINS` resolves via `str(Label(...))`
+                # to the placeholder alias, not Bazel's builtin transition flag.
+                "//command_line_option:extra_toolchains": [
+                    str(Label(name + "_toolchain")),
+                ],
+                labels.PIP_ENV_MARKER_CONFIG: str(Label(test_name + "_env")),
+            },
+            attr_values = {"expected": expected},
+            attrs = {"expected": attr.string_dict()},
+        )
+    native.test_suite(
+        name = name,
+        tests = tests,
+    )
+
+def _test_configured_python_version_keys_impl(env, target):
+    prepared = target[PreparedEnvMarkerInfo].prepared
+    for var, value in env.ctx.attr.expected.items():
+        _expect_marker_str(env, prepared, var, value)
+
+_tests.append(_test_configured_python_version_keys)
 
 def _test_missing_interpreter_version_info(name):
     py_runtime(

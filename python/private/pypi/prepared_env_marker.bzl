@@ -13,7 +13,13 @@ def _prepared_env_marker_impl(ctx):
 
     runtime = ctx.toolchains[TARGET_TOOLCHAIN_TYPE].py3_runtime
 
-    if "python_version" not in env:
+    version_keys = (
+        "implementation_version",
+        "python_full_version",
+        "python_version",
+    )
+    missing = [key for key in version_keys if key not in env]
+    if missing:
         version_info = runtime.interpreter_version_info
         has_version = (
             version_info and
@@ -21,7 +27,7 @@ def _prepared_env_marker_impl(ctx):
             version_info.minor != None
         )
         if has_version:
-            env["python_version"] = "{major}.{minor}".format(
+            major_minor = "{major}.{minor}".format(
                 major = version_info.major,
                 minor = version_info.minor,
             )
@@ -32,10 +38,13 @@ def _prepared_env_marker_impl(ctx):
             major_minor_flag = ctx.attr._python_version_major_minor_flag
             full_version_flag = ctx.attr._python_full_version_flag
             feature_flag = config_common.FeatureFlagInfo
-            env["python_version"] = major_minor_flag[feature_flag].value
+            major_minor = major_minor_flag[feature_flag].value
             full_version = full_version_flag[feature_flag].value
-        env["python_full_version"] = full_version
-        env["implementation_version"] = full_version
+
+        # The configured values win over the derived ones.
+        env.setdefault("python_version", major_minor)
+        env.setdefault("python_full_version", full_version)
+        env.setdefault("implementation_version", full_version)
 
     if "implementation_name" not in env and runtime.implementation_name:
         env["implementation_name"] = runtime.implementation_name
