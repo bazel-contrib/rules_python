@@ -15,6 +15,7 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
+load("//python/private:cc_common_deps.bzl", "cc_common_deps")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 load("//python/private:py_interpreter_program.bzl", "py_interpreter_program")
 
@@ -771,9 +772,10 @@ bzl_library(
         "//python/private:py_interpreter_program",
         "//python/private:reexports",
         "//python/private:rule_builders",
+        "//python/private:rules_cc_srcs",
         "//python/private:toolchain_types",
         "@pypackaging.bzl//:pypackaging",
-    ],
+    ] + cc_common_deps("cc_common"),
 )
 
 bzl_library(
