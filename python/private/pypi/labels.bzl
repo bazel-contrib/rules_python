@@ -29,6 +29,11 @@ DATA_LABEL = "data"
 DIST_INFO_LABEL = "dist_info"
 NODEPS_LABEL = "no_deps"
 
+DEFAULT_DATA_EXCLUDE = [
+    "**/*.pyc",
+    "**/*.pyc.*",  # During pyc creation, temp files named *.pyc.NNNN are created
+]
+
 # The target of a package that the hub is configured for, but that has no
 # wheel for the current configuration, see `unavailable_package`.
 UNAVAILABLE_PACKAGE_LABEL = "_no_wheel_for_current_config"
