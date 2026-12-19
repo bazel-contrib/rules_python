@@ -10,13 +10,13 @@ load("//python/private:builders.bzl", "builders")
 load("//python/private:common.bzl", "actions_run")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:py_info.bzl", "PyInfo", "VenvSymlinkKind")
-load("//python/private:py_interpreter_program.bzl", "PyInterpreterProgramInfo")
 load("//python/private:reexports.bzl", "BuiltinPyInfo")
 load("//python/private:rule_builders.bzl", "ruleb")
 load(
     "//python/private:toolchain_types.bzl",
     "CC_TOOLCHAIN_TYPE",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
+    "SDIST_BUILDER_TOOLCHAIN_TYPE",
     "TARGET_TOOLCHAIN_TYPE",
 )
 load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
@@ -86,9 +86,11 @@ before them on `PYTHONPATH`; other import roots (e.g. a first-party
     ),
     "builder": lambda: attrb.Label(
         cfg = "exec",
-        default = Label("//python/private/pypi:sdist_wheel_builder"),
+        default = None,
         doc = """
-Executable tool that builds a wheel from an sdist into a `.whldir` directory.
+Optional executable tool that builds a wheel from an sdist into a `.whldir`
+directory. Takes precedence over {obj}`//python:sdist_builder_toolchain_type`
+and the built-in default builder.
 """,
     ),
     "config_settings": lambda: attrb.StringDict(
@@ -156,6 +158,10 @@ set to `""` so build backends do not query host `pkg-config` files.
     "_bootstrap_deps": lambda: attrb.LabelList(
         cfg = "exec",
         default = _BOOTSTRAP_DEPS,
+    ),
+    "_default_builder": lambda: attrb.Label(
+        cfg = "exec",
+        default = Label("//python/private/pypi:sdist_wheel_builder"),
     ),
     "_platform_constraints": lambda: attrb.LabelKeyedStringDict(
         default = _PLATFORM_CONSTRAINTS,
@@ -497,8 +503,17 @@ def _py_sdist_wheel_impl(ctx):
             _py_cc_header_args(ctx.attr._py_cc_headers[CcInfo], args),
         )
 
+    sdist_builder_tc = ctx.toolchains[SDIST_BUILDER_TOOLCHAIN_TYPE]
+    if ctx.attr.builder:
+        builder = ctx.attr.builder
+    elif sdist_builder_tc:
+        builder = sdist_builder_tc.builder
+    else:
+        builder = ctx.attr._default_builder
+
+    is_default_builder = builder == ctx.attr._default_builder
     helper_files = (
-        ctx.files._sdist_wheel_builder_helpers if PyInterpreterProgramInfo in ctx.attr.builder else []
+        ctx.files._sdist_wheel_builder_helpers if is_default_builder else []
     )
     action_env = dict(cc_env)
     if not ctx.attr.use_default_shell_env:
@@ -514,7 +529,7 @@ def _py_sdist_wheel_impl(ctx):
 
     actions_run(
         ctx,
-        executable = ctx.attr.builder,
+        executable = builder,
         arguments = [args],
         env = action_env,
         inputs = inputs,
@@ -561,7 +576,9 @@ supported on Windows (Windows builds continue to use the host compiler). Set
 environment for fully hermetic builds (note that coreutils are not provided on
 `PATH` in this mode). Cross-platform builds (`exec != target`) are supported
 for platform-independent pure-Python wheels (`*-none-any.whl`);
-platform-specific wheels require building on a matching host platform.
+platform-specific cross-compilation requires registering a custom
+{obj}`py_sdist_builder_toolchain` for {obj}`//python:sdist_builder_toolchain_type`
+or setting the `builder` attribute.
 :::
 
 :::{warning}
@@ -585,5 +602,6 @@ toolchain (e.g. `--remote_instance_name`) or
         ruleb.ToolchainType(TARGET_TOOLCHAIN_TYPE, mandatory = False),
         ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = True),
         ruleb.ToolchainType(CC_TOOLCHAIN_TYPE, mandatory = False),
+        ruleb.ToolchainType(SDIST_BUILDER_TOOLCHAIN_TYPE, mandatory = False),
     ],
 ).build()

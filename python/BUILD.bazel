@@ -125,6 +125,11 @@ toolchain_type(
     visibility = ["//visibility:public"],
 )
 
+toolchain_type(
+    name = "sdist_builder_toolchain_type",
+    visibility = ["//visibility:public"],
+)
+
 # Special target to indicate `None` for label attributes a default value.
 alias(
     name = "none",
@@ -267,6 +272,12 @@ alias(
 )
 
 bzl_library(
+    name = "py_built_wheel_info",
+    srcs = ["py_built_wheel_info.bzl"],
+    deps = ["//python/private/pypi:py_built_wheel_info"],
+)
+
+bzl_library(
     name = "py_cc_link_params_info",
     srcs = ["py_cc_link_params_info.bzl"],
     deps = ["//python/private:py_cc_link_params_info"],
@@ -384,6 +395,12 @@ alias(
     name = "py_runtime_pair_bzl",
     actual = ":py_runtime_pair",
     deprecation = "Use //python:py_runtime_pair instead",
+)
+
+bzl_library(
+    name = "py_sdist_builder_toolchain",
+    srcs = ["py_sdist_builder_toolchain.bzl"],
+    deps = ["//python/private/pypi:py_sdist_builder_toolchain"],
 )
 
 # keep
