@@ -77,6 +77,8 @@ repos:
       - id: gazelle
         name: Run Gazelle
         language: system
+        # LINT.IfChange(gazelle)
         entry: bazel run //dev/gazelle
+        # LINT.ThenChange(//.bazelci/check_gazelle.sh:gazelle)
         files: (\.bzl|\.bazel|BUILD|WORKSPACE(\.bzlmod)?)$
         pass_filenames: false
