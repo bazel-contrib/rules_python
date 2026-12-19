@@ -2,7 +2,7 @@ import pathlib
 
 import pytest
 
-from tools.private.release import changelog_news
+from dev.release import changelog_news
 
 
 def test_update_changelog_with_news(tmp_path):
@@ -284,6 +284,134 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
     assert "Unreleased changes are tracked as individual files" in new_content
 
 
+def test_update_changelog_repeated_merges_keep_blank_lines(tmp_path):
+    # Arrange
+    changelog = """# Changelog
+
+{#unreleased}
+## Unreleased
+
+[unreleased]: https://github.com/bazel-contrib/rules_python/releases/tag/unreleased
+
+{#v2-0-2}
+## [2.0.2] - 2026-06-01
+
+[2.0.2]: https://github.com/bazel-contrib/rules_python/releases/tag/2.0.2
+
+{#v2-0-2-fixed}
+### Fixed
+* (pypi) Old fix
+"""
+    changelog_path = tmp_path / "CHANGELOG.md"
+    changelog_path.write_text(changelog)
+
+    news_dir = tmp_path / "news"
+    news_dir.mkdir()
+
+    # Act: every backport merges its news into the same version.
+    for i in range(3):
+        (news_dir / f"{i}.fixed.md").write_text(f"(pypi) Fix {i}")
+        changelog_news.update_changelog(
+            "2.0.3",
+            "2026-06-15",
+            changelog_path=changelog_path,
+            news_dir=news_dir,
+        )
+
+    # Assert
+    new_content = changelog_path.read_text()
+    expected = """{#v2-0-3-fixed}
+### Fixed
+* (pypi) Fix 0
+* (pypi) Fix 1
+* (pypi) Fix 2
+
+
+{#v2-0-2}
+"""
+    assert expected in new_content
+    assert new_content.endswith("* (pypi) Old fix\n")
+
+
+def test_update_changelog_merge_last_block_with_backslashes(tmp_path):
+    # Arrange
+    changelog = """# Changelog
+
+{#v2-0-3}
+## [2.0.3] - 2026-06-15
+
+[2.0.3]: https://github.com/bazel-contrib/rules_python/releases/tag/2.0.3
+
+{#v2-0-3-fixed}
+### Fixed
+* (pypi) Paths like `C:\\dir` work
+"""
+    changelog_path = tmp_path / "CHANGELOG.md"
+    changelog_path.write_text(changelog)
+
+    news_dir = tmp_path / "news"
+    news_dir.mkdir()
+
+    # Act
+    for i in range(2):
+        (news_dir / f"{i}.fixed.md").write_text(f"(pypi) Regex `\\d{i}` works")
+        changelog_news.update_changelog(
+            "2.0.3",
+            "2026-06-15",
+            changelog_path=changelog_path,
+            news_dir=news_dir,
+        )
+
+    # Assert
+    new_content = changelog_path.read_text()
+    expected = """### Fixed
+* (pypi) Paths like `C:\\dir` work
+* (pypi) Regex `\\d0` works
+* (pypi) Regex `\\d1` works
+"""
+    assert new_content.endswith(expected)
+
+
+def test_update_changelog_merge_normalizes_blank_lines(tmp_path):
+    # Arrange
+    changelog = """# Changelog
+
+{#v2-0-3}
+## [2.0.3] - 2026-06-15
+
+[2.0.3]: https://github.com/bazel-contrib/rules_python/releases/tag/2.0.3
+
+{#v2-0-3-fixed}
+### Fixed
+* (pypi) Fix 0
+
+
+
+
+
+{#v2-0-2}
+## [2.0.2] - 2026-06-01
+"""
+    changelog_path = tmp_path / "CHANGELOG.md"
+    changelog_path.write_text(changelog)
+
+    news_dir = tmp_path / "news"
+    news_dir.mkdir()
+    (news_dir / "1.fixed.md").write_text("(pypi) Fix 1")
+
+    # Act
+    changelog_news.update_changelog(
+        "2.0.3",
+        "2026-06-15",
+        changelog_path=changelog_path,
+        news_dir=news_dir,
+    )
+
+    # Assert
+    new_content = changelog_path.read_text()
+    assert "* (pypi) Fix 1\n\n\n{#v2-0-2}\n" in new_content
+
+
 def test_update_changelog_does_not_leak(tmp_path):
     # Arrange
     changelog = """# Changelog
@@ -495,3 +623,61 @@ def test_update_changelog_insertion_point_too_small(tmp_path):
             changelog_path=changelog_path,
             news_dir=news_dir,
         )
+
+
+def test_format_entry():
+    # Multi-line without leading bullet
+    raw = "(foo) bla bla\nblabl bla\nblabla"
+    expected = "* (foo) bla bla\n  blabl bla\n  blabla"
+    assert changelog_news._format_entry(raw) == expected
+
+    # Multi-line with leading bullet
+    raw_with_bullet = "* (foo) bla bla\nblabl bla\nblabla"
+    assert changelog_news._format_entry(raw_with_bullet) == expected
+
+    # Multi-line already indented
+    raw_indented = "* (foo) bla bla\n  blabl bla\n  blabla"
+    assert changelog_news._format_entry(raw_indented) == expected
+
+    # Empty string
+    assert changelog_news._format_entry("") == ""
+
+
+def test_update_changelog_multiline_indentation(tmp_path):
+    # Arrange
+    changelog = """# Changelog
+
+{#unreleased}
+## Unreleased
+
+[unreleased]: https://github.com/bazel-contrib/rules_python/releases/tag/unreleased
+
+{#v2-0-0}
+## [2.0.0] - 2026-04-09
+
+[2.0.0]: https://github.com/bazel-contrib/rules_python/releases/tag/2.0.0
+"""
+    changelog_path = tmp_path / "CHANGELOG.md"
+    changelog_path.write_text(changelog)
+
+    news_dir = tmp_path / "news"
+    news_dir.mkdir()
+    (news_dir / "1.fixed.md").write_text("(foo) bla bla\nblabl bla\nblabla")
+    (news_dir / "2.added.md").write_text("* (bar) feature one\nsecond line of feature")
+
+    # Act
+    changelog_news.update_changelog(
+        "2.1.0",
+        "2026-06-17",
+        changelog_path=changelog_path,
+        news_dir=news_dir,
+    )
+
+    # Assert
+    new_content = changelog_path.read_text()
+
+    expected_fixed = "### Fixed\n* (foo) bla bla\n  blabl bla\n  blabla"
+    expected_added = "### Added\n* (bar) feature one\n  second line of feature"
+
+    assert expected_fixed in new_content
+    assert expected_added in new_content

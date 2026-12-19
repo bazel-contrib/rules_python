@@ -29,6 +29,501 @@ Unreleased changes are tracked as individual files in the [news/](./news)
 directory, or view the [latest generated
 changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
+{#v2-5-2}
+## [2.5.2] - 2026-12-01
+
+[2.5.2]: https://github.com/bazel-contrib/rules_python/releases/tag/2.5.2
+
+{#v2-5-2-fixed}
+### Fixed
+* (binaries/tests) (Windows) {obj}`py_binary` and {obj}`py_test` no longer need
+  the privilege to create symlinks to run on Windows 10 1809, Windows Server
+  2019 or later. If creating a symlink fails, the venv that is created at runtime
+  uses hard links, junctions or copies instead
+  ([#3792](https://github.com/bazel-contrib/rules_python/issues/3792)).
+* (binaries/tests) (Windows) {obj}`py_binary` and {obj}`py_test` work with
+  runfiles paths of 260 characters or more when `LongPathsEnabled` is off, which
+  is the default. Before, the venv created at runtime without the privilege to
+  create symlinks could be missing files, and the runfiles directory wasn't found,
+  so imports failed.
+* (bzlmod) Flattened and compacted {obj}`pip` extension facts in
+  `MODULE.bazel.lock` so Bazel's lockfile merge driver merges concurrent
+  dependency changes cleanly
+  ([#4162](https://github.com/bazel-contrib/rules_python/issues/4162)).
+* (cc) {obj}`current_py_cc_headers` and {obj}`current_py_cc_headers_abi3` no
+  longer drop the Windows Python import libraries when used by a `cc_binary` with
+  `dynamic_deps`.
+* (pypi) Allow uv lockfiles with dynamic-version workspace members to resolve
+  their dependencies in {obj}`pip.parse` ([#4533](https://github.com/bazel-contrib/rules_python/issues/4533)).
+* (pypi) The wheel `METADATA` files with CRLF line endings are now parsed
+  correctly.
+* (zipapp) Zipapps clean up extracted files even if killed during extraction.
+
+
+
+
+
+
+
+
+{#v2-5-1}
+## [2.5.1] - 2026-11-13
+
+[2.5.1]: https://github.com/bazel-contrib/rules_python/releases/tag/2.5.1
+
+{#v2-5-1-fixed}
+### Fixed
+* (binaries/tests) The {obj}`stamp` attribute no longer transitions the
+  {flag}`--stamp` flag for the whole target, so dependencies of executables with
+  `stamp = 0` or `stamp = 1` are no longer built in a separate configuration.
+
+
+{#v2-5-0}
+## [2.5.0] - 2026-10-31
+
+[2.5.0]: https://github.com/bazel-contrib/rules_python/releases/tag/2.5.0
+
+{#v2-5-0-changed}
+### Changed
+* (gazelle) Migrated the Python AST parser from `smacker/go-tree-sitter` to the
+  official `tree-sitter/go-tree-sitter` and `tree-sitter/tree-sitter-python`
+  packages, adding support for Python 3.14 PEP 758 unparenthesized exception
+  clauses ([#3416](https://github.com/bazel-contrib/rules_python/issues/3416)).
+* (pypi) Downloaded wheels are removed after extraction when their original
+  archive can be fetched independently. The existing `whl` and `whl_file` targets
+  fetch the archive from a separate repository on demand. Matching patches are
+  applied in the separate wheel-file repository, which also supplies the patched
+  archive for extraction. Wheels built from source retain their existing archive
+  behavior.
+* (rules) {obj}`py_console_script_binary` now creates the main script only for the `exec`
+  configuration.
+* (toolchains) Added `install_only_stripped` python-build-standalone runtime
+  archives for releases from `20240726` onward. They can be used by setting
+  {obj}`--@rules_python//python/config_settings:py_pbs_distribution` to
+  `install_only_stripped` to reduce runtime download size.
+  ([#4163](https://github.com/bazel-contrib/rules_python/issues/4163))
+* (toolchains) Downloaded runtimes cache pyc files under `$HOME/.cache`
+  (`LOCALAPPDATA` on Windows) instead of a temporary directory when
+  `XDG_CACHE_HOME` is unset
+  ([#4198](https://github.com/bazel-contrib/rules_python/issues/4198)).
+* (uv) The default `uv` version has been bumped from `0.11.2` to `0.13.1`. This
+  lets the {obj}`lock` rule use scoped `override-dependencies` from a
+  `pyproject.toml` in `[tool.uv]`, which require `uv` `0.11.25` or newer.
+  ([#2992](https://github.com/bazel-contrib/rules_python/issues/2992))
+
+{#v2-5-0-fixed}
+### Fixed
+* (`uv`) Support executable wrappers with multiple outputs and preserve their
+  runfiles in lock actions and runnable targets. Export downloaded `uv` binaries
+  so wrappers can declare them as dependencies.
+  ([#4181](https://github.com/bazel-contrib/rules_python/issues/4181))
+* (bzlmod) Fixed configuring and using Python patch versions newer than the
+  built-in `MINOR_MAPPING` in the {obj}`python` and {obj}`pip` extensions,
+  including `add_runtime_manifest_files` download URLs and host interpreter
+  resolution ([#4358](https://github.com/bazel-contrib/rules_python/issues/4358)).
+* (gazelle) Check in a default standard library module list (`stdlib_list/default.txt`)
+  alongside the Bazel-selected list (`stdlib_list/selected.txt`) so
+  `github.com/bazel-contrib/rules_python/gazelle/python` can be built and tested
+  directly with standard Go tooling (`go build`, `go test`, `go list`) outside
+  Bazel ([#3821](https://github.com/bazel-contrib/rules_python/issues/3821)).
+* (gazelle) Fixed Python targets with an `imports` attribute not being deleted
+  when their source files are removed
+  ([#4282](https://github.com/bazel-contrib/rules_python/issues/4282)).
+* (pypi) A {obj}`pip.parse` call for a Python version that has no interpreter for
+  the host platform is now skipped, like a version with no registered toolchain,
+  instead of failing the whole {obj}`pip` extension. A dependency that lists,
+  say, Python 3.9 no longer breaks every other hub on hosts that have no CPython
+  3.9 build, such as Windows on ARM64
+  ([#4184](https://github.com/bazel-contrib/rules_python/issues/4184)).
+* (pypi) Respect dependency-edge platform markers in `uv.lock` when selecting
+  packages and artifacts in {obj}`pip.parse`
+  ([#4287](https://github.com/bazel-contrib/rules_python/issues/4287)).
+* (pypi) Wheel namespace package initializers no longer require a shell or `cp` on the execution platform.
+* (pypi) `pip.parse(uv_lock = ...)` now builds packages with a git source with
+  `pip`, from a `name @ git+<url>@<commit>` direct reference pinned to the commit
+  `uv` resolved, instead of passing the uv.lock source string to the Bazel
+  downloader as a URL.
+  ([#4139](https://github.com/bazel-contrib/rules_python/issues/4139))
+* (rules) Fixed stage 1 bootstrap script failing when the executable path,
+  runfiles root, or `RULES_PYTHON_EXTRACT_ROOT` contains spaces
+  ([#4386](https://github.com/bazel-contrib/rules_python/pull/4386)).
+* (rules) Fixed {obj}`py_library.pyi_deps` being included in runtime output and
+  bloating output. Type-checking only information is now in
+  {obj}`PyInfo.type_checking_info`. Added the
+  {obj}`--//python/config_settings:pyi_deps_to_runfiles` flag to configure or
+  restore legacy runfile propagation if needed
+  ([#4178](https://github.com/bazel-contrib/rules_python/pull/4178)).
+* (sphinxdocs) Fixed `sphinx_docs` `.run` targets failing to locate the `sphinx`
+  binary when defined in the root package
+  ([#4201](https://github.com/bazel-contrib/rules_python/issues/4201)).
+* (toolchains) Evaluating the {obj}`python` module extension and `@pythons_hub`
+  repository no longer materializes the `@rules_python` repository when using
+  `--experimental_remote_repo_contents_cache`
+  ([#4294](https://github.com/bazel-contrib/rules_python/issues/4294)).
+* (toolchains) Fixed build tools, such as the precompiler, running with the
+  default Python version instead of the target's Python version under Bazel 10
+  ([#3566](https://github.com/bazel-contrib/rules_python/issues/3566)).
+* (toolchains) The `python` extension is re-evaluated when the host OS or CPU
+  changes, so an output base shared between hosts no longer fails to fetch the
+  `*_host` interpreter repo.
+* (toolchains) `__pycache__` symlinks in downloaded runtimes no longer end up in
+  runfiles, and a runtime no longer loads pyc files compiled from another
+  version's sources
+  ([#4198](https://github.com/bazel-contrib/rules_python/issues/4198)).
+* (uv) Fixed {obj}`lock`'s `.run` target for `uv.lock` outputs to read and write
+  the lock file in the workspace source tree instead of the runfiles tree
+  ([#4339](https://github.com/bazel-contrib/rules_python/issues/4339)).
+* (uv) The {obj}`lock` macro's `.run` target uses the `uv` cache and honors
+  `UV_CACHE_DIR` and `UV_NO_CACHE`. Pass `--refresh` to refresh cached data or
+  `--no-cache` to disable caching. Lock build actions, including those used by
+  `.update`, disable the `uv` cache.
+  ([#4179](https://github.com/bazel-contrib/rules_python/issues/4179))
+* (zipapp) Forwarded termination signals to the application, preserved inherited
+  ignored signals and exit status, and cleaned up temporary extraction directories.
+  ([#3809](https://github.com/bazel-contrib/rules_python/issues/3809))
+
+{#v2-5-0-added}
+### Added
+* (coverage) Added bundled coverage.py wheels for Python 3.15 on Linux and macOS,
+  including free-threaded interpreters. Existing Python versions retain their
+  current coverage.py wheels.
+* (packaging) {obj}`py_wheel` now expands Python toolchain make variables by
+  default and in `platform` and `python_requires`. {obj}`py_runtime_pair` and
+  {obj}`current_py_toolchain` now provide version and wheel tag make variables.
+* (pypi) Added `pip.default(unified_hub_requirements_bzl = True)`, which makes the
+  unified `@pypi` hub generate a `requirements.bzl` with the per-package macros of
+  a concrete hub's (`requirement`, `whl_requirement`, `data_requirement` and
+  `dist_info_requirement`). A repo that renames its hub away from the reserved
+  `pypi` name keeps its `load("@pypi//:requirements.bzl", "requirement")` users
+  working, and the returned labels route through
+  {obj}`--@rules_python//python/config_settings:venv`. The `all_*` lists are not
+  provided, since they could only list one hub's packages; load them from a
+  concrete hub.
+* (pypi) Added {attr}`pip.default.envsubst` to expand environment variables in
+  {attr}`pip.default.index_url`
+  ([#4123](https://github.com/bazel-contrib/rules_python/issues/4123)).
+* (rules) Added {obj}`PyInfo.direct_implicit_pyc_files` and
+  {obj}`PyExecutableInfo.venv_runfiles`.
+* (rules) Added {obj}`pytest_test`, which facilitates running of pytest tests.
+  It supports generating multiple test targets for more than one Python version
+  and uses `pytest-randomly` and `pytest-shard`.
+  ([#3594](https://github.com/bazel-contrib/rules_python/issues/3594))
+* (toolchains) Added the
+  {obj}`--@rules_python//python/config_settings:py_pbs_distribution`
+  flag to select which python-build-standalone archive the hermetic toolchains
+  use. Setting it to `install_only_stripped` uses runtimes without debug symbols,
+  which reduces runtime and zipapp size.
+  ([#4163](https://github.com/bazel-contrib/rules_python/issues/4163))
+* (uv) Added `@uv//:uv`, {obj}`//python/uv/bin:uv`, and public visibility on
+  {obj}`//python/uv:current_toolchain` (along with the `$(UV)` make variable) to
+  run the configured `uv` binary directly (e.g.
+  `bazel run @rules_python//python/uv/bin:uv -- --help` or
+  `bazel run @uv -- --help`)
+  ([#4371](https://github.com/bazel-contrib/rules_python/pull/4371)).
+* (uv) The {obj}`lock` macro now works in WORKSPACE builds; set up the `uv`
+  toolchains with the new {obj}`uv_toolchains_manifest` repository rule and
+  {obj}`uv_register_toolchains` macro.
+  ([#1975](https://github.com/bazel-contrib/rules_python/issues/1975))
+
+
+{#v2-4-6}
+## [2.4.6] - 2026-10-29
+
+[2.4.6]: https://github.com/bazel-contrib/rules_python/releases/tag/2.4.6
+
+{#v2-4-6-changed}
+### Changed
+* (toolchains) Updated default Python toolchains to `3.10.22`, `3.11.18`,
+  `3.12.16`, `3.13.18`, `3.14.10`, and `3.15.2`, and removed `3.15.0` pre-release
+  toolchains ([#4358](https://github.com/bazel-contrib/rules_python/issues/4358)).
+
+
+{#v2-4-5}
+## [2.4.5] - 2026-10-23
+
+[2.4.5]: https://github.com/bazel-contrib/rules_python/releases/tag/2.4.5
+
+{#v2-4-5-changed}
+### Changed
+* (uv) Updated the default `uv` version to `0.13.5` to address
+  [GHSA-hq85-5cpj-mr62](https://github.com/astral-sh/uv/security/advisories/GHSA-hq85-5cpj-mr62)
+  ([#4299](https://github.com/bazel-contrib/rules_python/issues/4299)).
+
+
+{#v2-4-4}
+## [2.4.4] - 2026-10-23
+
+[2.4.4]: https://github.com/bazel-contrib/rules_python/releases/tag/2.4.4
+
+{#v2-4-4-changed}
+### Changed
+* (pypi) Updated `pip` to `26.2.2`, `pip-tools` to `7.6.2`, and other internal
+  dependencies used for `compile_pip_requirements`, building sdists in
+  `whl_library`, and fetching wheels using `pip`
+  ([#4299](https://github.com/bazel-contrib/rules_python/issues/4299)).
+
+
+{#v2-4-3}
+## [2.4.3] - 2026-10-21
+
+[2.4.3]: https://github.com/bazel-contrib/rules_python/releases/tag/2.4.3
+
+{#v2-4-3-changed}
+### Changed
+* Updated `certifi` to `2026.10.19`
+  ([#4299](https://github.com/bazel-contrib/rules_python/issues/4299)).
+
+
+{#v2-4-2}
+## [2.4.2] - 2026-10-10
+
+[2.4.2]: https://github.com/bazel-contrib/rules_python/releases/tag/2.4.2
+
+{#v2-4-2-fixed}
+### Fixed
+* (zipapp) Shared libraries that a {obj}`py_zipapp_binary` reaches through
+  Bazel's `_solib` symlinks are stored as files again, instead of as symlinks to
+  absolute paths in the build machine's output base that dangle wherever the
+  zipapp runs.
+
+
+{#v2-4-1}
+## [2.4.1] - 2026-10-06
+
+[2.4.1]: https://github.com/bazel-contrib/rules_python/releases/tag/2.4.1
+
+{#v2-4-1-changed}
+### Changed
+* (toolchain) Updated default Python 3.15 runtime from `3.15.0rc2` to
+  `3.15.0rc3`.
+
+
+{#v2-4-0}
+## [2.4.0] - 2026-09-22
+
+[2.4.0]: https://github.com/bazel-contrib/rules_python/releases/tag/2.4.0
+
+{#v2-4-0-changed}
+### Changed
+* (bootstrap) {obj}`sys.path` adds the Python runtime in runfiles instead
+  of the underlying Bazel repository cache directory
+  ([#4104](https://github.com/bazel-contrib/rules_python/pull/4104)).
+* (gazelle) Deprecate the `requirements` argument of `gazelle_python_manifest`
+  in favor of the format-agnostic `lockfiles` argument, which supports `uv.lock`.
+* (toolchain) Updated default Python 3.15 runtime from `3.15.0a8` to `3.15.0rc1`
+  ([#4122](https://github.com/bazel-contrib/rules_python/pull/4122)).
+* (toolchain) Updated default Python 3.15 runtime from `3.15.0rc1` to
+  `3.15.0rc2`.
+* (toolchain) Updated the default Python toolchain version from `3.11` to `3.14`
+  in {obj}`python.defaults`, {obj}`python_register_toolchains`, and
+  {obj}`python_register_multi_toolchains`
+  ([#4023](https://github.com/bazel-contrib/rules_python/pull/4023)).
+* (toolchains) Shared `libpython*.so*` files are now excluded by default from
+  hermetic Python runtime files for recognized Astral `python-build-standalone`
+  builds (`20250517` and newer), which statically link `libpython` into the
+  interpreter. Older, custom, or unrecognized runtimes retain them. Set
+  `libpython = "include"` or `"exclude"` on {obj}`python.override`,
+  {obj}`python.single_version_override`,
+  {obj}`python.single_version_platform_override`, or
+  {obj}`python_register_toolchains` to override this behavior
+  ([#4165](https://github.com/bazel-contrib/rules_python/pull/4165)).
+
+{#v2-4-0-fixed}
+### Fixed
+* Include the Python toolchain's static libraries when `current_py_cc_libs` is used
+  as a dependency of `cc_shared_library`.
+* (bzlmod) Fixed a type mismatch error when using {obj}`coverage_tool` with
+  {obj}`python.single_version_platform_override`
+  ([#2570](https://github.com/bazel-contrib/rules_python/issues/2570)).
+* (precompile) Fixed handling of directory and `.pyc` file inputs in
+  {obj}`srcs` when {obj}`precompile` is enabled on {obj}`py_library`,
+  {obj}`py_binary`, and {obj}`py_test` targets
+  ([#4113](https://github.com/bazel-contrib/rules_python/pull/4113)).
+* (pypi) Fixed wheel RECORD file generation on Windows so that rewritten shebang
+  scripts correctly include the `.bat` extension
+  ([#4114](https://github.com/bazel-contrib/rules_python/pull/4114)).
+* (pypi) Fixed {obj}`RECORD` file paths for extracted `.data` directory contents
+  so that {obj}`importlib.metadata.files()` correctly locates installed
+  distribution files ([#4025](https://github.com/bazel-contrib/rules_python/pull/4025)).
+* (pypi) Venv mode now works on NixOS and no longer requires coreutils to process
+  wheel scripts and RECORD files
+  ([#4125](https://github.com/bazel-contrib/rules_python/pull/4125)).
+* (rules) Fixed loading Python extension modules from paths longer than `MAX_PATH` on Windows.
+* (runfiles) Updated {obj}`runfiles.Path` method signatures for Python 3.14
+  typeshed compatibility and fixed {obj}`runfiles.Path.match` on Python 3.12+.
+  ([#4023](https://github.com/bazel-contrib/rules_python/issues/4023))
+* (stamping) The build data spawn action is now skipped when `--stamp=false` and,
+  instead the metadata file is written at analysis time via `ctx.actions.write()`.
+* (toolchain) Fixed a crash in {obj}`py_test` main validation
+  ({obj}`validate_test_main`) on Windows: the interpreter used for the check
+  couldn't find its DLLs or its stdlib once relocated
+  ([#4079](https://github.com/bazel-contrib/rules_python/issues/4079)).
+* (toolchain) Fixed a crash on Windows when precompiling is enabled:
+  the precompiler's interpreter couldn't find its DLLs once relocated
+  ([#4082](https://github.com/bazel-contrib/rules_python/issues/4082)).
+* (zipapp) Reduced self-contained archive sizes by preserving Python executable
+  symlinks instead of storing each alias as another copy of the interpreter, and
+  by omitting shared `libpython` files from recognized statically linked Astral
+  runtime builds.
+
+{#v2-4-0-added}
+### Added
+* (pypi) `py.typed` files from wheels are now included in the `pyi_srcs` of the
+  wheel's `py_library`, alongside `.pyi` files. The `py.typed` file of
+  `//python/runfiles` is now included in its `pyi_srcs` as well.
+* (runfiles) Added {obj}`Runfiles.CreateOrRaise` to return a `Runfiles` instance
+  or raise an error if runfiles cannot be found.
+* (uv) Added {obj}`directory` attribute to {obj}`lock` to support running `uv`
+  commands within subdirectories when generating lock files. Defaults to the
+  package directory, set it to `None` or `""` to set it to the root of the repo
+  ([#4029](https://github.com/bazel-contrib/rules_python/issues/4029)).
+
+
+{#v2-3-4}
+## [2.3.4] - 2026-09-21
+
+[2.3.4]: https://github.com/bazel-contrib/rules_python/releases/tag/2.3.4
+
+{#v2-3-4-added}
+### Added
+* (toolchains) Added win32 (`i686-pc-windows-msvc`) Python runtimes for
+  versions 3.9.25, 3.10.20, 3.11.15, 3.12.13, 3.13.13, and 3.14.4
+  ([#4156](https://github.com/bazel-contrib/rules_python/pull/4156)).
+
+{#v2-3-3}
+## [2.3.3] - 2026-09-04
+
+[2.3.3]: https://github.com/bazel-contrib/rules_python/releases/tag/2.3.3
+
+{#v2-3-3-changed}
+### Changed
+* (publish): The twine packages are now configured for three major platforms.
+
+{#v2-3-3-fixed}
+### Fixed
+* (gazelle) Fixed a regression from version 1.8.0 which broke module map
+  generation for old-style namespace packages.
+  ([#4135](https://github.com/bazel-contrib/rules_python/pull/4135)).
+* (zipapp) Fixed handling of {obj}`PyRuntimeInfo` with `files = None` so creating
+  zipapp archives does not error.
+
+{#v2-3-2}
+## [2.3.2] - 2026-08-22
+
+[2.3.2]: https://github.com/bazel-contrib/rules_python/releases/tag/2.3.2
+
+{#v2-3-2-fixed}
+### Fixed
+* (pypi) Fixed analysis failures in {obj}`pip.parse` for source-less wheels with
+  dependencies. ([#4053](https://github.com/bazel-contrib/rules_python/issues/4053))
+* (pypi) Fixed the handling of optional args for the {obj}`pip_archive` and {obj}`whl_archive`
+  repository rules within the {obj}`whl_library`. From now on we are dropping unsupported args.
+* (pypi) Fixed {obj}`pip.parse` repository names for Git sources in `uv.lock`
+  files by excluding URL query and fragment components
+  ([#4084](https://github.com/bazel-contrib/rules_python/issues/4084)).
+
+{#v2-3-1}
+## [2.3.1] - 2026-08-14
+
+[2.3.1]: https://github.com/bazel-contrib/rules_python/releases/tag/2.3.1
+
+{#v2-3-1-fixed}
+### Fixed
+* Previous refactor that shipped with 2.3 introduced regression for the
+  experimental repository cache users. This restores the previous behavior
+  ([#3791](https://github.com/bazel-contrib/rules_python/pull/3791)).
+
+
+{#v2-3-0}
+## [2.3.0] - 2026-08-07
+
+[2.3.0]: https://github.com/bazel-contrib/rules_python/releases/tag/2.3.0
+
+{#v2-3-0-changed}
+### Changed
+* (gazelle) **BREAKING** rules_python 1.5.0 or higher is now required. The Python
+  extension selects its standard library list on `is_python_3.14`, which earlier
+  versions do not define.
+
+{#v2-3-0-fixed}
+### Fixed
+* Fixed `py_binary_rule_builder()` / `py_test_rule_builder()` (from `python/api/executables.bzl`)
+  failing at analysis time with a visibility error when used to construct a custom rule from an
+  external module.
+* (compile_pip_requirements) Add the explicit `data` attribute and forward it
+  directly to the generated `py_binary`, so files passed via `data` can be
+  referenced from `extra_args` using `$(location ...)`.
+* (coverage) The warning about a missing bundled `coverage.py` wheel is no longer
+  emitted as we are now falling back to a pure python wheel
+  ([#3950](https://github.com/bazel-contrib/rules_python/issues/3950)).
+* (gazelle) The Python extension now uses the correct standard library module list for
+  `python_version` 3.13 and 3.14; previously both fell back to the 3.11 list, so modules
+  added or removed since then (e.g. `compression.zstd`, `telnetlib`) were misclassified. The
+  fallback list for unrecognized versions is now the newest available one rather than 3.11
+  ([#3978](https://github.com/bazel-contrib/rules_python/pull/3978)).
+* (pypi) Allow `uv_lock` to be specified in `pip.parse` without requiring
+  `requirements_lock` (or other os-specific requirement file attributes) to be
+  set.
+* (pypi) Fixed the fixed-point loop that resolves self-referencing extras
+  (`pkg[extra]` entries in a package's own `Requires-Dist`). The loop compared
+  the number of extras discovered in the current round against the number known
+  before it, rather than against the size of the merged set. As a result it
+  could stop before every extra was resolved, silently dropping dependencies
+  only reachable through two or more `pkg[extra]` hops, and for the common case
+  of a package with no self-referencing extras it never converged at all,
+  running all 10000 rounds while evaluating each wheel's generated `BUILD` file
+  ([#4039](https://github.com/bazel-contrib/rules_python/pull/4039)).
+* (pypi) Requirement `--hash=<algo>:<digest>` pins and Simple API
+  `#<algo>=<digest>` URL fragments are now parsed for all hash algorithms
+  instead of silently dropping everything except `sha256`. Non-sha256 pins are
+  matched against the digests advertised by the index and downloads are verified
+  using the corresponding Subresource Integrity value, and the pins are kept in
+  the requirement line when falling back to `pip`
+  ([#3972](https://github.com/bazel-contrib/rules_python/issues/3972)).
+  As part of this, `whl_library` repos created by `pip.parse` now always pass
+  the digest via the `integrity` attribute (SRI format) instead of `sha256`,
+  and the lock file facts store digests as `<algo>:<digest>` values (the facts
+  version was bumped, so cached index information is refreshed once).
+* (pypi) `pip.parse(uv_lock = ...)` no longer exposes uv workspace/root members
+  that resolve to no wheel or sdist (e.g. `source = { virtual = "." }` or editable
+  installs). Previously these source-less packages were added to the hub's
+  `all_requirements` / `all_whl_requirements` with an alias to a subpackage that
+  does not exist, breaking analysis for anything enumerating the full set such as
+  `modules_mapping(wheels = all_whl_requirements)`
+  ([#3934](https://github.com/bazel-contrib/rules_python/issues/3934)).
+* (pypi) correctly parse the `index_url` for each wheel so that the source registry is forwarded to
+  the {obj}`whl_library`. This is so that the `purl` for `package_metadata` can be correctly
+  constructed.
+* (pypi) fixed the URL normalization function to correctly handle local paths
+  enabling wheel sources files to point to an absolute path. Currently it supports
+  the `file://<absolute_path>` for linux and windows like paths. We also support
+  envsubst for the said paths from now on.
+
+{#v2-3-0-added}
+### Added
+* (bzlmod) Added MODULE.bazel flag aliases for Starlark-defined flags:
+  `build_python_zip`, `incompatible_default_to_explicit_init_py`,
+  `python_path`, and `experimental_python_import_all_repositories`.
+* (bzlmod) Added the `{obj}`explicit_init_py`` tag class to the
+  `{obj}`config`` module extension for configuring implicit `__init__.py` file
+  generation module-wide.
+  ([#3997](https://github.com/bazel-contrib/rules_python/pull/3997),
+  [#2945](https://github.com/bazel-contrib/rules_python/issues/2945))
+* (cc) Added experimental {obj}`py_extension` macro for creating C/C++ Python
+  extension modules
+  ([#3283](https://github.com/bazel-contrib/rules_python/issues/3283)).
+  (cc) Added `libc`, `platform_machine`, `platform_tag`, `soabi`, and
+  `sys_platform` attributes and info fields to {obj}`py_cc_toolchain` /
+  {obj}`PyCcToolchainInfo`.
+* (pip,python) Added `pyproject_toml` attribute to {obj}`pip.default`, {obj}`pip.parse` and {obj}`python.defaults` to read the default Python version from the `requires-python` field of `pyproject.toml`.
+* (py_test) Added an opt-in safeguard against `py_test` targets that silently
+  pass without running any tests. Set
+  {obj}`--@rules_python//python/config_settings:validate_test_main=enabled` to
+  fail the build when a test's main module only contains inert top-level
+  statements (definitions, imports, assignments) and never invokes a test
+  runner ([#3824](https://github.com/bazel-contrib/rules_python/issues/3824)).
+
+
 {#v2-2-0}
 ## [2.2.0] - 2026-06-30
 
@@ -76,7 +571,6 @@ Work towards [#2787](https://github.com/bazel-contrib/rules_python/issues/2787)
 and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
 
 
-
 {#v2-1-0}
 ## [2.1.0] - 2026-06-17
 
@@ -108,9 +602,9 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
 {#v2-1-0-fixed}
 ### Fixed
 * (gazelle) `py_library` and `py_test` targets with missing source files can now be
-  removed by Gazelle ([#3375](https://github.com/bazel-contrib/rules_python/issues/3375)). 
-  However `map_kind` and `alias_kind` will not be removed unless people are running a 
-  gazelle version that includes 
+  removed by Gazelle ([#3375](https://github.com/bazel-contrib/rules_python/issues/3375)).
+  However `map_kind` and `alias_kind` will not be removed unless people are running a
+  gazelle version that includes
   [bazel-gazelle#2362](https://github.com/bazel-contrib/bazel-gazelle/pull/2362)
 * (bootstrap) Fixed a potential race condition with symlink creation during
   startup.
@@ -164,7 +658,7 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
   Fixes [#3296](https://github.com/bazel-contrib/rules_python/issues/3296).
 * (gazelle) Support alias_kind directive.
   Fixes [#3183](https://github.com/bazel-contrib/rules_python/issues/3183).
-* (pypi) `package_metadata` support, fixes 
+* (pypi) `package_metadata` support, fixes
   [#2054](https://github.com/bazel-contrib/rules_python/issues/2054).
 * (coverage) Add support for python 3.14 and bump `coverage.py` to 7.10.7.
 
@@ -320,6 +814,34 @@ Other changes:
     {obj}`PyExecutableInfo.venv_interpreter_symlinks` adde
 * (wheel) Add support for `add_path_prefix` argument in `py_wheel` which can be
   used to prepend a prefix to the files in the wheel.
+
+{#v1-9-3}
+## [1.9.3] - 2026-11-17
+
+[1.9.3]: https://github.com/bazel-contrib/rules_python/releases/tag/1.9.3
+
+{#v1-9-3-changed}
+### Changed
+* (toolchains) `//python:toolchain_type` now defines the `toolchain_type`
+  directly instead of aliasing `@bazel_tools//tools/python:toolchain_type`
+  when the `bazel_features.rules._toolchain_type_in_rules_python` flag is
+  enabled (requires `bazel_features` 1.55.0, currently `False` so behavior
+  is unchanged). Backport of
+  [#4404](https://github.com/bazel-contrib/rules_python/pull/4404) in
+  [#4521](https://github.com/bazel-contrib/rules_python/pull/4521).
+
+{#v1-9-2}
+## [1.9.2] - 2026-07-28
+
+[1.9.2]: https://github.com/bazel-contrib/rules_python/releases/tag/1.9.2
+
+{#v1-9-2-fixed}
+### Fixed
+* (executables) `py_binary_rule_builder()` / `py_test_rule_builder()` (from
+  `python/api/executables.bzl`) no longer fail at analysis time with a
+  visibility error when used to construct a custom rule from an external
+  module. Fixes
+  ([#3919](https://github.com/bazel-contrib/rules_python/pull/3919)).
 
 {#v1-9-1}
 ## [1.9.1] - 2026-05-14
@@ -721,7 +1243,7 @@ Other changes:
 * (core) `#!/usr/bin/env bash` is now used as a shebang in the stage1 bootstrap template.
 * (gazelle:docs) The Gazelle docs have been migrated from {gh-path}`gazelle/README.md` to
   {gh-path}`gazelle/docs` and are now available on the primary documentation site
-  at https://rules-python.readthedocs.io/en/latest/gazelle/docs/index.html
+  at <https://rules-python.readthedocs.io/en/latest/gazelle/docs/index.html>
 
 [20250808]: https://github.com/astral-sh/python-build-standalone/releases/tag/20250808
 
@@ -1133,7 +1655,7 @@ Other changes:
 {#v1-2-0-changed}
 ### Changed
 * (rules) `py_proto_library` is deprecated in favour of the
-  implementation in https://github.com/protocolbuffers/protobuf. It will be
+  implementation in <https://github.com/protocolbuffers/protobuf>. It will be
   removed in the future release.
 * (pypi) {obj}`pip.override` will now be ignored instead of raising an error,
   fixes [#2550](https://github.com/bazel-contrib/rules_python/issues/2550).
@@ -2117,7 +2639,7 @@ Other changes:
   `common --@rules_python//python/config_settings:python_version=X.Y.Z`.
 
 * New Python versions available: `3.11.7`, `3.12.1` using
-  https://github.com/indygreg/python-build-standalone/releases/tag/20240107.
+  <https://github.com/indygreg/python-build-standalone/releases/tag/20240107>.
 
 * (toolchain) Allow setting `x.y` as the `python_version` parameter in
   the version-aware `py_binary` and `py_test` rules. This allows users to
@@ -2269,7 +2791,7 @@ Other changes:
 
 * (docs) bzlmod extensions are now documented on rules-python.readthedocs.io
 * (docs) Support and backwards compatibility policies have been documented.
-  See https://rules-python.readthedocs.io/en/latest/support.html
+  See <https://rules-python.readthedocs.io/en/latest/support.html>
 * (gazelle) `file` generation mode can now also add `__init__.py` to the srcs
   attribute for every target in the package. This is enabled through a separate
   directive `python_generation_mode_per_file_include_init`.
@@ -2401,7 +2923,7 @@ Breaking changes:
   the `py_binary` rule used to build it.
 
 * New Python versions available: `3.8.17`, `3.11.5` using
-  https://github.com/indygreg/python-build-standalone/releases/tag/20230826.
+  <https://github.com/indygreg/python-build-standalone/releases/tag/20230826>.
 
 * (gazelle) New `# gazelle:python_generation_mode file` directive to support
   generating one `py_library` per file.
@@ -2421,7 +2943,7 @@ Breaking changes:
   time being.
 
 * New Python versions available: `3.8.18`, `3.9.18`, `3.10.13`, `3.11.6`, `3.12.0` using
-  https://github.com/indygreg/python-build-standalone/releases/tag/20231002.
+  <https://github.com/indygreg/python-build-standalone/releases/tag/20231002>.
   `3.12.0` support is considered beta and may have issues.
 
 ### Removed

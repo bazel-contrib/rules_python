@@ -14,7 +14,7 @@
 
 ""
 
-load("@bazel_skylib//lib:types.bzl", "types")
+load("//python/private:host_python_unavailable.bzl", "NO_HOST_RUNTIME_FILE")
 load("//python/private:repo_utils.bzl", "repo_utils")
 load("//python/private:util.bzl", "is_importable_name")
 
@@ -37,7 +37,7 @@ def _get_python_interpreter_attr(mrctx, *, python_interpreter = None):
     else:
         return "python3"
 
-def _resolve_python_interpreter(mrctx, *, python_interpreter = None, python_interpreter_target = None):
+def _resolve_python_interpreter(mrctx, *, python_interpreter = None, python_interpreter_target = None, _fail = fail):
     """Helper function to find the python interpreter from the common attributes
 
     Args:
@@ -45,6 +45,7 @@ def _resolve_python_interpreter(mrctx, *, python_interpreter = None, python_inte
         python_interpreter: str, the python interpreter to use.
         python_interpreter_target: Label, the python interpreter to use after
             downloading the label.
+        _fail: the failure function, for testing.
 
     Returns:
         `path` object, for the resolved path to the Python interpreter.
@@ -65,7 +66,16 @@ def _resolve_python_interpreter(mrctx, *, python_interpreter = None, python_inte
         else:
             root_build_bazel = python_interpreter_target.relative(":BUILD.bazel")
 
-        python_interpreter = mrctx.path(root_build_bazel).dirname.get_child(python_interpreter_target.name)
+        root = mrctx.path(root_build_bazel).dirname
+
+        # A `_host` repo of a Python version without a runtime for the host
+        # has only a stub interpreter, which can't run on Windows.
+        no_host_runtime = root.get_child(NO_HOST_RUNTIME_FILE)
+        if no_host_runtime.exists:
+            _fail(mrctx.read(no_host_runtime))
+            return None
+
+        python_interpreter = root.get_child(python_interpreter_target.name)
 
         os = repo_utils.get_platforms_os_name(mrctx)
 
@@ -113,7 +123,11 @@ def _execute_prep(mrctx, *, python, srcs, **kwargs):
 
     environment = kwargs.pop("environment", {})
     pythonpath = environment.get("PYTHONPATH", "")
-    if pythonpath and not types.is_string(pythonpath):
+
+    # NOTE: `types.is_string` from `@bazel_skylib` is not used, so that this
+    # file can be loaded before the `WORKSPACE` defines `@bazel_skylib`, e.g.
+    # via `whl_library` from `python/repositories.bzl`.
+    if pythonpath and type(pythonpath) != "string":
         environment["PYTHONPATH"] = _construct_pypath(mrctx, entries = pythonpath)
     kwargs["environment"] = environment
 

@@ -20,11 +20,15 @@ load("@sphinxdocs//sphinxdocs:sphinx_stardoc.bzl", "sphinx_stardoc", "sphinx_sta
 load("//python:defs.bzl", "py_binary")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
-load("//python/uv:lock.bzl", "lock")  # buildifier: disable=bzl-visibility
 
 package(default_visibility = ["//:__subpackages__"])
 
 licenses(["notice"])  # Apache 2.0
+
+exports_files(
+    ["readthedocs_build.sh"],
+    visibility = ["//:__subpackages__"],
+)
 
 # We only build for Linux and Mac because:
 # 1. The actual doc process only runs on Linux
@@ -43,7 +47,7 @@ py_binary(
     srcs = ["merge_changelog.py"],
     target_compatible_with = _TARGET_COMPATIBLE_WITH,
     deps = [
-        "//tools/private/release:changelog_news",
+        "//dev/release:changelog_news",
     ],
 )
 
@@ -121,6 +125,7 @@ sphinx_stardocs(
         "//python:py_runtime",
         "//python:py_runtime_info",
         "//python:py_test",
+        "//python:pytest_test",
         "//python:repositories",
         "//python/api",
         "//python/api:attr_builders",
@@ -129,6 +134,7 @@ sphinx_stardocs(
         "//python/api:rule_builders",
         "//python/cc:py_cc_toolchain",
         "//python/cc:py_cc_toolchain_info",
+        "//python/cc:py_extension",
         "//python/entry_points:py_console_script_binary",
         "//python/extensions:config",
         "//python/extensions:python",
@@ -146,12 +152,15 @@ sphinx_stardocs(
         "//python/private/api:py_common_api",
         "//python/private/pypi:config_settings",
         "//python/private/pypi:env_marker_info",
+        "//python/private/pypi:pip_archive",
         "//python/private/pypi:pkg_aliases",
+        "//python/private/pypi:whl_archive",
         "//python/private/pypi:whl_config_setting",
         "//python/private/pypi:whl_library",
         "//python/private/zipapp:py_zipapp_rule",
         "//python/uv",
         "//python/uv:lock",
+        "//python/uv:repositories",
         "//python/uv:uv_toolchain",
         "//python/uv:uv_toolchain_info",
         "//python/zipapp:py_zipapp_binary",
@@ -207,48 +216,4 @@ sphinx_build_binary(
         "@dev_pip//typing_extensions",
         "@sphinxdocs//sphinxdocs/src/sphinx_bzl",
     ],
-)
-
-py_binary(
-    name = "merge_pyproject_deps",
-    srcs = ["merge_pyproject_deps.py"],
-    python_version = "3.14",
-    target_compatible_with = _TARGET_COMPATIBLE_WITH,
-)
-
-genrule(
-    name = "merge_pyproject",
-    srcs = [
-        "pyproject.toml",
-        "@sphinxdocs//:pyproject.toml",
-    ],
-    outs = ["merged/pyproject.toml"],
-    cmd = "$(location :merge_pyproject_deps) --output $@ $(location pyproject.toml) $(location @sphinxdocs//:pyproject.toml)",
-    target_compatible_with = _TARGET_COMPATIBLE_WITH,
-    tools = [":merge_pyproject_deps"],
-)
-
-# Run bazel run //docs:requirements.update
-lock(
-    name = "requirements",
-    srcs = [":merge_pyproject"],
-    out = "requirements.txt",
-    args = [
-        "--emit-index-url",
-        "--universal",
-        "--upgrade",
-    ],
-    # NOTE @aignas 2025-08-17: here we select the lowest actively supported version so that the
-    # requirements file is generated to be compatible with Python version 3.9 or greater.
-    python_version = "3.9",
-    visibility = ["//:__subpackages__"],
-)
-
-# Run bazel run //docs:uv_lock.update
-lock(
-    name = "uv_lock",
-    srcs = [":merge_pyproject"],
-    out = "uv.lock",
-    python_version = "3.9",
-    visibility = ["//:__subpackages__"],
 )

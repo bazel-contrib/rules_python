@@ -43,7 +43,7 @@ def _test_fail_no_requirements(env):
         fail_fn = errors.append,
     )
     env.expect.that_str(errors[0]).equals("""\
-A 'requirements_lock' attribute must be specified, a platform-specific lockfiles via 'requirements_by_platform' or an os-specific lockfiles must be specified via 'requirements_*' attributes""")
+A 'requirements_lock' or 'uv_lock' attribute must be specified, a platform-specific lockfiles via 'requirements_by_platform' or an os-specific lockfiles must be specified via 'requirements_*' attributes""")
 
 _tests.append(_test_fail_no_requirements)
 
@@ -135,6 +135,34 @@ def _test_simple_limited(env):
         })
 
 _tests.append(_test_simple_limited)
+
+def _test_prerelease_python_version(env):
+    """Test that the pre-release segment is not a part of the platform names."""
+    for python_version, prefix in {
+        "3.13.0rc1": "cp313.0",
+        "3.13rc1": "cp313",
+        "3.15.0a7": "cp315.0",
+        "3.15.1": "cp315.1",
+    }.items():
+        got = requirements_files_by_platform(
+            requirements_by_platform = {
+                "requirements_linux": "linux_x86_64",
+                "requirements_osx": "osx_*",
+            },
+            platforms = [
+                prefix + "_linux_x86_64",
+                prefix + "_osx_aarch64",
+            ],
+            python_version = python_version,
+        )
+        env.expect.where(
+            python_version = python_version,
+        ).that_dict(got).contains_exactly({
+            "requirements_linux": [prefix + "_linux_x86_64"],
+            "requirements_osx": [prefix + "_osx_aarch64"],
+        })
+
+_tests.append(_test_prerelease_python_version)
 
 def _test_simple_with_python_version(env):
     """Test that ``python_version`` prefixes platform names with ``cpNNN_``."""
@@ -318,6 +346,25 @@ def _test_host_only_os_with_fallback(env):
     })
 
 _tests.append(_test_host_only_os_with_fallback)
+
+def _test_uv_lock_only(env):
+    """Verify that using only uv_lock without requirements_lock succeeds."""
+    got = requirements_files_by_platform(
+        uv_lock = "uv.lock",
+    )
+    env.expect.that_dict(got).contains_exactly({})
+
+_tests.append(_test_uv_lock_only)
+
+def _test_uv_lock_with_platform_arg(env):
+    """Verify that using uv_lock with --platform argument succeeds."""
+    got = requirements_files_by_platform(
+        uv_lock = "uv.lock",
+        extra_pip_args = ["--platform", "linux_x86_64"],
+    )
+    env.expect.that_dict(got).contains_exactly({})
+
+_tests.append(_test_uv_lock_with_platform_arg)
 
 def requirements_files_by_platform_test_suite(name):
     """Create the test suite.

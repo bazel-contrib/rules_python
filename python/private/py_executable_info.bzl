@@ -28,9 +28,16 @@ can be accessed.
 :::
 """,
         "build_data_file": """
-:type: None | File
+:type: File
 
-A symlink to build_data.txt if stamping is enabled, otherwise None.
+A file with the `TARGET` and `STAMPED` lines of the build data. If stamping is
+enabled, the workspace status files that make up the rest of the build data
+are in {obj}`runfiles_without_exe`.
+
+:::{versionchanged} VERSION_NEXT_PATCH
+The file no longer contains the workspace status. Previously, it contained the
+workspace status if stamping was enabled.
+:::
 """,
         "interpreter_args": """
 :type: list[str]
@@ -118,6 +125,16 @@ The `bin/python3` file within the venv this binary uses. May be None if venv
 mode is not enabled.
 
 :::{versionadded} 1.9.0
+:::
+""",
+        "venv_runfiles": """
+:type: runfiles | None
+
+Runfiles that are specific to the application within the venv: its `site-packages`
+files and the symlinks to the application's dependencies. A subset of
+{obj}`app_runfiles`. May be None if venv mode is not enabled.
+
+:::{versionadded} 2.5.0
 :::
 """,
     },

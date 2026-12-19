@@ -12,6 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Builds a Python wheel archive from rule inputs and metadata.
+
+Usage:
+    wheelmaker.py wheelmaker --name <name> --version <ver> --metadata_file <file>
+        --name_file <file> --input_file_list <file> [options]
+
+Input file format:
+    `--input_file_list` lists `package_path;real_path` entries one per line;
+    `--metadata_file` contains UTF-8 PEP 566 core metadata headers.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -24,9 +35,11 @@ import re
 import stat
 import sys
 import zipfile
+from collections.abc import Sequence
 from pathlib import Path
 
 _ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
+_SUBCOMMAND = "wheelmaker"
 
 
 def commonpath(path1, path2):
@@ -101,7 +114,7 @@ def normalize_pep440(version):
 def arcname_from(
     name: str,
     distribution_prefix: str,
-    strip_path_prefixes: Sequence[str] = (),  # noqa: F821
+    strip_path_prefixes: Sequence[str] = (),
     add_path_prefix: str = "",
 ) -> str:
     """Return the within-archive name for a given file path name.
@@ -287,7 +300,12 @@ class WheelMaker(object):
             self._wheelname_fragment_distribution_name + "-" + self._version
         )
 
-        self._whlfile = None
+        self._whlfile: _WhlFile | None = None
+
+    @property
+    def whlfile(self) -> _WhlFile:
+        assert self._whlfile is not None  # type assert
+        return self._whlfile
 
     def __enter__(self):
         self._whlfile = _WhlFile(
@@ -303,8 +321,9 @@ class WheelMaker(object):
         return self
 
     def __exit__(self, type, value, traceback):
-        self._whlfile.close()
-        self._whlfile = None
+        if self._whlfile is not None:
+            self._whlfile.close()
+            self._whlfile = None
 
     def wheelname(self) -> str:
         components = [
@@ -325,14 +344,14 @@ class WheelMaker(object):
         return ["-".join([self._python_tag, self._abi, self._platform])]
 
     def distinfo_path(self, basename):
-        return self._whlfile.distinfo_path(basename)
+        return self.whlfile.distinfo_path(basename)
 
     def data_path(self, basename):
-        return self._whlfile.data_path(basename)
+        return self.whlfile.data_path(basename)
 
     def add_file(self, package_filename, real_filename):
         """Add given file to the distribution."""
-        self._whlfile.add_file(package_filename, real_filename)
+        self.whlfile.add_file(package_filename, real_filename)
 
     def add_wheelfile(self):
         """Write WHEEL file to the distribution"""
@@ -344,7 +363,7 @@ Root-Is-Purelib: {}
 """.format("true" if self._platform == "any" else "false")
         for tag in self.disttags():
             wheel_contents += "Tag: %s\n" % tag
-        self._whlfile.add_string(self.distinfo_path("WHEEL"), wheel_contents)
+        self.whlfile.add_string(self.distinfo_path("WHEEL"), wheel_contents)
 
     def add_metadata(self, metadata, name, description):
         """Write METADATA file to the distribution."""
@@ -356,11 +375,11 @@ Root-Is-Purelib: {}
         # provided.
         metadata += description if description else "UNKNOWN"
         metadata += "\n"
-        self._whlfile.add_string(self.distinfo_path("METADATA"), metadata)
+        self.whlfile.add_string(self.distinfo_path("METADATA"), metadata)
 
     def add_recordfile(self):
         """Write RECORD file to the distribution."""
-        self._whlfile.add_recordfile()
+        self.whlfile.add_recordfile()
 
 
 def get_files_to_package(input_files):
@@ -391,14 +410,17 @@ def get_new_requirement_line(reqs_text: str, extra: str) -> str:
         req_spec = str(req.specifier)
 
     base = f"Requires-Dist: {req.name}{req_extra_deps}{req_spec}"
+    # PEP 508 requires whitespace before `;` after a URL, because `;` is a
+    # valid URL character.
+    sep = " ; " if req.url else "; "
 
     if req.marker:
         if extra:
-            return f"{base}; ({req.marker}) and {extra}"
+            return f"{base}{sep}({req.marker}) and {extra}"
         else:
-            return f"{base}; {req.marker}"
+            return f"{base}{sep}{req.marker}"
     elif extra:
-        return f"{base}; {extra}"
+        return f"{base}{sep}{extra}"
     else:
         return base
 
@@ -430,8 +452,40 @@ def resolve_argument_stamp(
     return argument
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Builds a python wheel")
+def _consume_subcommand(argv: Sequence[str]) -> list[str]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        argv: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Remaining arguments after the leading subcommand. Exits with code 0
+        for help flags or code 1 for a missing or unknown subcommand.
+    """
+    prog = sys.argv[0]
+    usage = f"Usage: {prog} {_SUBCOMMAND} [args...]"
+    if not argv:
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    subcommand = argv[0]
+    if subcommand in ("-h", "--help", "help"):
+        print(usage)
+        sys.exit(0)
+    if subcommand != _SUBCOMMAND:
+        print(
+            f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'",
+            file=sys.stderr,
+        )
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    return list(argv[1:])
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog=f"{sys.argv[0]} {_SUBCOMMAND}",
+        description="Builds a python wheel",
+    )
     metadata_group = parser.add_argument_group("Wheel name, version and platform")
     metadata_group.add_argument(
         "--name", required=True, type=str, help="Name of the distribution"
@@ -545,18 +599,19 @@ def parse_args() -> argparse.Namespace:
         help="Pass in the stamp info file for stamping",
     )
 
-    return parser.parse_args(sys.argv[1:])
+    return parser.parse_args(argv)
 
 
-def _parse_file_pairs(content: List[str]) -> List[List[str]]:  # noqa: F821
+def _parse_file_pairs(content: list[str]) -> list[list[str]]:
     """
     Parse ; delimited lists of files into a 2D list.
     """
     return [i.split(";", maxsplit=1) for i in content or []]
 
 
-def main() -> None:
-    arguments = parse_args()
+def main(argv: Sequence[str] | None = None) -> None:
+    raw_args = sys.argv[1:] if argv is None else argv
+    arguments = parse_args(_consume_subcommand(raw_args))
 
     input_files = _parse_file_pairs(arguments.input_file)
     extra_distinfo_file = _parse_file_pairs(arguments.extra_distinfo_file)

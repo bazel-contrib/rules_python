@@ -4,6 +4,7 @@ load("//python:py_library.bzl", "py_library")
 load("//python:py_test.bzl", "py_test")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load("//python/zipapp:py_zipapp_binary.bzl", "py_zipapp_binary")
+load("//tests/support:support.bzl", "SUPPORTS_BOOTSTRAP_SCRIPT")
 
 py_binary(
     name = "venv_bin",
@@ -17,6 +18,8 @@ py_binary(
         },
     }),
     main = "main.py",
+    # Pyrefly's bazel-check validator rejects explicit import paths with '.' components from :bin_deps.
+    tags = ["no-pyrefly"],
     deps = [":bin_deps"],
 )
 
@@ -33,6 +36,36 @@ py_test(
         "BZLMOD_ENABLED": str(int(BZLMOD_ENABLED)),
         "TEST_ZIPAPP": "$(location :venv_zipapp)",
     },
+)
+
+# A venv binary with a pip dep that has a native extension. The venv links
+# each shared library file individually, as a runfiles symlink into the pip
+# repo, which the zipapp stores as a symlink to the packed file.
+py_binary(
+    name = "native_ext_bin",
+    srcs = ["native_ext_main.py"],
+    config_settings = {
+        "//python/config_settings:venvs_site_packages": "yes",
+    } | select({
+        "@platforms//os:windows": {},
+        "//conditions:default": {
+            "//python/config_settings:bootstrap_impl": "script",
+        },
+    }),
+    main = "native_ext_main.py",
+    deps = ["@dev_pip//markupsafe"],
+)
+
+py_zipapp_binary(
+    name = "native_ext_zipapp",
+    binary = ":native_ext_bin",
+)
+
+py_test(
+    name = "native_ext_zipapp_test",
+    srcs = ["native_ext_zipapp_test.py"],
+    data = [":native_ext_zipapp"],
+    env = {"TEST_ZIPAPP": "$(rootpath :native_ext_zipapp)"},
 )
 
 # Create the app with a supported level of compression
@@ -62,6 +95,8 @@ py_binary(
         "//python/config_settings:venvs_site_packages": "no",
     },
     main = "main.py",
+    # Pyrefly's bazel-check validator rejects explicit import paths with '.' components from :bin_deps.
+    tags = ["no-pyrefly"],
     deps = [":bin_deps"],
 )
 
@@ -106,6 +141,8 @@ py_library(
     srcs = ["some_dep.py"],
     experimental_venvs_site_packages = "//python/config_settings:venvs_site_packages",
     imports = ["."],
+    # Pyrefly's bazel-check validator rejects explicit import paths with '.' components.
+    tags = ["no-pyrefly"],
 )
 
 py_library(
@@ -113,4 +150,30 @@ py_library(
     srcs = glob(["site-packages/**"]),
     experimental_venvs_site_packages = "//python/config_settings:venvs_site_packages",
     imports = ["site-packages"],
+)
+
+py_binary(
+    name = "signals_bin",
+    srcs = ["signals_main.py"],
+    config_settings = {
+        "//python/config_settings:bootstrap_impl": "script",
+    },
+    main = "signals_main.py",
+    target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
+)
+
+py_zipapp_binary(
+    name = "signals_zipapp",
+    binary = ":signals_bin",
+    target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
+)
+
+py_test(
+    name = "zipapp_signals_test",
+    srcs = ["zipapp_signals_test.py"],
+    data = [":signals_zipapp"],
+    env = {
+        "TEST_ZIPAPP": "$(location :signals_zipapp)",
+    },
+    target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
 )

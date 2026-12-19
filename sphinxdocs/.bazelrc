@@ -15,9 +15,8 @@ build --enable_runfiles
 
 # Local disk cache greatly speeds up builds if the regular cache is lost
 common --disk_cache=~/.cache/bazel/bazel-disk-cache
+import %workspace%/downloader_cfg.bazelrc
 common --experimental_downloader_config=downloader_config.cfg
-common --http_timeout_scaling=10.0
-common --experimental_repository_downloader_retries=10
 
 common --incompatible_python_disallow_native_rules
 common --incompatible_no_implicit_file_export
@@ -31,3 +30,7 @@ build --lockfile_mode=update
 common:fast-tests --build_tests_only=true
 common:fast-tests --build_tag_filters=-large,-enormous,-integration-test
 common:fast-tests --test_tag_filters=-large,-enormous,-integration-test
+
+build --config=pyrefly
+build:pyrefly --aspects=//tests/support/pyrefly:pyrefly.bzl%pyrefly_aspect
+build:pyrefly --output_groups=+pyrefly

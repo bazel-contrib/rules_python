@@ -14,6 +14,7 @@
 
 """Get the requirement files by platform."""
 
+load("@pypackaging.bzl", "pypackaging")
 load(":argparse.bzl", "argparse")
 load(":whl_target_platforms.bzl", "whl_target_platforms")
 
@@ -62,9 +63,14 @@ def _platform(platform_string, python_version = None):
     if not python_version or platform_string.startswith("cp"):
         return platform_string
 
-    major, _, tail = python_version.partition(".")
+    # LINT.IfChange(platform_key_format)
+    # The platforms are named after the release segment of the version, e.g.
+    # `cp313.0_linux_x86_64` for `3.13.0rc1`.
+    release = pypackaging.version.parse(python_version).release[:3]
+    tail = ".".join([str(part) for part in release[1:]])
 
-    return "cp{}{}_{}".format(major, tail, platform_string)
+    return "cp{}{}_{}".format(release[0], tail, platform_string)
+    # LINT.ThenChange(//python/private/pypi/hub_builder.bzl:platform_key_format)
 
 def requirements_files_by_platform(
         *,
@@ -73,6 +79,7 @@ def requirements_files_by_platform(
         requirements_linux = None,
         requirements_lock = None,
         requirements_windows = None,
+        uv_lock = None,
         platforms,
         extra_pip_args = None,
         python_version = None,
@@ -88,10 +95,12 @@ def requirements_files_by_platform(
         requirements_linux (label): The requirements file for the linux OS.
         requirements_lock (label): The requirements file for all OSes, or used as a fallback.
         requirements_windows (label): The requirements file for windows OS.
+        uv_lock (label): The uv.lock file, or used as primary source.
         extra_pip_args (string list): Extra pip arguments to perform extra validations and to
             be joined with args fined in files.
         python_version: str or None. This is needed when the get_index_urls is
-            specified. It should be of the form "3.x.x",
+            specified. Accepts PEP 440 version strings, including pre-releases
+            (e.g. `"3.13"`, `"3.13.0"`, or `"3.13.0rc1"`).
         platforms: {type}`list[str]` the list of human-friendly platform labels that should
             be used for the evaluation.
         logger: repo_utils.logger or None, a simple struct to log diagnostic messages.
@@ -106,10 +115,11 @@ def requirements_files_by_platform(
         requirements_linux or
         requirements_osx or
         requirements_windows or
-        requirements_by_platform
+        requirements_by_platform or
+        uv_lock
     ):
         fail_fn(
-            "A 'requirements_lock' attribute must be specified, a platform-specific lockfiles " +
+            "A 'requirements_lock' or 'uv_lock' attribute must be specified, a platform-specific lockfiles " +
             "via 'requirements_by_platform' or an os-specific lockfiles must be specified " +
             "via 'requirements_*' attributes",
         )
@@ -143,9 +153,12 @@ def requirements_files_by_platform(
             fail_fn("only a single 'requirements_lock' file can be used when using '--platform' pip argument, consider specifying it via 'requirements_lock' attribute")
             return None
 
-        files_by_platform = [
-            (lock_files[0], platforms_from_args),
-        ]
+        if not lock_files:
+            files_by_platform = []
+        else:
+            files_by_platform = [
+                (lock_files[0], platforms_from_args),
+            ]
         if logger:
             logger.debug(lambda: "Files by platform with the platform set in the args: {}".format(files_by_platform))
     else:

@@ -5,7 +5,7 @@
 
 # //python/config_settings
 
-:::{bzl:flag} add_srcs_to_runfiles
+::::{bzl:flag} add_srcs_to_runfiles
 Determines if the `srcs` of targets are added to their runfiles.
 
 More specifically, the sources added to runfiles are the `.py` files in `srcs`.
@@ -17,14 +17,16 @@ Values:
   behavior is `disabled`.
 * `disabled`: Don't add `srcs` to a target's runfiles.
 * `enabled`:  Add `srcs` to a target's runfiles.
-::::{versionadded} 0.37.0
-::::
-::::{deprecated} 0.37.0
-This is a transition flag and will be removed in a subsequent release.
-::::
+:::{versionadded} 0.37.0
 :::
+:::{deprecated} 0.37.0
+This is a transition flag and will be removed in a subsequent release.
+:::
+::::
 
 ::::{bzl:flag} build_python_zip
+:scope: universal
+
 Controls if a `py_binary/py_test` output is a self-executable zipapp.
 
 When enabled, the output of `py_binary` or `py_test` targets will be a
@@ -42,6 +44,28 @@ Values:
 This flag replaces the Bazel builtin `--build_python_zip` flag.
 
 :::{versionadded} 1.7.0
+:::
+::::
+
+::::{bzl:flag} coverage
+A target that provides the `coverage` package used by `bazel coverage`, e.g.
+`@pypi//coverage`.
+
+This flag is roughly equivalent to putting a target in `deps` when coverage is
+collected. It allows using the version of `coverage` locked in the requirements,
+together with plugins and a `.coveragerc`, without having to modify the deps of
+the executables (`py_binary`, `py_test`) or the Python toolchains.
+
+* Must provide {obj}`PyInfo`.
+* It is only added when coverage is collected, and only for the target config,
+  i.e. build tools don't have it added. It isn't fetched for regular builds.
+* The `.coveragerc` files in its runfiles, e.g. from the `data` of a
+  `py_library`, are merged. See {ref}`coverage-from-pypi`.
+* It can be set for a single target with the `config_settings` attribute.
+
+If this flag isn't set, then the `coverage_tool` of the Python runtime is used.
+
+:::{versionadded} VERSION_NEXT_FEATURE
 :::
 ::::
 
@@ -67,6 +91,8 @@ Setting this flag adds the debugger dependency, but doesn't automatically set
 ::::
 
 ::::{bzl:flag} experimental_python_import_all_repositories
+:scope: universal
+
 Controls whether repository directories are added to the import path.
 
 When enabled, the top-level directories in the runfiles root directory (which
@@ -88,7 +114,10 @@ This flag replaces the Bazel builtin
 ::::
 
 ::::{bzl:flag} python_path
-A fallback path to use for Python for particular legacy Windows-specific code paths.
+:scope: universal
+
+A fallback path to use for Python for particular legacy Windows-specific code
+paths.
 
 Deprecated, do not use. This flag is largely a no-op and was replaced by
 toolchains. It only remains for some legacy Windows code-paths that will
@@ -105,6 +134,8 @@ Use toolchains instead.
 ::::
 
 :::{bzl:flag} python_version
+:scope: universal
+
 Determines the default hermetic Python toolchain version. This can be set to
 one of the values that `rules_python` maintains.
 :::
@@ -114,6 +145,8 @@ Parses the value of the `python_version` and transforms it into a `X.Y` value.
 :::
 
 ::::{bzl:flag} incompatible_default_to_explicit_init_py
+:scope: universal
+
 Controls if missing `__init__.py` files are generated or not.
 
 If false, `py_binary` and `py_test` will, for every `*.py` and `*.so` file,
@@ -242,6 +275,22 @@ The `auto` value
 The `omit_if_generated_source` value was removed
 ::::
 
+::::{bzl:flag} pyi_deps_to_runfiles
+Controls whether dependencies listed in `pyi_deps` are propagated to runtime
+runfiles.
+
+Values:
+
+* `auto`: (default) Automatically decide the effective value based on the
+  compilation mode. In `opt` and standard builds, `pyi_deps` are pruned from
+  runtime runfiles.
+* `yes`: Propagate `pyi_deps` into runtime runfiles (legacy behavior).
+* `no`: Do not propagate `pyi_deps` into runtime runfiles.
+
+:::{versionadded} 2.5.0
+:::
+::::
+
 ::::{bzl:flag} validate_test_main
 Determines if `py_test` runs a build-time validation that its main module
 actually runs tests.
@@ -276,7 +325,7 @@ Enabling this requires the exec tools toolchain (with an exec interpreter) to
 be registered, which is the case for the default hermetic toolchains.
 :::
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.3.0
 :::
 ::::
 
@@ -290,6 +339,35 @@ Values:
 :::
 ::::
 
+::::{bzl:flag} unavailable_package_mode
+Set what happens with the targets of a PyPI package that has no wheel for a
+platform and Python version that its hub is configured for, see
+{ref}`unavailable-packages`. This applies to the `pip.parse` hubs and to the
+`multi_pip_parse` hubs in `WORKSPACE`. The values are the same as of the
+`unavailable_package_mode` flag of `rules_pycross`.
+
+Values:
+* `incompatible`: The targets are incompatible with the target platform, so
+  wildcard patterns, such as `bazel build //...` and `bazel test //...`, skip
+  the targets that depend on them and building them explicitly is an error.
+  This is the default.
+* `fail_at_execution`: The targets are analysed, so `bazel cquery` and the
+  aspects work, and building anything that needs the files of the package,
+  e.g. a binary or a test, fails with an error that explains why.
+
+A platform or a Python version that the hub is not configured for at all is
+an analysis error with both of the values.
+
+:::{caution}
+With `incompatible`, wildcard patterns silently skip building and running the
+affected tests. To catch this, use `fail_at_execution` or request the tests
+explicitly, without `--skip_incompatible_explicit_targets`.
+:::
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+::::
+
 ::::{bzl:flag} py_freethreaded
 Set whether to use an interpreter with the experimental freethreaded option set to true.
 
@@ -297,6 +375,27 @@ Values:
 * `no`: Use regular Python toolchains, default.
 * `yes`: Use the experimental Python toolchain with freethreaded compile option enabled.
 :::{versionadded} 0.38.0
+:::
+::::
+
+::::{bzl:flag} py_pbs_distribution
+Set which python-build-standalone archive the hermetic Python toolchains use.
+
+Values:
+* `auto`: Let `rules_python` choose; currently the same as `install_only`,
+  default.
+* `install_only`: Use the runtime with debug symbols.
+* `install_only_stripped`: Use the runtime without debug symbols, which is
+  substantially smaller.
+* `full`: Use the runtime that also includes build artifacts.
+
+If a Python version or platform has no archive of the selected kind, the
+`install_only` archive is used instead.
+
+See {ref}`Selecting the runtime archive <selecting-the-runtime-archive>` for
+details.
+
+:::{versionadded} 2.5.0
 :::
 ::::
 
@@ -342,6 +441,8 @@ Values:
 ::::
 
 ::::{bzl:flag} bootstrap_impl
+:scope: universal
+
 Determine how programs implement their startup process.
 
 Values:
@@ -366,6 +467,10 @@ instead.
 :::
 
 :::{versionadded} 0.33.0
+:::
+
+:::{versionchanged} VERSION_NEXT_PATCH
+The flag also applies to tools built in the exec configuration under Bazel 10.
 :::
 
 ::::
@@ -405,6 +510,7 @@ Values:
 ::::
 
 ::::{bzl:flag} venvs_use_declare_symlink
+:scope: universal
 
 Determines if relative symlinks are created using `declare_symlink()` at build
 time.

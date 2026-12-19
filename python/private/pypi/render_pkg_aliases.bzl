@@ -16,6 +16,7 @@
 
 This is used in bzlmod and non-bzlmod setups."""
 
+load("@bazel_skylib//lib:types.bzl", "types")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:text_util.bzl", "render")
 load(
@@ -42,6 +43,12 @@ If the value is missing, then the "default" Python version is being used,
 which has a "null" version value and will not match version constraints.
 """
 
+_TARGET_PLATFORMS_TEMPLATE = """\
+\"\"\"The platforms that the hub is configured for by the Python version.\"\"\"
+
+TARGET_PLATFORMS = {}
+"""
+
 def _repr_dict(*, value_repr = repr, **kwargs):
     return {k: value_repr(v) for k, v in kwargs.items() if v}
 
@@ -65,29 +72,50 @@ def _repr_actual(aliases):
     else:
         return render.dict(aliases, key_repr = _repr_config_setting)
 
-def _render_common_aliases(*, name, aliases, **kwargs):
+def _render_common_aliases(
+        *,
+        name,
+        aliases,
+        visibility,
+        has_target_platforms = False,
+        **kwargs):
+    kwargs = _repr_dict(**kwargs)
+    if has_target_platforms and not types.is_string(aliases):
+        # All of the packages use the same value, so it is defined once.
+        kwargs["target_platforms"] = "TARGET_PLATFORMS"
+
     pkg_aliases = render.call(
         "pkg_aliases",
         name = repr(name),
         actual = _repr_actual(aliases),
-        **_repr_dict(**kwargs)
+        **kwargs
     )
     extra_loads = ""
     if "whl_config_setting" in pkg_aliases:
-        extra_loads = """load("@rules_python//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")"""
+        extra_loads += """load("@rules_python//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")"""
+        extra_loads += "\n"
+    if "target_platforms" in kwargs:
+        extra_loads += """load("//_config:target_platforms.bzl", "TARGET_PLATFORMS")"""
         extra_loads += "\n"
 
     return """\
 load("@rules_python//python/private/pypi:pkg_aliases.bzl", "pkg_aliases")
 {extra_loads}
-package(default_visibility = ["//visibility:public"])
+package(default_visibility = {visibility})
 
 {aliases}""".format(
         aliases = pkg_aliases,
         extra_loads = extra_loads,
+        visibility = render.list(visibility),
     )
 
-def render_pkg_aliases(*, aliases, requirement_cycles = None, extra_hub_aliases = {}, **kwargs):
+def render_pkg_aliases(
+        *,
+        aliases,
+        requirement_cycles = None,
+        extra_hub_aliases = {},
+        exposed_packages = None,
+        **kwargs):
     """Create alias declarations for each PyPI package.
 
     The aliases should be appended to the pip_repository BUILD.bazel file. These aliases
@@ -100,6 +128,9 @@ def render_pkg_aliases(*, aliases, requirement_cycles = None, extra_hub_aliases 
         requirement_cycles: any package groups to also add.
         extra_hub_aliases: The list of extra aliases for each whl to be added
           in addition to the default ones.
+        exposed_packages: The packages that should be public. When set, the
+            aliases of the other packages are only visible to the wheel
+            repositories.
         **kwargs: Extra kwargs to pass to the rules.
 
     Returns:
@@ -124,20 +155,66 @@ def render_pkg_aliases(*, aliases, requirement_cycles = None, extra_hub_aliases 
             for whl_name in group_whls
         }
 
-    files = {
-        "{}/BUILD.bazel".format(normalize_name(name)): _render_common_aliases(
-            name = normalize_name(name),
+    public = ["//visibility:public"]
+    if exposed_packages != None:
+        exposed_packages = {
+            normalize_name(name): None
+            for name in exposed_packages
+        }
+    internal_visibility = _internal_visibility(
+        aliases,
+        has_groups = bool(requirement_cycles),
+    )
+
+    files = {}
+    for name, pkg_aliases in aliases.items():
+        name = normalize_name(name)
+        visibility = public
+        if exposed_packages != None and name not in exposed_packages:
+            visibility = internal_visibility
+        files["{}/BUILD.bazel".format(name)] = _render_common_aliases(
+            name = name,
             aliases = pkg_aliases,
-            extra_aliases = extra_hub_aliases.get(normalize_name(name), []),
-            group_name = whl_group_mapping.get(normalize_name(name)),
+            extra_aliases = extra_hub_aliases.get(name, []),
+            group_name = whl_group_mapping.get(name),
+            visibility = visibility,
             **kwargs
         ).strip()
-        for name, pkg_aliases in aliases.items()
-    }
 
     if requirement_cycles:
         files["_groups/BUILD.bazel"] = generate_group_library_build_bazel("", requirement_cycles)
     return files
+
+def _internal_visibility(aliases, has_groups = False):
+    """Return the visibility list for packages that are not exposed.
+
+    The wheel repositories depend on the aliases of the hub, so the aliases
+    have to be visible to them.
+
+    Args:
+        aliases: {type}`dict[str, str | dict[struct, str]]` package-to-repo
+            alias mapping.
+        has_groups: {type}`bool` whether requirement cycle groups exist.
+
+    Returns:
+        {type}`list[str]` visibility package specifications.
+    """
+    repo_names = {}
+    for pkg_aliases in aliases.values():
+        if type(pkg_aliases) == type(""):
+            repo_names[pkg_aliases] = None
+            continue
+
+        for repo_name in pkg_aliases.values():
+            repo_names[repo_name] = None
+
+    visibility = [
+        "@{}//:__pkg__".format(repo_name)
+        for repo_name in sorted(repo_names)
+    ]
+    if has_groups:
+        visibility.append("//_groups:__pkg__")
+    return visibility
 
 def _major_minor(python_version):
     major, _, tail = python_version.partition(".")
@@ -151,7 +228,12 @@ def _major_minor_versions(python_versions):
     # Use a dict as a simple set
     return sorted({_major_minor(v): None for v in python_versions})
 
-def render_multiplatform_pkg_aliases(*, aliases, platform_config_settings = {}, **kwargs):
+def render_multiplatform_pkg_aliases(
+        *,
+        aliases,
+        platform_config_settings = {},
+        target_platforms = {},
+        **kwargs):
     """Render the multi-platform pkg aliases.
 
     Args:
@@ -159,6 +241,10 @@ def render_multiplatform_pkg_aliases(*, aliases, platform_config_settings = {}, 
           transformed from ones having `filename` to ones having `config_setting`.
         platform_config_settings: {type}`dict[str, list[str]]` contains all of the
             target platforms and their appropriate `target_settings`.
+        target_platforms: {type}`dict[str, list[str]]` The platforms that the
+            hub is configured for by the Python version in the `X.Y` format.
+            The targets of the packages that have no wheel for them are
+            incompatible instead of failing the analysis.
         **kwargs: extra arguments passed to render_pkg_aliases.
 
     Returns:
@@ -175,14 +261,39 @@ def render_multiplatform_pkg_aliases(*, aliases, platform_config_settings = {}, 
 
     contents = render_pkg_aliases(
         aliases = aliases,
+        has_target_platforms = bool(target_platforms),
         **kwargs
     )
+    if target_platforms:
+        contents["_config/target_platforms.bzl"] = _render_target_platforms(target_platforms)
     contents["_config/BUILD.bazel"] = _render_config_settings(
-        python_versions = _major_minor_versions(flag_versions.get("python_versions", [])),
+        # The packages use the config settings of all of the Python versions
+        # that the hub is configured for, also of the ones without any wheel.
+        python_versions = _major_minor_versions(
+            flag_versions.get("python_versions", []) + list(target_platforms),
+        ),
         platform_config_settings = platform_config_settings,
         visibility = ["//:__subpackages__"],
     )
     return contents
+
+def _render_target_platforms(target_platforms):
+    """Render `_config/target_platforms.bzl` with the hub's platforms.
+
+    Args:
+        target_platforms: {type}`dict[str, list[str]]` The platforms that the
+            hub is configured for by Python version.
+
+    Returns:
+        {type}`str` The contents of `_config/target_platforms.bzl`.
+    """
+    return _TARGET_PLATFORMS_TEMPLATE.format(json.encode_indent(
+        {
+            python_version: sorted(platforms)
+            for python_version, platforms in sorted(target_platforms.items())
+        },
+        indent = "    ",
+    ))
 
 def _render_config_settings(platform_config_settings, **kwargs):
     return """\

@@ -10,6 +10,7 @@ load(":common_labels.bzl", "labels")
 _BASE_TRANSITION_LABELS = [
     labels.ADD_SRCS_TO_RUNFILES,
     labels.BOOTSTRAP_IMPL,
+    labels.COVERAGE,
     labels.DEBUGGER,
     labels.EXEC_TOOLS_TOOLCHAIN,
     "//command_line_option:extra_toolchains",
@@ -21,6 +22,7 @@ _BASE_TRANSITION_LABELS = [
     labels.PYTHON_VERSION,
     labels.PY_FREETHREADED,
     labels.PY_LINUX_LIBC,
+    labels.PY_PBS_DISTRIBUTION,
     labels.VENV,
     labels.VENVS_SITE_PACKAGES,
     labels.VENVS_USE_DECLARE_SYMLINK,

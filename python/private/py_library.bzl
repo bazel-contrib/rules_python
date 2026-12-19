@@ -34,7 +34,9 @@ load(
     "create_instrumented_files_info",
     "create_output_group_info",
     "create_py_info",
+    "filter_to_direct_sources",
     "filter_to_py_srcs",
+    "runfiles_root_path",
 )
 load(":common_labels.bzl", "labels")
 load(":flags.bzl", "AddSrcsToRunfilesFlag", "PrecompileFlag", "VenvsSitePackages")
@@ -50,7 +52,6 @@ load(
     TOOLCHAIN_TYPE = "TARGET_TOOLCHAIN_TYPE",
 )
 load(":venv_runfiles.bzl", "get_venv_symlinks")
-load(":version.bzl", "version")
 
 LIBRARY_ATTRS = dicts.add(
     COMMON_ATTRS,
@@ -118,6 +119,28 @@ This allows optimizing the generation of symlinks to be cheaper at analysis time
     },
 )
 
+def _validate_srcs(ctx):
+    """Validate that srcs targets provide Python sources or Python metadata."""
+    for target in ctx.attr.srcs:
+        files = target[DefaultInfo].files.to_list()
+        if not files and (
+            PyInfo in target or
+            (BuiltinPyInfo != None and BuiltinPyInfo in target)
+        ):
+            continue
+
+        if filter_to_direct_sources(files):
+            continue
+
+        fail(
+            ("{} does not produce any py_library srcs files " +
+             "(expected .py, .pyc, or directory) and is not an empty target " +
+             "providing PyInfo").format(
+                target.label,
+            ),
+            attr = "srcs",
+        )
+
 def py_library_impl(ctx):
     """Abstract implementation of py_library rule.
 
@@ -127,14 +150,15 @@ def py_library_impl(ctx):
     Returns:
         A list of modern providers to propagate.
     """
-    direct_sources = filter_to_py_srcs(ctx.files.srcs)
+    _validate_srcs(ctx)
+    direct_sources = filter_to_direct_sources(ctx.files.srcs)
 
     precompile_result = maybe_precompile(ctx, direct_sources)
 
-    required_py_files = precompile_result.keep_srcs
+    required_py_files = filter_to_py_srcs(precompile_result.keep_srcs)
     required_pyc_files = []
     implicit_pyc_files = []
-    implicit_pyc_source_files = direct_sources
+    implicit_pyc_source_files = filter_to_py_srcs(direct_sources)
 
     precompile_attr = ctx.attr.precompile
     precompile_flag = ctx.attr._precompile_flag[BuildSettingInfo].value
@@ -199,19 +223,43 @@ Source files are no longer added to the runfiles directly.
 :::
 """
 
-def _get_package_and_version(ctx):
+def get_package_and_version(ctx, data_files, site_packages_root):
     """Return package name and version
 
     If the package comes from PyPI then it will have a `.dist-info` as part of `data`, which
     allows us to get the name of the package and its version.
+
+    Only the `.dist-info` directly under `site_packages_root` counts. Some
+    wheels vendor other distributions' metadata deeper down (e.g. `py` vendors
+    `iniconfig`, `ray` vendors `idna`), and other metadata can sit outside the
+    import root; neither names this library.
+
+    Args:
+        ctx: {type}`ctx` the current target ctx.
+        data_files: {type}`list[File]` the files in the library's `data`
+            attribute.
+        site_packages_root: {type}`str` the repo-relative import root, without
+            a trailing slash.
+
+    Returns:
+        {type}`tuple[str | None, str | None]` the distribution name, lowercased
+        with runs of `-`, `_` and `.` turned into `_` (e.g. `google_cloud_storage`),
+        and the version as it is spelled in the name of the `.dist-info`
+        directory; `(None, None)` without a `.dist-info/METADATA` file.
     """
     dist_info_metadata = None
-    for d in ctx.files.data:
+    for d in data_files:
         # work on case insensitive FSes
         if d.basename.lower() != "metadata":
             continue
 
-        if d.dirname.endswith(".dist-info"):
+        if not d.dirname.endswith(".dist-info"):
+            continue
+
+        rf_root_path = runfiles_root_path(ctx, d.short_path)
+        _, _, repo_rel_path = rf_root_path.partition("/")
+        dist_info_root = paths.dirname(paths.dirname(repo_rel_path))
+        if paths.normalize(dist_info_root) == site_packages_root:
             dist_info_metadata = d
 
     if not dist_info_metadata:
@@ -226,15 +274,13 @@ def _get_package_and_version(ctx):
     package, _, version_str = package.rpartition("-")
     return (
         normalize_name(package),  # will have no dashes
-        version.normalize(version_str),  # will have no dashes either
+        version_str,  # will have no dashes either
     )
 
 def _get_imports_and_venv_symlinks(ctx):
     imports = depset()
     venv_symlinks = []
     if VenvsSitePackages.is_enabled(ctx):
-        package, version_str = _get_package_and_version(ctx)
-
         # NOTE: Already a list, but buildifier thinks its a depset and
         # adds to_list() calls later.
         imports = list(ctx.attr.imports)
@@ -257,6 +303,11 @@ def _get_imports_and_venv_symlinks(ctx):
                 imports[0],
                 site_packages_root,
             ))
+        package, version_str = get_package_and_version(
+            ctx,
+            ctx.files.data,
+            site_packages_root,
+        )
         venv_symlinks = get_venv_symlinks(
             ctx,
             ctx.files.srcs + ctx.files.data + ctx.files.pyi_srcs,
@@ -285,7 +336,7 @@ def create_py_library_rule_builder():
         {obj}`ruleb.Rule` with the necessary settings
         for creating a `py_library` rule.
     """
-    builder = ruleb.Rule(
+    return ruleb.Rule(
         implementation = py_library_impl,
         doc = _DEFAULT_PY_LIBRARY_DOC,
         exec_groups = dict(REQUIRED_EXEC_GROUP_BUILDERS),
@@ -297,4 +348,3 @@ def create_py_library_rule_builder():
             ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = False),
         ],
     )
-    return builder

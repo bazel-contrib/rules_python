@@ -47,6 +47,10 @@ class WhlScriptsRunnableTest(unittest.TestCase):
         self.assertEqual(script_executable, sys.executable)
 
     def test_entry_point_is_runnable(self):
+        # whl_with_data2's METADATA Name (Whl.With-Data2) differs from its
+        # .dist-info directory name (whl_with_data2) in case and punctuation,
+        # so this also covers finding entry_points.txt on case-sensitive
+        # filesystems.
         script_path = self._get_script_path("whl_with_data2_bin")
         self.assertTrue(script_path.exists(), f"Entry point not found at {script_path}")
 

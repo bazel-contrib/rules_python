@@ -27,6 +27,7 @@ import re
 import runpy
 import types
 import uuid
+import warnings
 from functools import cache
 
 # ===== Template substitutions start =====
@@ -52,11 +53,51 @@ VENV_SITE_PACKAGES = "%venv_rel_site_packages%"
 # string, 1 or 0
 COVERAGE_INSTRUMENTED = "%coverage_instrumented%" == "1"
 
-# runfiles-root-relative path to a file with binary-specific build information
+# Colon-delimited `File.short_path` values of the `.coveragerc` files to merge,
+# in order.
+_COVERAGE_RCFILES = "%coverage_rcfiles%"
+
+# The name of the main repository in the runfiles.
+_WORKSPACE_NAME = "%workspace_name%"
+
+# runfiles-root-relative path to a file with the `TARGET` and `STAMPED` lines
+# of the build data.
 # It uses forward slashes, so must be converted for proper usage on Windows.
 BUILD_DATA_FILE = "%build_data_file%"
 
+# runfiles-root-relative paths to Bazel's volatile and stable workspace status
+# files. Empty if the binary isn't stamped.
+# They use forward slashes, so must be converted for proper usage on Windows.
+_VOLATILE_STATUS_FILE = "%volatile_status_file%"
+_STABLE_STATUS_FILE = "%stable_status_file%"
+
 # ===== Template substitutions end =====
+
+# The `(section, option)` pairs that are lists in `coverage.py` and are combined
+# when merging `.coveragerc` files instead of being overridden.
+_COVERAGE_LIST_OPTIONS = frozenset(
+    {
+        # keep-sorted start
+        ("report", "contexts"),
+        ("report", "exclude_also"),
+        ("report", "exclude_lines"),
+        ("report", "include"),
+        ("report", "omit"),
+        ("report", "partial_also"),
+        ("report", "partial_branches"),
+        ("report", "partial_branches_always"),
+        ("run", "concurrency"),
+        ("run", "debug"),
+        ("run", "disable_warnings"),
+        ("run", "include"),
+        ("run", "omit"),
+        ("run", "patch"),
+        ("run", "plugins"),
+        ("run", "source_dirs"),
+        ("run", "source_pkgs"),
+        # keep-sorted end
+    }
+)
 
 IS_WINDOWS = os.name == "nt"
 IS_VERBOSE = bool(os.environ.get("RULES_PYTHON_BOOTSTRAP_VERBOSE"))
@@ -73,6 +114,34 @@ if IS_WINDOWS:
     VENV_ROOT = norm_slashes(VENV_ROOT)
     VENV_SITE_PACKAGES = norm_slashes(VENV_SITE_PACKAGES)
     BUILD_DATA_FILE = norm_slashes(BUILD_DATA_FILE)
+    _VOLATILE_STATUS_FILE = norm_slashes(_VOLATILE_STATUS_FILE)
+    _STABLE_STATUS_FILE = norm_slashes(_STABLE_STATUS_FILE)
+
+
+def _read_runfile(rf, rlocation_path):
+    """Reads a runfile as text.
+
+    Args:
+        rf: The `Runfiles` object to resolve the path with.
+        rlocation_path: Runfiles-root-relative path of the file.
+
+    Returns:
+        The content of the file, decoded as UTF-8 without a leading BOM.
+    """
+    path = rf.Rlocation(rlocation_path)
+    if IS_WINDOWS:
+        path = os.path.normpath(path)
+    try:
+        # Use utf-8-sig to handle Windows BOM
+        with open(path, encoding="utf-8-sig") as fp:
+            return fp.read()
+    except Exception as exc:
+        if hasattr(exc, "add_note"):
+            exc.add_note(f"runfiles lookup path: {rlocation_path}")
+            exc.add_note(f"exists: {os.path.exists(path)}")
+            can_read = os.access(path, os.R_OK)
+            exc.add_note(f"readable: {can_read}")
+        raise
 
 
 class BazelBinaryInfoModule(types.ModuleType):
@@ -80,27 +149,34 @@ class BazelBinaryInfoModule(types.ModuleType):
 
     @cache
     def get_build_data(self):
-        """Returns a string of the raw build data."""
+        """Returns a string of the raw build data.
+
+        The build data consists of the lines of the build data file followed by
+        the lines of the volatile and the stable workspace status files, if the
+        binary is stamped.
+        """
         try:
             # Prefer dep via pypi
             import runfiles
         except ImportError:
             from python.runfiles import runfiles
-        rlocation_path = self.BUILD_DATA_FILE
-        path = runfiles.Create().Rlocation(rlocation_path)
-        if IS_WINDOWS:
-            path = os.path.normpath(path)
-        try:
-            # Use utf-8-sig to handle Windows BOM
-            with open(path, encoding="utf-8-sig") as fp:
-                return fp.read()
-        except Exception as exc:
-            if hasattr(exc, "add_note"):
-                exc.add_note(f"runfiles lookup path: {rlocation_path}")
-                exc.add_note(f"exists: {os.path.exists(path)}")
-                can_read = os.access(path, os.R_OK)
-                exc.add_note(f"readable: {can_read}")
-            raise
+        rf = runfiles.Create()
+        parts = []
+
+        # The status file paths are module globals on purpose: only
+        # `BUILD_DATA_FILE` is part of the `bazel_binary_info` module.
+        for rlocation_path in (
+            self.BUILD_DATA_FILE,
+            _VOLATILE_STATUS_FILE,
+            _STABLE_STATUS_FILE,
+        ):
+            if not rlocation_path:
+                continue
+            content = _read_runfile(rf, rlocation_path)
+            if content and not content.endswith("\n"):
+                content += "\n"
+            parts.append(content)
+        return "".join(parts)
 
 
 sys.modules["bazel_binary_info"] = BazelBinaryInfoModule("bazel_binary_info")
@@ -113,34 +189,46 @@ def get_windows_path_with_unc_prefix(path):
     if not IS_WINDOWS or sys.version_info[0] < 3:
         return path
 
-    # Starting in Windows 10, version 1607(OS build 14393), MAX_PATH limitations have been
-    # removed from common Win32 file and directory functions.
-    # Related doc: https://docs.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation?tabs=cmd#enable-long-paths-in-windows-10-version-1607-and-later
-    import platform
-
-    win32_version = None
-    # Windows 2022 with Python 3.12.8 gives flakey errors, so try a couple times.
-    for _ in range(3):
-        try:
-            win32_version = platform.win32_ver()[1]
-            break
-        except (ValueError, KeyError):
-            pass
-    if win32_version and win32_version >= "10.0.14393":
-        return path
-
     # import sysconfig only now to maintain python 2.6 compatibility
     import sysconfig
 
     if sysconfig.get_platform() == "mingw":
         return path
 
-    # Lets start the unicode fun
-    if path.startswith(unicode_prefix):  # noqa: F821
+    unicode_prefix = "\\\\?\\"
+    if path.startswith(unicode_prefix):
         return path
 
     # os.path.abspath returns a normalized absolute path
-    return unicode_prefix + os.path.abspath(path)  # noqa: F821
+    path = os.path.abspath(path)
+    # Only add the prefix when it's needed, so that other paths, e.g. __file__,
+    # are unchanged: the prefix turns off normalization, e.g. of "..". 248 is
+    # the limit for directories.
+    if len(path) < 248 or _long_paths_enabled():
+        return path
+    if path.startswith("\\\\"):
+        return unicode_prefix + "UNC\\" + path[2:]
+    return unicode_prefix + path
+
+
+@cache
+def _long_paths_enabled():
+    """Returns whether LongPathsEnabled is set, which is off by default."""
+    # Read the registry instead of calling RtlAreLongPathsEnabled() through
+    # ctypes. ctypes needs to load _ctypes.pyd, and LongPathsEnabled doesn't
+    # apply to loading DLLs, so the import fails when Python itself is under
+    # a long path, e.g. in runfiles. winreg is built in, so it always works.
+    # python.exe opts in to long paths, so the registry value is enough.
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\FileSystem",
+        ) as key:
+            return bool(winreg.QueryValueEx(key, "LongPathsEnabled")[0])
+    except (ImportError, OSError):
+        return False
 
 
 def print_verbose(*args, mapping=None, values=None):
@@ -195,7 +283,9 @@ def find_runfiles_root(main_rel_path):
             runfiles_dir = runfiles_manifest_file[:-9]
     # Be defensive: the runfiles dir should contain our main entry point. If
     # it doesn't, then it must not be our runfiles directory.
-    if runfiles_dir and os.path.exists(os.path.join(runfiles_dir, main_rel_path)):
+    if runfiles_dir and os.path.exists(
+        get_windows_path_with_unc_prefix(os.path.join(runfiles_dir, main_rel_path))
+    ):
         return runfiles_dir
 
     # Clear RUNFILES_DIR & RUNFILES_MANIFEST_FILE since the runfiles dir was
@@ -347,8 +437,87 @@ def _run_py_module(module_name):
     runpy.run_module(module_name, alter_sys=True, run_name="__main__")
 
 
+def _write_coverage_rc(rcfile_name, *, runfiles_root, source):
+    """Write the `.coveragerc` file to use for the coverage collection.
+
+    The user `.coveragerc` files are merged in order: options that are lists
+    (e.g. `omit` or `exclude_also`) are combined and the other options are
+    overridden. Then the options that are required for Bazel are set.
+
+    Args:
+        rcfile_name: the path of the file to write.
+        runfiles_root: the absolute path to the runfiles root.
+        source: the directories of the instrumented files.
+    """
+    import configparser
+
+    config = configparser.ConfigParser(interpolation=None)
+    if _COVERAGE_RCFILES:
+        for short_path in _COVERAGE_RCFILES.split(":"):
+            # The `../` prefix is for files in other repos.
+            if short_path.startswith("../"):
+                rel_path = short_path.removeprefix("../")
+            else:
+                rel_path = os.path.join(_WORKSPACE_NAME, short_path)
+            if IS_WINDOWS:
+                rel_path = norm_slashes(rel_path)
+            path = os.path.join(runfiles_root, rel_path)
+            print_verbose_coverage("merging coveragerc:", path)
+            user_config = configparser.ConfigParser(interpolation=None)
+            with open(path, encoding="utf-8") as fp:
+                user_config.read_file(fp)
+            for user_section in user_config.sections():
+                # Also accept the `setup.cfg` and `tox.ini` style section names.
+                section = user_section.removeprefix("coverage:")
+                if not config.has_section(section):
+                    config.add_section(section)
+                for key, value in user_config.items(user_section, raw=True):
+                    if (section, key) in _COVERAGE_LIST_OPTIONS:
+                        if config.has_option(section, key):
+                            prev = config.get(section, key, raw=True)
+                            value = prev + "\n" + value
+                    config.set(section, key, value)
+
+    if not config.has_section("run"):
+        config.add_section("run")
+
+    def add_to_list(key, values):
+        current = config.get("run", key, raw=True, fallback="")
+        config.set("run", key, "\n".join([current] + values))
+
+    # The options that are required for Bazel.
+    # We need for coveragepy to use relative paths.  This can only be configured
+    # using an rc file.
+    config.set("run", "relative_files", "True")
+    config.set("run", "source", "\n" + "\n".join(sorted(source)))
+    config.remove_option("run", "source_dirs")
+    config.remove_option("run", "source_pkgs")
+    add_to_list(
+        "omit",
+        [
+            # Pipes can't be read back later, which can cause coverage to
+            # throw an error when trying to get its source code.
+            "/dev/fd/*",
+            # The mechanism for finding third-party packages in coverage-py
+            # only works for installed packages, not for runfiles. e.g:
+            #'$HOME/.local/lib/python3.10/site-packages',
+            # '/usr/lib/python',
+            # '/usr/lib/python3.10/site-packages',
+            # '/usr/local/lib/python3.10/dist-packages'
+            # see https://github.com/nedbat/coveragepy/blob/bfb0c708fdd8182b2a9f0fc403596693ef65e475/coverage/inorout.py#L153-L164
+            "*/external/*",
+        ],
+    )
+    if COVERAGE_INSTRUMENTED:
+        add_to_list("disable_warnings", ["module-not-imported", "no-data-collected"])
+
+    print_verbose_coverage("coveragerc file:", rcfile_name)
+    with open(rcfile_name, "w", encoding="utf-8") as rcfile:
+        config.write(rcfile)
+
+
 @contextlib.contextmanager
-def _maybe_collect_coverage(enable):
+def _maybe_collect_coverage(enable, runfiles_root):
     print_verbose_coverage("enabled:", enable)
     if not enable:
         yield
@@ -356,7 +525,6 @@ def _maybe_collect_coverage(enable):
 
     instrumented_files = [abs_path for abs_path, _ in instrumented_file_paths()]
     unique_dirs = {os.path.dirname(file) for file in instrumented_files}
-    source = "\n\t".join(unique_dirs)
 
     print_verbose_coverage("Instrumented Files:\n" + "\n".join(instrumented_files))
     print_verbose_coverage("Sources:\n" + "\n".join(unique_dirs))
@@ -367,24 +535,8 @@ def _maybe_collect_coverage(enable):
     coverage_dir = os.environ["COVERAGE_DIR"]
     unique_id = uuid.uuid4()
 
-    # We need for coveragepy to use relative paths.  This can only be configured
-    # using an rc file.
     rcfile_name = os.path.join(coverage_dir, ".coveragerc_{}".format(unique_id))
-    disable_warnings = (
-        "disable_warnings = module-not-imported, no-data-collected"
-        if COVERAGE_INSTRUMENTED
-        else ""
-    )
-    print_verbose_coverage("coveragerc file:", rcfile_name)
-    with open(rcfile_name, "w") as rcfile:
-        rcfile.write(
-            f"""[run]
-relative_files = True
-{disable_warnings}
-source =
-\t{source}
-"""
-        )
+    _write_coverage_rc(rcfile_name, runfiles_root=runfiles_root, source=unique_dirs)
     try:
         cov = coverage.Coverage(
             config_file=rcfile_name,
@@ -393,19 +545,6 @@ source =
             # which can interfere with the Bazel coverage command. Enabling message
             # output is only useful for debugging coverage support.
             messages=is_verbose_coverage(),
-            omit=[
-                # Pipes can't be read back later, which can cause coverage to
-                # throw an error when trying to get its source code.
-                "/dev/fd/*",
-                # The mechanism for finding third-party packages in coverage-py
-                # only works for installed packages, not for runfiles. e.g:
-                #'$HOME/.local/lib/python3.10/site-packages',
-                # '/usr/lib/python',
-                # '/usr/lib/python3.10/site-packages',
-                # '/usr/local/lib/python3.10/dist-packages'
-                # see https://github.com/nedbat/coveragepy/blob/bfb0c708fdd8182b2a9f0fc403596693ef65e475/coverage/inorout.py#L153-L164
-                "*/external/*",
-            ],
         )
         cov.start()
         try:
@@ -576,7 +715,7 @@ def main():
     else:
         coverage_enabled = False
 
-    with _maybe_collect_coverage(enable=coverage_enabled):
+    with _maybe_collect_coverage(enable=coverage_enabled, runfiles_root=runfiles_root):
         if MAIN_PATH:
             # The first arg is this bootstrap, so drop that for the re-invocation.
             _run_py_path(main_filename, args=sys.argv[1:])
@@ -584,5 +723,31 @@ def main():
             _run_py_module(MAIN_MODULE)
         sys.exit(0)
 
+
+# To help eliminate nondeterministic output, particularly when remotely
+# executing, we here wrap Python's formatwarning() to cause it to
+# produce paths relative to the current directory as of the launch of
+# the executable.
+
+original_formatwarning = warnings.formatwarning
+original_cwd = os.getcwd()
+
+
+def relpath_formatwarning(message, category, filename, lineno, line=None):
+    # Only paths within the directory are made relative, because the
+    # number of `..` in the path to e.g. the stdlib would depend on the
+    # depth of the directory.
+    try:
+        if os.path.isabs(filename) and os.path.normcase(
+            os.path.commonpath([filename, original_cwd])
+        ) == os.path.normcase(original_cwd):
+            filename = os.path.relpath(filename, original_cwd)
+    except ValueError:
+        # On Windows, paths on different drives don't have a common path.
+        pass
+    return original_formatwarning(message, category, filename, lineno, line=line)
+
+
+warnings.formatwarning = relpath_formatwarning
 
 main()

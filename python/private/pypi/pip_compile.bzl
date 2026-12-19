@@ -69,12 +69,12 @@ def pip_compile(
             defaults to `["pyproject.toml"]`. Supported formats are:
             * a requirements text file, usually named `requirements.in`
             * A `.toml` file, where the `project.dependencies` list is used as per
-              [PEP621](https://peps.python.org/pep-0621/).
+              {pep}`PEP 621`.
         src: file containing inputs to dependency resolution. If not specified,
             defaults to `pyproject.toml`. Supported formats are:
             * a requirements text file, usually named `requirements.in`
             * A `.toml` file, where the `project.dependencies` list is used as per
-              [PEP621](https://peps.python.org/pep-0621/).
+              {pep}`PEP 621`.
         extra_args: passed to pip-compile (aka `piptools`). See the
             [pip-compile docs](https://pip-tools.readthedocs.io/en/latest/cli/pip-compile)
             for args and meaning (passing `-h` and/or `--version` can help
@@ -143,6 +143,7 @@ def pip_compile(
         args.append("--constraint=$(location {})".format(constraint))
     args.extend(extra_args)
 
+    # LINT.IfChange(resolver_deps)
     deps = [
         Label("@pypi__build//:lib"),
         Label("@pypi__click//:lib"),
@@ -156,9 +157,11 @@ def pip_compile(
         Label("@pypi__pyproject_hooks//:lib"),
         Label("@pypi__setuptools//:lib"),
         Label("@pypi__tomli//:lib"),
+        Label("@pypi__typing_extensions//:lib"),
         Label("@pypi__zipp//:lib"),
         Label("//python/runfiles:runfiles"),
     ] + extra_deps
+    # LINT.ThenChange(//python/private/pypi/dependency_resolver/BUILD.bazel:resolver_deps)
 
     tags = tags or []
     tags.append("requires-network")

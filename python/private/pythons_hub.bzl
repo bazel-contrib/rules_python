@@ -16,8 +16,9 @@
 
 load("//python:versions.bzl", "PLATFORMS")
 load(":pbs_manifest.bzl", "parse_runtime_manifest")
+load(":runtimes_manifest.bzl", "MANIFEST_TEXT")
 load(":text_util.bzl", "render")
-load(":toolchains_repo.bzl", "toolchain_suite_content")
+load(":toolchains_repo.bzl", "toolchain_suites_content")
 
 def _have_same_length(*lists):
     if not lists:
@@ -69,7 +70,7 @@ def _hub_build_file_content(rctx):
         else:
             flag_values = {}
 
-        toolchains.append(toolchain_suite_content(
+        toolchains.append(struct(
             prefix = "_{}_{}".format(render.left_pad_zero(i, pad_length), base_name),
             user_repository_name = rctx.attr.toolchain_repo_names[key],
             target_compatible_with = rctx.attr.toolchain_target_compatible_with_map[key],
@@ -80,12 +81,15 @@ def _hub_build_file_content(rctx):
         ))
 
     return _HUB_BUILD_FILE_TEMPLATE.format(
-        toolchains = "\n".join(toolchains),
+        toolchains = toolchain_suites_content(toolchains),
         rules_python = rctx.attr._rules_python_workspace.repo_name,
     )
 
 _interpreters_bzl_template = """
 INTERPRETER_LABELS = {labels}
+
+# The `{{os}}_{{arch}}` platforms each interpreter has a runtime for.
+INTERPRETER_PLATFORMS = {platforms}
 """
 
 _versions_bzl_template = """
@@ -111,18 +115,21 @@ def _hub_repo_impl(rctx):
             labels = render.dict(
                 {
                     name: 'Label("@{}//:python")'.format(name)
-                    for name in rctx.attr.host_compatible_repo_names
+                    # Same keys as `INTERPRETER_PLATFORMS`.
+                    for name in rctx.attr.host_compatible_repo_platforms
                 },
                 value_repr = str,
             ),
+            platforms = json.encode_indent(rctx.attr.host_compatible_repo_platforms, indent = "    "),
         ),
         executable = False,
     )
 
     python_versions = rctx.attr.python_versions
     if not python_versions and not rctx.attr.toolchain_python_versions:
-        content = rctx.read(rctx.path(Label("//python/private:runtimes_manifest.txt")))
-        entries = parse_runtime_manifest(content)
+        # Loaded rather than read by Label, so the remote repo contents cache
+        # does not have to materialize this repo.
+        entries = parse_runtime_manifest(MANIFEST_TEXT)
         python_versions_str = render.list(sorted({getattr(e, "python_version", ""): None for e in entries if getattr(e, "python_version", "")}))
 
     else:
@@ -153,8 +160,8 @@ This rule also writes out the various toolchains for the different Python versio
             doc = "Default Python version for the build in `X.Y` or `X.Y.Z` format.",
             mandatory = True,
         ),
-        "host_compatible_repo_names": attr.string_list(
-            doc = "Names of `host_compatible_python_repo` repos.",
+        "host_compatible_repo_platforms": attr.string_list_dict(
+            doc = "The `host_compatible_python_repo` repos, and the `{os}_{arch}` platforms each has a runtime for.",
             mandatory = True,
         ),
         "minor_mapping": attr.string_dict(

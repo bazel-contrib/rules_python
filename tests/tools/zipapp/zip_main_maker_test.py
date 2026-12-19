@@ -1,10 +1,12 @@
 import hashlib
 import os
 
-from tools.private.zipapp import zip_main_maker
+import pytest
+
+from tools.zipapp import zip_main_maker
 
 
-def test_creates_zip_main(tmp_path, monkeypatch):
+def test_creates_zip_main(tmp_path):
     temp_dir = str(tmp_path)
     template_path = os.path.join(temp_dir, "template.py")
     with open(template_path, "w", encoding="utf-8") as f:
@@ -32,7 +34,7 @@ def test_creates_zip_main(tmp_path, monkeypatch):
         f.write("rf-empty|empty_file.txt\n")
 
     argv = [
-        "zip_main_maker.py",
+        "zip_main_maker",
         "--template",
         template_path,
         "--output",
@@ -43,8 +45,7 @@ def test_creates_zip_main(tmp_path, monkeypatch):
         manifest_path,
     ]
 
-    monkeypatch.setattr("sys.argv", argv)
-    zip_main_maker.main()
+    zip_main_maker.main(argv)
 
     # Calculate expected hash
     h = hashlib.sha256()
@@ -88,3 +89,18 @@ def test_creates_zip_main(tmp_path, monkeypatch):
         content = f.read()
 
     assert content == f"hash={expected_hash}\nfoo=bar\n"
+
+
+def test_subcommand_validation():
+    with pytest.raises(SystemExit) as exc:
+        zip_main_maker.main([])
+    assert exc.value.code == 1
+
+    with pytest.raises(SystemExit) as exc:
+        zip_main_maker.main(["wrong_subcommand"])
+    assert exc.value.code == 1
+
+    for help_arg in ("-h", "--help", "help"):
+        with pytest.raises(SystemExit) as exc:
+            zip_main_maker.main([help_arg])
+        assert exc.value.code == 0

@@ -144,6 +144,124 @@ def _test_py_runtime_pair_and_binary_impl(env, target):
 
 _tests.append(_test_py_runtime_pair_and_binary)
 
+def _interpreter_with_symlinks_impl(ctx):
+    interpreter = ctx.actions.declare_file(ctx.label.name)
+    ctx.actions.write(interpreter, "", is_executable = True)
+    return [DefaultInfo(
+        executable = interpreter,
+        runfiles = ctx.runfiles(
+            symlinks = {"interpreter_link": ctx.file.data},
+            root_symlinks = {"root_interpreter_link": ctx.file.data},
+        ),
+    )]
+
+_interpreter_with_symlinks = rule(
+    implementation = _interpreter_with_symlinks_impl,
+    executable = True,
+    attrs = {"data": attr.label(allow_single_file = True)},
+)
+
+def _test_interpreter_runfiles(name):
+    rt_util.helper_target(
+        _interpreter_with_symlinks,
+        name = name + "_interpreter",
+        data = "file1.txt",
+    )
+    rt_util.helper_target(
+        py_runtime,
+        name = name + "_runtime",
+        interpreter = name + "_interpreter",
+        python_version = "PY3",
+    )
+    rt_util.helper_target(
+        py_runtime_pair,
+        name = name + "_pair",
+        py3_runtime = name + "_runtime",
+    )
+    native.toolchain(
+        name = name + "_toolchain",
+        toolchain = name + "_pair",
+        toolchain_type = "//python:toolchain_type",
+    )
+    rt_util.helper_target(
+        py_binary,
+        name = name + "_subject",
+        srcs = [name + "_subject.py"],
+    )
+    analysis_test(
+        name = name,
+        target = name + "_subject",
+        impl = _test_interpreter_runfiles_impl,
+        config_settings = {
+            "//command_line_option:extra_toolchains": [
+                "//tests/py_runtime_pair:{}_toolchain".format(name),
+                CC_TOOLCHAIN,
+            ],
+        },
+    )
+
+def _test_interpreter_runfiles_impl(env, target):
+    env.expect.that_target(target).runfiles().contains_at_least([
+        "{workspace}/interpreter_link",
+        "root_interpreter_link",
+    ])
+
+_tests.append(_test_interpreter_runfiles)
+
+def _template_var_info_factory(value, meta):
+    return subjects.struct(
+        value,
+        meta = meta,
+        attrs = {
+            "variables": subjects.dict,
+        },
+    )
+
+def _test_template_variables(name):
+    rt_util.helper_target(
+        py_runtime,
+        name = name + "_runtime",
+        abi_flags = "t",
+        implementation_name = "cpython",
+        interpreter_path = "/fake_interpreter",
+        interpreter_version_info = {
+            "major": "3",
+            "minor": "13",
+        },
+        python_version = "PY3",
+    )
+    rt_util.helper_target(
+        py_runtime_pair,
+        name = name + "_subject",
+        py3_runtime = name + "_runtime",
+    )
+    analysis_test(
+        name = name,
+        target = name + "_subject",
+        impl = _test_template_variables_impl,
+    )
+
+def _test_template_variables_impl(env, target):
+    template_vars = env.expect.that_target(target).provider(
+        platform_common.TemplateVariableInfo,
+        factory = _template_var_info_factory,
+    )
+    template_vars.variables().contains_exactly({
+        "PYTHON3": "/fake_interpreter",
+        "PYTHON3_ROOTPATH": "/fake_interpreter",
+        "PY_ABI_FLAGS": "t",
+        "PY_IMPLEMENTATION_NAME": "cpython",
+        "PY_MAJOR": "3",
+        "PY_MAJOR_DOT_MINOR": "3.13",
+        "PY_MAJOR_MINOR_NODOT": "313",
+        "PY_MINOR": "13",
+        "PY_WHEEL_ABI_TAG": "cp313t",
+        "PY_WHEEL_IMPLEMENTATION_TAG": "cp",
+        "PY_WHEEL_PYTHON_TAG": "cp313",
+    })
+
+_tests.append(_test_template_variables)
+
 def py_runtime_pair_test_suite(name):
     test_suite(
         name = name,

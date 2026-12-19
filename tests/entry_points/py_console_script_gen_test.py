@@ -18,7 +18,7 @@ import tempfile
 import textwrap
 import unittest
 
-from python.private.py_console_script_gen import run
+from python.private.py_console_script_gen import main, run
 
 
 class RunTest(unittest.TestCase):
@@ -162,7 +162,7 @@ class RunTest(unittest.TestCase):
             raise
 
         if __name__ == "__main__":
-            sys.exit(baz())  # type: ignore
+            sys.exit(baz())  # pyrefly: ignore[not-callable]
         """
         )
         self.assertEqual(want, got)
@@ -225,6 +225,36 @@ class RunTest(unittest.TestCase):
             got = out.read_text()
 
         self.assertTrue(got.startswith(shebang + "\n"))
+
+
+class SubcommandValidationTest(unittest.TestCase):
+    def test_subcommand_validation(self):
+        with self.assertRaises(SystemExit) as cm:
+            main([])
+        self.assertEqual(cm.exception.code, 1)
+
+        with self.assertRaises(SystemExit) as cm:
+            main(["wrong_subcommand"])
+        self.assertEqual(cm.exception.code, 1)
+
+        for help_arg in ("-h", "--help", "help"):
+            with self.assertRaises(SystemExit) as cm:
+                main([help_arg])
+            self.assertEqual(cm.exception.code, 0)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            entry_points = pathlib.Path(tmpdir) / "entry_points.txt"
+            entry_points.write_text("[console_scripts]\nfoo = foo.bar:baz\n")
+            out = pathlib.Path(tmpdir) / "out.py"
+            main(
+                [
+                    "py_console_script_gen",
+                    "--console-script-guess=foo",
+                    str(entry_points),
+                    str(out),
+                ]
+            )
+            self.assertIn("from foo.bar import baz", out.read_text())
 
 
 if __name__ == "__main__":

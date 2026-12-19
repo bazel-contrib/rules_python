@@ -30,11 +30,29 @@ load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:repo_utils.bzl", "repo_utils")
 load("//python/uv/private:uv_lock_to_requirements.bzl", "uv_lock_extras_map")  # buildifier: disable=bzl-visibility
 load(":argparse.bzl", "argparse")
+load(":hash.bzl", "hash")
 load(":index_sources.bzl", "index_sources")
 load(":parse_requirements_txt.bzl", "parse_requirements_txt")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement")
 load(":select_whl.bzl", "select_whl")
+
+# The archive extensions that `pip` can unpack.
+_SDIST_EXTENSIONS = [
+    # keep-sorted start
+    ".tar",
+    ".tar.bz2",
+    ".tar.gz",
+    ".tar.lz",
+    ".tar.lzma",
+    ".tar.xz",
+    ".tbz",
+    ".tgz",
+    ".tlz",
+    ".txz",
+    ".zip",
+    # keep-sorted end
+]
 
 def parse_requirements(
         ctx,
@@ -58,9 +76,11 @@ def parse_requirements(
             os, arch combinations.
         extra_pip_args (string list): Extra pip arguments to perform extra validations and to
             be joined with args found in files.
-        get_index_urls: Callable[[ctx, dict[str, list[str]]], dict], a callable to get all
-            of the distribution URLs from a PyPI index. Accepts ctx and
-            distribution names to query.
+        get_index_urls: Callable[[ctx, dict[str, dict[str, list[str]]]],
+            dict], a callable to get all of the distribution URLs from a PyPI
+            index. Accepts ctx and the versions of each distribution to query
+            with the `<algo>:<digest>` hashes from the requirement lines. The
+            hashes are empty if any line of the distribution has no hashes.
         extract_url_srcs: A boolean to enable extracting URLs from requirement
             lines to enable using bazel downloader.
         uv_lock: {type}`str | None` an optional label/file path to the uv.lock
@@ -82,7 +102,8 @@ def parse_requirements(
          * `index_url`: {type}`str` The index URL used to download the package.
          * `srcs`: {type}`list[struct]` A list of per-distribution source entries, each
            containing: `distribution`, `extra_pip_args`, `requirement_line`,
-           `target_platforms`, `filename`, `sha256`, `url`, `yanked`.
+           `target_platforms`, `filename`, `digest`, `url`, `yanked`. The `digest`
+           is a `<algo>:<digest>` string or empty if the artifact digest is unknown.
     """
     if uv_lock and toml_decode:
         uv_lock = toml_decode(ctx.read(uv_lock))
@@ -145,6 +166,79 @@ def _parse_requirements_with_uv_lock(
         logger = logger,
     )
 
+def _uv_lock_package_dependencies(pkg):
+    """Collect regular, optional, and development dependency edges."""
+    deps = list(pkg.get("dependencies", []))
+    for table in ["optional-dependencies", "dev-dependencies"]:
+        for group in pkg.get(table, {}).values():
+            deps.extend(group)
+    return deps
+
+def _uv_lock_package_platforms(packages, all_platforms, platforms):
+    """Find each lock entry's platforms by walking dependency edges from roots.
+
+    Follow all optional dependencies because uv_lock_extras_map enables every
+    recorded extra. Development dependency groups must also remain available.
+    """
+    by_name = {}
+    roots = []
+    dependencies = []
+    for i, pkg in enumerate(packages):
+        by_name.setdefault(normalize_name(pkg["name"]), []).append(i)
+        dependencies.append(_uv_lock_package_dependencies(pkg))
+        source = pkg.get("source", {})
+        if "virtual" in source or "editable" in source:
+            roots.append(i)
+
+    result = [[] for _ in packages]
+    for p in all_platforms:
+        marker_env = platforms[p].env
+        compatible = {
+            i: None
+            for i, pkg in enumerate(packages)
+            if not pkg.get("resolution-markers") or evaluate(
+                " or ".join(pkg["resolution-markers"]),
+                env = marker_env,
+                strict = False,
+            ) != False
+        }
+        if not roots:
+            # Exported/synthetic locks without workspace roots retain the
+            # package-level resolution-marker behavior.
+            for i in compatible:
+                result[i].append(p)
+            continue
+
+        visited = {i: None for i in roots if i in compatible}
+        queue = list(visited)
+
+        # Mark packages when enqueuing so cycles and diamonds cannot exceed
+        # the number of packages. Starlark has no while loops.
+        for _ in range(len(packages)):
+            if not queue:
+                break
+            i = queue.pop()
+            result[i].append(p)
+            for dep in dependencies[i]:
+                # Unknown values (notably `extra`) may remain as expressions;
+                # only a definitively false platform marker excludes an edge.
+                marker = dep.get("marker", "")
+                if marker and evaluate(marker, env = marker_env, strict = False) == False:
+                    continue
+                for target in by_name.get(normalize_name(dep["name"]), []):
+                    if target not in compatible or target in visited:
+                        continue
+
+                    # Forked entries can share a name but differ in identity.
+                    pkg = packages[target]
+                    if "version" in dep and dep["version"] != pkg["version"]:
+                        continue
+                    if "source" in dep and dep["source"] != pkg.get("source", {}):
+                        continue
+                    visited[target] = None
+                    queue.append(target)
+    return result
+
 def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, platforms = {}):
     """Parse uv.lock JSON and build the same return structs as parse_requirements.
 
@@ -166,17 +260,16 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
     if not platforms:
         fail("BUG: platforms must be configured")
 
-    for pkg in uv_lock["package"]:
+    package_platforms = _uv_lock_package_platforms(uv_lock["package"], all_platforms, platforms)
+    for i, pkg in enumerate(uv_lock["package"]):
         name = pkg["name"]
-        version = pkg["version"]
         norm_name = normalize_name(name)
+        source = pkg.get("source") or {}
         entry = uv_packages.setdefault(norm_name, {
             "distribution": name,
             "resolved_srcs": [],
             "versions": {},
         })
-        entry["versions"][version] = None
-        source = pkg.get("source") or {}
         registry = (source.get("registry") or "").rstrip("/")
         if registry.startswith("http://") or registry.startswith("https://"):
             index_url = "{}/{}".format(registry, norm_name.replace("_", "-"))
@@ -184,57 +277,94 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
             index_url = ""
         entry["index_url"] = index_url
 
+        # uv omits the version for local workspace members with a dynamic
+        # version. Their dependency edges were already walked above.
+        if "version" not in pkg and ("editable" in source or "virtual" in source):
+            continue
+        version = pkg["version"]
+        entry["versions"][version] = None
+
         pkg_extras = sorted(extras_map.get(name, []))
         extra_str = "[{}]".format(",".join(pkg_extras)) if pkg_extras else ""
 
-        markers = pkg.get("resolution-markers", [])
-        if markers:
-            marker_expr = " or ".join(markers)
-            pkg_platforms = [
-                p
-                for p in all_platforms
-                if evaluate(marker_expr, env = platforms[p].env)
-            ]
-        else:
-            pkg_platforms = list(all_platforms)
+        pkg_platforms = package_platforms[i]
 
         # Prepare candidates
         candidates = []
+        has_local_files = False
         for wheel in pkg.get("wheels", []):
+            if "url" not in wheel:
+                # uv records the `filename` for the wheel of a `path` source
+                # and the `path` for a wheel from a local index. Such a file
+                # is not downloadable and it is not known where it is
+                # relative to the lock file.
+                has_local_files = True
+                continue
             url = wheel["url"]
             _, _, filename = url.rpartition("/")
-            sha256 = wheel.get("hash", "").replace("sha256:", "")
             candidates.append(struct(
                 filename = filename,
                 url = url,
-                sha256 = sha256,
-                kind = "wheel",
+                digest = _parse_uv_lock_hash(wheel.get("hash", "")),
+                requirement = "",
             ))
 
         sdist_struct = None
         sdist = pkg.get("sdist", None)
-        if sdist:
-            url = sdist["url"]
-            _, _, filename = url.rpartition("/")
-            sha256 = sdist.get("hash", "").replace("sha256:", "")
+        if sdist and "url" in sdist:
+            sdist_url = sdist["url"]
+            _, _, sdist_filename = sdist_url.rpartition("/")
             sdist_struct = struct(
-                filename = filename,
-                url = url,
-                sha256 = sha256,
-                kind = "sdist",
+                filename = sdist_filename,
+                url = sdist_url,
+                digest = _parse_uv_lock_hash(sdist.get("hash", "")),
+                requirement = "",
             )
+        elif sdist and "url" in source:
+            # uv records only the hash for the sdist of a direct URL source,
+            # the URL is in the source itself.
+            sdist_url = source["url"]
+            sdist_digest = _parse_uv_lock_hash(sdist.get("hash", ""))
+            sdist_filename = _uv_lock_url_sdist_filename(
+                name,
+                version,
+                sdist_url,
+            )
+            sdist_struct = struct(
+                filename = sdist_filename,
+                # Without a filename it cannot be downloaded by Bazel, so
+                # leave it all to `pip`, the same as for a git source.
+                url = sdist_url if sdist_filename else "",
+                digest = sdist_digest if sdist_filename else "",
+                requirement = _uv_lock_url_requirement(source, sdist_digest),
+            )
+        elif sdist:
+            # uv records only the hash for the sdist of a `path` source and
+            # the `path` for an sdist from a local index.
+            has_local_files = True
 
         git_struct = None
         if pkg.get("source", {}).get("git"):
-            url = pkg["source"]["git"]
-            _, _, filename = url.rpartition("/")
+            # A git source is not a downloadable artifact. Leave `url` and
+            # `filename` empty, the same as a `foo @ git+...` line from a
+            # requirements file, so that `pip` builds it from the requirement
+            # line instead of the Bazel downloader trying to fetch the URL.
             git_struct = struct(
-                filename = filename,
-                url = url,
-                sha256 = "",
-                kind = "git",
-                source = pkg["source"],
+                filename = "",
+                url = "",
+                digest = "",
+                requirement = _uv_lock_git_requirement(pkg["source"]["git"]),
             )
+
+        if has_local_files and not git_struct:
+            # NOTE: the files of a git source are not used, it is built from
+            # the requirement.
+            logger.warn(lambda: (
+                "uv.lock: the files of '{}' that have no URL are not " +
+                "supported yet, e.g. of a `path` source. They are ignored " +
+                "and the package may not be available in the hub. Support " +
+                "for the local wheels is planned."
+            ).format(name))
 
         plat_to_src = {}
         for p in pkg_platforms:
@@ -264,25 +394,32 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
         # Group platforms by resolved source
         src_to_plats = {}
         for p, src in plat_to_src.items():
-            key = src.filename + src.sha256
+            key = src.filename + src.digest
             src_to_plats.setdefault(key, struct(src = src, plats = [])).plats.append(p)
 
         # Build resolved_srcs
         for key, val in src_to_plats.items():
             src = val.src
             plats = sorted(val.plats)
-            requirement_line = "{name}{extras}=={version}".format(
-                name = name,
-                extras = extra_str,
-                version = version,
-            )
+            if src.requirement:
+                requirement_line = "{name}{extras} @ {requirement}".format(
+                    name = name,
+                    extras = extra_str,
+                    requirement = src.requirement,
+                )
+            else:
+                requirement_line = "{name}{extras}=={version}".format(
+                    name = name,
+                    extras = extra_str,
+                    version = version,
+                )
             entry["resolved_srcs"].append(struct(
                 distribution = name,
                 extra_pip_args = extra_pip_args or [],
                 requirement_line = requirement_line,
                 target_platforms = plats,
                 filename = src.filename,
-                sha256 = src.sha256,
+                digest = src.digest,
                 url = src.url,
                 yanked = None,
             ))
@@ -290,16 +427,22 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
     ret = []
     for norm_name, info in sorted(uv_packages.items()):
         versions = sorted(info["versions"].keys())
+        resolved_platforms = {}
+        for src in info["resolved_srcs"]:
+            for p in src.target_platforms:
+                resolved_platforms[p] = None
         item = struct(
             name = norm_name,
-            # Only expose packages that resolved to at least one source. uv
-            # workspace/root members (e.g. `source = { virtual = "." }` or
-            # editable installs) resolve to no wheel/sdist, so exposing them
-            # would add a dangling entry to the hub's `all_requirements` /
-            # `all_whl_requirements` and create an alias to a subpackage that
-            # doesn't exist. This mirrors the requirements path, which also
-            # gates `is_exposed`.
-            is_exposed = bool(info["resolved_srcs"]),
+            # Only expose packages that resolved on all configured platforms.
+            # Workspace/root members (e.g. `source = { virtual = "." }` or
+            # editable installs) resolve to no wheel/sdist, and
+            # platform-specific packages only resolve on a subset of platforms;
+            # exposing either in `all_requirements` / `all_whl_requirements`
+            # would break builds on platforms where the package has no matching
+            # wheel/sdist. This mirrors the requirements file path.
+            is_exposed = bool(all_platforms) and (
+                len(resolved_platforms) == len(all_platforms)
+            ),
             is_multiple_versions = len(versions) > 1,
             index_url = info["index_url"],
             srcs = info["resolved_srcs"],
@@ -308,6 +451,116 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
 
     logger.debug(lambda: "Parsed {} packages from uv.lock".format(len(ret)))
     return ret
+
+def _uv_lock_url_sdist_filename(name, version, url):
+    """Return the filename to download the sdist of a direct URL source to.
+
+    The URL can end with anything, e.g.
+    `https://github.com/org/foo/archive/<commit>.tar.gz`, so the file is named
+    as an sdist of the package, which is what the rest of the code expects.
+
+    Args:
+        name: {type}`str` the name of the package.
+        version: {type}`str` the version of the package.
+        url: {type}`str` the `source.url` value from uv.lock.
+
+    Returns:
+        {type}`str` the filename or an empty string if the URL does not end
+        with an archive extension that `pip` can unpack.
+    """
+    path, _, _ = url.partition("#")
+    path, _, _ = path.partition("?")
+    _, _, basename = path.rpartition("/")
+    basename = basename.lower()
+    for ext in _SDIST_EXTENSIONS:
+        if basename.endswith(ext):
+            return "{}-{}{}".format(normalize_name(name), version, ext)
+
+    return ""
+
+def _uv_lock_url_requirement(source, digest):
+    """Turn a uv.lock URL source into a pip direct reference.
+
+    A `foo==<version>` requirement is not enough to build the sdist: `pip`
+    prefers a wheel of the same version from the index if there is one, which
+    is not what is locked, e.g. if the URL is of a fork. The direct reference
+    with the hash makes `pip` build the locked file and nothing else.
+
+    Args:
+        source: {type}`dict[str, str]` the `source` of the package from
+            uv.lock, it has the `url` and optionally the `subdirectory` that
+            the package is in.
+        digest: {type}`str` the `<algo>:<hex digest>` of the sdist or an
+            empty string.
+
+    Returns:
+        {type}`str` the pip direct reference, without the `<name> @ ` prefix.
+    """
+    requirement, _, _ = source["url"].partition("#")
+    subdirectory = source.get("subdirectory")
+    if subdirectory:
+        requirement += "#subdirectory={}".format(subdirectory)
+    if digest:
+        requirement += " --hash={}".format(digest)
+    return requirement
+
+def _uv_lock_git_requirement(git_source):
+    """Turn a uv.lock git source into a pip direct reference.
+
+    uv records `<repo url>?<query>#<resolved commit>`, where the query carries
+    `rev`, `tag` or `branch` and optionally `subdirectory`. pip expects
+    `git+<repo url>@<commit>[#subdirectory=<dir>]`. Pinning to the resolved
+    commit rather than the requested ref keeps the build reproducible.
+
+    Args:
+        git_source: {type}`str` the `source.git` value from uv.lock.
+
+    Returns:
+        {type}`str` the pip direct reference, without the `<name> @ ` prefix.
+    """
+    head, _, commit = git_source.partition("#")
+    repo_url, _, query = head.partition("?")
+    subdirectory = ""
+    for param in query.split("&"):
+        key, _, value = param.partition("=")
+        if key == "subdirectory":
+            # uv percent-encodes the value (`python%2Ffoo`), but pip reads the
+            # `#subdirectory=` fragment as a literal path.
+            subdirectory = _percent_decode(value)
+    requirement = "git+{}@{}".format(repo_url, commit)
+    if subdirectory:
+        requirement += "#subdirectory={}".format(subdirectory)
+    return requirement
+
+# Printable ASCII, indexed by `code point - 0x20`, as Starlark has no `chr()`.
+_PRINTABLE_ASCII = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+def _percent_decode(value):
+    """Decode `%XX` escapes of printable ASCII; leave any other escape as-is."""
+    parts = value.split("%")
+    out = [parts[0]]
+    for part in parts[1:]:
+        code = int(part[:2], 16) if len(part) >= 2 and _is_hex(part[:2]) else -1
+        if code >= 0x20 and code <= 0x7e:
+            out.append(_PRINTABLE_ASCII[code - 0x20] + part[2:])
+        else:
+            out.append("%" + part)
+    return "".join(out)
+
+def _is_hex(s):
+    for c in s.elems():
+        if c not in "0123456789abcdefABCDEF":
+            return False
+    return True
+
+def _parse_uv_lock_hash(hash_str):
+    """Parse a uv.lock `hash` value of the form `<algo>:<digest>`.
+
+    The algorithm is not necessarily `sha256` because uv records the strongest
+    digest that the index offers.
+    """
+    algo, _, hex_digest = hash_str.partition(":")
+    return hash.digest(algo, hex_digest)
 
 def _parse_requirements_from_req_files(
         ctx,
@@ -324,6 +577,9 @@ def _parse_requirements_from_req_files(
     all_files_parsed = {}
     index_url = None
     extra_index_urls = []
+
+    # The same lines are used on many platforms, so parse them once.
+    parsed_reqs = {}
     for file, plats in requirements_by_platform.items():
         logger.trace(lambda: "Using {} for {}".format(file, plats))
         contents = ctx.read(file)
@@ -351,17 +607,21 @@ def _parse_requirements_from_req_files(
             # (3.0).
             get_index_urls = None
 
-        # Pre-parse requirements once per file to avoid redundant parsing in loops
-        parsed_reqs = [(entry, requirement(entry[1])) for entry in parse_result.requirements]
+        for _, req_line in parse_result.requirements:
+            if req_line not in parsed_reqs:
+                parsed_reqs[req_line] = requirement(req_line)
 
         for plat in plats:
             plat_env = platforms.get(plat)
 
-            requirements[plat] = [
-                entry
-                for entry, req in parsed_reqs
-                if not req.marker or (plat_env and evaluate(req.marker, env = plat_env.env))
-            ]
+            plat_reqs = []
+            for entry in parse_result.requirements:
+                marker = parsed_reqs[entry[1]].marker
+                if not marker or (
+                    plat_env and evaluate(marker, env = plat_env.env)
+                ):
+                    plat_reqs.append(entry)
+            requirements[plat] = plat_reqs
 
             options[plat] = pip_args
 
@@ -373,16 +633,14 @@ def _parse_requirements_from_req_files(
 
     reqs_by_name = {}
     requirements_by_platform = {}
+
     for plat, parse_results in requirements.items():
         requirements_dict = {}
         for entry in sorted(
             parse_results,
             key = lambda x: (len(x[1].partition("==")[0]), x),
         ):
-            req_line = entry[1]
-            req = requirement(req_line)
-
-            requirements_dict[req.name] = entry
+            requirements_dict[parsed_reqs[entry[1]].name] = entry
 
         extra_pip_args_for_plat = options[plat]
 
@@ -406,17 +664,30 @@ def _parse_requirements_from_req_files(
 
     index_urls = {}
     if get_index_urls:
-        distributions = {}
+        versions_by_distribution = {}
+        unhashed = {}
         for entries in all_files_parsed.values():
             for entry in entries:
                 name, req_line = entry
                 srcs = index_sources(req_line)
                 if srcs.url:
                     continue
-                versions = distributions.setdefault(normalize_name(name), {})
-                versions[srcs.version] = None
+                name = normalize_name(name)
+                versions = versions_by_distribution.setdefault(name, {})
+                hashes = versions.setdefault(srcs.version, {})
+                for h in srcs.hashes:
+                    hashes[h] = None
+                if not srcs.hashes:
+                    unhashed[name] = True
 
-        distributions = {k: sorted(v.keys()) for k, v in distributions.items()}
+        # A package is looked up by hash only if all of its lines have hashes.
+        distributions = {}
+        for name, versions in versions_by_distribution.items():
+            is_locked = name not in unhashed
+            distributions[name] = {
+                version: sorted(hashes) if is_locked else []
+                for version, hashes in sorted(versions.items())
+            }
 
         index_urls = get_index_urls(
             ctx,
@@ -495,7 +766,7 @@ def _package_srcs(
                 dist = struct(
                     url = "",
                     filename = "",
-                    sha256 = "",
+                    digest = "",
                     yanked = None,
                 )
                 req_line = r.srcs.requirement_line
@@ -515,7 +786,7 @@ def _package_srcs(
                     requirement_line = req_line,
                     target_platforms = [],
                     filename = dist.filename,
-                    sha256 = dist.sha256,
+                    digest = dist.digest,
                     url = dist.url,
                     yanked = dist.yanked,
                 ),
@@ -607,7 +878,7 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
         dist = struct(
             url = requirement.srcs.url,
             filename = requirement.srcs.filename,
-            sha256 = requirement.srcs.shas[0] if requirement.srcs.shas else "",
+            digest = hash.preferred_digest(requirement.srcs.hashes),
             yanked = None,
         )
 
@@ -619,29 +890,29 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
     whls = []
     sdist = None
 
-    # First try to find distributions by SHA256 if provided
-    shas_to_use = requirement.srcs.shas
-    if not shas_to_use:
+    # First try to find distributions by the hashes if provided
+    hashes_to_use = requirement.srcs.hashes
+    if not hashes_to_use:
         version = requirement.srcs.version
-        shas_to_use = index_urls.sha256s_by_version.get(version, [])
-        logger.warn(lambda: "requirement file has been generated without hashes, will use all hashes for the given version {} that could find on the index:\n    {}".format(version, shas_to_use))
+        hashes_to_use = index_urls.hashes_by_version.get(version, [])
+        logger.warn(lambda: "requirement file has been generated without hashes, will use all hashes for the given version {} that could find on the index:\n    {}".format(version, hashes_to_use))
 
-    for sha256 in shas_to_use:
+    for digest in hashes_to_use:
         # For now if the artifact is marked as yanked we just ignore it.
         #
         # See https://packaging.python.org/en/latest/specifications/simple-repository-api/#adding-yank-support-to-the-simple-api
 
-        maybe_whl = index_urls.whls.get(sha256)
+        maybe_whl = index_urls.whls.get(digest)
         if maybe_whl and maybe_whl.yanked == None:
             whls.append(maybe_whl)
             continue
 
-        maybe_sdist = index_urls.sdists.get(sha256)
+        maybe_sdist = index_urls.sdists.get(digest)
         if maybe_sdist and maybe_sdist.yanked == None:
             sdist = maybe_sdist
             continue
 
-        logger.warn(lambda: "Could not find a whl or an sdist with sha256={}".format(sha256))
+        logger.warn(lambda: "Could not find a whl or an sdist with hash {}; note that the index may be advertising digests calculated with a different hash algorithm".format(digest))
 
     yanked = {}
     for dist in whls + [sdist]:
@@ -662,8 +933,8 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
     if not whls and not sdist:
         # If there are no suitable wheels to handle for now allow fallback to pip, it
         # may be a little bit more helpful when debugging? Most likely something is
-        # going a bit wrong here, should we raise an error because the sha256 have most
-        # likely mismatched? We are already printing a warning above.
+        # going a bit wrong here, should we raise an error because the digests have
+        # most likely mismatched? We are already printing a warning above.
         return None, True
 
     # Select a single wheel that can work on the target_platform

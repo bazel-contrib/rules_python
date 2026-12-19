@@ -15,6 +15,14 @@
 """
 console_script generator from entry_points.txt contents.
 
+Usage:
+    py_console_script_gen.py py_console_script_gen [options] <entry_points.txt> <out>
+
+Input file format:
+    An INI-style `entry_points.txt` file containing a `[console_scripts]`
+    section, and an optional template file with `%shebang%`, `%module%`,
+    `%attr%`, and `%entry_point%` placeholders.
+
 For Python versions earlier than 3.11 and for earlier bazel versions than 7.0 we need to workaround the issue of
 sys.path[0] breaking out of the runfiles tree see the following for more context:
 * https://github.com/bazel-contrib/rules_python/issues/382
@@ -37,8 +45,11 @@ from __future__ import annotations
 import argparse
 import configparser
 import pathlib
+import sys
+from collections.abc import Sequence
 
 _ENTRY_POINTS_TXT = "entry_points.txt"
+_SUBCOMMAND = "py_console_script_gen"
 
 _TEMPLATE = """\
 {shebang}import sys
@@ -59,7 +70,7 @@ except ImportError:
     raise
 
 if __name__ == "__main__":
-    sys.exit({entry_point}())  # type: ignore
+    sys.exit({entry_point}())  # pyrefly: ignore[not-callable]
 """
 
 
@@ -69,10 +80,11 @@ class EntryPointsParser(configparser.ConfigParser):
     See https://packaging.python.org/en/latest/specifications/entry-points/
     """
 
-    optionxform = staticmethod(str)
+    def optionxform(self, optionstr: str) -> str:
+        return str(optionstr)
 
 
-def _guess_entry_point(guess: str, console_scripts: dict[string, string]) -> str | None:  # noqa: F821
+def _guess_entry_point(guess: str, console_scripts: dict[str, str]) -> str | None:
     for key, candidate in console_scripts.items():
         if guess == key:
             return candidate
@@ -82,9 +94,10 @@ def run(
     *,
     entry_points: pathlib.Path,
     out: pathlib.Path,
-    console_script: str,
+    console_script: str | None,
     console_script_guess: str,
     shebang: str,
+    template: pathlib.Path | None = None,
 ):
     """Run the generator
 
@@ -94,6 +107,8 @@ def run(
         console_script: The console_script entry in the entry_points.txt file.
         console_script_guess: The string used for guessing the console_script if it is not provided.
         shebang: The shebang to use for the entry point python file. Defaults to empty string (no shebang).
+        template: Optional path to the template file using `%shebang%`, `%module%`, `%attr%`, and
+            `%entry_point%` placeholders.
     """
     config = EntryPointsParser()
     config.read(entry_points)
@@ -133,19 +148,68 @@ def run(
     # See https://github.com/bazel-contrib/rules_python/issues/1383
     # See https://packaging.python.org/en/latest/specifications/entry-points/
 
-    with open(out, "w") as f:
-        f.write(
-            _TEMPLATE.format(
-                shebang=f"{shebang}\n" if shebang else "",
-                module=module,
-                attr=attr,
-                entry_point=entry_point,
-            ),
+    shebang_prefix = f"{shebang}\n" if shebang else ""
+    if template is not None:
+        rendered = (
+            template.read_text(encoding="utf-8")
+            .replace("%shebang%", shebang_prefix)
+            .replace("%module%", module)
+            .replace("%attr%", attr)
+            .replace("%entry_point%", entry_point)
         )
+    else:
+        rendered = _TEMPLATE.format(
+            shebang=shebang_prefix,
+            module=module,
+            attr=attr,
+            entry_point=entry_point,
+        )
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(rendered)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="console_script generator")
+def _consume_subcommand(argv: Sequence[str]) -> list[str]:
+    """Validate and strip the leading subcommand argument.
+
+    Args:
+        argv: Raw CLI arguments excluding `argv[0]`.
+
+    Returns:
+        Remaining arguments after the leading subcommand. Exits with code 0
+        for help flags or code 1 for a missing or unknown subcommand.
+    """
+    prog = sys.argv[0]
+    usage = f"Usage: {prog} {_SUBCOMMAND} [args...]"
+    if not argv:
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    subcommand = argv[0]
+    if subcommand in ("-h", "--help", "help"):
+        print(usage)
+        sys.exit(0)
+    if subcommand != _SUBCOMMAND:
+        print(
+            f"{_SUBCOMMAND}: error: unknown subcommand '{subcommand}'",
+            file=sys.stderr,
+        )
+        print(usage, file=sys.stderr)
+        sys.exit(1)
+    return list(argv[1:])
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    raw_args = sys.argv[1:] if argv is None else argv
+    sub_args = _consume_subcommand(raw_args)
+    parser = argparse.ArgumentParser(
+        prog=f"{sys.argv[0]} {_SUBCOMMAND}",
+        description="console_script generator",
+    )
+    parser.add_argument(
+        "--template",
+        type=pathlib.Path,
+        default=None,
+        help="Path to the Python entrypoint template file.",
+    )
     parser.add_argument(
         "--console-script",
         help="The console_script to generate the entry_point template for.",
@@ -171,7 +235,7 @@ def main():
         metavar="OUT",
         help="The output file.",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(sub_args)
 
     run(
         entry_points=args.entry_points,
@@ -179,6 +243,7 @@ def main():
         console_script=args.console_script,
         console_script_guess=args.console_script_guess,
         shebang=args.shebang,
+        template=args.template,
     )
 
 

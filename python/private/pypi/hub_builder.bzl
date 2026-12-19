@@ -1,23 +1,27 @@
 """A hub repository builder for incrementally building the hub configuration."""
 
+load("@pypackaging.bzl", "pypackaging")
 load("//python/private:envsubst.bzl", "envsubst")
 load("//python/private:full_version.bzl", "full_version")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:repo_utils.bzl", "repo_utils")
 load("//python/private:text_util.bzl", "render")
-load("//python/private:version.bzl", "version")
 load("//python/private:version_label.bzl", "version_label")
 load(":attrs.bzl", "use_isolated")
+load(":hash.bzl", "hash")
 load(":parse_requirements.bzl", "parse_requirements")
 load(":pep508_env.bzl", "env")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":python_tag.bzl", "python_tag")
 load(":requirements_files_by_platform.bzl", "requirements_files_by_platform")
+load(":urllib.bzl", "urllib")
 load(":whl_config_setting.bzl", "whl_config_setting")
 load(":whl_repo_name.bzl", "pypi_repo_name", "whl_repo_name")
 
+_HOST_INTERPRETER_SUFFIX = "_host"
+
 def _major_minor_version(version_str):
-    ver = version.parse(version_str)
+    ver = pypackaging.version.parse(version_str)
     return "{}.{}".format(ver.release[0], ver.release[1])
 
 def hub_builder(
@@ -113,6 +117,7 @@ def _build(self):
         extra_aliases = {},
         exposed_packages = [],
         whl_libraries = {},
+        target_platforms = {},
     )
     if self._logger.failed():
         return ret
@@ -121,6 +126,20 @@ def _build(self):
     for key, settings in self._whl_map.items():
         for setting, repo in settings.items():
             whl_map.setdefault(key, {}).setdefault(repo, []).append(setting)
+
+    # The keys of `_platforms()` are in the `{abi}_{platform}` format and the
+    # config settings of the hub use the `X.Y` Python version.
+    target_platforms = {}
+    for python_version, platforms in self._platforms.items():
+        if not platforms:
+            # An empty list would match all of the platforms of the Python
+            # version in `pkg_aliases`, but the hub is configured for none.
+            continue
+
+        target_platforms.setdefault(_major_minor_version(python_version), {}).update({
+            key.partition("_")[2]: None
+            for key in platforms
+        })
 
     return struct(
         # The config settings for matching repo spokes.
@@ -142,9 +161,15 @@ def _build(self):
         # Mapping of whl_library repo names and their kwargs.
         # dict[str repo_name, dict[str, object] kwargs]
         whl_libraries = self._whl_libraries,
+        # The platforms that the hub is configured for by the Python version.
+        # dict[str python_version, list[str]]
+        target_platforms = {
+            python_version: sorted(platforms)
+            for python_version, platforms in target_platforms.items()
+        },
     )
 
-def _pip_parse(self, module_ctx, pip_attr, python_version = None):
+def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version = None):
     python_version = python_version or pip_attr.python_version
     if python_version in self._platforms:
         fail((
@@ -178,7 +203,32 @@ def _pip_parse(self, module_ctx, pip_attr, python_version = None):
         ))
         return
 
-    _set_get_index_urls(self, module_ctx, pip_attr)
+    interpreter = _resolve_interpreter(
+        self,
+        pip_attr,
+        python_version,
+        full_python_version,
+    )
+    if not interpreter:
+        # The version has a toolchain, but none of its interpreters runs on
+        # this host, e.g. there is no CPython build for this os and cpu. Treat
+        # it like a version missing from minor_mapping instead of failing the
+        # extension, which would also take down every other version and hub,
+        # including ones this host can use.
+        self._logger.info(lambda: (
+            "Ignoring pip python version '{version}' for hub " +
+            "'{hub}' in module '{module}' because there is no " +
+            "interpreter for it that runs on this host."
+        ).format(
+            hub = self.name,
+            module = self.module_name,
+            version = python_version,
+        ))
+        return
+
+    full_python_version = interpreter.full_python_version
+
+    _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
     self._platforms[python_version] = _platforms(
         module_ctx,
         python_version = full_python_version,
@@ -192,7 +242,12 @@ def _pip_parse(self, module_ctx, pip_attr, python_version = None):
         module_ctx,
         pip_attr = pip_attr,
         python_version = python_version,
-        enable_pipstar_extract = bool(self._config.enable_pipstar_extract or self._get_index_urls.get(python_version)),
+        full_python_version = full_python_version,
+        interpreter = interpreter,
+        enable_pipstar_extract = bool(
+            self._config.enable_pipstar_extract or
+            self._get_index_urls.get(python_version),
+        ),
     )
 
 ### end of PUBLIC methods
@@ -294,6 +349,61 @@ def _diff_dict(first, second):
     else:
         return None
 
+def _describe_whl_library(args, repo_name):
+    """Describe a `whl_library` for an error message.
+
+    Args:
+        args: {type}`dict[str, object]` the `whl_library` kwargs.
+        repo_name: {type}`str` the name of the repository.
+
+    Returns:
+        {type}`str` the file name if it is known, otherwise the requirement
+        without the hashes, otherwise the name of the repository.
+    """
+    filename = args.get("filename")
+    if filename:
+        return filename
+
+    requirement = args.get("requirement") or ""
+    requirement = requirement.partition(" --hash")[0].strip()
+    if requirement:
+        return urllib.redact_userinfo(requirement)
+
+    return repo_name
+
+def _describe_conflicting_whl_libraries(
+        first_args,
+        first_repo,
+        second_args,
+        second_repo):
+    """Describe two conflicting `whl_library` entries distinctly.
+
+    Args:
+        first_args: {type}`dict[str, object]` kwargs of the existing entry.
+        first_repo: {type}`str` repository name of the existing entry.
+        second_args: {type}`dict[str, object]` kwargs of the incoming entry.
+        second_repo: {type}`str` repository name of the incoming entry.
+
+    Returns:
+        {type}`tuple[str, str]` two distinct descriptions, preferring
+        filenames, then download URLs without credentials, then repository
+        names.
+    """
+    first = _describe_whl_library(first_args, first_repo)
+    second = _describe_whl_library(second_args, second_repo)
+    if first != second:
+        return first, second
+
+    first_urls = first_args.get("urls")
+    second_urls = second_args.get("urls")
+    if first_urls and second_urls:
+        first_url = urllib.redact_userinfo(first_urls[0])
+        second_url = urllib.redact_userinfo(second_urls[0])
+        if first_url != second_url:
+            return first_url, second_url
+
+    return first_repo, second_repo
+
 def _add_whl_library(self, *, python_version, whl, repo):
     """Add a whl_library and kwargs to call it with for the hub.
 
@@ -334,20 +444,45 @@ def _add_whl_library(self, *, python_version, whl, repo):
     self._whl_libraries[repo_name] = repo.args
 
     mapping = self._whl_map.setdefault(whl.name, {})
-    if repo.config_setting in mapping and mapping[repo.config_setting] != repo_name:
-        fail(
-            "attempting to override an existing repo '{}' for config setting '{}' with a new repo '{}'".format(
-                mapping[repo.config_setting],
-                repo.config_setting,
-                repo_name,
-            ),
+    existing = mapping.get(repo.config_setting)
+    if existing and existing != repo_name:
+        platforms = repo.config_setting.target_platforms or ["all"]
+        first, second = _describe_conflicting_whl_libraries(
+            self._whl_libraries[existing],
+            existing,
+            repo.args,
+            repo_name,
         )
-    else:
-        mapping[repo.config_setting] = repo_name
+        self._logger.fail(lambda: (
+            "The lock file has more than one entry of '{name}' for Python " +
+            "{version} on the same platforms ({platforms}): '{first}' and " +
+            "'{second}'.\n" +
+            "This usually happens with the uv `[tool.uv] conflicts` " +
+            "setting, which is not supported yet (see " +
+            "https://github.com/bazel-contrib/rules_python/issues/4644); " +
+            "until then use a separate lock file (project) and hub for each " +
+            "of the conflicting groups."
+        ).format(
+            name = whl.name,
+            version = python_version,
+            platforms = ", ".join(platforms),
+            first = first,
+            second = second,
+        ))
+        return
+
+    mapping[repo.config_setting] = repo_name
 
 ### end of setters, below we have various functions to implement the public methods
 
-def _set_get_index_urls(self, mctx, pip_attr):
+def _set_get_index_urls(self, mctx, pip_attr, default_envsubst, python_version):
+    if "*" in pip_attr.simpleapi_skip:
+        # The SimpleAPI is not used for any of the packages.
+        return
+
+    # Combine default_envsubst and pip_attr.envsubst without duplications.
+    combined_envsubst = {k: True for k in default_envsubst + pip_attr.envsubst}.keys()
+
     # Resolve the index URL through envsubst so the ``$VAR`` / ``${VAR:-default}``
     # form is honored when deciding whether the experimental index-url mode is
     # active. Without this, an unsubstituted template like ``$RULES_PYTHON_PIP_INDEX_URL``
@@ -355,17 +490,11 @@ def _set_get_index_urls(self, mctx, pip_attr):
     # would expand to the empty string.
     default_index_url = envsubst(
         pip_attr.experimental_index_url,
-        pip_attr.envsubst,
+        combined_envsubst,
         mctx.getenv,
     ) or self._config.index_url
     default_extra_index_urls = pip_attr.experimental_extra_index_urls or []
 
-    if not default_index_url:
-        # parallel_download is set to True by default, so we are not checking/validating it
-        # here
-        return False
-
-    python_version = pip_attr.python_version
     self._use_downloader.setdefault(python_version, {}).update({
         normalize_name(s): False
         for s in pip_attr.simpleapi_skip
@@ -373,7 +502,11 @@ def _set_get_index_urls(self, mctx, pip_attr):
     self._get_index_urls[python_version] = lambda ctx, distributions, *, index_url = None, extra_index_urls = None: self._simpleapi_download_fn(
         ctx,
         attr = struct(
-            index_url = (index_url or default_index_url).rstrip("/"),
+            index_url = envsubst(
+                _select_default_index(index_url, default_index_url).rstrip("/"),
+                combined_envsubst,
+                mctx.getenv,
+            ),
             extra_index_urls = [
                 x.rstrip("/")
                 for x in (extra_index_urls or default_extra_index_urls)
@@ -384,7 +517,7 @@ def _set_get_index_urls(self, mctx, pip_attr):
                 for d, versions in distributions.items()
                 if _use_downloader(self, python_version, d)
             },
-            envsubst = pip_attr.envsubst,
+            envsubst = combined_envsubst,
             # Auth related info
             netrc = self._config.netrc or pip_attr.netrc,
             auth_patterns = self._config.auth_patterns or pip_attr.auth_patterns,
@@ -392,39 +525,167 @@ def _set_get_index_urls(self, mctx, pip_attr):
         cache = self._simpleapi_cache,
         parallel_download = pip_attr.parallel_download,
     )
-    return True
 
-def _detect_interpreter(self, pip_attr, python_version):
-    python_interpreter_target = pip_attr.python_interpreter_target
-    if python_interpreter_target == None and not pip_attr.python_interpreter:
-        python_name = "python_{}_host".format(
-            python_version.replace(".", "_"),
-        )
-        if python_name not in self._available_interpreters:
-            fail((
-                "Unable to find interpreter for pip hub '{hub_name}' for " +
-                "python_version={version}: Make sure a corresponding " +
-                '`python.toolchain(python_version="{version}")` call exists.' +
-                "Expected to find {python_name} among registered versions:\n  {labels}"
-            ).format(
-                hub_name = self.name,
-                version = python_version,
-                python_name = python_name,
-                labels = "  \n".join(self._available_interpreters),
-            ))
-        python_interpreter_target = self._available_interpreters[python_name]
+def _select_default_index(index, default):
+    # We will use the value from the requirements file by default
+    index = (index or default).rstrip("/")
+    default = default.rstrip("/")
+
+    # If the default is set to something else than the public mirror, use that
+    return index if default == "https://pypi.org/simple" else default
+
+def _host_interpreter_name(python_version):
+    return "python_{}{}".format(
+        python_version.replace(".", "_"),
+        _HOST_INTERPRETER_SUFFIX,
+    )
+
+def _find_host_interpreter(
+        *,
+        python_version,
+        full_python_version,
+        available_interpreters):
+    """Find the host interpreter for a Python version.
+
+    Args:
+        python_version: {type}`str` the `X.Y` or `X.Y.Z` Python version.
+        full_python_version: {type}`str` the `X.Y.Z` version that
+            `python_version` maps to.
+        available_interpreters: {type}`dict[str, Label]` the host
+            interpreters by their repository names.
+
+    Returns:
+        {type}`struct | None` with the `name` of the interpreter and the
+        `full_python_version` of it, or `None` if there is none.
+    """
+    major_minor = _major_minor_version(python_version)
+    for version_str in [
+        python_version,
+        full_python_version,
+        major_minor,
+    ]:
+        name = _host_interpreter_name(version_str)
+        if name in available_interpreters:
+            return struct(
+                # str: repository name of the matching host interpreter.
+                name = name,
+                # str: full `X.Y.Z` version for marker and platform evaluation.
+                full_python_version = full_python_version,
+            )
+
+    if python_version != major_minor:
+        return None
+
+    # The toolchains may be pinned to `X.Y.Z` versions that are not the default
+    # one for the `X.Y` version, e.g. `3.12.3`. Use the newest one of them that
+    # runs on the host. The pre-releases, e.g. `3.15.0rc1`, are not used.
+    base_name = _host_interpreter_name(python_version)
+    prefix = base_name.removesuffix(_HOST_INTERPRETER_SUFFIX) + "_"
+    found = None
+    found_patch = -1
+    for name in available_interpreters:
+        if not name.startswith(prefix):
+            continue
+        if not name.endswith(_HOST_INTERPRETER_SUFFIX):
+            continue
+        patch = name.removeprefix(prefix).removesuffix(_HOST_INTERPRETER_SUFFIX)
+        if not patch.isdigit():
+            continue
+        patch_num = int(patch)
+        if patch_num > found_patch:
+            found = name
+            found_patch = patch_num
+    if not found:
+        return None
 
     return struct(
-        target = python_interpreter_target,
+        # str: repository name of the newest matching pinned host interpreter.
+        name = found,
+        # str: full `X.Y.Z` version derived from the selected patch number.
+        full_python_version = "{}.{}".format(python_version, found_patch),
+    )
+
+def _interpreter(*, target, path, full_python_version):
+    """Build a resolved interpreter record.
+
+    Args:
+        target: {type}`Label | None` interpreter target label, if any.
+        path: {type}`str` interpreter executable path, or empty string.
+        full_python_version: {type}`str` full `X.Y.Z` Python version.
+
+    Returns:
+        {type}`struct` holding the resolved interpreter fields.
+    """
+    return struct(
+        # Label | None: interpreter target label, or `None` when unset.
+        target = target,
+        # str: interpreter path, or empty string when using a target.
+        path = path,
+        # str: full `X.Y.Z` version for marker and platform evaluation.
+        full_python_version = full_python_version,
+    )
+
+def _resolve_interpreter(self, pip_attr, python_version, full_python_version):
+    """Resolve the interpreter and full version for a `pip.parse` tag.
+
+    Args:
+        self: the hub builder state.
+        pip_attr: {type}`struct` the `pip.parse` tag attributes.
+        python_version: {type}`str` the resolved `X.Y` or `X.Y.Z` version.
+        full_python_version: {type}`str` the `X.Y.Z` version that
+            `python_version` maps to.
+
+    Returns:
+        {type}`struct | None` with `target`, `path`, and `full_python_version`,
+        or `None` if no interpreter runs on this host.
+    """
+    if pip_attr.python_interpreter_target != None:
+        return _interpreter(
+            target = pip_attr.python_interpreter_target,
+            path = pip_attr.python_interpreter,
+            full_python_version = full_python_version,
+        )
+    if pip_attr.python_interpreter:
+        return _interpreter(
+            target = None,
+            path = pip_attr.python_interpreter,
+            full_python_version = full_python_version,
+        )
+
+    host_interpreter = _find_host_interpreter(
+        python_version = python_version,
+        full_python_version = full_python_version,
+        available_interpreters = self._available_interpreters,
+    )
+    if not host_interpreter:
+        return None
+
+    # The interpreter may be of a pinned `X.Y.Z` toolchain that is not the
+    # default one for the `X.Y` version, so evaluate the markers for its
+    # version.
+    if host_interpreter.full_python_version != full_python_version:
+        self._logger.debug(lambda: (
+            "Using the '{name}' interpreter for pip python version " +
+            "'{version}' of hub '{hub}'."
+        ).format(
+            name = host_interpreter.name,
+            version = python_version,
+            hub = self.name,
+        ))
+
+    return _interpreter(
+        target = self._available_interpreters[host_interpreter.name],
         path = pip_attr.python_interpreter,
+        full_python_version = host_interpreter.full_python_version,
     )
 
 def _platforms(module_ctx, *, python_version, config, target_platforms):
     platforms = {}
-    python_version = version.parse(
-        python_version,
-        strict = True,
-    )
+    python_version = pypackaging.version.parse(python_version)
+
+    if "*" in target_platforms:
+        # All of the configured platforms.
+        target_platforms = []
 
     target_platforms = sorted({
         p.format(
@@ -440,6 +701,7 @@ def _platforms(module_ctx, *, python_version, config, target_platforms):
 
         # TODO @aignas 2025-07-07: this is probably doing the parsing of the version too
         # many times.
+        # LINT.IfChange(platform_key_format)
         abi = "{}{}{}.{}".format(
             python_tag(values.env["implementation_name"]),
             python_version.release[0],
@@ -447,12 +709,13 @@ def _platforms(module_ctx, *, python_version, config, target_platforms):
             python_version.release[2],
         )
         key = "{}_{}".format(abi, platform)
+        # LINT.ThenChange(//python/private/pypi/requirements_files_by_platform.bzl:platform_key_format)
 
         env_ = env(
             env = values.env,
             os = values.os_name,
             arch = values.arch_name,
-            python_version = python_version.string,
+            python_version = pypackaging.version.to_string(python_version),
         )
 
         if values.marker and not evaluate(values.marker, env = env_):
@@ -478,6 +741,8 @@ def _create_whl_repos(
         *,
         pip_attr,
         python_version,
+        full_python_version,
+        interpreter,
         enable_pipstar_extract = False):
     """create all of the whl repositories
 
@@ -486,6 +751,9 @@ def _create_whl_repos(
         module_ctx: {type}`module_ctx`.
         pip_attr: {type}`struct` - the struct that comes from the tag class iteration.
         python_version: {type}`str` - the resolved python version for this pip.parse call.
+        full_python_version: {type}`str` - the full X.Y.Z python version.
+        interpreter: {type}`struct` - resolved interpreter from
+            `_resolve_interpreter`.
         enable_pipstar_extract: {type}`bool` - enable the pipstar extraction or not.
     """
     logger = self._logger
@@ -498,18 +766,16 @@ def _create_whl_repos(
             requirements_lock = pip_attr.requirements_lock,
             requirements_osx = pip_attr.requirements_darwin,
             requirements_windows = pip_attr.requirements_windows,
+            uv_lock = pip_attr.uv_lock,
             extra_pip_args = pip_attr.extra_pip_args,
             platforms = sorted(platforms),  # here we only need keys
-            python_version = full_version(
-                version = python_version,
-                minor_mapping = self._minor_mapping,
-            ),
+            python_version = full_python_version,
             logger = logger,
         ),
         uv_lock = pip_attr.uv_lock,
         platforms = platforms,
         extra_pip_args = pip_attr.extra_pip_args,
-        get_index_urls = self._get_index_urls.get(pip_attr.python_version),
+        get_index_urls = self._get_index_urls.get(python_version),
         toml_decode = getattr(self._config, "toml_decode", None),
         logger = logger,
     )
@@ -530,8 +796,6 @@ def _create_whl_repos(
         module_ctx,
         pip_attr = pip_attr,
     )
-
-    interpreter = _detect_interpreter(self, pip_attr, python_version)
 
     for whl in requirements_by_platform:
         whl_library_args = common_args | _whl_library_args(
@@ -675,7 +939,12 @@ def _whl_repo(
         args["index_url"] = index_url
 
     args["urls"] = [src.url]
-    args["sha256"] = src.sha256
+
+    # The digest is always passed in the SRI format that the bazel downloader
+    # supports. It may be empty if the digest uses a hash algorithm that
+    # cannot be expressed as SRI (e.g. `md5`), in which case `whl_library`
+    # will download without verification and warn.
+    args["integrity"] = hash.integrity(src.digest)
     args["filename"] = src.filename
 
     # TODO @aignas 2025-11-02: once we have pipstar enabled we can add extra
@@ -684,7 +953,7 @@ def _whl_repo(
     target_platforms = src.target_platforms if is_multiple_versions else []
 
     return struct(
-        repo_name = whl_repo_name(src.filename, src.sha256, *target_platforms),
+        repo_name = whl_repo_name(src.filename, src.digest, *target_platforms),
         args = args,
         config_setting = whl_config_setting(
             version = python_version,

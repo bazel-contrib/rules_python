@@ -15,7 +15,8 @@
 """Create a repository for a locally installed Python runtime."""
 
 load(":enum.bzl", "enum")
-load(":repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "repo_utils")
+load(":envvars.bzl", "envvars")
+load(":repo_utils.bzl", "repo_utils")
 
 # buildifier: disable=name-conventions
 _OnFailure = enum(
@@ -35,6 +36,7 @@ define_local_runtime_toolchain_impl(
     minor = "{minor}",
     micro = "{micro}",
     abi_flags = "{abi_flags}",
+    soabi = "{soabi}",
     os = "{os}",
     implementation_name = "{implementation_name}",
     interpreter_path = "{interpreter_path}",
@@ -44,6 +46,8 @@ define_local_runtime_toolchain_impl(
     abi3_interface_library = {abi3_interface_library},
     abi3_libraries = {abi3_libraries},
     additional_dlls = {additional_dlls},
+    sys_platform = "{sys_platform}",
+    platform_machine = "{platform_machine}",
 )
 """
 
@@ -53,6 +57,7 @@ def _expand_incompatible_template():
         minor = "0",
         micro = "0",
         abi_flags = "",
+        soabi = "",
         os = "@platforms//:incompatible",
         implementation_name = "incompatible",
         interpreter_path = "/incompatible",
@@ -62,6 +67,8 @@ def _expand_incompatible_template():
         abi3_interface_library = "None",
         abi3_libraries = "[]",
         additional_dlls = "[]",
+        sys_platform = "",
+        platform_machine = "",
     )
 
 def _norm_path(path):
@@ -163,7 +170,7 @@ def _local_runtime_repo_impl(rctx):
     # appropriate path.
     interpreter_path = info["base_executable"]
 
-    # NOTE: Keep in sync with recursive glob in define_local_runtime_toolchain_impl
+    # LINT.IfChange(include_path)
     include_path = rctx.path(info["include"])
 
     # The reported include path may not exist, and watching a non-existant
@@ -179,6 +186,7 @@ def _local_runtime_repo_impl(rctx):
     # appear as part of this repo.
     logger.debug(lambda: "Symlinking {} to include".format(include_path))
     rctx.symlink(include_path, "include")
+    # LINT.ThenChange(//python/private/local_runtime_repo_setup.bzl:includes)
 
     rctx.report_progress("Symlinking external Python shared libraries")
 
@@ -210,6 +218,7 @@ def _local_runtime_repo_impl(rctx):
         minor = info["minor"],
         micro = info["micro"],
         abi_flags = info["abi_flags"],
+        soabi = info["soabi"],
         os = "@platforms//os:{}".format(repo_utils.get_platforms_os_name(rctx)),
         implementation_name = info["implementation_name"],
         interpreter_path = _norm_path(interpreter_path),
@@ -219,6 +228,8 @@ def _local_runtime_repo_impl(rctx):
         abi3_interface_library = repr(abi3_interface_library),
         abi3_libraries = repr(abi3_libraries),
         additional_dlls = repr(additional_dlls),
+        sys_platform = info["sys_platform"],
+        platform_machine = info["platform_machine"],
     )
     logger.debug(lambda: "BUILD.bazel\n{}".format(build_bazel))
 
@@ -302,7 +313,7 @@ How to handle errors when trying to automatically determine settings.
         ),
         "_rule_name": attr.string(default = "local_runtime_repo"),
     },
-    environ = ["PATH", REPO_DEBUG_ENV_VAR, "DEVELOPER_DIR", "XCODE_VERSION"],
+    environ = ["PATH", envvars.REPO_DEBUG, "DEVELOPER_DIR", "XCODE_VERSION"],
 )
 
 def _find_python_exe_from_target(rctx):
