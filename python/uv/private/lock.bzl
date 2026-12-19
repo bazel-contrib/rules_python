@@ -171,6 +171,10 @@ def _common_lock(ctx, locker):
     args.add_run_shell("--no-cache")
 
     project = ctx.attr.project
+
+    # `bazel run` starts in the runfiles directory, where a generated or
+    # external `pyproject.toml` is at its short path instead of its exec path.
+    run_project = project
     if not project:
         # Autodetect the project based on the `pyproject.toml` location - it will be the first src that
         # we see that is named "pyproject.toml"
@@ -179,6 +183,7 @@ def _common_lock(ctx, locker):
                 if not project or len(project) > len(src.dirname):
                     # select the shortest match
                     project = src.dirname
+                    run_project = paths.dirname(src.short_path)
 
     directory = ctx.attr.directory
     if directory:
@@ -188,7 +193,10 @@ def _common_lock(ctx, locker):
     if project:
         rerooted_project = _reroot(project, directory)
         if rerooted_project:
-            args.add(rerooted_project, format = "--project=%s")
+            args.add_run_shell(rerooted_project, format = "--project=%s")
+        rerooted_run_project = _reroot(run_project, directory)
+        if rerooted_run_project:
+            args.add_run_info("--project={}".format(rerooted_run_project))
 
     for arg in ctx.attr.args:
         args.add(arg)
@@ -210,6 +218,10 @@ def _common_lock(ctx, locker):
     project_dir = project or ctx.label.package
     project_lock = (
         "{}/uv.lock".format(project_dir) if project_dir else "uv.lock"
+    )
+    run_project_dir = run_project or ctx.label.package
+    run_project_lock = (
+        "{}/uv.lock".format(run_project_dir) if run_project_dir else "uv.lock"
     )
 
     if ctx.files.existing_output:
@@ -303,7 +315,7 @@ def _common_lock(ctx, locker):
         _RunLockInfo(
             args = args.run_info,
             env = ctx.attr.env,
-            project_lock = project_lock,
+            project_lock = run_project_lock,
             runfiles = ctx.runfiles(
                 files = srcs + ctx.files.existing_output + [uv],
                 transitive_files = python_files,
