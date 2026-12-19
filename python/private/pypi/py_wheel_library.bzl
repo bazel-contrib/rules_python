@@ -519,8 +519,8 @@ def _py_wheel_library_impl(ctx):
     if built_info == None and ctx.file.wheel.basename.endswith(".whl") and ctx.file.wheel.basename.count("-") >= 4:
         parsed_whl = parse_whl_name(ctx.file.wheel.basename)
         whl_package = normalize_name(parsed_whl.distribution)
-        parsed_ver = version.parse(parsed_whl.version, strict = False)
-        whl_version = parsed_ver.string if parsed_ver else None
+        parsed_ver = pypackaging.version.try_parse(parsed_whl.version)
+        whl_version = pypackaging.version.to_string(parsed_ver) if parsed_ver else None
 
     use_site_paths = bool(ctx.attr.site_paths) or not ctx.attr.extracted_files
     package = _resolve_meta_value(
