@@ -19,11 +19,13 @@ def _load_workflow(filename: str = "release_build_artifacts.yaml") -> dict:
     return yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
 
 
-def test_matrix_matches_dev_platforms():
-    """Each platform in dev/platforms has one matrix job, and vice versa.
+def test_every_dev_platform_is_built_once():
+    """Each platform in dev/platforms is either cross-built on Buildkite or
+    built by one matrix job, and not both.
 
-    Otherwise, a platform isn't built or is built twice, or a job fails because
-    its platform is missing.
+    Otherwise, a platform isn't released or is released twice. Buildkite builds
+    cross_built_artifacts in dev/release_artifacts/BUILD.bazel, with gnullvm
+    instead of MSVC for Windows.
     """
     root = runfiles.CreateOrRaise().root() / "rules_python"
     workflow = _load_workflow()
@@ -31,21 +33,44 @@ def test_matrix_matches_dev_platforms():
         entry["triple"]
         for entry in workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
     ]
+    duplicates = sorted({triple for triple in triples if triples.count(triple) > 1})
+    assert not duplicates, f"Triples with more than one job: {duplicates}"
+
     build_file = (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
     platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', build_file, re.MULTILINE)
-
     assert platforms, "No platforms found in dev/platforms/BUILD.bazel"
     # Fail instead of missing a platform whose call doesn't start with its name,
     # e.g. because of a comment.
     calls = re.findall(r"^platform\(", build_file, re.MULTILINE)
     assert len(platforms) == len(calls), "Couldn't parse every platform's name"
-    expected = {
-        "linux" if "-linux-" in platform else platform for platform in platforms
-    }
+
+    release_build_file = (root / "dev/release_artifacts/BUILD.bazel").read_text(
+        encoding="utf-8"
+    )
+    cross_target = release_build_file[
+        release_build_file.index('name = "cross_built_artifacts"') :
+    ]
+    cross_target = cross_target[: cross_target.index("\n)\n")]
+    cross_built = set()
+    for platform in re.findall(r'"//dev/platforms(?:/cross)?:([^"]+)"', cross_target):
+        cross_built.add(platform.replace("-gnullvm", "-msvc"))
+
     # Sets, so that failures list the triples that differ.
-    assert set(triples) == expected, "Matrix (left) vs. dev/platforms (right)"
-    duplicates = sorted({triple for triple in triples if triples.count(triple) > 1})
-    assert not duplicates, f"Triples with more than one job: {duplicates}"
+    assert not cross_built & set(triples), "Built by both Buildkite and the matrix"
+    # cross_built_artifacts also builds platforms beyond dev/platforms, e.g.
+    # s390x glibc.
+    assert set(platforms) <= cross_built | set(triples)
+    assert set(triples) == {"i686-pc-windows-msvc"}
+
+    download = workflow["jobs"]["download"]
+    assert download["if"] == "inputs.ref != ''"
+    # The Buildkite job also builds the wheel; see dev/release_artifacts/cross_build.sh.
+    assert "build_wheel" not in workflow["jobs"]
+    run = "\n".join(step.get("run", "") for step in download["steps"])
+    assert "--wheel-dir release-wheel" in run
+    uploads = [step.get("with", {}).get("name") for step in download["steps"]]
+    assert "release-wheel" in uploads
+    assert set(workflow["jobs"]["package"]["needs"]) == {"build", "download"}
 
 
 def test_workflow_is_safe_for_presubmit():
@@ -91,7 +116,7 @@ def test_build_jobs_use_buildbuddy_rbe():
     """Verifies that build jobs pass BuildBuddy keys to setup-bazel."""
     workflow = _load_workflow()
 
-    for job_name in ("build", "build_wheel"):
+    for job_name in ("build",):
         job = workflow["jobs"][job_name]
         steps = job["steps"]
         setup_steps = [s for s in steps if s.get("name") == "Setup Bazel"]

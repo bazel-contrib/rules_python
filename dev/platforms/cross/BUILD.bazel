@@ -1,0 +1,76 @@
+# Target platforms to cross-build the macOS and Windows release artifacts from
+# Linux x86_64 with the hermetic LLVM toolchain in MODULE.bazel; see
+# //dev/release_artifacts:cross_built_artifacts and --config=release_cross in
+# .bazelrc. They're named after their Rust target triples, like dev/platforms.
+# The Linux musl artifacts use the dev/platforms ones, since they link with
+# rust-lld.
+#
+# The Windows ones target gnullvm, Rust's MinGW ABI with LLVM's tools, instead
+# of MSVC; see rust_release_cross in MODULE.bazel. They use msvcrt.dll as the C
+# runtime: Rust's standard library links -lmsvcrt, which hermetic-llvm's UCRT
+# setup resolves to msvcrt.dll, so with UCRT the files would import both.
+#
+# They're tagged "manual" because @llvm is a bzlmod dev dependency, which
+# WORKSPACE builds don't have.
+
+package(default_visibility = ["//:__subpackages__"])
+
+platform(
+    name = "aarch64-apple-darwin",
+    parents = ["@llvm//platforms:macos_aarch64"],
+    tags = ["manual"],
+)
+
+platform(
+    name = "aarch64-pc-windows-gnullvm",
+    constraint_values = [
+        "@llvm//constraints/windows/abi:gnullvm",
+        "@llvm//constraints/windows/crt:msvcrt",
+    ],
+    parents = ["@llvm//platforms:windows_aarch64"],
+    tags = ["manual"],
+)
+
+# Rust ships no musl standard library for s390x, so this one links glibc
+# dynamically. hermetic-llvm links against glibc 2.17's symbols, so the file
+# runs on any distro with glibc 2.17 or newer, like python-build-standalone's
+# s390x builds. hermetic-llvm doesn't support linking glibc statically.
+platform(
+    name = "s390x-unknown-linux-gnu",
+    parents = ["@llvm//platforms:linux_s390x_gnu.2.17"],
+    tags = ["manual"],
+)
+
+platform(
+    name = "x86_64-apple-darwin",
+    parents = ["@llvm//platforms:macos_x86_64"],
+    tags = ["manual"],
+)
+
+platform(
+    name = "x86_64-pc-windows-gnullvm",
+    constraint_values = [
+        "@llvm//constraints/windows/abi:gnullvm",
+        "@llvm//constraints/windows/crt:msvcrt",
+    ],
+    parents = ["@llvm//platforms:windows_x86_64"],
+    tags = ["manual"],
+)
+
+# For release_files to link glibc dynamically; see s390x-unknown-linux-gnu.
+config_setting(
+    name = "is_linux_llvm_glibc",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@llvm//constraints/libc:gnu.2.17",
+    ],
+)
+
+# For release_files to name the files after the gnullvm triples.
+config_setting(
+    name = "is_windows_gnullvm",
+    constraint_values = [
+        "@platforms//os:windows",
+        "@llvm//constraints/windows/abi:gnullvm",
+    ],
+)

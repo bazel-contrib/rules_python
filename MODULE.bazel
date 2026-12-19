@@ -313,6 +313,86 @@ rust.repository_set(
     target_triple = "aarch64-pc-windows-msvc",
 )
 
+# Hermetic C/C++ toolchain to cross-build the release artifacts for macOS and
+# Windows from Linux x86_64 with --config=release_cross; see .bazelrc and
+# //dev/release_artifacts:cross_built_artifacts. Only that config registers its
+# toolchains, so other builds keep the host's C/C++ toolchain. The Linux musl
+# artifacts link with Rust's bundled rust-lld instead (see above), so only the
+# macOS, Windows and s390x glibc targets are declared.
+bazel_dep(name = "llvm", version = "0.8.27", dev_dependency = True)
+
+llvm_toolchain = use_extension(
+    "@llvm//extensions:toolchain.bzl",
+    "toolchain",
+    dev_dependency = True,
+)
+llvm_toolchain.exec(
+    arch = "x86_64",
+    os = "linux",
+)
+llvm_toolchain.target(
+    arch = "s390x",
+    os = "linux",
+)
+llvm_toolchain.target(
+    arch = "aarch64",
+    os = "macos",
+)
+llvm_toolchain.target(
+    arch = "x86_64",
+    os = "macos",
+)
+llvm_toolchain.target(
+    arch = "aarch64",
+    os = "windows",
+)
+llvm_toolchain.target(
+    arch = "x86_64",
+    os = "windows",
+)
+use_repo(llvm_toolchain, "llvm_toolchains")
+
+# Rust toolchains to cross-build the Windows and s390x release artifacts from
+# Linux x86_64; rules_rust registers them. They target gnullvm, Rust's MinGW ABI with
+# LLVM's tools, since hermetic-llvm's MSVC toolchain links through clang-cl,
+# which can't take rustc's link.exe arguments. rules_rust's default toolchains
+# already cover macOS from Linux x86_64.
+rust.repository_set(
+    # See rust_release_linux for why the name must sort after
+    # rust_linux_x86_64.
+    name = "rust_release_cross",
+    allocator_library = "@rules_rust//rust/private/cc:empty",
+    edition = "2024",
+    exec_triple = "x86_64-unknown-linux-gnu",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:windows",
+        "@llvm//constraints/windows/abi:gnullvm",
+    ],
+    target_triple = "x86_64-pc-windows-gnullvm",
+    # See rust_release_linux.
+    versions = ["1.97.1"],
+)
+rust.repository_set(
+    name = "rust_release_cross",
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:windows",
+        "@llvm//constraints/windows/abi:gnullvm",
+    ],
+    target_triple = "aarch64-pc-windows-gnullvm",
+)
+
+# Rust ships no musl standard library for s390x, so it targets glibc.
+rust.repository_set(
+    name = "rust_release_cross",
+    target_compatible_with = [
+        "@platforms//cpu:s390x",
+        "@platforms//os:linux",
+    ],
+    target_triple = "s390x-unknown-linux-gnu",
+)
+
 bazel_dep(name = "other", version = "0", dev_dependency = True)
 bazel_dep(name = "another_module", version = "0", dev_dependency = True)
 
