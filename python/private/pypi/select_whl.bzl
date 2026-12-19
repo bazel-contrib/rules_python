@@ -138,8 +138,7 @@ def _matched_platform_tags(tag, expand_platform_tag):
 def whl_platform_priorities(
         *,
         whl_platform_tags,
-        expand_platform_tag,
-        whl_platform_version_preference = "mvs"):
+        expand_platform_tag):
     """Returns the priority of each platform tag that the matchers match.
 
     This is computed once per target platform, because expanding the
@@ -159,28 +158,19 @@ def whl_platform_priorities(
             are compatible with a versioned platform tag, newest first, e.g.
             {obj}`expand_platform_tag`. It is passed in, because
             `@pypackaging.bzl` cannot be loaded here.
-        whl_platform_version_preference: {type}`str` which of the platform
-            versions that a `whl_platform_tags` value matches to prefer,
-            `mvs` (the oldest) or `latest`. E.g. if `manylinux_2_17` and
-            `manylinux_2_5` wheels are both compatible, `mvs` selects
-            `manylinux_2_5`.
 
     Returns:
         {type}`dict[str, tuple[int, int]]` the priority of each platform tag,
-        higher is better.
+        higher is better. Among the versions that a matcher matches, the
+        oldest one has the highest priority (MVS, Minimal Version Selection),
+        e.g. if `manylinux_2_17` and `manylinux_2_5` wheels are both
+        compatible, `manylinux_2_5` is selected.
     """
-    if whl_platform_version_preference not in ("mvs", "latest"):
-        fail((
-            "unknown whl_platform_version_preference '{}', expected " +
-            "'mvs' or 'latest'"
-        ).format(whl_platform_version_preference))
-
-    prefer_newest = whl_platform_version_preference == "latest"
     ret = {}
     for priority, matcher in enumerate(_parse_platform_tags(whl_platform_tags)):
         matched = _matched_platform_tags(matcher, expand_platform_tag)
         for i, platform in enumerate(matched):
-            value = (priority, -i if prefer_newest else i)
+            value = (priority, i)
             if platform not in ret or value > ret[platform]:
                 ret[platform] = value
 

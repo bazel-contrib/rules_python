@@ -91,13 +91,11 @@ def _match(env, got, *want_filenames):
 def _select_whl(
         whls,
         whl_platform_tags,
-        whl_platform_version_preference = "mvs",
         debug = False,
         **kwargs):
     return select_whl(
         platform_priorities = whl_platform_priorities(
             whl_platform_tags = whl_platform_tags,
-            whl_platform_version_preference = whl_platform_version_preference,
             expand_platform_tag = expand_platform_tag,
         ),
         whls = [
@@ -724,60 +722,37 @@ def _test_abi3_abi3t_compressed_tag(env):
 
 _tests.append(_test_abi3_abi3t_compressed_tag)
 
-def _test_platform_version_preference(env):
-    whls = [
-        "pkg-0.0.1-py3-none-musllinux_1_2_x86_64.whl",
-        "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl",
-    ]
-    for preference, want in {
-        "latest": "pkg-0.0.1-py3-none-musllinux_1_2_x86_64.whl",
-        "mvs": "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl",
-    }.items():
-        got = _select_whl(
-            whls = whls,
-            whl_platform_tags = ["musllinux_*_x86_64"],
-            whl_platform_version_preference = preference,
-            whl_abi_tags = ["none"],
-            python_version = "3.12",
-        )
-        _match(env, [got], want)
-
-_tests.append(_test_platform_version_preference)
-
-def _test_platform_version_preference_macos(env):
-    # The numpy and scipy wheels for macOS 14 use the Accelerate framework,
-    # see https://github.com/bazel-contrib/rules_python/issues/4698
-    whls = [
-        "numpy-2.5.5-cp314-cp314-macosx_10_13_universal2.whl",
-        "numpy-2.5.5-cp314-cp314-macosx_11_0_arm64.whl",
-        "numpy-2.5.5-cp314-cp314-macosx_14_0_arm64.whl",
-        "numpy-2.5.5-cp314-cp314-macosx_15_0_arm64.whl",
-    ]
-    for preference, want in {
-        # The version is still an upper limit, so macOS 15 is not selected.
-        "latest": "numpy-2.5.5-cp314-cp314-macosx_14_0_arm64.whl",
-        "mvs": "numpy-2.5.5-cp314-cp314-macosx_11_0_arm64.whl",
-    }.items():
-        got = _select_whl(
-            whls = whls,
-            whl_platform_tags = ["macosx_*_universal2", "macosx_14_0_arm64"],
-            whl_platform_version_preference = preference,
-            whl_abi_tags = ["none", "abi3", "cp314"],
-            python_version = "3.14",
-        )
-        _match(env, [got], want)
-
-    # A package that only has older wheels still uses them.
+def _test_oldest_compatible_platform_version(env):
     got = _select_whl(
-        whls = whls[:2],
+        whls = [
+            "pkg-0.0.1-py3-none-musllinux_1_2_x86_64.whl",
+            "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl",
+        ],
+        whl_platform_tags = ["musllinux_*_x86_64"],
+        whl_abi_tags = ["none"],
+        python_version = "3.12",
+    )
+    _match(env, [got], "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl")
+
+_tests.append(_test_oldest_compatible_platform_version)
+
+def _test_oldest_compatible_platform_version_macos(env):
+    # The version in the matcher is an upper limit and the oldest compatible
+    # wheel is selected.
+    got = _select_whl(
+        whls = [
+            "numpy-2.5.5-cp314-cp314-macosx_10_13_universal2.whl",
+            "numpy-2.5.5-cp314-cp314-macosx_11_0_arm64.whl",
+            "numpy-2.5.5-cp314-cp314-macosx_14_0_arm64.whl",
+            "numpy-2.5.5-cp314-cp314-macosx_15_0_arm64.whl",
+        ],
         whl_platform_tags = ["macosx_*_universal2", "macosx_14_0_arm64"],
-        whl_platform_version_preference = "latest",
         whl_abi_tags = ["none", "abi3", "cp314"],
         python_version = "3.14",
     )
     _match(env, [got], "numpy-2.5.5-cp314-cp314-macosx_11_0_arm64.whl")
 
-_tests.append(_test_platform_version_preference_macos)
+_tests.append(_test_oldest_compatible_platform_version_macos)
 
 def _test_legacy_manylinux_alias_in_whl(env):
     # Wheels that only have the legacy `manylinux2014` platform tag.

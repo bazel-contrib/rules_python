@@ -146,7 +146,6 @@ def _make_platforms(platform_names):
             env = pep508_env(python_version = "3.11.0", os = "linux", arch = "x86_64"),
             whl_abi_tags = ["none"],
             whl_platform_tags = ["any"],
-            whl_platform_version_preference = "mvs",
         )
     return platforms
 
@@ -520,13 +519,11 @@ def _test_env_marker_resolution(env):
                 env = pep508_env(os = "linux", arch = "x86_64", python_version = "3.11.0"),
                 whl_abi_tags = [],
                 whl_platform_tags = [],
-                whl_platform_version_preference = "mvs",
             ),
             "cp311_windows_x86_64": struct(
                 env = pep508_env(os = "windows", arch = "x86_64", python_version = "3.11.0"),
                 whl_abi_tags = [],
                 whl_platform_tags = [],
-                whl_platform_version_preference = "mvs",
             ),
         },
     )
@@ -747,7 +744,6 @@ def _test_overlapping_shas_with_index_results(env):
                 ),
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["any"],
-                whl_platform_version_preference = "mvs",
             ),
             "cp39_osx_x86_64": struct(
                 env = pep508_env(
@@ -757,7 +753,6 @@ def _test_overlapping_shas_with_index_results(env):
                 ),
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["macosx_*_x86_64"],
-                whl_platform_version_preference = "mvs",
             ),
         },
         get_index_urls = lambda _, __, **kwargs: {
@@ -837,7 +832,6 @@ def _test_non_sha256_hash_matching(env):
                 ),
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["any"],
-                whl_platform_version_preference = "mvs",
             ),
         },
         get_index_urls = lambda _, __, **kwargs: {
@@ -897,7 +891,6 @@ def _test_get_index_urls_different_versions(env):
                 ),
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["any"],
-                whl_platform_version_preference = "mvs",
             ),
             "cp39_linux_x86_64": struct(
                 env = pep508_env(
@@ -907,7 +900,6 @@ def _test_get_index_urls_different_versions(env):
                 ),
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["any"],
-                whl_platform_version_preference = "mvs",
             ),
         },
         get_index_urls = lambda _, __, **kwargs: {
@@ -1010,7 +1002,6 @@ def _test_get_index_urls_cross_platform(env):
                 ),
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["macosx_*_x86_64"],
-                whl_platform_version_preference = "mvs",
             ),
         },
         get_index_urls = _get_index_urls,
@@ -1079,7 +1070,6 @@ def _test_get_index_urls_single_py_version(env):
                 ),
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["any"],
-                whl_platform_version_preference = "mvs",
             ),
         },
         get_index_urls = lambda _, __, **kwargs: {
@@ -1142,7 +1132,6 @@ def _test_get_index_urls_all_versions(env):
                 ),
                 whl_abi_tags = ["none"],
                 whl_platform_tags = ["any"],
-                whl_platform_version_preference = "mvs",
             ),
         },
         get_index_urls = _get_index_urls,
@@ -1945,7 +1934,6 @@ def _test_uv_lock_wheel_dedup_single_version(env):
                 env = pep508_env(python_version = "3.9.0", os = "linux", arch = "x86_64"),
                 whl_abi_tags = ["none", "abi3", "cp39"],
                 whl_platform_tags = ["any", "linux_x86_64", "manylinux_*_x86_64"],
-                whl_platform_version_preference = "mvs",
             ),
         },
     )
@@ -1987,13 +1975,11 @@ def _test_uv_lock_wheel_dedup_resolution_markers(env):
                 env = pep508_env(python_version = "3.9.0", os = "linux", arch = "x86_64"),
                 whl_abi_tags = ["none", "abi3", "cp39"],
                 whl_platform_tags = ["any", "linux_x86_64", "manylinux_*_x86_64"],
-                whl_platform_version_preference = "mvs",
             ),
             "cp39_osx_aarch64": struct(
                 env = pep508_env(python_version = "3.9.0", os = "osx", arch = "aarch64"),
                 whl_abi_tags = ["none", "abi3", "cp39"],
                 whl_platform_tags = ["any", "macosx_*_arm64"],
-                whl_platform_version_preference = "mvs",
             ),
         },
     )
@@ -2079,7 +2065,6 @@ def _uv_platform(os, arch, whl_platform_tags, python_version = "3.11.0"):
         env = pep508_env(python_version = python_version, os = os, arch = arch),
         whl_abi_tags = ["none", "abi3", "cp{}{}".format(major, minor)],
         whl_platform_tags = ["any"] + whl_platform_tags,
-        whl_platform_version_preference = "mvs",
     )
 
 _UV_GRAPH_PLATFORMS = {

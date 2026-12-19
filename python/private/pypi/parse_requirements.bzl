@@ -114,9 +114,6 @@ def parse_requirements(
             whl_abi_tags = p.whl_abi_tags,
             whl_platform_priorities = whl_platform_priorities(
                 whl_platform_tags = p.whl_platform_tags,
-                whl_platform_version_preference = (
-                    p.whl_platform_version_preference
-                ),
                 expand_platform_tag = expand_platform_tag,
             ),
         )

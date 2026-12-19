@@ -146,7 +146,6 @@ def _pip_repository_impl(rctx):
                     for tag in ["none"] + platform_defaults.get(p, {}).get("whl_abi_tags", [])
                 ],
                 whl_platform_tags = ["any"] + platform_defaults.get(p, {}).get("whl_platform_tags", []),
-                whl_platform_version_preference = "mvs",
             )
             for p in platforms
         },

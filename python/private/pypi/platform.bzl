@@ -1,16 +1,6 @@
 """A common platform structure for using internally."""
 
-def platform(
-        *,
-        name,
-        arch_name,
-        os_name,
-        config_settings = [],
-        env = {},
-        marker = "",
-        whl_abi_tags = [],
-        whl_platform_tags = [],
-        whl_platform_version_preference = "mvs"):
+def platform(*, name, arch_name, os_name, config_settings = [], env = {}, marker = "", whl_abi_tags = [], whl_platform_tags = []):
     """A platform structure for using internally.
 
     Args:
@@ -25,8 +15,6 @@ def platform(
             particular python versions.
         whl_abi_tags: {type}`list[str]` A list of values for matching abi tags.
         whl_platform_tags: {type}`list[str]` A list of values for matching platform tags.
-        whl_platform_version_preference: {type}`str` which compatible platform
-            version to prefer, `mvs` (the oldest) or `latest`.
 
     Returns:
         struct with the necessary values for pipstar implementation.
@@ -54,5 +42,4 @@ def platform(
         marker = marker,
         whl_abi_tags = whl_abi_tags,
         whl_platform_tags = whl_platform_tags,
-        whl_platform_version_preference = whl_platform_version_preference,
     )

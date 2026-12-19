@@ -627,7 +627,6 @@ def _platforms(module_ctx, *, python_version, config, target_platforms):
                 for v in values.whl_abi_tags
             ],
             whl_platform_tags = values.whl_platform_tags,
-            whl_platform_version_preference = values.whl_platform_version_preference,
         )
     return platforms
 

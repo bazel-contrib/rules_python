@@ -78,7 +78,6 @@ def _default(
         pyproject_toml = None,
         unified_hub_requirements_bzl = False,
         whl_platform_tags = None,
-        whl_platform_version_preference = None,
         whl_abi_tags = None):
     return struct(
         arch_name = arch_name,
@@ -96,7 +95,6 @@ def _default(
         unified_hub_requirements_bzl = unified_hub_requirements_bzl,
         whl_abi_tags = whl_abi_tags or [],
         whl_platform_tags = whl_platform_tags or [],
-        whl_platform_version_preference = whl_platform_version_preference or "",
     )
 
 def _default_whl_abi_tags(os, cpu, freethreaded):
@@ -395,7 +393,6 @@ def _test_build_pipstar_platform(env):
             marker = "",
             whl_abi_tags = ["none", "abi3", "cp{major}{minor}"],
             whl_platform_tags = ["any"],
-            whl_platform_version_preference = "mvs",
         ),
     } | {
         name: _plat(**values)
@@ -403,32 +400,6 @@ def _test_build_pipstar_platform(env):
     })
 
 _tests.append(_test_build_pipstar_platform)
-
-def _test_build_platform_version_preference(env):
-    whl_platform_tags = ["macosx_*_universal2", "macosx_14_0_arm64"]
-    config = _build_config(
-        env,
-        module_ctx = _pypi_mock_mctx(
-            _mod(
-                name = "rules_python",
-                default = [
-                    _default(
-                        platform = "osx_aarch64",
-                        whl_platform_tags = whl_platform_tags,
-                        whl_platform_version_preference = "latest",
-                    ),
-                ],
-            ),
-        ),
-    )
-    config.platforms().contains_at_least({
-        "osx_aarch64": _plat(**(default_platforms()["osx_aarch64"] | {
-            "whl_platform_tags": whl_platform_tags,
-            "whl_platform_version_preference": "latest",
-        })),
-    })
-
-_tests.append(_test_build_platform_version_preference)
 
 def _test_multiple_default_tags(env):
     """Test that multiple pip.default tags do not trigger duplicate default hub failures.
