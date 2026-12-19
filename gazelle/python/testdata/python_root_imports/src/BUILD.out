@@ -1,0 +1,13 @@
+load("@rules_python//python:defs.bzl", "py_library")
+
+# gazelle:python_root
+
+py_library(
+    name = "src",
+    srcs = [
+        "bar.py",
+        "foo.py",
+    ],
+    imports = ["."],
+    visibility = ["//src:__subpackages__"],
+)
