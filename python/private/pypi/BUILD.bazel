@@ -289,6 +289,7 @@ bzl_library(
         ":parse_requirements_txt",
         ":pep508_evaluate",
         ":pep508_requirement",
+        ":platform_tags",
         ":select_whl",
         "//python/private:normalize_name",
         "//python/private:repo_utils",
@@ -776,6 +777,12 @@ bzl_library(
         "//python/private:toolchain_types",
         "@pypackaging.bzl//:pypackaging",
     ] + cc_common_deps("cc_common"),
+)
+
+bzl_library(
+    name = "platform_tags",
+    srcs = ["platform_tags.bzl"],
+    deps = ["@pypackaging.bzl//:pypackaging"],
 )
 
 bzl_library(

@@ -35,7 +35,8 @@ load(":index_sources.bzl", "index_sources")
 load(":parse_requirements_txt.bzl", "parse_requirements_txt")
 load(":pep508_evaluate.bzl", "evaluate")
 load(":pep508_requirement.bzl", "requirement")
-load(":select_whl.bzl", "select_whl")
+load(":platform_tags.bzl", "expand_platform_tag")
+load(":select_whl.bzl", "select_whl", "whl_platform_priorities")
 
 # The archive extensions that `pip` can unpack.
 _SDIST_EXTENSIONS = [
@@ -105,13 +106,27 @@ def parse_requirements(
            `target_platforms`, `filename`, `digest`, `url`, `yanked`. The `digest`
            is a `<algo>:<digest>` string or empty if the artifact digest is unknown.
     """
+
+    # Expanding the platform tags is slow, so do it once per platform.
+    resolved_platforms = {
+        name: struct(
+            env = p.env,
+            whl_abi_tags = p.whl_abi_tags,
+            whl_platform_priorities = whl_platform_priorities(
+                whl_platform_tags = p.whl_platform_tags,
+                expand_platform_tag = expand_platform_tag,
+            ),
+        )
+        for name, p in platforms.items()
+    }
+
     if uv_lock and toml_decode:
         uv_lock = toml_decode(ctx.read(uv_lock))
         return _parse_requirements_with_uv_lock(
             ctx = ctx,
             requirements_by_platform = requirements_by_platform,
             extra_pip_args = extra_pip_args,
-            platforms = platforms,
+            platforms = resolved_platforms,
             get_index_urls = get_index_urls,
             extract_url_srcs = extract_url_srcs,
             uv_lock = uv_lock,
@@ -122,7 +137,7 @@ def parse_requirements(
         ctx = ctx,
         requirements_by_platform = requirements_by_platform,
         extra_pip_args = extra_pip_args,
-        platforms = platforms,
+        platforms = resolved_platforms,
         get_index_urls = get_index_urls,
         extract_url_srcs = extract_url_srcs,
         logger = logger,
@@ -377,7 +392,7 @@ def _parse_uv_lock_json(uv_lock, all_platforms, logger, extra_pip_args = None, p
                 best_wheel = select_whl(
                     whls = candidates,
                     python_version = platform.env.get("python_full_version", "3"),
-                    whl_platform_tags = platform.whl_platform_tags,
+                    platform_priorities = platform.whl_platform_priorities,
                     whl_abi_tags = platform.whl_abi_tags,
                     implementation_name = platform.env.get("implementation_name", "cpython"),
                     limit = 1,
@@ -943,6 +958,6 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
         python_version = target_platform.env["python_full_version"],
         implementation_name = target_platform.env["implementation_name"],
         whl_abi_tags = target_platform.whl_abi_tags,
-        whl_platform_tags = target_platform.whl_platform_tags,
+        platform_priorities = target_platform.whl_platform_priorities,
         logger = logger,
     ) or sdist, sdist != None

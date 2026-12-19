@@ -24,6 +24,22 @@ _LEGACY_ALIASES = {
     "manylinux2014_x86_64": "manylinux_2_17_x86_64",
 }
 
+# The newest version that a `*` matches, e.g. `manylinux_*_x86_64` is expanded
+# like `manylinux_2_99_x86_64`. The values are far above the current releases
+# (e.g. macOS 26, glibc 2.4x, Android API 36 and iOS 26), but they cap the
+# number of expanded tags, which grows with each version. iOS uses the minor
+# version 9, because pypackaging.bzl expands the older iOS major versions to
+# the minor versions 9 to 0.
+_ANY_VERSION = {
+    # keep-sorted start
+    _ANDROID: "99",
+    _IOS: "40_9",
+    _MACOSX: "99_0",
+    _MANYLINUX: "2_99",
+    _MUSLLINUX: "1_99",
+    # keep-sorted end
+}
+
 def _value_priority(*, tag, values):
     keys = []
     for priority, wp in enumerate(values):
@@ -82,66 +98,83 @@ def _parse_platform_tags(tags):
         for p in ret
     ]
 
-def _platform_tag_priority(*, tag, values):
-    # Implements matching platform tag
-    # https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/
+def _matched_platform_tags(tag, expand_platform_tag):
+    """Returns the platform tags that a matcher matches, newest first.
 
+    Only the platforms with the same architecture are kept, so that the user
+    can give `universal2` and `arm64` matchers different priorities.
+
+    Args:
+        tag: {type}`str` a platform tag matcher, where the version may be `*`.
+        expand_platform_tag: {type}`callable` see
+            {obj}`whl_platform_priorities`.
+
+    Returns:
+        {type}`list[str]` the matched platform tags, newest first.
+    """
     if not _is_platform_tag_versioned(tag):
-        res = _value_priority(tag = tag, values = values)
-        if res == None:
-            return res
-
-        return (res, (0, 0))
-
-    # Only android, ios, macosx, manylinux or musllinux platforms should be considered
+        return [tag]
 
     os, _, tail = tag.partition("_")
-    major, _, tail = tail.partition("_")
-    if not tag.startswith(_ANDROID):
-        minor, _, arch = tail.partition("_")
-    else:
-        minor = "0"
-        arch = tail
-    version = (int(major), int(minor))
+    version, _, arch = tail.partition("_")
+    if version == "*":
+        version = _ANY_VERSION[os]
+    elif os != _ANDROID:
+        minor, _, arch = arch.partition("_")
+        version = "{}_{}".format(version, minor)
 
-    keys = []
-    for priority, wp in enumerate(values):
-        want_os, sep, tail = wp.partition("_")
-        if not sep:
-            # if there is no `_` separator, then it means that we have something like `win32` or
-            # similar wheels that we are considering, this means that it should be discarded because
-            # we are dealing only with platforms that have `_`.
+    requested = "{}_{}_{}".format(os, version, arch)
+    ret = [requested]
+    for platform in expand_platform_tag(requested):
+        # The `linux_<arch>` wheels are only selected if the user lists the
+        # `linux_<arch>` platform tag, as before.
+        if platform == requested or platform.startswith("linux_"):
             continue
+        if platform.endswith("_" + arch):
+            ret.append(platform)
 
-        if want_os != os:
-            # os should always match exactly for us to match and assign a priority
-            continue
+    return ret
 
-        want_major, _, tail = tail.partition("_")
-        if want_major == "*":
-            # the expected match is any version
-            want_major = ""
-            want_minor = ""
-            want_arch = tail
-        elif tag.startswith(_ANDROID):
-            # we set it to `0` above, so setting the `want_minor` her to `0` will make things
-            # consistent.
-            want_minor = "0"
-            want_arch = tail
-        else:
-            # here we parse the values from the given platform
-            want_minor, _, want_arch = tail.partition("_")
+def whl_platform_priorities(
+        *,
+        whl_platform_tags,
+        expand_platform_tag):
+    """Returns the priority of each platform tag that the matchers match.
 
-        if want_arch != arch:
-            # the arch should match exactly
-            continue
+    This is computed once per target platform, because expanding the
+    versioned matchers is too slow to do for each package.
 
-        # if want_major is defined, then we know that we don't have a `*` in the matcher.
-        want_version = (int(want_major), int(want_minor)) if want_major else None
-        if not want_version or version <= want_version:
-            keys.append((priority, (-version[0], -version[1])))
+    Args:
+        whl_platform_tags: {type}`list[str]` The whl platform tags to select
+            from. The preference is for wheels that match values appearing
+            later in the list. A versioned platform tag (e.g.
+            `manylinux_2_17_x86_64`) matches that version and the older
+            compatible ones, and `*` in place of the version (e.g.
+            `manylinux_*_x86_64`) matches any version up to the ones in
+            `_ANY_VERSION`. This allows us to pass the same filtering
+            parameters when selecting all of the whl dependencies irrespective
+            of what actual platform tags they contain.
+        expand_platform_tag: {type}`callable` returns the platform tags that
+            are compatible with a versioned platform tag, newest first, e.g.
+            {obj}`expand_platform_tag`. It is passed in, because
+            `@pypackaging.bzl` cannot be loaded here.
 
-    return max(keys) if keys else None
+    Returns:
+        {type}`dict[str, tuple[int, int]]` the priority of each platform tag,
+        higher is better. Among the versions that a matcher matches, the
+        oldest one has the highest priority (MVS, Minimal Version Selection),
+        e.g. if `manylinux_2_17` and `manylinux_2_5` wheels are both
+        compatible, `manylinux_2_5` is selected.
+    """
+    ret = {}
+    for priority, matcher in enumerate(_parse_platform_tags(whl_platform_tags)):
+        matched = _matched_platform_tags(matcher, expand_platform_tag)
+        for i, platform in enumerate(matched):
+            value = (priority, i)
+            if platform not in ret or value > ret[platform]:
+                ret[platform] = value
+
+    return ret
 
 def _python_tag_priority(*, tag, implementation, py_version):
     if tag.startswith(PY_TAG_GENERIC):
@@ -170,7 +203,7 @@ def _candidates_by_priority(
         implementation_name,
         python_version,
         whl_abi_tags,
-        whl_platform_tags,
+        platform_priorities,
         logger):
     """Calculate the priority of each wheel
 
@@ -189,11 +222,13 @@ def _candidates_by_priority(
 
         # See https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/#compressed-tag-sets
         for platform in parsed.platform_tag.split("."):
-            platform = _platform_tag_priority(tag = platform, values = whl_platform_tags)
+            platform = platform_priorities.get(platform)
             if platform == None:
-                logger.debug(lambda: "The platform_tag in '{}' does not match given list: {}".format(
+                logger.debug(lambda: (
+                    "The platform_tag in '{}' does not match the " +
+                    "given platform tags"
+                ).format(
                     whl.filename,
-                    whl_platform_tags,
                 ))
                 continue
 
@@ -245,7 +280,7 @@ def select_whl(
         *,
         whls,
         python_version,
-        whl_platform_tags,
+        platform_priorities,
         whl_abi_tags,
         implementation_name = "cpython",
         limit = 1,
@@ -259,16 +294,9 @@ def select_whl(
         implementation_name: {type}`str` the `implementation_name` from the target_platform env.
         whl_abi_tags: {type}`list[str]` The whl abi tags to select from. The preference is
             for wheels that have ABI values appearing later in the `whl_abi_tags` list.
-        whl_platform_tags: {type}`list[str]` The whl platform tags to select from.
-            The platform tag may contain `*` and this means that if the platform tag is
-            versioned (e.g. `manylinux`), then we will select the highest available
-            platform version, e.g. if `manylinux_2_17` and `manylinux_2_5` wheels are both
-            compatible, we will select `manylinux_2_17`. Otherwise for versioned platform
-            tags we select the highest *compatible* version, e.g. if `manylinux_2_6`
-            support is requested, then we would select `manylinux_2_5` in the previous
-            example. This allows us to pass the same filtering parameters when selecting
-            all of the whl dependencies irrespective of what actual platform tags they
-            contain.
+        platform_priorities: {type}`dict[str, tuple[int, int]]` the
+            priorities of the platform tags, as returned by
+            {obj}`whl_platform_priorities`.
         limit: {type}`int` number of wheels to return. Defaults to 1.
         logger: {type}`struct` the logger instance.
 
@@ -282,7 +310,7 @@ def select_whl(
         implementation_name = implementation_name,
         python_version = python_version,
         whl_abi_tags = whl_abi_tags,
-        whl_platform_tags = _parse_platform_tags(whl_platform_tags),
+        platform_priorities = platform_priorities,
         logger = logger,
     )
 

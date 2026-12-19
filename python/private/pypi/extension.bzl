@@ -852,7 +852,7 @@ MVS matching algorithm).
 
 Common patterns:
 * To select any versioned wheel for an `<os>`, `<arch>`, use `<os>_*_<arch>`, e.g.
-  `manylinux_2_17_x86_64`.
+  `manylinux_*_x86_64`.
 * To exclude versions up to `X.Y` - **submit a PR supporting this feature**.
 * To exclude versions above `X.Y`, provide the full platform tag specifier, e.g.
   `musllinux_1_2_x86_64`, which will ensure that no wheels with `musllinux_1_3_x86_64` or higher
@@ -866,6 +866,12 @@ See official [docs](https://packaging.python.org/en/latest/specifications/platfo
 The matching of versioned platforms have been switched to MVS (Minimal Version Selection)
 algorithm for easier evaluation logic and fewer surprises. The legacy platform tags are
 supported from this version without extra handling from the user.
+:::
+
+:::{versionchanged} VERSION_NEXT_FEATURE
+The versions that a versioned platform tag is compatible with follow `pip`:
+macOS 11 and newer only match the `macosx_X_0` wheels, and Android only
+matches the API levels 16 and newer.
 :::
 """,
     ),
