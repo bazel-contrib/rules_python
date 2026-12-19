@@ -14,6 +14,7 @@
 
 ""
 
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@bazel_skylib//rules:native_binary.bzl", "native_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
@@ -168,6 +169,7 @@ def lock_test_suite(name):
             "testdata/requirements_directory.txt",
             "uv_lock_test.run",
             "uv_lock_directory_test.run",
+            "uv_lock_staged_test.run",
             ":requirements",
             ":requirements_directory",
         ],
@@ -211,6 +213,22 @@ def lock_test_suite(name):
         srcs = ["testdata/pyproject.toml"],
         directory = "tests/uv/lock/testdata",
         out = "testdata/uv_lock_expected.lock",
+        tags = ["no-remote-exec"],
+    )
+
+    # A generated `pyproject.toml` is under `bazel-out` in the build action,
+    # but the `.run` target has to find it in its runfiles.
+    copy_file(
+        name = "uv_lock_staged_pyproject",
+        src = "testdata/pyproject.toml",
+        out = "staged/pyproject.toml",
+    )
+
+    lock(
+        name = "uv_lock_staged_test",
+        srcs = [":uv_lock_staged_pyproject"],
+        out = "testdata/uv_lock_expected.lock",
+        directory = None,
         tags = ["no-remote-exec"],
     )
 

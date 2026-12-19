@@ -378,6 +378,36 @@ class LockTests(unittest.TestCase):
             got_contents = want_path.read_text()
             self.assertNotEqual(got_contents, "")
 
+    def test_uv_lock_staged_run(self):
+        """Verify the .run target finds a generated pyproject.toml."""
+        run_script_path = _relative_rpath("uv_lock_staged_test.run")
+        content = run_script_path.read_text().replace("\\", "/")
+        self.assertIn("--project=tests/uv/lock/staged", content)
+        self.assertNotIn("bazel-out", content)
+
+        with tempfile.TemporaryDirectory() as dir:
+            workspace_dir = Path(dir)
+            want_path = (
+                workspace_dir
+                / "tests"
+                / "uv"
+                / "lock"
+                / "testdata"
+                / "uv_lock_expected.lock"
+            )
+            want_path.parent.mkdir(parents=True)
+
+            output = _run_binary(
+                run_script_path,
+                capture_output=True,
+                env=self._subprocess_env(workspace_dir),
+            )
+
+            # Then
+            self.assertEqual(0, output.returncode, output.stderr)
+            self.assertTrue(want_path.exists(), "The path should exist after the test")
+            self.assertIn('name = "test-project"', want_path.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

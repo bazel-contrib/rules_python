@@ -6,16 +6,10 @@ requires-python = ">=3.10"
 dependencies = [
     # NOTE: This is only used as input to create the resolved requirements.txt
     # file, which is what builds, both Bazel and Readthedocs, both use.
-    "sphinx-autodoc2",
-    "sphinx",
-    "myst-parser",
-    "sphinx_rtd_theme >=2.0", # uv insists on downgrading for some reason
-    "readthedocs-sphinx-ext",
-    "absl-py",
+    # The docs dependencies come from sphinxdocs/pyproject.toml.
+    "sphinxdocs",
     # Used to test the coverage collection with coverage from a PyPI hub.
     "coverage",
-    "typing-extensions",
-    "sphinx-reredirects",
     "pefile",
     "pyelftools",
     "macholib",
@@ -25,3 +19,8 @@ dependencies = [
     "pytest-bazel>=1.0.0",
     "pytest-mock",
 ]
+
+[tool.uv.sources]
+# The deps of sphinxdocs are declared in its own pyproject.toml.
+# `package = false` locks them without building sphinxdocs.
+sphinxdocs = { path = "../sphinxdocs", package = false }
