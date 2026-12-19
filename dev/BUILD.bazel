@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@rules_multirun//:defs.bzl", "multirun")
 load("//python:py_library.bzl", "py_library")
 load("//python/uv:lock.bzl", "lock")  # buildifier: disable=bzl-visibility
@@ -19,11 +20,33 @@ py_library(
     visibility = ["//:__subpackages__"],
 )
 
+# Stage both pyproject.toml files in the source tree layout, so that the
+# `../sphinxdocs` path source of `pyproject.toml` resolves in the action.
+copy_file(
+    name = "_uv_ws_dev_pyproject",
+    src = "pyproject.toml",
+    out = "_uv_ws/dev/pyproject.toml",
+    allow_symlink = True,
+)
+
+copy_file(
+    name = "_uv_ws_sphinxdocs_pyproject",
+    src = "@sphinxdocs//:pyproject.toml",
+    out = "_uv_ws/sphinxdocs/pyproject.toml",
+    allow_symlink = True,
+)
+
 # Run bazel run //dev:uv_lock.update
 lock(
     name = "uv_lock",
-    srcs = ["pyproject.toml"],
+    srcs = [
+        ":_uv_ws_dev_pyproject",
+        ":_uv_ws_sphinxdocs_pyproject",
+    ],
     out = "uv.lock",
+    # The project is the staged `_uv_ws/dev` under bazel-out, which is not
+    # under the package directory.
+    directory = None,
     python_version = "3.10",
     visibility = ["//:__subpackages__"],
 )
