@@ -48,9 +48,10 @@ The {obj}`pip.parse` `bzlmod` extension by default uses the hermetic Python tool
 platform, but you can customize the interpreter using {attr}`pip.parse.python_interpreter` and
 {attr}`pip.parse.python_interpreter_target`.
 
-You can use the pip extension multiple times. This configuration will create
-multiple external repos that have no relation to one another and may result in
-downloading the same wheels numerous times.
+You can use the pip extension multiple times. Different hubs create external
+repos that have no relation to one another, which may result in downloading the
+same wheels numerous times. The Python versions of one hub share the external
+repo of a wheel that Bazel downloads if they configure it in the same way.
 
 (unified-pypi-hub)=
 ## Unified `@pypi` Hub for Multi-Hub Configurations

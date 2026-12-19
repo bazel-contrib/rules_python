@@ -17,9 +17,10 @@ import websockets
 
 def websockets_is_for_python_version(sanitized_version_check):
     # We are checking that the name of the repository folders
-    # match the expected generated names. If we update the folder
-    # structure or naming we will need to modify this test.
-    want = f"_{sanitized_version_check}_websockets"
+    # match the expected generated names, which have the Python tag of
+    # the wheel. If we update the folder structure or naming we will need
+    # to modify this test.
+    want = f"websockets_cp{sanitized_version_check}_"
     got_full = websockets.__file__
     if want not in got_full:
         print(f"Failed, expected '{want}' to be a substring of '{got_full}'.")
