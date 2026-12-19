@@ -35,6 +35,7 @@ extensions = [
 
 autodoc2_packages = [
     "sphinx_bzl",
+    "bazel_runfiles",
     "runfiles",
 ]
 
