@@ -139,7 +139,7 @@ def whl_platform_priorities(
         *,
         whl_platform_tags,
         expand_platform_tag,
-        whl_platform_version_preference = "oldest"):
+        whl_platform_version_preference = "mvs"):
     """Returns the priority of each platform tag that the matchers match.
 
     This is computed once per target platform, because expanding the
@@ -161,20 +161,21 @@ def whl_platform_priorities(
             `@pypackaging.bzl` cannot be loaded here.
         whl_platform_version_preference: {type}`str` which of the platform
             versions that a `whl_platform_tags` value matches to prefer,
-            `oldest` or `newest`. E.g. if `manylinux_2_17` and `manylinux_2_5`
-            wheels are both compatible, `oldest` selects `manylinux_2_5`.
+            `mvs` (the oldest) or `latest`. E.g. if `manylinux_2_17` and
+            `manylinux_2_5` wheels are both compatible, `mvs` selects
+            `manylinux_2_5`.
 
     Returns:
         {type}`dict[str, tuple[int, int]]` the priority of each platform tag,
         higher is better.
     """
-    if whl_platform_version_preference not in ("oldest", "newest"):
+    if whl_platform_version_preference not in ("mvs", "latest"):
         fail((
             "unknown whl_platform_version_preference '{}', expected " +
-            "'oldest' or 'newest'"
+            "'mvs' or 'latest'"
         ).format(whl_platform_version_preference))
 
-    prefer_newest = whl_platform_version_preference == "newest"
+    prefer_newest = whl_platform_version_preference == "latest"
     ret = {}
     for priority, matcher in enumerate(_parse_platform_tags(whl_platform_tags)):
         matched = _matched_platform_tags(matcher, expand_platform_tag)

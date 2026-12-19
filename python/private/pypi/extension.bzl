@@ -894,14 +894,14 @@ matches the API levels 16 and newer. See also
         doc = """
 Which of the compatible platform versions of a {attr}`whl_platform_tags` value
 to prefer when a package has several compatible wheels:
-* `oldest` (default): prefer the wheel for the oldest platform version, which
-  is the most compatible one.
-* `newest`: prefer the wheel for the newest platform version that is still
+* `mvs` (default): minimal version selection, prefer the wheel for the oldest
+  compatible platform version, which is the most compatible one.
+* `latest`: prefer the wheel for the newest platform version that is still
   compatible, like `pip` and `uv` do.
 
-Use `newest` together with versioned platform tags, e.g. `macosx_14_0_arm64`,
+Use `latest` together with versioned platform tags, e.g. `macosx_14_0_arm64`,
 to select the wheels that need a newer OS version. A `*` matcher has no upper
-version limit, so with `newest` it selects the wheel for the newest version
+version limit, so with `latest` it selects the wheel for the newest version
 that is published, which may not work on the target.
 
 For example, the `numpy` and `scipy` wheels for `macosx_14_0_arm64` use the
@@ -911,14 +911,14 @@ Accelerate framework, whereas the older ones bundle OpenBLAS:
 pip.default(
     platform = "osx_aarch64",
     whl_platform_tags = ["macosx_14_0_universal2", "macosx_14_0_arm64"],
-    whl_platform_version_preference = "newest",
+    whl_platform_version_preference = "latest",
 )
 ```
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
 """,
-        values = ["", "newest", "oldest"],
+        values = ["", "latest", "mvs"],
     ),
 } | AUTH_ATTRS
 

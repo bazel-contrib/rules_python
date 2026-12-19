@@ -91,7 +91,7 @@ def _match(env, got, *want_filenames):
 def _select_whl(
         whls,
         whl_platform_tags,
-        whl_platform_version_preference = "oldest",
+        whl_platform_version_preference = "mvs",
         debug = False,
         **kwargs):
     return select_whl(
@@ -730,8 +730,8 @@ def _test_platform_version_preference(env):
         "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl",
     ]
     for preference, want in {
-        "newest": "pkg-0.0.1-py3-none-musllinux_1_2_x86_64.whl",
-        "oldest": "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl",
+        "latest": "pkg-0.0.1-py3-none-musllinux_1_2_x86_64.whl",
+        "mvs": "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl",
     }.items():
         got = _select_whl(
             whls = whls,
@@ -755,8 +755,8 @@ def _test_platform_version_preference_macos(env):
     ]
     for preference, want in {
         # The version is still an upper limit, so macOS 15 is not selected.
-        "newest": "numpy-2.5.5-cp314-cp314-macosx_14_0_arm64.whl",
-        "oldest": "numpy-2.5.5-cp314-cp314-macosx_11_0_arm64.whl",
+        "latest": "numpy-2.5.5-cp314-cp314-macosx_14_0_arm64.whl",
+        "mvs": "numpy-2.5.5-cp314-cp314-macosx_11_0_arm64.whl",
     }.items():
         got = _select_whl(
             whls = whls,
@@ -771,7 +771,7 @@ def _test_platform_version_preference_macos(env):
     got = _select_whl(
         whls = whls[:2],
         whl_platform_tags = ["macosx_*_universal2", "macosx_14_0_arm64"],
-        whl_platform_version_preference = "newest",
+        whl_platform_version_preference = "latest",
         whl_abi_tags = ["none", "abi3", "cp314"],
         python_version = "3.14",
     )

@@ -395,7 +395,7 @@ def _test_build_pipstar_platform(env):
             marker = "",
             whl_abi_tags = ["none", "abi3", "cp{major}{minor}"],
             whl_platform_tags = ["any"],
-            whl_platform_version_preference = "oldest",
+            whl_platform_version_preference = "mvs",
         ),
     } | {
         name: _plat(**values)
@@ -415,7 +415,7 @@ def _test_build_platform_version_preference(env):
                     _default(
                         platform = "osx_aarch64",
                         whl_platform_tags = whl_platform_tags,
-                        whl_platform_version_preference = "newest",
+                        whl_platform_version_preference = "latest",
                     ),
                 ],
             ),
@@ -424,7 +424,7 @@ def _test_build_platform_version_preference(env):
     config.platforms().contains_at_least({
         "osx_aarch64": _plat(**(default_platforms()["osx_aarch64"] | {
             "whl_platform_tags": whl_platform_tags,
-            "whl_platform_version_preference": "newest",
+            "whl_platform_version_preference": "latest",
         })),
     })
 

@@ -10,7 +10,7 @@ def platform(
         marker = "",
         whl_abi_tags = [],
         whl_platform_tags = [],
-        whl_platform_version_preference = "oldest"):
+        whl_platform_version_preference = "mvs"):
     """A platform structure for using internally.
 
     Args:
@@ -26,7 +26,7 @@ def platform(
         whl_abi_tags: {type}`list[str]` A list of values for matching abi tags.
         whl_platform_tags: {type}`list[str]` A list of values for matching platform tags.
         whl_platform_version_preference: {type}`str` which compatible platform
-            version to prefer, `oldest` or `newest`.
+            version to prefer, `mvs` (the oldest) or `latest`.
 
     Returns:
         struct with the necessary values for pipstar implementation.
