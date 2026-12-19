@@ -270,7 +270,6 @@ _tests.append(_test_deps_targets)
 
 def _test_default_two_namespace_package_files(env):
     want = """\
-load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 
 package(default_visibility = ["//visibility:public"])
@@ -301,7 +300,6 @@ _tests.append(_test_default_two_namespace_package_files)
 
 def _test_action_install(env):
     want = """\
-load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 
 package(default_visibility = ["//visibility:public"])

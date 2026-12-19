@@ -733,8 +733,8 @@ bzl_library(
         "//python/private:rule_builders",
         "//python/private:toolchain_types",
         "//python/private:venv_runfiles",
-        "//python/private:version",
         "@bazel_skylib//lib:paths",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 

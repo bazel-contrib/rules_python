@@ -1,6 +1,7 @@
 """Rule for extracting and installing a Python wheel in a Bazel build action."""
 
 load("@bazel_skylib//lib:paths.bzl", "paths")
+load("@pypackaging.bzl", "pypackaging")
 load("//python/private:attr_builders.bzl", "attrb")
 load(
     "//python/private:attributes.bzl",
@@ -41,7 +42,6 @@ load(
     "TARGET_TOOLCHAIN_TYPE",
 )
 load("//python/private:venv_runfiles.bzl", "get_venv_symlinks")
-load("//python/private:version.bzl", "version")
 
 PY_WHEEL_LIBRARY_ATTRS = COMMON_ATTRS | WINDOWS_CONSTRAINTS_ATTRS | {
     "data_exclude": lambda: attrb.StringList(
@@ -148,7 +148,7 @@ def _get_package_and_version(extracted_files, tags):
         stem = dist_info_dir.removesuffix(".dist-info")
         package, _, version_str = stem.rpartition("-")
         if package and version_str:
-            return normalize_name(package), version.normalize(version_str)
+            return normalize_name(package), pypackaging.version.to_string(pypackaging.version.parse(version_str))
 
     package = None
     version_str = None
@@ -156,7 +156,7 @@ def _get_package_and_version(extracted_files, tags):
         if tag.startswith("pypi_name="):
             package = normalize_name(tag[len("pypi_name="):])
         elif tag.startswith("pypi_version="):
-            version_str = version.normalize(tag[len("pypi_version="):])
+            version_str = pypackaging.version.to_string(pypackaging.version.parse(tag[len("pypi_version="):]))
     return package, version_str
 
 def _resolve_invalidation_mode(ctx):
