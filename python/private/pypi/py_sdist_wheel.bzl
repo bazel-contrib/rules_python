@@ -3,6 +3,7 @@
 load("@pypackaging.bzl", "pypackaging")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//python/private:attr_builders.bzl", "attrb")
 load("//python/private:attributes.bzl", "REQUIRED_EXEC_GROUP_BUILDERS")
 load("//python/private:builders.bzl", "builders")
@@ -16,7 +17,6 @@ load(
     "//python/private:toolchain_types.bzl",
     "CC_TOOLCHAIN_TYPE",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
-    "PY_CC_TOOLCHAIN_TYPE",
     "TARGET_TOOLCHAIN_TYPE",
 )
 load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
@@ -159,6 +159,10 @@ set to `""` so build backends do not query host `pkg-config` files.
     ),
     "_platform_constraints": lambda: attrb.LabelKeyedStringDict(
         default = _PLATFORM_CONSTRAINTS,
+    ),
+    "_py_cc_headers": lambda: attrb.Label(
+        cfg = "exec",
+        default = Label("//python/cc:current_py_cc_headers"),
     ),
     "_sdist_wheel_builder_helpers": lambda: attrb.Label(
         allow_files = True,
@@ -340,20 +344,19 @@ def _cc_toolchain_args(ctx, cc_toolchain, args):
         transitive_inputs = [cc_toolchain.all_files, static_rt_libs],
     )
 
-def _py_cc_header_args(py_cc_toolchain, args):
-    """Populates builder args for Python C headers from `py_cc_toolchain`.
+def _py_cc_header_args(headers_cc_info, args):
+    """Populates builder args for host Python C headers.
 
     Collects `includes`, `system_includes` (populated by
     `cc_library(includes=...)` on Bazel 8), and `external_includes`.
 
     Args:
-        py_cc_toolchain: Resolved `PyCcToolchainInfo`.
+        headers_cc_info: `CcInfo` providing Python C headers.
         args: `ctx.actions.args()` builder to append include flags to.
 
     Returns:
         `depset[File]` of Python header files.
     """
-    headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
     comp_ctx = headers_cc_info.compilation_context
     include_depsets = [
         comp_ctx.includes,
@@ -385,8 +388,6 @@ def _py_sdist_wheel_impl(ctx):
 
     cc_tc_info = ctx.toolchains[CC_TOOLCHAIN_TYPE]
     cc_toolchain = cc_tc_info.cc if cc_tc_info else None
-    py_cc_tc_info = ctx.toolchains[PY_CC_TOOLCHAIN_TYPE]
-    py_cc_toolchain = py_cc_tc_info.py_cc_toolchain if py_cc_tc_info else None
 
     if not ctx.attr.distribution or not ctx.attr.version:
         parsed = pypackaging.utils.parse_sdist_filename(ctx.file.sdist.basename)
@@ -488,8 +489,13 @@ def _py_sdist_wheel_impl(ctx):
         cc_env = cc_result.env
         transitive_inputs.extend(cc_result.transitive_inputs)
 
-    if py_cc_toolchain and target_os != "windows":
-        transitive_inputs.append(_py_cc_header_args(py_cc_toolchain, args))
+    # Host Python C headers (include/python3.x/Python.h, pyconfig.h).
+    # Resolved in the exec configuration so cross-platform pure-Python builds
+    # do not require a target-platform C++ toolchain just to analyze py_cc_toolchain.
+    if CcInfo in ctx.attr._py_cc_headers and target_os != "windows":
+        transitive_inputs.append(
+            _py_cc_header_args(ctx.attr._py_cc_headers[CcInfo], args),
+        )
 
     helper_files = (
         ctx.files._sdist_wheel_builder_helpers if PyInterpreterProgramInfo in ctx.attr.builder else []
@@ -553,8 +559,9 @@ compiling C/C++ extensions. Bazel C/C++ toolchain integration is not yet
 supported on Windows (Windows builds continue to use the host compiler). Set
 `use_default_shell_env = False` to disable inheriting the host shell
 environment for fully hermetic builds (note that coreutils are not provided on
-`PATH` in this mode). The default builder only supports building wheels
-compatible with the host platform.
+`PATH` in this mode). Cross-platform builds (`exec != target`) are supported
+for platform-independent pure-Python wheels (`*-none-any.whl`);
+platform-specific wheels require building on a matching host platform.
 :::
 
 :::{warning}
@@ -578,6 +585,5 @@ toolchain (e.g. `--remote_instance_name`) or
         ruleb.ToolchainType(TARGET_TOOLCHAIN_TYPE, mandatory = False),
         ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = True),
         ruleb.ToolchainType(CC_TOOLCHAIN_TYPE, mandatory = False),
-        ruleb.ToolchainType(PY_CC_TOOLCHAIN_TYPE, mandatory = False),
     ],
 ).build()

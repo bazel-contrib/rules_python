@@ -3,6 +3,7 @@ load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
 load("//python/private/pypi:py_sdist_wheel.bzl", "py_sdist_wheel")  # buildifier: disable=bzl-visibility
+load(":cross_platform.bzl", "cross_platform_filegroup")
 load(":py_sdist_wheel_bzl_tests.bzl", "py_sdist_wheel_bzl_test_suite")
 
 py_sdist_wheel_bzl_test_suite(
@@ -63,6 +64,49 @@ filegroup(
     name = "sdist_demo_whldir_fg",
     srcs = [":sdist_demo-0.5.0.whldir"],
     output_group = "whldir",
+)
+
+platform(
+    name = "macos_aarch64_platform",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+platform(
+    name = "linux_aarch64_platform",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+py_sdist_wheel(
+    name = "sdist_demo_cross-0.5.0.whldir",
+    build_deps = [
+        ":classic_bdep",
+        ":custom_build_helper",
+        ":custom_shadow_dep",
+    ],
+    pre_build_patch_strips = [1],
+    pre_build_patches = ["pre_build.patch"],
+    sdist = ":gen_demo_sdist",
+)
+
+filegroup(
+    name = "sdist_demo_cross_whldir_fg",
+    srcs = [":sdist_demo_cross-0.5.0.whldir"],
+    output_group = "whldir",
+)
+
+cross_platform_filegroup(
+    name = "sdist_demo_cross_whldir",
+    target = ":sdist_demo_cross_whldir_fg",
+    target_platform = select({
+        "@platforms//os:linux": ":macos_aarch64_platform",
+        "//conditions:default": ":linux_aarch64_platform",
+    }),
 )
 
 whl_filegroup(
@@ -153,9 +197,13 @@ pytest_test(
         ":sdist_demo-0.5.0.whldir",
         ":sdist_demo_bare_a",
         ":sdist_demo_bare_b",
+        ":sdist_demo_cross_whldir",
         ":sdist_demo_whl_fg",
         ":sdist_demo_whldir_fg",
     ],
+    env = {
+        "CROSS_WHLDIR": "$(rootpath :sdist_demo_cross_whldir)",
+    },
     deps = [
         ":make_test_sdist_lib",
         "//python/private/pypi:sdist_wheel_builder_lib",
