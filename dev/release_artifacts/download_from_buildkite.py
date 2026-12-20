@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Downloads the cross-built release artifacts of a commit from Buildkite.
 
-The release artifacts job of dev/buildkite/pipeline.py cross-builds them in the
+The release artifacts job of .buildkite/pipeline.py cross-builds them in the
 bazel-contrib organization's shared Buildkite pipeline and uploads them as
 artifacts of the job; see cross_build.sh. The pipeline is public, so its build
 data and artifacts can be read without a Buildkite token.
@@ -31,13 +31,13 @@ import urllib.request
 from pathlib import Path
 
 _BUILDKITE = "https://buildkite.com"
-# The bazel-contrib pipeline that runs dev/buildkite/pipeline.py.
+# The bazel-contrib pipeline that runs .buildkite/pipeline.py.
 _PIPELINE = "bazel-contrib/rules-python"
 _GITHUB_STATUSES = (
     "https://api.github.com/repos/bazel-contrib/rules_python/commits/{}/statuses"
 )
 _BUILD_URL = re.compile(rf"^{_BUILDKITE}/{_PIPELINE}/builds/(\d+)$")
-# The key of the job in dev/buildkite/pipeline.py.
+# The key of the job in .buildkite/pipeline.py.
 _JOB_KEY = "release-artifacts"
 _RELEASE_BRANCH = re.compile(r"^(main|release/\d+\.\d+)$")
 

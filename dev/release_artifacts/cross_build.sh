@@ -5,7 +5,7 @@
 # The release workflow downloads them from there; see
 # download_from_buildkite.py.
 #
-# The release artifacts job of dev/buildkite/pipeline.py runs it. Outside
+# The release artifacts job of .buildkite/pipeline.py runs it. Outside
 # Buildkite, it only builds, checks and copies the files.
 #
 # Usage: dev/release_artifacts/cross_build.sh [BAZEL_ARGS...]

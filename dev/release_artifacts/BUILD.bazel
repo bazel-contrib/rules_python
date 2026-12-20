@@ -61,7 +61,7 @@ cross_compiled_files(
 # i686-pc-windows-msvc, cross-built from Linux x86_64 in one build, with gnullvm
 # instead of MSVC for Windows, and also for s390x glibc; see
 # dev/platforms/cross. Needs
-# --config=release_cross. The release artifacts job of dev/buildkite/pipeline.py
+# --config=release_cross. The release artifacts job of .buildkite/pipeline.py
 # builds it with cross_build.sh. hermetic-llvm has no 32-bit Windows target, so
 # the release workflow still builds i686-pc-windows-msvc on Windows.
 cross_compiled_files(

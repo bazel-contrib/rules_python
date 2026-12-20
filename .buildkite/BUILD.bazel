@@ -1,0 +1,11 @@
+load("//python:py_library.bzl", "py_library")
+
+# The generator of the bazel-contrib Buildkite pipeline. Buildkite runs it from
+# this path; the tests are in //dev/buildkite.
+py_library(
+    name = "pipeline",
+    testonly = True,
+    srcs = ["pipeline.py"],
+    imports = ["."],
+    visibility = ["//dev/buildkite:__pkg__"],
+)

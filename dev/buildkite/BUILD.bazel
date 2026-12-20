@@ -2,14 +2,14 @@ load("//python:pytest_test.bzl", "pytest_test")
 
 pytest_test(
     name = "pipeline_test",
-    srcs = [
-        "pipeline.py",
-        "pipeline_test.py",
+    srcs = ["pipeline_test.py"],
+    data = [
+        "//.bazelci:presubmit_yml",
+        "//dev/release_artifacts:cross_build.sh",
     ],
-    data = ["//dev/release_artifacts:cross_build.sh"],
-    imports = ["."],
     target_compatible_with = select({
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }),
+    deps = ["//.buildkite:pipeline"],
 )
