@@ -107,18 +107,25 @@ def test_count_configurations():
 
 
 def test_count_extension_repos():
-    lock = {
-        "moduleExtensions": {
-            "@@rules_python+//tests/pypi/graph_harness:extension.bzl%bench": {
-                "general": {"generatedRepoSpecs": {"a": {}, "b": {}}},
-            },
-            "@@other+//:ext.bzl%ext": {
-                "general": {"generatedRepoSpecs": {"c": {}}},
-            },
-        },
-    }
+    stdout = "\n".join(
+        [
+            "## @@rules_python+//tests/pypi/graph_harness:extension.bzl%bench:",
+            "",
+            "Fetched repositories:",
+            "  - bench_dev (imported by <root>)",
+            "  - bench_dev_a",
+            "  - bench_dev_b",
+            "",
+            "## Usage in <root> from /ws/MODULE.bazel:12",
+            'bench.parse(hub_name="bench_dev")',
+            "use_repo(",
+            "  bench,",
+            '  "bench_dev",',
+            ")",
+        ]
+    )
 
-    assert collect.count_extension_repos(lock) == 2
+    assert collect.count_extension_repos(stdout) == 3
 
 
 def test_tree_size(tmp_path):

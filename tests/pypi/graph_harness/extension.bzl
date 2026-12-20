@@ -7,6 +7,10 @@ downloaded and the hubs can be loaded and analyzed quickly.
 
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load(
+    "//python/private:text_util.bzl",  # buildifier: disable=bzl-visibility
+    "render",
+)
+load(
     "//python/private/pypi:extension.bzl",  # buildifier: disable=bzl-visibility
     "PIP_TAG_CLASSES",
     "hub_repository_args",
@@ -18,43 +22,25 @@ load(
 )
 
 # The targets of a whl repository that the hub aliases point to, see
-# `pkg_aliases`. The `srcs` target is a `py_library`, see `_DUMMY_WHL_BUILD`.
+# `pkg_aliases`. The `srcs` target is a `py_library`, see `_dummy_whl_build`.
 _WHL_TARGETS = [
+    # keep-sorted start
     "data",
     "dist_info",
     "extracted_whl_files",
     "whl",
     "whl_file",
+    # keep-sorted end
 ]
 
-_DUMMY_WHL_BUILD = """\
+_DUMMY_WHL_BUILD_HEADER = """\
 # A dummy whl repository of the uv.lock hub benchmarks, see
 # //tests/pypi/graph_harness/bench:README.md.
 
 load("{py_library}", "py_library")
-
-[
-    filegroup(
-        name = name,
-        visibility = ["//visibility:public"],
-    )
-    for name in {targets}
-]
-
-# The file is named after the repository, so that the sources of the whl
-# repositories differ.
-py_library(
-    name = "srcs",
-    srcs = ["{repo}.py"],
-    visibility = ["//visibility:public"],
-)
-
-alias(
-    name = "pkg",
-    actual = ":srcs",
-    visibility = ["//visibility:public"],
-)
 """
+
+_PUBLIC = ["//visibility:public"]
 
 _DUMMY_WHL_PY = """\
 # The source of a dummy whl repository of the uv.lock hub benchmarks, see
@@ -62,12 +48,35 @@ _DUMMY_WHL_PY = """\
 # wheel: {filename}
 """
 
-def _dummy_whl_library_impl(rctx):
-    rctx.file("BUILD.bazel", _DUMMY_WHL_BUILD.format(
+def _dummy_whl_build(repo):
+    """Return the BUILD.bazel of a dummy whl repository."""
+    parts = [_DUMMY_WHL_BUILD_HEADER.format(
         py_library = str(Label("//python:py_library.bzl")),
-        repo = rctx.attr.repo,
-        targets = repr(_WHL_TARGETS),
+    )]
+    for name in _WHL_TARGETS:
+        parts.append(render.call(
+            "filegroup",
+            name = render.str(name),
+            visibility = render.list(_PUBLIC),
+        ))
+
+    # The file is named after the repository, so that the sources of the whl
+    # repositories differ.
+    parts.append(render.call(
+        "py_library",
+        name = render.str("srcs"),
+        srcs = render.list([repo + ".py"]),
+        visibility = render.list(_PUBLIC),
     ))
+    parts.append(render.alias(
+        name = "pkg",
+        actual = render.str(":srcs"),
+        visibility = _PUBLIC,
+    ))
+    return "\n\n".join(parts) + "\n"
+
+def _dummy_whl_library_impl(rctx):
+    rctx.file("BUILD.bazel", _dummy_whl_build(rctx.attr.repo))
     rctx.file(
         rctx.attr.repo + ".py",
         _DUMMY_WHL_PY.format(filename = rctx.attr.filename),
@@ -101,11 +110,16 @@ def _create_hubs(module_ctx):
     return mods
 
 def _bench_impl(module_ctx):
-    _create_hubs(module_ctx)
+    mods = _create_hubs(module_ctx)
 
-    # Not reproducible, so that the lockfile of the nested workspace of the
-    # benchmark lists the repositories that the extension creates.
-    return None
+    # Like the `pip` extension, so that the lockfile of the nested workspace
+    # is the same as with `pip`.
+    if mods.facts:
+        return module_ctx.extension_metadata(
+            reproducible = True,
+            facts = mods.facts,
+        )
+    return module_ctx.extension_metadata(reproducible = True)
 
 bench = module_extension(
     _bench_impl,

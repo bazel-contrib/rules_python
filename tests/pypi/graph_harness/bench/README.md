@@ -61,6 +61,7 @@ with a `local_path_override`. Then the action runs the bazelisk binary of
 4. `bazel build --nobuild @bench_<fixture>//...`: the analysis of the hub.
 5. `bazel query --max_computation_steps=1 @bench_<fixture>//...`: each hub
    package fails to load with the number of its Starlark steps.
+6. `bazel mod show_extension`: the repositories that the extension creates.
 
 Each command has a timeout of 30 minutes, so that a hung fetch fails the
 action.
@@ -74,8 +75,9 @@ bazelisk. The nested server has a heap of 1 GiB, see `collect.py`.
 ## Metrics
 
 The exact metrics are the same on each run with the same Bazel version and
-host platform: the repositories that the extension creates (from the
-`MODULE.bazel.lock` of the workspace) and that each step fetches, the files
+host platform: the repositories that the extension creates (from `bazel
+mod show_extension`, because the extension is reproducible like `pip`, so
+the lockfile does not list them) and that each step fetches, the files
 and bytes of the hub repository, the hub packages, targets and their
 Starlark steps, the targets that the analysis configures and the number of
 configurations. The noisy metrics depend on the machine: the wall time of

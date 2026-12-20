@@ -176,14 +176,17 @@ def count_configurations(stdout):
     return count
 
 
-def count_extension_repos(lock):
-    """Count the repositories of the bench extension in a MODULE.bazel.lock."""
+def count_extension_repos(stdout):
+    """Count the repositories that `bazel mod show_extension` lists.
+
+    They are the `  - <repo>` lines before the usages of the extension.
+    """
     count = 0
-    for extension_id, factors in lock.get("moduleExtensions", {}).items():
-        if extension_id != _EXTENSION_ID:
-            continue
-        for value in factors.values():
-            count += len(value.get("generatedRepoSpecs", {}))
+    for line in stdout.splitlines():
+        if line.startswith("## Usage"):
+            break
+        if line.startswith("  - "):
+            count += 1
     return count
 
 
@@ -273,16 +276,12 @@ def _measure_extension(bazel, hub):
         dict[str, int | float]: the metrics of the extension.
     """
     _, profile = bazel.profiled("query", "@{}//:BUILD.bazel".format(hub))
-    lock_file = os.path.join(bazel.workspace, "MODULE.bazel.lock")
-    with open(lock_file) as f:
-        repos = count_extension_repos(json.load(f))
     return {
         "extension_ms": profile.durations_ms.get(
             "evaluate module extension: " + _EXTENSION_ID, 0.0
         ),
         "extension_peak_mb": profile.peak_mb,
         "repos_fetched_extension": len(profile.fetched),
-        "extension_repos": repos,
         "heap_after_extension_mb": _heap_mb(bazel),
     }
 
@@ -331,7 +330,8 @@ def _measure_analysis(bazel, hub):
 def _measure_steps(bazel, hub):
     """Measure the Starlark steps of the hub BUILD files.
 
-    It runs last, because the flag makes the packages fail to load.
+    It runs after the other steps, because the flag makes the packages fail
+    to load.
 
     Returns:
         dict[str, int]: the metrics of the steps.
@@ -351,6 +351,20 @@ def _measure_steps(bazel, hub):
     }
 
 
+def _measure_repos(bazel):
+    """Count the repositories that the extension creates.
+
+    The extension is reproducible like `pip`, so the lockfile does not list
+    them. It runs last, because `bazel mod` fetches and loads the
+    repositories that the other steps measure.
+
+    Returns:
+        dict[str, int]: the metrics of the repositories.
+    """
+    result = bazel.run("mod", "show_extension", _EXTENSION_LABEL + "%bench")
+    return {"extension_repos": count_extension_repos(result.stdout)}
+
+
 def _measure(bazel, fixture):
     """Measure the hub of a fixture with the steps of README.md.
 
@@ -363,6 +377,7 @@ def _measure(bazel, fixture):
     metrics.update(_measure_loading(bazel, hub))
     metrics.update(_measure_analysis(bazel, hub))
     metrics.update(_measure_steps(bazel, hub))
+    metrics.update(_measure_repos(bazel))
     for key, value in metrics.items():
         if isinstance(value, float):
             metrics[key] = round(value, 1)
