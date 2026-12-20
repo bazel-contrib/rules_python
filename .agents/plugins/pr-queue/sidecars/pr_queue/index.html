@@ -570,6 +570,14 @@
       <div class="toolbar-actions">
         <span id="cache-note" class="cache-note"></span>
         <button id="filters-btn" type="button" class="subtle">Filters</button>
+        <button
+          id="restart-btn"
+          type="button"
+          class="subtle"
+          title="Terminate the server so the supervisor restarts it"
+        >
+          Restart
+        </button>
         <button id="refresh-btn" type="button" class="primary">↻ Refresh</button>
       </div>
     </header>
@@ -821,6 +829,7 @@
         config: null,
         queue: null,
         loading: false,
+        restarting: false,
         launchingPr: null,
         reviewOptions: {},
         lookupSeq: 0,
@@ -837,6 +846,7 @@
         serverPill: document.getElementById("server-pill"),
         cacheNote: document.getElementById("cache-note"),
         filtersBtn: document.getElementById("filters-btn"),
+        restartBtn: document.getElementById("restart-btn"),
         refreshBtn: document.getElementById("refresh-btn"),
         lookupInput: document.getElementById("lookup-input"),
         lookupBtn: document.getElementById("lookup-btn"),
@@ -1680,8 +1690,42 @@
           state.loading = false;
           state.refreshRetryState = null;
           renderRefreshRetryStatus(refresh);
-          el.refreshBtn.disabled = false;
+          el.refreshBtn.disabled = state.restarting;
           el.refreshBtn.textContent = "↻ Refresh";
+        }
+      }
+
+      async function restartServer() {
+        if (state.restarting) return;
+        const previousPid = state.serverPid;
+        state.restarting = true;
+        el.restartBtn.disabled = true;
+        el.restartBtn.textContent = "Restarting...";
+        el.refreshBtn.disabled = true;
+        showError("");
+        showStatus("Stopping server for restart...");
+        try {
+          const res = await apiFetch("api/restart", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+            // Restart only returns a short loopback JSON ack before exiting.
+            timeoutMs: 10000,
+          });
+          const pid = asSafeInt(res.server_pid) || previousPid;
+          showStatus(
+            pid > 0
+              ? `Server (PID ${pid}) is terminating for restart. Click Refresh once it is back.`
+              : "Server is terminating for restart. Click Refresh once it is back."
+          );
+        } catch (err) {
+          showStatus("");
+          showError(`Failed to restart server: ${err.message}`);
+        } finally {
+          state.restarting = false;
+          el.restartBtn.disabled = false;
+          el.restartBtn.textContent = "Restart";
+          el.refreshBtn.disabled = state.loading;
         }
       }
 
@@ -2039,6 +2083,7 @@
         }
       });
 
+      el.restartBtn.addEventListener("click", restartServer);
       el.refreshBtn.addEventListener("click", () => loadQueue(true));
       el.lookupBtn.addEventListener("click", runLookup);
       el.lookupInput.addEventListener("keydown", (evt) => {

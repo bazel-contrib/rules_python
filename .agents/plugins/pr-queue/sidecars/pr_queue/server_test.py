@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import io
 import json
 import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Awaitable, Callable, Sequence
@@ -1838,6 +1840,8 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("reviewOptionKey", html_body)
                 self.assertIn("data-review-key", html_body)
                 self.assertIn("were not applied", html_body)
+                self.assertIn('id="restart-btn"', html_body)
+                self.assertIn("api/restart", html_body)
                 self.assertIn("<script nonce=", html_body)
                 self.assertIn("<style nonce=", html_body)
                 self.assertNotIn("insertAdjacentHTML", html_body)
@@ -2931,6 +2935,234 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
             truncated = server._truncate_retry_error(long_err)
             self.assertEqual(len(truncated), server._RETRY_ERROR_MAX_CHARS)
             self.assertTrue(truncated.endswith("..."))
+
+    async def test_restart_endpoint_enforces_auth_and_triggers_once(self) -> None:
+        mock_token = "mock-sidecar-restart-check"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            svc = _make_service(root, store)
+            close_started = asyncio.Event()
+            close_calls = 0
+
+            async def drain_client_tasks() -> None:
+                while httpd._client_tasks:
+                    await asyncio.gather(
+                        *list(httpd._client_tasks), return_exceptions=True
+                    )
+                await asyncio.sleep(0)
+
+            httpd = server.PrQueueHttpServer(
+                ("127.0.0.1", 0),
+                svc,
+                html_path=_SIDECAR_DIR / "index.html",
+                token=mock_token,
+                preload_candidates=(),
+            )
+            port = await httpd.start()
+            orig_close_impl = httpd._close_impl
+
+            async def fake_close_impl() -> None:
+                nonlocal close_calls
+                close_calls += 1
+                close_started.set()
+
+            try:
+                status_get, _ = await _http_get(
+                    port, "/api/restart", header_token=mock_token
+                )
+                self.assertEqual(status_get, 404)
+
+                status_no_tok, _ = await _http_post(port, "/api/restart", {})
+                self.assertEqual(status_no_tok, 403)
+
+                invalid_posts = (
+                    ("Sec-Fetch-Site: cross-site\r\n", "application/json", "{}", 403),
+                    ("", "text/plain", "{}", 415),
+                    ("", "application/json", "[]", 400),
+                )
+                for extra_hdr, content_type, body, expected_status in invalid_posts:
+                    raw_req = (
+                        f"POST /api/restart HTTP/1.1\r\n"
+                        f"Host: 127.0.0.1:{port}\r\n"
+                        f"X-Sidecar-Token: {mock_token}\r\n"
+                        f"{extra_hdr}"
+                        f"Content-Type: {content_type}\r\n"
+                        f"Content-Length: {len(body)}\r\n"
+                        f"Connection: close\r\n\r\n{body}"
+                    ).encode("ascii")
+                    status_code, _hdr, _body = await _send_raw_http(port, raw_req)
+                    self.assertEqual(status_code, expected_status)
+                await drain_client_tasks()
+                self.assertEqual(close_calls, 0)
+                self.assertFalse(httpd._restart_scheduled)
+                self.assertIsNone(httpd._close_task)
+
+                with mock.patch.object(
+                    httpd, "_close_impl", side_effect=fake_close_impl
+                ):
+                    status_ok, raw_body = await _http_post(
+                        port, "/api/restart", {}, header_token=mock_token
+                    )
+                    self.assertEqual(status_ok, 200)
+                    payload = json.loads(raw_body.decode("utf-8"))
+                    self.assertTrue(payload["ok"])
+                    self.assertTrue(payload["restarting"])
+                    self.assertEqual(payload["server_pid"], os.getpid())
+                    # Bound wait for loopback response close + call_soon shutdown.
+                    await asyncio.wait_for(close_started.wait(), timeout=2.0)
+                    self.assertEqual(close_calls, 1)
+
+                    # Repeated restart requests reuse the single shutdown.
+                    status_again, _ = await _http_post(
+                        port, "/api/restart", {}, header_token=mock_token
+                    )
+                    self.assertEqual(status_again, 200)
+                    await drain_client_tasks()
+                    self.assertEqual(close_calls, 1)
+            finally:
+                httpd._close_task = None
+                await orig_close_impl()
+
+    async def test_close_shares_inflight_shutdown_and_cancels_queued_restart(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            svc = _make_service(root, store)
+            httpd = server.PrQueueHttpServer(
+                ("127.0.0.1", 0),
+                svc,
+                html_path=_SIDECAR_DIR / "index.html",
+                token="",
+                preload_candidates=(),
+                allow_unauthenticated=True,
+            )
+            await httpd.start()
+            orig_close_impl = httpd._close_impl
+            entered = asyncio.Event()
+            release = asyncio.Event()
+            calls = 0
+
+            async def gated_close_impl() -> None:
+                nonlocal calls
+                calls += 1
+                entered.set()
+                await release.wait()
+                await orig_close_impl()
+
+            try:
+                with mock.patch.object(
+                    httpd, "_close_impl", side_effect=gated_close_impl
+                ):
+                    c1 = asyncio.create_task(httpd.close())
+                    c2 = asyncio.create_task(httpd.close())
+                    # Queue after c1 so close() enters before the handle fires.
+                    httpd._schedule_restart()
+                    queued_handle = httpd._restart_handle
+                    assert queued_handle is not None  # type assert
+                    # Wait for the single shared shutdown task to start.
+                    await asyncio.wait_for(entered.wait(), timeout=2.0)
+                    self.assertTrue(queued_handle.cancelled())
+                    self.assertIsNone(httpd._restart_handle)
+                    await asyncio.sleep(0)
+                    self.assertFalse(c1.done())
+                    self.assertFalse(c2.done())
+                    self.assertEqual(calls, 1)
+                    release.set()
+                    # Both concurrent callers wait until shutdown completes.
+                    await asyncio.wait_for(asyncio.gather(c1, c2), timeout=2.0)
+                    self.assertEqual(calls, 1)
+            finally:
+                release.set()
+                if httpd._server is not None:
+                    await orig_close_impl()
+
+    async def test_restart_endpoint_closes_serve_forever_with_idle_client(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            svc = _make_service(root, store)
+            httpd = server.PrQueueHttpServer(
+                ("127.0.0.1", 0),
+                svc,
+                html_path=_SIDECAR_DIR / "index.html",
+                token="",
+                preload_candidates=(),
+                allow_unauthenticated=True,
+            )
+            port = await httpd.start()
+            serve_task = asyncio.create_task(httpd.serve_forever())
+            _idle_reader, idle_writer = await asyncio.open_connection("127.0.0.1", port)
+            try:
+                status, raw_body = await _http_post(port, "/api/restart", {})
+                self.assertEqual(status, 200)
+                self.assertTrue(json.loads(raw_body.decode("utf-8"))["restarting"])
+                # Bound wait so regression deadlocking on idle client fails fast.
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(serve_task, timeout=2.0)
+            finally:
+                idle_writer.close()
+                with contextlib.suppress(OSError):
+                    await idle_writer.wait_closed()
+                if not serve_task.done():
+                    serve_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await serve_task
+                await httpd.close()
+
+    async def test_restart_endpoint_terminates_server_process(self) -> None:
+        mock_token = "mock-sidecar-process-check"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": str(root / "home"),
+                "ANTIGRAVITY_APP_DATA_DIR": str(root / "app"),
+                "PR_QUEUE_DATA_DIR": str(root / "state"),
+                "ANTIGRAVITY_SIDECAR_UI_TOKEN": mock_token,
+            }
+            # Invoke `server.py` directly (matching `sidecar.json`, with no
+            # `py_binary` target in `BUILD.bazel`) to verify `async_main` exits 0.
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                str(Path(server.__file__).resolve()),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+            )
+            try:
+                assert proc.stdout is not None  # type assert
+                # Allow 5s for cold Python startup under sandboxed test load.
+                banner = (
+                    await asyncio.wait_for(proc.stdout.readline(), timeout=5.0)
+                ).decode("utf-8")
+                self.assertIn("http://127.0.0.1:", banner)
+                port = int(banner.rsplit(":", 1)[1].strip())
+
+                status, raw_body = await _http_post(
+                    port, "/api/restart", {}, header_token=mock_token
+                )
+                self.assertEqual(status, 200)
+                payload = json.loads(raw_body.decode("utf-8"))
+                self.assertTrue(payload["ok"])
+                self.assertTrue(payload["restarting"])
+                self.assertEqual(payload["server_pid"], proc.pid)
+
+                # Allow 5s for clean event-loop teardown and process exit.
+                returncode = await asyncio.wait_for(proc.wait(), timeout=5.0)
+                self.assertEqual(returncode, 0)
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
 
 
 if __name__ == "__main__":

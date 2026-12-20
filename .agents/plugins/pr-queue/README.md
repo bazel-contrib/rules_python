@@ -16,6 +16,8 @@ buttons to launch manual code reviews in isolated Git worktrees.
 - Fetches on demand without automatic reviews or background polling. Transient
   queue fetch timeouts and network errors retry with jittered exponential
   backoff, surfacing live retry attempt status in the panel while refreshing.
+- Clicking `Restart` in the header terminates the server cleanly so the IDE
+  supervisor restarts it; click `Refresh` once it is back.
 - Looking up a number shows live PR details (or detects asynchronously if a
   missing number is an issue), matching review chats, and launch actions.
 - Clicking a PR review button creates or updates a dedicated Git worktree at the
