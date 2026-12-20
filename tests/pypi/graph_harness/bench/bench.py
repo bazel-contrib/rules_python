@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Compare the uv.lock hub benchmarks of git refs, see README.md.
 
 Each ref is exported with `git archive` into `OUT/<commit>` and its metrics
@@ -9,6 +10,10 @@ measured before is not measured again. It prints the report of `report.py`.
 Usage:
 
     bench.py [--fixture=NAME]... [--flag=FLAG]... [--out=DIR] BASE [HEAD]
+
+It runs outside of Bazel, because it runs an outer Bazel in each export, and
+imports `collect.py` and `report.py` from its directory. The exports and
+their output bases are kept, see README.md.
 """
 
 import argparse
@@ -57,15 +62,14 @@ def _export(repo, commit, out):
 
 def _metrics(workspace, fixtures, flags):
     """Build the metrics in a workspace and return the merged result."""
-    if fixtures:
-        names = []
-        for fixture in fixtures:
-            names.append("metrics_" + fixture)
-    else:
-        names = ["metrics"]
+    names = []
     targets = []
-    for name in names:
-        targets.append("//{}:{}".format(_PACKAGE, name))
+    for fixture in fixtures:
+        names.append("metrics_" + fixture)
+        targets.append("//{}:metrics_{}".format(_PACKAGE, fixture))
+    if not fixtures:
+        names.append("metrics")
+        targets.append("//{}:metrics".format(_PACKAGE))
     bazel = ["bazel"]
     try:
         subprocess.run(
@@ -91,9 +95,17 @@ def _metrics(workspace, fixtures, flags):
     return collect.merge(results)
 
 
-def main():
+def _commit(repo, ref):
+    """Return the commit of a ref, which must not look like an option."""
+    if ref.startswith("-"):
+        sys.exit("Expected a git ref, got: " + ref)
+    return _git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("refs", nargs="+", help="the base and the head refs")
+    parser.add_argument("base", help="the base ref")
+    parser.add_argument("head", nargs="?", help="the head ref to compare")
     parser.add_argument(
         "--fixture",
         action="append",
@@ -111,16 +123,16 @@ def main():
         default=os.path.join(os.path.expanduser("~"), ".cache", "rules_python_bench"),
         help="the directory of the exports and of the results",
     )
-    args = parser.parse_args()
-    if len(args.refs) > 2:
-        parser.error("expected the base and at most one head ref")
+    args = parser.parse_args(argv)
 
     repo = _git(
         os.path.dirname(os.path.abspath(__file__)), "rev-parse", "--show-toplevel"
     )
     results = []
-    for ref in args.refs:
-        commit = _git(repo, "rev-parse", ref + "^{commit}")
+    for ref in [args.base, args.head]:
+        if not ref:
+            continue
+        commit = _commit(repo, ref)
         workspace = _export(repo, commit, args.out)
         result = _metrics(workspace, args.fixture, args.flag)
         with open(os.path.join(args.out, commit + ".json"), "w") as f:

@@ -85,14 +85,19 @@ each step.
 ## Comparing refs
 
 `bench.py` exports each ref with `git archive` into `<out>/<commit>`, builds
-the metrics there and prints the report:
+the metrics there and prints the report. It runs outside of Bazel, because
+it runs an outer Bazel in each export:
 
 ```
-python3 tests/pypi/graph_harness/bench/bench.py \
+./tests/pypi/graph_harness/bench/bench.py \
     --fixture=dev --fixture=synth \
     --flag=--disk_cache=$HOME/.cache/bazel/bench-disk-cache \
     main my-branch
 ```
+
+The exports and their output bases are kept, so that the next run of the
+same commit is fast. To remove them, remove the `bazel info output_base` of
+each export after `chmod -R u+w` on it, then remove `<out>`.
 
 ## CI with a remote cache
 
