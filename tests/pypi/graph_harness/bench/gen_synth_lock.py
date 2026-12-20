@@ -3,9 +3,14 @@
 The lock is written to the standard output. It has N packages with extras,
 cycles between the extras of a package, cycles of three packages and packages
 forked per platform, see README.md.
+
+Usage:
+
+    gen_synth_lock.py [--forks-list-both] N > uv.lock
 """
 
 import argparse
+import dataclasses
 import random
 import sys
 
@@ -15,6 +20,9 @@ _LINUX = "sys_platform == 'linux'"
 _OTHER = "sys_platform != 'linux'"
 _FORKS = (("1.0", _LINUX), ("2.0", _OTHER))
 
+# A `(dep, extra, marker)` dependency of a package or of its extra.
+_Edge = tuple[str, str | None, str | None]
+
 
 def _dep_lines(name, forked, extra, marker, fork, forks_list_both):
     """Return the dependency lines on a package, two for a forked package.
@@ -22,10 +30,14 @@ def _dep_lines(name, forked, extra, marker, fork, forks_list_both):
     Inside a fork, uv lists only the version of the same fork, unless
     `forks_list_both` is set.
     """
-    ex = ', extra = ["{}"]'.format(extra) if extra else ""
+    extra_field = ""
+    if extra:
+        extra_field = ', extra = ["{}"]'.format(extra)
     if name not in forked:
-        mk = ', marker = "{}"'.format(marker) if marker else ""
-        return ['{{ name = "{}"{}{} }}'.format(name, ex, mk)]
+        marker_field = ""
+        if marker:
+            marker_field = ', marker = "{}"'.format(marker)
+        return ['{{ name = "{}"{}{} }}'.format(name, extra_field, marker_field)]
 
     if forks_list_both:
         fork = None
@@ -34,51 +46,106 @@ def _dep_lines(name, forked, extra, marker, fork, forks_list_both):
         if fork and fork_marker != fork:
             continue
         if fork:
-            m = marker
+            dep_marker = marker
         elif marker:
-            m = "{} and {}".format(marker, fork_marker)
+            dep_marker = "{} and {}".format(marker, fork_marker)
         else:
-            m = fork_marker
-        mk = ', marker = "{}"'.format(m) if m else ""
+            dep_marker = fork_marker
+        marker_field = ""
+        if dep_marker:
+            marker_field = ', marker = "{}"'.format(dep_marker)
         lines.append(
             '{{ name = "{}", version = "{}", {}{}{} }}'.format(
-                name, version, _REGISTRY, ex, mk
+                name, version, _REGISTRY, extra_field, marker_field
             )
         )
     return lines
 
 
-def generate(n, forks_list_both):
-    """Return the text of a lock with `n` packages."""
-    rnd = random.Random(42)
+def _graph(n):
+    """Return the random dependency graph of `n` packages."""
+    rng = random.Random(42)
     names = ["p{:04d}".format(i) for i in range(n)]
-    forked = set(names[5::10])
-    with_extras = set(names[::3])
-    deps = {}
-    optional = {}
-    for i, p in enumerate(names):
+    graph = _Graph(
+        names=names,
+        forked=set(names[5::10]),
+        with_extras=set(names[::3]),
+    )
+    for i, name in enumerate(names):
         later = names[i + 1 :]
-        d = []
-        for q in rnd.sample(later, min(3, len(later))):
-            marker = "sys_platform == 'win32'" if rnd.random() < 0.2 else None
-            d.append((q, None, marker))
+        deps: list[_Edge] = []
+        for dep in rng.sample(later, min(3, len(later))):
+            marker = None
+            if rng.random() < 0.2:
+                marker = "sys_platform == 'win32'"
+            deps.append((dep, None, marker))
         if i % 25 == 2:
             # A cycle of three packages.
-            d.append((names[i - 2], None, None))
-        if p in with_extras:
-            d.append((p, "e0", None))
-            tables = {}
-            for e in ("e0", "e1", "e2"):
-                tables[e] = []
-                for q in rnd.sample(later, min(2, len(later))):
-                    tables[e].append((q, None, None))
+            deps.append((names[i - 2], None, None))
+        if name in graph.with_extras:
+            deps.append((name, "e0", None))
+            extras: dict[str, list[_Edge]] = {}
+            for extra in ("e0", "e1", "e2"):
+                extras[extra] = []
+                for dep in rng.sample(later, min(2, len(later))):
+                    extras[extra].append((dep, None, None))
             # A cycle between the extras of the package.
-            tables["e1"].append((p, "e2", None))
-            tables["e2"].append((p, "e1", None))
-            tables["all"] = [(p, "e1", None), (p, "e2", None)]
-            optional[p] = tables
-        deps[p] = d
+            extras["e1"].append((name, "e2", None))
+            extras["e2"].append((name, "e1", None))
+            extras["all"] = [(name, "e1", None), (name, "e2", None)]
+            graph.optional[name] = extras
+        graph.deps[name] = deps
+    return graph
 
+
+def _edge_lines(graph, edges, fork, forks_list_both):
+    """Return the dependency lines of the edges of a package in a fork."""
+    lines = []
+    for dep, extra, marker in edges:
+        lines.extend(
+            _dep_lines(dep, graph.forked, extra, marker, fork, forks_list_both)
+        )
+    return lines
+
+
+def _package_lines(graph, name, version, fork, forks_list_both):
+    """Return the lines of a `[[package]]` table and its extras."""
+    out = [
+        "[[package]]",
+        'name = "{}"'.format(name),
+        'version = "{}"'.format(version),
+        _REGISTRY,
+    ]
+    if fork:
+        out.append('resolution-markers = ["{}"]'.format(fork))
+    lines = _edge_lines(graph, graph.deps[name], fork, forks_list_both)
+    if lines:
+        out.append("dependencies = [")
+        for line in lines:
+            out.append("    {},".format(line))
+        out.append("]")
+    out.append(
+        'wheels = [{{ url = "https://example.org/{}-{}-py3-none-any.whl", hash = "{}" }}]'.format(
+            name, version, _HASH
+        )
+    )
+    out.append("")
+    if name not in graph.optional:
+        return out
+    out.append("[package.optional-dependencies]")
+    for extra in sorted(graph.optional[name]):
+        out.append("{} = [".format(extra))
+        edges = graph.optional[name][extra]
+        for line in _edge_lines(graph, edges, fork, forks_list_both):
+            out.append("    {},".format(line))
+        out.append("]")
+    out.append("")
+    return out
+
+
+def generate(n, forks_list_both):
+    """Return the text of a lock with `n` packages."""
+    graph = _graph(n)
     out = [
         "# A synthetic lock of the hub graph benchmarks, see gen_synth_lock.py.",
         "version = 1",
@@ -90,60 +157,44 @@ def generate(n, forks_list_both):
         "]",
         "",
     ]
-
-    def lines_of(edges, fork):
-        lines = []
-        for q, e, m in edges:
-            lines.extend(_dep_lines(q, forked, e, m, fork, forks_list_both))
-        return lines
-
-    def package(p, version, fork):
-        out.append("[[package]]")
-        out.append('name = "{}"'.format(p))
-        out.append('version = "{}"'.format(version))
-        out.append(_REGISTRY)
-        if fork:
-            out.append('resolution-markers = ["{}"]'.format(fork))
-        lines = lines_of(deps[p], fork)
-        if lines:
-            out.append("dependencies = [")
-            for line in lines:
-                out.append("    {},".format(line))
-            out.append("]")
-        out.append(
-            'wheels = [{{ url = "https://example.org/{}-{}-py3-none-any.whl", hash = "{}" }}]'.format(
-                p, version, _HASH
-            )
-        )
-        out.append("")
-        if p not in optional:
-            return
-        out.append("[package.optional-dependencies]")
-        for e in sorted(optional[p]):
-            out.append("{} = [".format(e))
-            for line in lines_of(optional[p][e], fork):
-                out.append("    {},".format(line))
-            out.append("]")
-        out.append("")
-
-    for p in names:
-        if p in forked:
+    for name in graph.names:
+        if name in graph.forked:
             for version, fork in _FORKS:
-                package(p, version, fork)
+                out += _package_lines(graph, name, version, fork, forks_list_both)
         else:
-            package(p, "1.0", None)
+            out += _package_lines(graph, name, "1.0", None, forks_list_both)
 
     out.append("[[package]]")
     out.append('name = "root"')
     out.append('version = "0.0.0"')
     out.append('source = { virtual = "." }')
     out.append("dependencies = [")
-    for p in names:
-        e = "all" if p in with_extras else None
-        for line in _dep_lines(p, forked, e, None, None, False):
+    for name in graph.names:
+        extra = None
+        if name in graph.with_extras:
+            extra = "all"
+        for line in _dep_lines(name, graph.forked, extra, None, None, False):
             out.append("    {},".format(line))
     out.append("]")
     return "\n".join(out) + "\n"
+
+
+@dataclasses.dataclass
+class _Graph:
+    """The dependency graph of the synthetic packages."""
+
+    # The names of the packages, in the order of the lock.
+    names: list[str]
+    # The packages with a version per fork.
+    forked: set[str]
+    # The packages with extras.
+    with_extras: set[str]
+    # The `(dep, extra, marker)` dependencies of each package.
+    deps: dict[str, list[_Edge]] = dataclasses.field(default_factory=dict)
+    # The `(dep, extra, marker)` dependencies of each extra of each package.
+    optional: dict[str, dict[str, list[_Edge]]] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 def main():
