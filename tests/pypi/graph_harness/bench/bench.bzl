@@ -12,6 +12,15 @@ _ENV = {
     # keep-sorted end
 }
 
+# The light fixtures that CI measures, see README.md.
+_CI_FIXTURES = [
+    # keep-sorted start
+    "dev",
+    "examples_bzlmod",
+    "sphinxdocs",
+    # keep-sorted end
+]
+
 # dict[str fixture, Label uv.lock]: the uv.lock file of each fixture, see
 # README.md.
 _FIXTURES = {
@@ -38,45 +47,18 @@ _SYNTH = {
     # keep-sorted end
 }
 
-# The file that `git archive` writes the version of the commit into, see
-# //:.gitattributes.
-_VERSIONED_FILE = "python/features.bzl"
-
 def _resource_set(_os, _inputs):
     # Limit the concurrency on small hosts, so that the nested servers do not
     # run out of memory. A nested server has a heap of 1 GiB, see collect.py.
     return {"cpu": 8, "memory": 2048}
-
-def _without_version(ctx, file):
-    """Reset the version that `git archive` writes into a file.
-
-    Then a commit has the same cache key in a git checkout and in an export.
-    """
-    out = ctx.actions.declare_file(ctx.label.name + "/" + file.short_path)
-    ctx.actions.run_shell(
-        inputs = [file],
-        outputs = [out],
-        command = (
-            "sed -E 's/^_VERSION_PRIVATE = .*/_VERSION_PRIVATE = \"\"/' " +
-            "\"$1\" > \"$2\""
-        ),
-        arguments = [file.path, out.path],
-        mnemonic = "BenchWithoutVersion",
-    )
-    return out
 
 def _bench_metrics_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".json")
 
     # The `<exec path>\t<path in the copy>` lines of the files to copy.
     copies = []
-    srcs = []
     for file in ctx.files._srcs:
-        dest = file.short_path
-        if dest == _VERSIONED_FILE:
-            file = _without_version(ctx, file)
-        srcs.append(file)
-        copies.append("{}\t{}".format(file.path, dest))
+        copies.append("{}\t{}".format(file.path, file.short_path))
     files_list = ctx.actions.declare_file(ctx.label.name + ".files")
     ctx.actions.write(files_list, "\n".join(copies) + "\n")
 
@@ -93,7 +75,7 @@ def _bench_metrics_impl(ctx):
         executable = ctx.executable._collect,
         arguments = [args],
         env = _ENV,
-        inputs = srcs + [
+        inputs = ctx.files._srcs + [
             ctx.file.uv_lock,
             ctx.file._bazelversion,
             files_list,
@@ -199,8 +181,9 @@ def bench_metrics_targets(name):
     """Define the targets of the benchmarks of all fixtures.
 
     They are a genrule per synthetic lock, a `bench_metrics` target
-    `metrics_<fixture>` per fixture and a `bench_metrics_merge` target of
-    all fixtures. All of them are `manual`.
+    `metrics_<fixture>` per fixture, a `bench_metrics_merge` target `name`
+    of all fixtures and `<name>_ci` of the light fixtures that CI measures.
+    All of them are `manual`.
 
     Args:
         name: {type}`str` the name of the merged metrics target.
@@ -228,5 +211,14 @@ def bench_metrics_targets(name):
     bench_metrics_merge(
         name = name,
         srcs = metrics,
+        tags = ["manual"],
+    )
+
+    ci_metrics = []
+    for fixture in _CI_FIXTURES:
+        ci_metrics.append(":metrics_" + fixture)
+    bench_metrics_merge(
+        name = name + "_ci",
+        srcs = ci_metrics,
         tags = ["manual"],
     )

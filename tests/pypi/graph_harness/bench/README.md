@@ -39,8 +39,8 @@ bazel run //tests/pypi/graph_harness/bench:report -- \
 ```
 
 `:metrics_<fixture>` writes the metrics of a fixture as
-`metrics_<fixture>.json` and `:metrics` merges all fixtures into
-`metrics.json`. `:report` prints the metrics of one file as a markdown table
+`metrics_<fixture>.json`, `:metrics` merges all fixtures into
+`metrics.json` and `:metrics_ci` merges the fixtures that CI measures. `:report` prints the metrics of one file as a markdown table
 per fixture. With two files, base and head, it prints the base, the head and
 their difference for each metric, and how many of the exact metrics are
 unchanged.
@@ -84,40 +84,36 @@ configurations. The noisy metrics depend on the machine: the wall time of
 each step, the peak memory of the extension and the retained heap after
 each step.
 
-## Comparing refs
+## Comparing branches
 
-`bench.py` exports each ref with `git archive` into `<out>/<commit>`, builds
-the metrics there and prints the report. It runs outside of Bazel, because
-it runs an outer Bazel in each export:
+The baselines come from CI: on each push to `main` that can change the
+metrics, `.github/workflows/pypi_bench.yaml` builds `:metrics_ci`, the
+metrics of the light fixtures `dev`, `examples_bzlmod` and `sphinxdocs`,
+and uploads them as the artifact `pypi-bench-metrics-<commit>` for 90
+days. On a pull request, it builds the metrics of the head, downloads the
+artifact of the merge base with `main`, or of the nearest older commit of
+`main` that has one, and writes the report to the job summary.
+`pypi_bench_comment.yaml` then posts it as one comment on the pull
+request, which it updates on each run.
+
+Locally, build the metrics on each branch, copy them aside and compare
+them:
 
 ```
-./tests/pypi/graph_harness/bench/bench.py \
-    --fixture=dev --fixture=synth \
-    --flag=--disk_cache=$HOME/.cache/bazel/bench-disk-cache \
-    main my-branch
+git checkout main
+bazel build //tests/pypi/graph_harness/bench:metrics_dev
+cp bazel-bin/tests/pypi/graph_harness/bench/metrics_dev.json /tmp/base.json
+git checkout my-branch
+bazel build //tests/pypi/graph_harness/bench:metrics_dev
+bazel run //tests/pypi/graph_harness/bench:report -- /tmp/base.json \
+    $PWD/bazel-bin/tests/pypi/graph_harness/bench/metrics_dev.json
 ```
 
-The exports and their output bases are kept, so that the next run of the
-same commit is fast. To remove them, remove the `bazel info output_base` of
-each export after `chmod -R u+w` on it, then remove `<out>`.
-
-## CI with a remote cache
-
-The metrics are cached by the content of the declared inputs, so the cache
-key does not depend on the path of the workspace. `git archive` writes the
-version of the commit into `python/features.bzl` (see `.gitattributes`); the
-rule resets it, so that a checkout and an export of a commit have the same
-key. A CI setup could be:
-
-* On main: `bazel build --remote_upload_local_results
-  //tests/pypi/graph_harness/bench:metrics`.
-* On a PR: export the merge base with `git archive` into a temporary
-  directory and build `:metrics` there, which is a cache hit for a commit of
-  main that was measured, then build `:metrics` of the head and run `:report`
-  with both files.
-
-The environment of the action is fixed, so the shell environment, e.g.
-`PATH`, is not a part of the cache key. Both need the same host platform,
-because the bazelisk binary and the tools are built for it. The state of the
-registry is not a part of the cache key either, so the cached metrics of a
-commit can be stale after the registry changes, e.g. after a yanked version.
+The metrics are cached by the content of the declared inputs, so building
+them again for a commit that was measured is a cache hit with a disk or
+remote cache. The environment of the action is fixed, so the shell
+environment, e.g. `PATH`, is not a part of the cache key. The base and the
+head need the same host platform, because the bazelisk binary and the tools
+are built for it. The state of the registry is not a part of the cache key
+either, so the cached metrics of a commit can be stale after the registry
+changes, e.g. after a yanked version.
