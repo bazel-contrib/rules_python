@@ -6,15 +6,19 @@ finds the metrics artifact of the merge base of the pull request with its
 base branch, or of the nearest older first-parent commit that has one,
 uploaded by a successful `push` run of `pypi_bench.yaml` on main, renders the report with `//tests/pypi/graph_harness/bench:report` and
 writes it to the job summary and to `<out-dir>/report.md`, together with the
-pull request number in `<out-dir>/pr_number.txt` for
-`pypi_bench_comment.py`.
+pull request number in `<out-dir>/pr_number.txt`, the status of the exact
+metrics in `<out-dir>/status.txt` and the baseline commit, if any, in
+`<out-dir>/baseline.txt` for `pypi_bench_comment.py`. The status is
+`unchanged` if each fixture of the head and the baseline has the same exact
+metrics, `changed` if not and `no-baseline` without a baseline.
 
 Usage:
 
     pypi_bench_report.py --head=metrics.json --out-dir=DIR
 
 The `--head` file is the `metrics.json` of `:metrics_ci`. The details of
-the pull request come from `$GITHUB_EVENT_PATH`.
+the pull request come from `$GITHUB_EVENT_PATH`. The repository root must be
+on `PYTHONPATH`, for `report.py` of the benchmarks.
 """
 
 import argparse
@@ -24,6 +28,8 @@ import os
 import subprocess
 import zipfile
 from pathlib import Path
+
+from tests.pypi.graph_harness.bench.report import EXACT
 
 # The prefix of the artifact name of the metrics of a commit of main, see
 # pypi_bench.yaml.
@@ -106,6 +112,11 @@ def _download_metrics(repo: str, artifact_id: int) -> bytes:
     return metrics
 
 
+def _read_json(path: Path) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def _render(paths: list[Path]) -> str:
     """Returns the markdown of `:report` for the metrics files."""
     args = []
@@ -161,6 +172,18 @@ def _header(candidates: list[str], baseline: str | None) -> str:
     ).format(baseline, candidates.index(baseline), candidates[0])
 
 
+def _exact_status(base: dict, head: dict) -> str:
+    """Returns `unchanged` if the fixtures have the same exact metrics."""
+    if sorted(base["fixtures"]) != sorted(head["fixtures"]):
+        return "changed"
+    for name, base_metrics in base["fixtures"].items():
+        head_metrics = head["fixtures"][name]
+        for key, _ in EXACT:
+            if base_metrics.get(key) != head_metrics.get(key):
+                return "changed"
+    return "unchanged"
+
+
 def write_report(head: Path, out_dir: Path) -> None:
     """Writes the report of the pull request of `$GITHUB_EVENT_PATH`."""
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
@@ -173,14 +196,18 @@ def write_report(head: Path, out_dir: Path) -> None:
     baseline = _baseline(repo, candidates, base)
     if baseline is None:
         paths = [head]
+        status = "no-baseline"
     else:
         paths = [base, head]
+        status = _exact_status(_read_json(base), _read_json(head))
+        (out_dir / "baseline.txt").write_text(baseline + "\n", encoding="utf-8")
     report = _header(candidates, baseline) + "\n\n" + _render(paths)
 
     (out_dir / "report.md").write_text(report, encoding="utf-8")
     (out_dir / "pr_number.txt").write_text(
         "{}\n".format(pull_request["number"]), encoding="utf-8"
     )
+    (out_dir / "status.txt").write_text(status + "\n", encoding="utf-8")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
         f.write(report)
 

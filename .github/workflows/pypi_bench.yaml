@@ -88,6 +88,8 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
+          # For the exact metrics of tests/pypi/graph_harness/bench/report.py.
+          PYTHONPATH: ${{ github.workspace }}
         run: ./.github/workflows/pypi_bench_report.py --head=bench-out/metrics.json --out-dir=bench-report
 
       # pypi_bench_comment.yaml posts it, so that it works for forks.
@@ -96,7 +98,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: pypi-bench-report
+          # baseline.txt is missing without a baseline.
           path: |
+            bench-report/baseline.txt
             bench-report/pr_number.txt
             bench-report/report.md
+            bench-report/status.txt
           retention-days: 7

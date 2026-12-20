@@ -139,6 +139,15 @@ def _mock_render(mocker):
     return mocker.patch("pypi_bench_report._render", side_effect=render)
 
 
+def _write_head(env, metrics=None):
+    """Writes the metrics of the head and returns their path."""
+    if metrics is None:
+        metrics = {"bazel": "9", "fixtures": {}}
+    path = env.root / "head.json"
+    path.write_text(json.dumps(metrics))
+    return path
+
+
 def _branch(env, main_commits):
     """Returns the main commits and the head of a branch from the last one."""
     commits = []
@@ -157,7 +166,7 @@ def test_merge_base_baseline(env, mocker):
     _set_event(env, head, base)
     _mock_gh(mocker, {commits[-1]: {"bazel": "9", "fixtures": {}}})
     render = _mock_render(mocker)
-    head_metrics = env.root / "head.json"
+    head_metrics = _write_head(env)
 
     write_report(head_metrics, env.root / "out")
 
@@ -180,7 +189,7 @@ def test_older_baseline(env, mocker):
     _mock_gh(mocker, {commits[0]: {"bazel": "9", "fixtures": {}}})
     _mock_render(mocker)
 
-    write_report(env.root / "head.json", env.root / "out")
+    write_report(_write_head(env), env.root / "out")
 
     report = (env.root / "out" / "report.md").read_text()
     assert report.startswith(
@@ -196,7 +205,7 @@ def test_no_baseline(env, mocker):
     _mock_gh(mocker, {})
     _mock_render(mocker)
 
-    write_report(env.root / "head.json", env.root / "out")
+    write_report(_write_head(env), env.root / "out")
 
     report = (env.root / "out" / "report.md").read_text()
     assert report == (
@@ -212,7 +221,7 @@ def test_the_search_is_bounded(env, mocker):
     gh_api = _mock_gh(mocker, {commits[0]: {"bazel": "9", "fixtures": {}}})
     _mock_render(mocker)
 
-    write_report(env.root / "head.json", env.root / "out")
+    write_report(_write_head(env), env.root / "out")
 
     assert gh_api.call_count == MAX_BASELINE_COMMITS
     report = (env.root / "out" / "report.md").read_text()
@@ -254,7 +263,7 @@ def test_skips_an_unverified_or_broken_baseline(
     )
     _mock_render(mocker)
 
-    write_report(env.root / "head.json", env.root / "out")
+    write_report(_write_head(env), env.root / "out")
 
     report = (env.root / "out" / "report.md").read_text()
     assert report.startswith("Baseline: `{}`, 1 commits before".format(commits[0]))
@@ -262,3 +271,65 @@ def test_skips_an_unverified_or_broken_baseline(
         "bazel": "older",
         "fixtures": {},
     }
+
+
+def _fixtures(**fixtures):
+    return {"bazel": "9", "fixtures": fixtures}
+
+
+def _read_status(env):
+    return (env.root / "out" / "status.txt").read_text()
+
+
+@pytest.mark.parametrize(
+    "base,head,status",
+    [
+        # Only the noisy metrics differ.
+        (
+            _fixtures(dev={"hub_targets": 5, "analysis_ms": 1.0}),
+            _fixtures(dev={"hub_targets": 5, "analysis_ms": 2.0}),
+            "unchanged\n",
+        ),
+        (
+            _fixtures(dev={"hub_targets": 5}),
+            _fixtures(dev={"hub_targets": 6}),
+            "changed\n",
+        ),
+        # A metric that only one side has.
+        (
+            _fixtures(dev={"hub_targets": 5}),
+            _fixtures(dev={"hub_targets": 5, "hub_files": 1}),
+            "changed\n",
+        ),
+        # The fixture sets differ.
+        (
+            _fixtures(dev={"hub_targets": 5}),
+            _fixtures(dev={"hub_targets": 5}, other={}),
+            "changed\n",
+        ),
+    ],
+)
+def test_status(env, mocker, base, head, status):
+    commits, head_commit = _branch(env, 1)
+    _set_event(env, head_commit, commits[-1])
+    _mock_gh(mocker, {commits[-1]: base})
+    _mock_render(mocker)
+
+    write_report(_write_head(env, head), env.root / "out")
+
+    assert _read_status(env) == status
+    assert (env.root / "out" / "baseline.txt").read_text() == commits[-1] + "\n"
+    # The summary is always written.
+    assert env.summary.read_text().startswith("Baseline: the merge base")
+
+
+def test_status_without_a_baseline(env, mocker):
+    commits, head = _branch(env, 1)
+    _set_event(env, head, commits[-1])
+    _mock_gh(mocker, {})
+    _mock_render(mocker)
+
+    write_report(_write_head(env), env.root / "out")
+
+    assert _read_status(env) == "no-baseline\n"
+    assert not (env.root / "out" / "baseline.txt").exists()

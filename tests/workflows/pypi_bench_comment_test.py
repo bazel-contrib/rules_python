@@ -13,6 +13,7 @@ _HEAD = "a" * 40
 _FORK = "someone/rules_python"
 _BRANCH = "feature"
 _MARKER = "<!-- pypi-bench-report run_id=100 run_attempt=2 -->"
+_BASELINE = "0123456789abcdef0123456789abcdef01234567"
 
 
 @pytest.fixture(name="report_dir", autouse=True)
@@ -24,6 +25,8 @@ def fixture_report_dir(tmp_path, monkeypatch):
     report_dir.mkdir()
     (report_dir / "pr_number.txt").write_text("42\n")
     (report_dir / "report.md").write_text("| metric | value |\n")
+    (report_dir / "status.txt").write_text("changed\n")
+    (report_dir / "baseline.txt").write_text(_BASELINE + "\n")
     return report_dir
 
 
@@ -196,6 +199,79 @@ def test_rejects_a_pr_that_is_not_the_one_of_the_run(report_dir, mocker, open_pr
     assert gh.writes == []
 
 
+def test_creates_the_comment_without_a_baseline(report_dir, mocker):
+    (report_dir / "status.txt").write_text("no-baseline\n")
+    (report_dir / "baseline.txt").unlink()
+    gh = _FakeGh()
+    mocker.patch("pypi_bench_comment._gh_api", side_effect=gh)
+
+    post_report(report_dir)
+
+    assert gh.writes[0][:2] == ("POST", "repos/{}/issues/42/comments".format(_REPO))
+
+
+def test_unchanged_without_a_comment_does_not_comment(report_dir, mocker):
+    (report_dir / "status.txt").write_text("unchanged\n")
+    gh = _FakeGh()
+    mocker.patch("pypi_bench_comment._gh_api", side_effect=gh)
+
+    post_report(report_dir)
+
+    assert gh.writes == []
+
+
+def test_unchanged_updates_the_comment_of_an_older_run(report_dir, mocker):
+    (report_dir / "status.txt").write_text("unchanged\n")
+    gh = _FakeGh(comments="7\t<!-- pypi-bench-report run_id=99 run_attempt=1 -->\n")
+    mocker.patch("pypi_bench_comment._gh_api", side_effect=gh)
+
+    post_report(report_dir)
+
+    assert gh.writes == [
+        (
+            "PATCH",
+            "repos/{}/issues/comments/7".format(_REPO),
+            _MARKER
+            + "\nThe exact metrics are now unchanged against main's `0123456`.\n",
+        )
+    ]
+
+
+def test_unchanged_keeps_the_comment_of_a_newer_run(report_dir, mocker):
+    (report_dir / "status.txt").write_text("unchanged\n")
+    gh = _FakeGh(comments="7\t<!-- pypi-bench-report run_id=101 run_attempt=1 -->\n")
+    mocker.patch("pypi_bench_comment._gh_api", side_effect=gh)
+
+    post_report(report_dir)
+
+    assert gh.writes == []
+
+
+@pytest.mark.parametrize(
+    "status", ["", "same", "unchanged\nchanged", "changed; rm", "Unchanged"]
+)
+def test_rejects_a_bad_status(report_dir, mocker, status):
+    (report_dir / "status.txt").write_text(status)
+    gh = mocker.patch("pypi_bench_comment._gh_api")
+
+    with pytest.raises(SystemExit):
+        post_report(report_dir)
+
+    gh.assert_not_called()
+
+
+@pytest.mark.parametrize("baseline", ["", "abc", "g" * 40, "A" * 40, "a" * 41])
+def test_rejects_a_bad_baseline_when_unchanged(report_dir, mocker, baseline):
+    (report_dir / "status.txt").write_text("unchanged\n")
+    (report_dir / "baseline.txt").write_text(baseline)
+    gh = mocker.patch("pypi_bench_comment._gh_api")
+
+    with pytest.raises(SystemExit):
+        post_report(report_dir)
+
+    gh.assert_not_called()
+
+
 def _workflow(name):
     rf = runfiles.CreateOrRaise()
     path = rf.root() / "rules_python/.github/workflows" / name
@@ -232,3 +308,13 @@ def test_bench_workflow_cannot_write():
     assert workflow["permissions"] == {"actions": "read", "contents": "read"}
     for job in workflow["jobs"].values():
         assert "permissions" not in job
+
+
+def test_bench_workflow_uploads_the_status():
+    workflow = _workflow("pypi_bench.yaml")
+    paths = []
+    for step in workflow["jobs"]["metrics"]["steps"]:
+        if step.get("name") == "Upload the report":
+            paths = step["with"]["path"].splitlines()
+    assert "bench-report/status.txt" in paths
+    assert "bench-report/baseline.txt" in paths

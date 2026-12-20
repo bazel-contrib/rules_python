@@ -192,6 +192,7 @@ py_library(
     srcs = ["//.github/workflows:pypi_bench_report.py"],
     imports = ["../../.github/workflows"],
     target_compatible_with = NOT_WINDOWS,
+    deps = ["//tests/pypi/graph_harness/bench:report_lib"],
 )
 
 pytest_test(

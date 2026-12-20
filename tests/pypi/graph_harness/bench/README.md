@@ -94,7 +94,9 @@ days. On a pull request, it builds the metrics of the head, downloads the
 artifact of the merge base with `main`, or of the nearest older commit of
 `main` that has one, and writes the report to the job summary.
 `pypi_bench_comment.yaml` then posts it as one comment on the pull
-request, which it updates on each run.
+request, which it updates on each run. If the exact metrics of each
+fixture equal the baseline, it posts no comment and only updates an
+existing one to say so.
 
 Locally, build the metrics on each branch, copy them aside and compare
 them:

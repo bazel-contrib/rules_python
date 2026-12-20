@@ -14,7 +14,7 @@ import sys
 
 # The metrics that are the same on each run with the same Bazel version, and
 # their labels, in the order of the report.
-_EXACT = [
+EXACT = [
     ("extension_repos", "repos the extension creates"),
     ("repos_fetched_extension", "repos fetched by the extension"),
     ("hub_files", "hub files"),
@@ -110,7 +110,7 @@ def _diff_table(rows, base, head):
 
 def _fixture(name, results):
     lines = ["## " + name, ""]
-    exact = _present(_EXACT, results)
+    exact = _present(EXACT, results)
     noisy = _present(_NOISY, results)
 
     if len(results) == 1:

@@ -34,6 +34,8 @@ py_binary(
 py_library(
     name = "report_lib",
     srcs = ["report.py"],
+    # pypi_bench_report.py compares the exact metrics.
+    visibility = ["//tests/workflows:__pkg__"],
 )
 
 py_binary(

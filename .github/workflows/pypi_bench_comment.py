@@ -10,12 +10,18 @@ cap, and it is posted as markdown without mentions or the marker of the
 comment. The marker has the id and the attempt of the run, so that the report
 of an older run does not replace the one of a newer run.
 
+If the status of the report is `unchanged`, the exact metrics equal the ones
+of the baseline, so no comment is created; a comment of an older run is
+replaced by a line that says so, so that it does not show a stale
+difference.
+
 Usage:
 
     pypi_bench_comment.py --report-dir=DIR
 
-`DIR` has the `report.md` and `pr_number.txt` files of
-`pypi_bench_report.py`. The run comes from `$GITHUB_EVENT_PATH`.
+`DIR` has the `report.md`, `pr_number.txt`, `status.txt` and, with a
+baseline, `baseline.txt` files of `pypi_bench_report.py`. The run comes from
+`$GITHUB_EVENT_PATH`.
 """
 
 import argparse
@@ -45,6 +51,22 @@ _BOT = "github-actions[bot]"
 
 _PR_NUMBER_RE = re.compile(r"[1-9][0-9]{0,9}")
 
+# The full commit of `baseline.txt`.
+_COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+
+# The statuses of `pypi_bench_report.py`.
+_STATUSES = [
+    # keep-sorted start
+    "changed",
+    "no-baseline",
+    "unchanged",
+    # keep-sorted end
+]
+
+# The comment that replaces the report of an older run if the exact metrics
+# are unchanged.
+_UNCHANGED_TEMPLATE = "The exact metrics are now unchanged against main's `{}`.\n"
+
 
 def _gh_api(*args: str) -> str:
     return subprocess.run(
@@ -67,6 +89,20 @@ def _read_report(path: Path) -> str:
             )
         )
     return path.read_bytes().decode("utf-8")
+
+
+def _read_status(path: Path) -> str:
+    text = path.read_text(encoding="utf-8").strip()
+    if text not in _STATUSES:
+        sys.exit("::error::Expected a status of {}, got {!r}".format(_STATUSES, text))
+    return text
+
+
+def _read_commit(path: Path) -> str:
+    text = path.read_text(encoding="utf-8").strip()
+    if not _COMMIT_RE.fullmatch(text):
+        sys.exit("::error::Expected a commit, got {!r}".format(text))
+    return text
 
 
 def _check_pr(repo: str, pr_number: int, workflow_run: dict) -> None:
@@ -131,10 +167,15 @@ def _find_comment(repo: str, pr_number: int) -> tuple[int, tuple[int, int]] | No
     return int(comment_id), (int(match.group(1)), int(match.group(2)))
 
 
-def _post(repo: str, pr_number: int, report: str, run: tuple[int, int]) -> None:
-    """Creates the comment or updates the one of an older run."""
+def _post(
+    repo: str, pr_number: int, report: str, run: tuple[int, int], create: bool
+) -> None:
+    """Updates the comment of an older run, or creates it if `create`."""
     body = _comment_body(report, _MARKER_TEMPLATE.format(*run))
     comment = _find_comment(repo, pr_number)
+    if comment is None and not create:
+        print("No comment: the exact metrics are unchanged")
+        return
     if comment is None:
         method = "POST"
         path = "repos/{}/issues/{}/comments".format(repo, pr_number)
@@ -163,10 +204,15 @@ def post_report(report_dir: Path) -> None:
     repo = os.environ["GITHUB_REPOSITORY"]
 
     pr_number = _read_pr_number(report_dir / "pr_number.txt")
-    report = _read_report(report_dir / "report.md")
+    status = _read_status(report_dir / "status.txt")
+    if status == "unchanged":
+        baseline = _read_commit(report_dir / "baseline.txt")
+        report = _UNCHANGED_TEMPLATE.format(baseline[:7])
+    else:
+        report = _read_report(report_dir / "report.md")
     _check_pr(repo, pr_number, workflow_run)
     run = (workflow_run["id"], workflow_run["run_attempt"])
-    _post(repo, pr_number, report, run)
+    _post(repo, pr_number, report, run, create=status != "unchanged")
 
 
 def _main() -> None:
