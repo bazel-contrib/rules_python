@@ -81,6 +81,19 @@ def test_executable_emits_json():
     ]
 
 
+def test_buildkite_stub_runs_the_generator():
+    # The pipeline bootstrap runs the stub from the checkout root.
+    result = subprocess.run(
+        [str(_ROOT / ".buildkite" / "pipeline.py")],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=_ROOT,
+    )
+
+    assert json.loads(result.stdout) == pipeline.pipeline()
+
+
 def test_tasks_match_presubmit(presubmit):
     # The ids of the tasks, which are indented by two spaces under `tasks:`.
     tasks = presubmit.split("\ntasks:\n", 1)[1]
@@ -141,21 +154,16 @@ def test_matrix_task_expands_over_platforms_and_bazel_versions():
         if job["key"].startswith("bcr_test-"):
             keys.append(job["key"])
 
-    # debian13 has no agents.
+    # Only ubuntu2204 has agents.
     assert keys == [
         "bcr_test-ubuntu2204-bazel-7",
         "bcr_test-ubuntu2204-bazel-8",
         "bcr_test-ubuntu2204-bazel-9",
-        "bcr_test-macos_arm64-bazel-7",
-        "bcr_test-macos_arm64-bazel-8",
-        "bcr_test-macos_arm64-bazel-9",
-        "bcr_test-windows-bazel-7",
-        "bcr_test-windows-bazel-8",
-        "bcr_test-windows-bazel-9",
     ]
-    job = _job("bcr_test-windows-bazel-9")
-    assert job["label"] == "BCR: Bazel 9.x (windows)"
-    assert job["agents"] == {"queue": "windows"}
+    assert "bcr_test-windows-bazel-9" in pipeline.skipped_tasks()
+    job = _job("bcr_test-ubuntu2204-bazel-9")
+    assert job["label"] == "BCR: Bazel 9.x (ubuntu2204)"
+    assert "agents" not in job
     assert job["env"] == {"USE_BAZEL_VERSION": "9.x"}
     assert job["command"] == (
         "set -euo pipefail\n"
@@ -181,7 +189,7 @@ def test_soft_fail_and_targets_after_separator():
 
 
 def test_shell_commands_run_before_bazel():
-    job = _job("integration_test_compile_pip_requirements_macos")
+    job = _job("integration_test_compile_pip_requirements_ubuntu")
 
     assert job["command"].split("\n")[:4] == [
         "set -euo pipefail",
@@ -192,18 +200,25 @@ def test_shell_commands_run_before_bazel():
 
 
 def test_windows_runs_batch_commands_instead_of_shell_commands():
-    job = _job("integration_test_bzlmod_windows_no_symlinks")
-    lines = job["command"].split("\n")
+    # The Windows tasks get no jobs until a windows queue exists, so this checks
+    # the commands that they would run.
+    tasks = pipeline.TASKS
+    command = pipeline._command(
+        "windows", tasks["integration_test_bzlmod_windows_no_symlinks"]
+    )
+    lines = str(command).split("\n")
 
     assert lines[2] == "cmd //c 'echo startup --nowindows_enable_symlinks >> .bazelrc'"
     assert lines[3].startswith("bazel build ")
-    assert (
-        "git diff"
-        not in _job("integration_test_compile_pip_requirements_windows")["command"]
+    compile_pip_requirements = pipeline._command(
+        "windows", tasks["integration_test_compile_pip_requirements_windows"]
     )
-    assert pipeline.skipped_tasks()[
-        "integration_compile_pip_requirements_test_from_external_repo_windows"
-    ] == ("no commands on windows")
+    assert "git diff" not in str(compile_pip_requirements)
+    from_external_repo = pipeline._command(
+        "windows",
+        tasks["integration_compile_pip_requirements_test_from_external_repo_windows"],
+    )
+    assert from_external_repo is None
 
 
 @pytest.mark.parametrize("exit_code", [0, 1, 3, 37])

@@ -1,7 +1,7 @@
 # Builds all deliverables for a release without publishing them:
 # - `//dev/release_artifacts:artifacts_for_release` for the platforms that
 #   python-build-standalone supports. The release artifacts job of
-#   .buildkite/pipeline.py cross-builds them from Linux on Buildkite; for
+#   dev/buildkite/pipeline.py cross-builds them from Linux on Buildkite; for
 #   releases, the download job downloads the files of the ref's commit from
 #   there; see dev/release_artifacts/download_from_buildkite.py.
 #   Only i686-pc-windows-msvc, which the hermetic toolchain doesn't target,
