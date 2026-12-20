@@ -1,0 +1,116 @@
+# uv.lock hub graph benchmarks
+
+A dev tool to measure the cost of the hubs of `pip.parse(uv_lock = ...)`:
+how many repositories, packages, targets and Starlark steps they need, and
+how long they take to create, load and analyze, e.g. to compare two
+branches. The metrics are the output of a Bazel action, so a remote cache
+keeps them like any other build output. The targets are `manual`, so
+`//...` does not build them.
+
+## Fixtures
+
+Each fixture is a hub `@bench_<fixture>`, created like the `pip` hubs by
+`../extension.bzl`, for Python 3.12 and four platforms. The extension uses
+the same code as `pip`, but each whl repository is a local repository with
+empty targets, so no wheel is downloaded.
+
+| Fixture | uv.lock |
+|---------|---------|
+| `dev` | `dev/uv.lock` |
+| `examples_bzlmod` | `examples/bzlmod/uv.lock` |
+| `sphinxdocs` | `sphinxdocs/dev/uv.lock` |
+| `lerobot`, `litellm`, `pydantic_ai` | `../cases/<fixture>/uv.lock` |
+| `synth` | `gen_synth_lock.py 1000` |
+| `synth_forks` | `gen_synth_lock.py 200 --forks-list-both` |
+
+The synthetic lock has extras on every third package, cycles between the
+extras of a package, a cycle of three packages every 25 packages and a
+package forked per platform every 10 packages. With `--forks-list-both`, the
+forks depend on both versions of the forked packages with contradictory
+markers, which uv does not write, but which stresses the markers of the hub
+graph.
+
+## Running
+
+```
+bazel build //tests/pypi/graph_harness/bench:metrics_dev
+bazel run //tests/pypi/graph_harness/bench:report -- \
+    $PWD/bazel-bin/tests/pypi/graph_harness/bench/metrics_dev.json
+```
+
+`:metrics_<fixture>` writes the metrics of a fixture as
+`metrics_<fixture>.json` and `:metrics` merges all fixtures into
+`metrics.json`. `:report` prints the metrics of one file as a markdown table
+per fixture. With two files, base and head, it prints the base, the head and
+their difference for each metric, and how many of the exact metrics are
+unchanged.
+
+The action (`collect.py`) copies its declared inputs into a temporary
+workspace next to its output: the `//:distribution` files of rules_python,
+the harness extension, `.bazelversion` and the uv.lock file. The workspace
+has a root module with the hub, which depends on the copy of rules_python
+with a `local_path_override`. Then the action runs the bazelisk binary of
+`@bazel_binaries_bazelisk`, which runs the Bazel of the copied
+`.bazelversion`, on a new server, with its own output root, `HOME` and
+`TMPDIR` and without rc files:
+
+1. `bazel query @bench_<fixture>//:BUILD.bazel`: the module extension.
+2. `bazel query @bench_<fixture>//...`: the loading of the hub packages.
+3. `bazel build --nobuild @bench_<fixture>//...`: the analysis of the hub,
+   after the analysis of a `py_library`, so that the toolchains are not a
+   part of it.
+4. `bazel query --max_computation_steps=1 @bench_<fixture>//...`: each hub
+   package fails to load with the number of its Starlark steps.
+
+The nested server shares the repository cache of Bazel's default output
+root, or `$BENCH_REPOSITORY_CACHE` if it is set with `--action_env`, and
+bazelisk shares the downloads of the user, or `$BENCH_BAZELISK_HOME`. The
+action runs locally without a sandbox, needs the network for the registry
+and for bazelisk, and its startup flags are in the `startup_flags` of
+`bench_metrics`, with a heap of 1 GiB.
+
+## Metrics
+
+The exact metrics are the same on each run with the same Bazel version and
+host platform: the repositories that the extension creates (from the
+`MODULE.bazel.lock` of the workspace) and that each step fetches, the files
+and bytes of the hub repository, the hub packages, targets and their
+Starlark steps, the targets that the analysis configures and the number of
+configurations. The noisy metrics depend on the machine: the wall time of
+each step, the peak memory of the extension and the retained heap after
+each step.
+
+A follow-up could add the allocations of each step with the Java allocation
+instrumenter, which needs its jar on the machine.
+
+## Comparing refs
+
+`bench.py` exports each ref with `git archive` into `<out>/<commit>`, builds
+the metrics there and prints the report:
+
+```
+python3 tests/pypi/graph_harness/bench/bench.py \
+    --fixture=dev --fixture=synth \
+    --flag=--disk_cache=$HOME/.cache/bazel/bench-disk-cache \
+    main my-branch
+```
+
+## CI with a remote cache
+
+The metrics are cached by the content of the declared inputs, so the cache
+key does not depend on the path of the workspace. `git archive` writes the
+version of the commit into `python/features.bzl` (see `.gitattributes`); the
+rule resets it, so that a checkout and an export of a commit have the same
+key. A CI setup could be:
+
+* On main: `bazel build --remote_upload_local_results
+  //tests/pypi/graph_harness/bench:metrics`.
+* On a PR: export the merge base with `git archive` into a temporary
+  directory and build `:metrics` there, which is a cache hit for a commit of
+  main that was measured, then build `:metrics` of the head and run `:report`
+  with both files.
+
+The environment of the action is fixed, so the shell environment, e.g.
+`PATH`, is not a part of the cache key. Both need the same host platform,
+because the bazelisk binary and the tools are built for it, and the same
+`BENCH_*` variables of `--action_env`, if any.
