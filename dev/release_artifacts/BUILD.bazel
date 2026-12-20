@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("//python:pytest_test.bzl", "pytest_test")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load(
     ":cc_toolchain_available_config_setting.bzl",
@@ -160,4 +161,13 @@ exports_files(
         "//dev/buildkite:__pkg__",
         "//tests/workflows:__pkg__",
     ],
+)
+
+pytest_test(
+    name = "binary_info_test",
+    srcs = [
+        "binary_info.py",
+        "binary_info_test.py",
+    ],
+    imports = ["."],
 )
