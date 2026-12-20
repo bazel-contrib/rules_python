@@ -12,6 +12,13 @@ on:
     types:
       - completed
 
+# One report of a branch at a time, so that the reports are posted in order.
+# A pending report is not canceled, pypi_bench_comment.py skips it if a newer
+# run has commented.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash

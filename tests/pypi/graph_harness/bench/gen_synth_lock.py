@@ -62,6 +62,14 @@ def _dep_lines(name, forked, extra, marker, fork, forks_list_both):
     return lines
 
 
+def _add_unconditional(deps, dep):
+    """Makes the dependency on a package, without an extra, unconditional."""
+    for edge in list(deps):
+        if edge[0] == dep and edge[1] is None:
+            deps.remove(edge)
+    deps.append((dep, None, None))
+
+
 def _graph(n):
     """Return the random dependency graph of `n` packages."""
     rng = random.Random(42)
@@ -80,8 +88,10 @@ def _graph(n):
                 marker = "sys_platform == 'win32'"
             deps.append((dep, None, marker))
         if i % 25 == 2:
-            # A cycle of three packages.
-            deps.append((names[i - 2], None, None))
+            # A cycle of three packages, a -> b -> c -> a.
+            _add_unconditional(graph.deps[names[i - 2]], names[i - 1])
+            _add_unconditional(graph.deps[names[i - 1]], name)
+            _add_unconditional(deps, names[i - 2])
         if name in graph.with_extras:
             deps.append((name, "e0", None))
             extras: dict[str, list[_Edge]] = {}

@@ -74,9 +74,20 @@ def _zip(metrics):
     return data.getvalue()
 
 
-def _mock_gh(mocker, artifacts):
-    """Mocks `gh api` with the metrics artifacts of each commit."""
+def _mock_gh(mocker, artifacts, artifact_runs=None, runs=None, zips=None):
+    """Mocks `gh api` with the metrics artifacts of each commit.
 
+    Args:
+        mocker: the `mocker` fixture.
+        artifacts: the metrics of the artifact of each commit.
+        artifact_runs: the overrides of the `workflow_run` of the artifact of
+            a commit.
+        runs: the overrides of the workflow run of the artifact of a commit.
+        zips: the overrides of the archive of the artifact of a commit.
+    """
+    artifact_runs = artifact_runs or {}
+    runs = runs or {}
+    zips = zips or {}
     ids = {}
     for commit in artifacts:
         ids[commit] = len(ids) + 1
@@ -87,11 +98,32 @@ def _mock_gh(mocker, artifacts):
             commit = path.rsplit("-", 1)[1]
             found = []
             if commit in ids:
-                found.append({"id": ids[commit], "expired": False})
+                workflow_run = {
+                    "id": 1000 + ids[commit],
+                    "head_sha": commit,
+                    "head_branch": "main",
+                }
+                workflow_run.update(artifact_runs.get(commit, {}))
+                found.append(
+                    {"id": ids[commit], "expired": False, "workflow_run": workflow_run}
+                )
             return json.dumps({"artifacts": found}).encode()
         for commit, artifact_id in ids.items():
             if path == "{}/{}/zip".format(prefix, artifact_id):
+                if commit in zips:
+                    return zips[commit]
                 return _zip(artifacts[commit])
+            if path == "repos/{}/actions/runs/{}".format(_REPO, 1000 + artifact_id):
+                run = {
+                    "id": 1000 + artifact_id,
+                    "event": "push",
+                    "conclusion": "success",
+                    "head_sha": commit,
+                    "head_branch": "main",
+                    "path": ".github/workflows/pypi_bench.yaml",
+                }
+                run.update(runs.get(commit, {}))
+                return json.dumps(run).encode()
         raise AssertionError("unexpected path: " + path)
 
     return mocker.patch("pypi_bench_report._gh_api", side_effect=gh_api)
@@ -185,3 +217,48 @@ def test_the_search_is_bounded(env, mocker):
     assert gh_api.call_count == MAX_BASELINE_COMMITS
     report = (env.root / "out" / "report.md").read_text()
     assert report.startswith("No baseline metrics in the 50 first-parent")
+
+
+@pytest.mark.parametrize(
+    "artifact_run,run,zip_data",
+    [
+        # A pull request run uploaded an artifact of the name.
+        ({}, {"event": "pull_request"}, None),
+        ({"head_branch": "feature"}, {}, None),
+        ({"head_sha": "b" * 40}, {}, None),
+        ({}, {"conclusion": "failure"}, None),
+        ({}, {"path": ".github/workflows/other.yaml"}, None),
+        ({}, {"head_sha": "b" * 40}, None),
+        # The download or the parsing fails.
+        ({}, {}, b"not a zip"),
+        ({}, {}, b"PK\x05\x06" + b"\x00" * 18),
+    ],
+)
+def test_skips_an_unverified_or_broken_baseline(
+    env, mocker, artifact_run, run, zip_data
+):
+    commits, head = _branch(env, 2)
+    _set_event(env, head, commits[-1])
+    zips = {}
+    if zip_data is not None:
+        zips[commits[-1]] = zip_data
+    _mock_gh(
+        mocker,
+        {
+            commits[0]: {"bazel": "older", "fixtures": {}},
+            commits[-1]: {"bazel": "merge base", "fixtures": {}},
+        },
+        artifact_runs={commits[-1]: artifact_run},
+        runs={commits[-1]: run},
+        zips=zips,
+    )
+    _mock_render(mocker)
+
+    write_report(env.root / "head.json", env.root / "out")
+
+    report = (env.root / "out" / "report.md").read_text()
+    assert report.startswith("Baseline: `{}`, 1 commits before".format(commits[0]))
+    assert json.loads((env.root / "out" / "base.json").read_text()) == {
+        "bazel": "older",
+        "fixtures": {},
+    }

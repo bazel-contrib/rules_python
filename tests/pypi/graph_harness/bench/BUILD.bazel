@@ -3,6 +3,7 @@
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
+load("//tests/support:support.bzl", "NOT_WINDOWS")
 load(":bench.bzl", "bench_metrics_targets")
 load(":bench_tests.bzl", "bench_test_suite")
 
@@ -12,13 +13,22 @@ py_binary(
 )
 
 py_library(
+    name = "gen_synth_lock_lib",
+    srcs = ["gen_synth_lock.py"],
+)
+
+py_library(
     name = "collect_lib",
     srcs = ["collect.py"],
+    # collect.py imports `pwd`, which Windows does not have.
+    target_compatible_with = NOT_WINDOWS,
 )
 
 py_binary(
     name = "collect",
     srcs = ["collect.py"],
+    # collect.py imports `pwd`, which Windows does not have.
+    target_compatible_with = NOT_WINDOWS,
 )
 
 py_library(
@@ -38,7 +48,16 @@ pytest_test(
     name = "collect_test",
     size = "small",
     srcs = ["collect_test.py"],
+    # collect.py imports `pwd`, which Windows does not have.
+    target_compatible_with = NOT_WINDOWS,
     deps = [":collect_lib"],
+)
+
+pytest_test(
+    name = "gen_synth_lock_test",
+    size = "small",
+    srcs = ["gen_synth_lock_test.py"],
+    deps = [":gen_synth_lock_lib"],
 )
 
 pytest_test(

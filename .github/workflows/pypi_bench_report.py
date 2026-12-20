@@ -4,7 +4,7 @@
 It runs in `pypi_bench.yaml` after the metrics of the head are built. It
 finds the metrics artifact of the merge base of the pull request with its
 base branch, or of the nearest older first-parent commit that has one,
-renders the report with `//tests/pypi/graph_harness/bench:report` and
+uploaded by a successful `push` run of `pypi_bench.yaml` on main, renders the report with `//tests/pypi/graph_harness/bench:report` and
 writes it to the job summary and to `<out-dir>/report.md`, together with the
 pull request number in `<out-dir>/pr_number.txt` for
 `pypi_bench_comment.py`.
@@ -36,6 +36,9 @@ MAX_BASELINE_COMMITS = 50
 # The file of the metrics in the artifact.
 _METRICS_FILE = "metrics.json"
 
+# The workflow that uploads the baseline artifacts.
+_WORKFLOW_PATH = ".github/workflows/pypi_bench.yaml"
+
 
 def _git(*args: str) -> str:
     return subprocess.run(
@@ -61,20 +64,46 @@ def _candidates(head_sha: str, base_sha: str) -> list[str]:
     ).splitlines()
 
 
-def _find_artifact(repo: str, commit: str) -> int | None:
-    """Returns the id of the unexpired metrics artifact of a commit."""
+def _find_artifacts(repo: str, commit: str) -> list[int]:
+    """Returns the ids of the unexpired metrics artifacts of a commit.
+
+    Pull request runs, also of forks, can upload artifacts of the same name,
+    so only the artifacts of a successful `push` run of the workflow on main
+    for the commit are returned.
+    """
     path = "repos/{}/actions/artifacts?name={}{}".format(repo, ARTIFACT_PREFIX, commit)
+    ids = []
     for artifact in json.loads(_gh_api(path))["artifacts"]:
-        if not artifact["expired"]:
-            return artifact["id"]
-    return None
+        workflow_run = artifact["workflow_run"]
+        if artifact["expired"]:
+            continue
+        if workflow_run["head_sha"] != commit or workflow_run["head_branch"] != "main":
+            continue
+        if _is_main_push_run(repo, workflow_run["id"], commit):
+            ids.append(artifact["id"])
+    return ids
 
 
-def _download_metrics(repo: str, artifact_id: int, out: Path) -> None:
-    """Writes the metrics file of an artifact to `out`."""
+def _is_main_push_run(repo: str, run_id: int, commit: str) -> bool:
+    """Returns whether a run is a successful push run of the workflow on main."""
+    run = json.loads(_gh_api("repos/{}/actions/runs/{}".format(repo, run_id)))
+    return (
+        run["event"] == "push"
+        and run["conclusion"] == "success"
+        and run["path"] == _WORKFLOW_PATH
+        and run["head_sha"] == commit
+        and run["head_branch"] == "main"
+    )
+
+
+def _download_metrics(repo: str, artifact_id: int) -> bytes:
+    """Returns the metrics file of an artifact."""
     data = _gh_api("repos/{}/actions/artifacts/{}/zip".format(repo, artifact_id))
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        out.write_bytes(archive.read(_METRICS_FILE))
+        metrics = archive.read(_METRICS_FILE)
+    # Fails on a broken file.
+    json.loads(metrics)
+    return metrics
 
 
 def _render(paths: list[Path]) -> str:
@@ -93,13 +122,28 @@ def _render(paths: list[Path]) -> str:
 def _baseline(repo: str, candidates: list[str], out: Path) -> str | None:
     """Downloads the metrics of the first candidate that has them.
 
+    A candidate whose download or parsing fails is skipped.
+
     Returns:
         The commit of the baseline, or None if no candidate has metrics.
     """
     for commit in candidates:
-        artifact_id = _find_artifact(repo, commit)
-        if artifact_id is not None:
-            _download_metrics(repo, artifact_id, out)
+        for artifact_id in _find_artifacts(repo, commit):
+            try:
+                metrics = _download_metrics(repo, artifact_id)
+            except (
+                subprocess.CalledProcessError,
+                zipfile.BadZipFile,
+                KeyError,
+                ValueError,
+            ) as e:
+                print(
+                    "::warning::Skipping the metrics artifact {} of {}: {}".format(
+                        artifact_id, commit, e
+                    )
+                )
+                continue
+            out.write_bytes(metrics)
             return commit
     return None
 
