@@ -45,6 +45,7 @@ _PR_LIST_JSON_FIELDS = (
 )
 PR_JSON_FIELDS = f"{_PR_LIST_JSON_FIELDS},statusCheckRollup"
 
+# LINT.IfChange(gh_retry_budgets)
 # Base timeout for PR lists; retries escalate across 15s, 30s, and 45s.
 _GH_LIST_TIMEOUT_SECONDS = 30
 # Identity lookups are tiny single-endpoint API calls.
@@ -56,8 +57,17 @@ _RETRY_MAX_ATTEMPTS = 3
 _RETRY_TIMEOUT_MULTIPLIERS = (0.5, 1.0, 1.5)
 # Start at 1.5s to give remote gateways brief recovery room before retry 2.
 _RETRY_BASE_DELAY_SECONDS = 1.5
-# Cap backoff at 4.0s (attempt 2 sleeps ~3.0s) to give hiccups room to clear.
-_RETRY_MAX_DELAY_SECONDS = 4.0
+# Cap pre-jitter backoff at 3.0s (reached on attempt 2; up to 3.45s with ±15%
+# jitter, matching the 3-attempt retry budget without an unreachable ceiling).
+_RETRY_MAX_DELAY_SECONDS = 3.0
+# LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/index.html:frontend_timeout_budgets)
+_PR_LIST_LABEL_FLAG_PREFIXES = (
+    # keep-sorted start
+    "--limit=",
+    "--repo=",
+    "--state=",
+    # keep-sorted end
+)
 _SECONDS_PER_DAY = 86400
 # Place unrecognized action buckets after all explicit queue priority buckets.
 _DEFAULT_ACTION_PRIORITY = 99
@@ -617,23 +627,15 @@ def compute_age_days(timestamp: str, now: datetime.datetime) -> int:
 
 def _format_gh_command_label(args: Sequence[str]) -> str:
     """Builds a concise `gh` label for logs/errors without dumping large payloads."""
-    if len(args) >= 2 and args[0] == "pr" and args[1] == "list":
-        parts = ["gh", "pr", "list"]
-        idx = 2
-        while idx < len(args):
-            arg = args[idx]
-            if arg.startswith(("--repo=", "--state=", "--limit=")):
-                parts.append(arg)
-            elif arg in ("--repo", "--state", "--limit") and idx + 1 < len(args):
-                parts.extend((arg, args[idx + 1]))
-                idx += 1
-            elif arg == "--search" or arg.startswith("--search="):
-                parts.append("--search=...")
-                if arg == "--search" and idx + 1 < len(args):
-                    idx += 1
-            idx += 1
-        return " ".join(parts)
-    return f"gh {' '.join(args[:3])}"
+    if len(args) < 2 or args[0] != "pr" or args[1] != "list":
+        return f"gh {' '.join(args[:3])}"
+    parts = ["gh", "pr", "list"]
+    for arg in args[2:]:
+        if arg.startswith(_PR_LIST_LABEL_FLAG_PREFIXES):
+            parts.append(arg)
+        elif arg.startswith("--search="):
+            parts.append("--search=...")
+    return " ".join(parts)
 
 
 async def _run_gh_once_async(args: Sequence[str], timeout_seconds: int) -> str:
@@ -1507,10 +1509,8 @@ def _build_pr_list_args(repo: str, clean_query: str, limit: int) -> list[str]:
         "pr",
         "list",
         f"--repo={repo}",
-        "--state",
-        "open",
-        "--limit",
-        str(max(1, limit)),
+        "--state=open",
+        f"--limit={max(1, limit)}",
         "--json",
         _PR_LIST_JSON_FIELDS,
     ]

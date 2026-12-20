@@ -470,33 +470,17 @@ class FetchPrQueueAsyncTest(unittest.IsolatedAsyncioTestCase):
     def test_format_gh_command_label_includes_pr_list_bounds(self) -> None:
         self.assertEqual(
             fetch_pr_queue._format_gh_command_label(
-                [
-                    "pr",
-                    "list",
-                    "--repo=bazel-contrib/rules_python",
-                    "--state",
-                    "open",
-                    "--limit",
-                    "100",
-                    "--json",
-                    "number,title,body",
-                ]
+                fetch_pr_queue._build_pr_list_args(
+                    "bazel-contrib/rules_python", "", 100
+                )
             ),
-            "gh pr list --repo=bazel-contrib/rules_python --state open --limit 100",
+            "gh pr list --repo=bazel-contrib/rules_python --state=open --limit=100",
         )
         self.assertEqual(
             fetch_pr_queue._format_gh_command_label(
-                [
-                    "pr",
-                    "list",
-                    "--repo",
-                    "owner/repo",
-                    "--state=closed",
-                    "--limit=25",
-                    "--search=label:docs",
-                ]
+                fetch_pr_queue._build_pr_list_args("owner/repo", "label:docs", 25)
             ),
-            "gh pr list --repo owner/repo --state=closed --limit=25 --search=...",
+            "gh pr list --repo=owner/repo --state=open --limit=25 --search=...",
         )
         self.assertEqual(
             fetch_pr_queue._format_gh_command_label(["api", "user", "--jq", ".login"]),
@@ -506,7 +490,7 @@ class FetchPrQueueAsyncTest(unittest.IsolatedAsyncioTestCase):
     def test_retry_delay_seconds_escalates_and_caps(self) -> None:
         with mock.patch.object(fetch_pr_queue.random, "uniform", return_value=1.0):
             delays = [fetch_pr_queue._retry_delay_seconds(i) for i in range(4)]
-        self.assertEqual(delays, [1.5, 3.0, 4.0, 4.0])
+        self.assertEqual(delays, [1.5, 3.0, 3.0, 3.0])
 
     def test_subprocess_error_uses_demarcated_blocks(self) -> None:
         msg = fetch_pr_queue.format_subprocess_error("gh pr list", 2, "out", "err")

@@ -24,21 +24,29 @@ import server
 import state_store
 
 _SIDECAR_DIR = Path(server.__file__).resolve().parent
-# Avoid real multi-second backoff sleeps during intentional LS RPC failure tests
-# so `server_test` stays well within Bazel's `size = "small"` (60s) timeout.
-_RETRY_DELAY_PATCHER = mock.patch.object(
-    fetch_pr_queue, "_retry_delay_seconds", return_value=0.0
+# Clear ambient IDE Language Server credentials so direct unittest runs do not
+# attempt loopback RPCs during `resolve_base_repo` fallback.
+_AMBIENT_LS_ENV_VARS = frozenset(
+    {
+        # keep-sorted start
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_LS_ADDRESS",
+        # keep-sorted end
+    }
 )
+_LS_ENV_PATCHER = mock.patch.dict(os.environ)
 
 
 def setUpModule() -> None:
-    """Disables retry backoff sleeps across server unit tests."""
-    _RETRY_DELAY_PATCHER.start()
+    """Strips ambient Language Server env vars across server unit tests."""
+    _LS_ENV_PATCHER.start()
+    for var in _AMBIENT_LS_ENV_VARS:
+        os.environ.pop(var, None)
 
 
 def tearDownModule() -> None:
-    """Restores retry backoff helper after server unit tests complete."""
-    _RETRY_DELAY_PATCHER.stop()
+    """Restores process environment after server unit tests complete."""
+    _LS_ENV_PATCHER.stop()
 
 
 def _make_service(
@@ -393,7 +401,9 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(hydrated["stale_cache"])
             self.assertEqual(hydrated["error"], "")
 
-            # An explicit refresh failure falls back to the cached entry as stale.
+            # Clearing memory cache via update_config exercises the disk-cache
+            # fallback branch in `_build_fallback_queue_payload` on refresh error.
+            await svc2.update_config({})
             resp = await svc2.get_queue(refresh=True)
             self.assertTrue(resp["stale_cache"])
             self.assertIn("network down", str(resp["error"]))
@@ -436,6 +446,28 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             resp_incomplete = await svc_incomplete.get_queue(refresh=False)
             self.assertFalse(resp_incomplete["from_cache"])
             self.assertEqual(fetch_calls, 2)
+
+            # Changing a filter or user before restart skips cold-start hydration.
+            store.save_config(state_store.PrQueueConfig(exclude_drafts=False))
+            svc_filter = _make_service(root, store, fetcher=fake_fetcher)
+            resp_filter = await svc_filter.get_queue(refresh=False)
+            self.assertFalse(resp_filter["from_cache"])
+            self.assertEqual(fetch_calls, 3)
+
+            store.save_config(
+                state_store.PrQueueConfig(exclude_drafts=False, user="bob")
+            )
+            svc_user = _make_service(root, store, fetcher=fake_fetcher)
+            resp_user = await svc_user.get_queue(refresh=False)
+            self.assertFalse(resp_user["from_cache"])
+            self.assertEqual(fetch_calls, 4)
+
+            # Legacy disk cache without `cache_config` is skipped on startup.
+            store.save_disk_cache({"repo": "bazel-contrib/rules_python", "prs": []})
+            svc_legacy = _make_service(root, store, fetcher=fake_fetcher)
+            resp_legacy = await svc_legacy.get_queue(refresh=False)
+            self.assertFalse(resp_legacy["from_cache"])
+            self.assertEqual(fetch_calls, 5)
 
     async def test_caches_resolved_viewer_across_refreshes_and_lookups(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -488,6 +520,38 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await svc._resolve_viewer(store.get_config()), "carol")
             self.assertEqual(await svc._resolve_viewer(store.get_config()), "carol")
             self.assertEqual(user_rpc_calls, 1)
+
+    async def test_resolve_viewer_skips_caching_after_concurrent_config_change(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            started = asyncio.Event()
+            release = asyncio.Event()
+            responses = iter(["stale-user\n", "fresh-user\n"])
+
+            async def slow_gh_runner(args: Sequence[str], _timeout: int) -> str:
+                if list(args[:2]) != ["api", "user"]:
+                    raise AssertionError(f"Unexpected gh command: {args}")
+                if not started.is_set():
+                    started.set()
+                    await release.wait()
+                return next(responses)
+
+            svc = _make_service(root, store, gh_runner=slow_gh_runner)
+            task = asyncio.create_task(svc._resolve_viewer(store.get_config()))
+            await started.wait()
+
+            # Set and clear `user` while the initial lookup is still in flight.
+            await svc.update_config({"user": "bob"})
+            await svc.update_config({"user": ""})
+            release.set()
+
+            self.assertEqual(await task, "stale-user")
+            self.assertEqual(
+                await svc._resolve_viewer(store.get_config()), "fresh-user"
+            )
 
     async def test_returns_empty_error_payload_on_cold_cache_fetch_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

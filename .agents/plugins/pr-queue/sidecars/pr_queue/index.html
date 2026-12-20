@@ -758,6 +758,19 @@
     }
   </script>
   <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/server.py:uptime_format) -->
+  <!-- LINT.IfChange(frontend_timeout_budgets) -->
+  <script>
+    "use strict";
+
+    // Exceeds backend 15s/30s/45s gh retry budget plus jittered backoff (~95s;
+    // intentionally caps `api/config` if `resolve_base_repo` hits LS fallback).
+    const DEFAULT_API_TIMEOUT_MS = 105000;
+    // Intentional UI cap covering typical review-launch retries (two 3x60s git
+    // fetches ~370s, uncached gh lookups ~100s, local git, and baseline LS
+    // RPCs ~76-81s) without waiting >15 min for theoretical all-fallback sums.
+    const REVIEW_LAUNCH_TIMEOUT_MS = 585000;
+  </script>
+  <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/fetch_pr_queue.py:gh_retry_budgets) -->
 
   <script>
     (function () {
@@ -815,8 +828,7 @@
 
       async function apiFetch(relPath, options = {}) {
         const cleanPath = relPath.replace(/^\//, "");
-        // Exceeds backend 15s/30s/45s gh retry budget plus jittered backoff (~95s).
-        const timeoutMs = options.timeoutMs ?? 105000;
+        const timeoutMs = options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS;
         const { timeoutMs: _ignored, ...fetchOpts } = options;
         const runner =
           window.sidecar && typeof window.sidecar.fetch === "function"
@@ -1543,9 +1555,7 @@
               approve_and_merge: approveAndMerge,
               source_conversation_id: sourceConversationId,
             }),
-            // Covers worst-case sequential retries: two 3x60s git fetches (~370s),
-            // uncached gh user+view lookups (~100s), local git (30s), and LS RPCs (~72s).
-            timeoutMs: 585000,
+            timeoutMs: REVIEW_LAUNCH_TIMEOUT_MS,
           });
           let statusMsg =
             `Started review chat for PR #${prNumber}${modeSuffix} ` +
