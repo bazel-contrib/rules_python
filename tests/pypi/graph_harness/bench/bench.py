@@ -55,7 +55,7 @@ def _export(repo, commit, out):
     return workspace
 
 
-def _metrics(workspace, fixtures, startup, flags):
+def _metrics(workspace, fixtures, flags):
     """Build the metrics in a workspace and return the merged result."""
     if fixtures:
         names = []
@@ -66,7 +66,7 @@ def _metrics(workspace, fixtures, startup, flags):
     targets = []
     for name in names:
         targets.append("//{}:{}".format(_PACKAGE, name))
-    bazel = ["bazel"] + startup
+    bazel = ["bazel"]
     try:
         subprocess.run(
             bazel + ["build"] + flags + targets,
@@ -107,12 +107,6 @@ def main():
         help="a flag of `bazel build`, e.g. `--disk_cache=DIR`, repeatable",
     )
     parser.add_argument(
-        "--startup",
-        action="append",
-        default=[],
-        help="a Bazel startup flag, repeatable",
-    )
-    parser.add_argument(
         "--out",
         default=os.path.join(os.path.expanduser("~"), ".cache", "rules_python_bench"),
         help="the directory of the exports and of the results",
@@ -128,7 +122,7 @@ def main():
     for ref in args.refs:
         commit = _git(repo, "rev-parse", ref + "^{commit}")
         workspace = _export(repo, commit, args.out)
-        result = _metrics(workspace, args.fixture, args.startup, args.flag)
+        result = _metrics(workspace, args.fixture, args.flag)
         with open(os.path.join(args.out, commit + ".json"), "w") as f:
             json.dump(result, f, indent=2, sort_keys=True)
         results.append(result)

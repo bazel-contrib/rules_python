@@ -63,11 +63,10 @@ with a `local_path_override`. Then the action runs the bazelisk binary of
    package fails to load with the number of its Starlark steps.
 
 The nested server shares the repository cache of Bazel's default output
-root, or `$BENCH_REPOSITORY_CACHE` if it is set with `--action_env`, and
-bazelisk shares the downloads of the user, or `$BENCH_BAZELISK_HOME`. The
-action runs locally without a sandbox, needs the network for the registry
-and for bazelisk, and its startup flags are in the `startup_flags` of
-`bench_metrics`, with a heap of 1 GiB.
+root and bazelisk shares the downloads of the user, which are not a part of
+the cache key. The action runs locally without a sandbox, because the nested
+Bazel writes to these caches, and needs the network for the registry and for
+bazelisk. The nested server has a heap of 1 GiB, see `collect.py`.
 
 ## Metrics
 
@@ -112,5 +111,6 @@ key. A CI setup could be:
 
 The environment of the action is fixed, so the shell environment, e.g.
 `PATH`, is not a part of the cache key. Both need the same host platform,
-because the bazelisk binary and the tools are built for it, and the same
-`BENCH_*` variables of `--action_env`, if any.
+because the bazelisk binary and the tools are built for it. The state of the
+registry is not a part of the cache key either, so the cached metrics of a
+commit can be stale after the registry changes, e.g. after a yanked version.

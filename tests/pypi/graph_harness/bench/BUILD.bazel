@@ -3,43 +3,13 @@
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
-load(":bench.bzl", "bench_metrics", "bench_metrics_merge")
+load(":bench.bzl", "bench_metrics_targets")
 load(":bench_tests.bzl", "bench_test_suite")
-
-# dict[str fixture, str uv.lock]: the uv.lock file of each fixture, see
-# README.md.
-_FIXTURES = {
-    "dev": "//dev:uv.lock",
-    "examples_bzlmod": "//examples:bzlmod/uv.lock",
-    "lerobot": "//tests/pypi/graph_harness:cases/lerobot/uv.lock",
-    "litellm": "//tests/pypi/graph_harness:cases/litellm/uv.lock",
-    "pydantic_ai": "//tests/pypi/graph_harness:cases/pydantic_ai/uv.lock",
-    "sphinxdocs": "@sphinxdocs//dev:uv.lock",
-    "synth": ":synth/uv.lock",
-    "synth_forks": ":synth_forks/uv.lock",
-}
-
-# dict[str fixture, str args]: the arguments of gen_synth_lock.py.
-_SYNTH = {
-    "synth": "1000",
-    "synth_forks": "200 --forks-list-both",
-}
 
 py_binary(
     name = "gen_synth_lock",
     srcs = ["gen_synth_lock.py"],
 )
-
-[
-    genrule(
-        name = name + "_uv_lock",
-        outs = [name + "/uv.lock"],
-        cmd = "$(execpath :gen_synth_lock) {} > $@".format(args),
-        tags = ["manual"],
-        tools = [":gen_synth_lock"],
-    )
-    for name, args in _SYNTH.items()
-]
 
 py_library(
     name = "collect_lib",
@@ -61,21 +31,8 @@ py_binary(
     srcs = ["report.py"],
 )
 
-[
-    bench_metrics(
-        name = "metrics_" + fixture,
-        fixture = fixture,
-        tags = ["manual"],
-        uv_lock = uv_lock,
-    )
-    for fixture, uv_lock in _FIXTURES.items()
-]
-
-bench_metrics_merge(
-    name = "metrics",
-    srcs = [":metrics_" + fixture for fixture in _FIXTURES],
-    tags = ["manual"],
-)
+# The `metrics_<fixture>` targets of each fixture and their merge.
+bench_metrics_targets(name = "metrics")
 
 pytest_test(
     name = "collect_test",

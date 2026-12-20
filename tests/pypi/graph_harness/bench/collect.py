@@ -38,6 +38,18 @@ _EXTENSION_LABEL = "@rules_python//{}:extension.bzl".format(_HARNESS_PACKAGE)
 _EXTENSION_ID = "@@rules_python+//{}:extension.bzl%bench".format(_HARNESS_PACKAGE)
 _PYTHON_VERSION = "--@rules_python//python/config_settings:python_version=3.12"
 
+# The startup flags of the nested Bazel server. It runs while the outer
+# server runs, so its heap is limited.
+_STARTUP_FLAGS = [
+    # keep-sorted start
+    "--host_jvm_args=-Djava.net.preferIPv4Stack=true",
+    "--host_jvm_args=-Xmx1g",
+    "--ignore_all_rc_files",
+    # Stop the server if the collector dies before it shuts the server down.
+    "--max_idle_secs=600",
+    # keep-sorted end
+]
+
 _MODULE_BAZEL = """\
 module(name = "bench")
 
@@ -205,44 +217,26 @@ def _home():
 
 
 def _bazelisk_home():
-    """Return the download cache of bazelisk to share with the user.
-
-    It is not an argument, so that it is not a part of the cache key.
-    """
-    if os.environ.get("BENCH_BAZELISK_HOME"):
-        return os.environ["BENCH_BAZELISK_HOME"]
-    if sys.platform == "darwin":
-        return os.path.join(_home(), "Library", "Caches", "bazelisk")
+    """Return the download cache of bazelisk to share with the user."""
     return os.path.join(_home(), ".cache", "bazelisk")
 
 
 def _repository_cache():
-    """Return the repository cache to share with the nested Bazel.
-
-    It is not an argument, so that it is not a part of the cache key.
-    """
-    if os.environ.get("BENCH_REPOSITORY_CACHE"):
-        return os.environ["BENCH_REPOSITORY_CACHE"]
+    """Return the repository cache of Bazel to share with the nested Bazel."""
     user = getpass.getuser()
-    if sys.platform == "darwin":
-        root = "/private/var/tmp/_bazel_" + user
-    else:
-        root = os.path.join(_home(), ".cache", "bazel", "_bazel_" + user)
+    root = os.path.join(_home(), ".cache", "bazel", "_bazel_" + user)
     return os.path.join(root, "cache", "repos", "v1")
 
 
 class _Bazel:
     """Run commands in the nested workspace on its own server."""
 
-    def __init__(self, bazel, workspace, output_user_root, startup, tmp):
+    def __init__(self, bazel, workspace, output_user_root, tmp):
         self.bazel = bazel
         self.workspace = workspace
-        self.startup = [
-            "--ignore_all_rc_files",
+        self.startup = _STARTUP_FLAGS + [
             "--output_user_root=" + output_user_root,
-            # Stop the server if the collector dies.
-            "--max_idle_secs=600",
-        ] + startup
+        ]
         self.common = [
             "--repository_cache=" + _repository_cache(),
             "--lockfile_mode=update",
@@ -411,7 +405,6 @@ def _measure_main(args):
             os.path.abspath(args.bazel),
             workspace,
             os.path.join(root, "u"),
-            args.startup,
             root,
         )
         try:
@@ -460,12 +453,6 @@ def main(argv=None):
         help="lines of `<path>\\t<path in rules_python>` to copy",
     )
     measure.add_argument("--out", required=True)
-    measure.add_argument(
-        "--startup",
-        action="append",
-        default=[],
-        help="a startup flag of the nested Bazel, repeatable",
-    )
 
     merge_parser = commands.add_parser("merge", help="merge JSON files")
     merge_parser.add_argument("--out", required=True)

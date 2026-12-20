@@ -10,6 +10,8 @@ _tests = []
 def _test_hermetic_env(name):
     bench_metrics(
         name = name + "_subject",
+        # A stub, so that the test does not fetch bazelisk.
+        bazelisk = "bazelisk_stub.sh",
         fixture = "dev",
         tags = ["manual"],
         uv_lock = "//dev:uv.lock",
@@ -30,7 +32,7 @@ def _test_hermetic_env_impl(env, target):
 
     # The nested Bazel is a declared input instead of the `bazel` of `PATH`.
     action.inputs().contains_predicate(
-        matching.file_basename_equals("bazelisk"),
+        matching.file_basename_equals("bazelisk_stub.sh"),
     )
 
 def bench_test_suite(name):
