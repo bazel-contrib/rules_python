@@ -12,6 +12,11 @@
         "title": "PR Queue",
         "path": "/",
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+      },
+      {
+        "title": "PR Queue",
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR"
       }
     ]
   }

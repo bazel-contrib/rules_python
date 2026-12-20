@@ -23,3 +23,10 @@ check, invoke this skill by running:
    suggested plan on how to resolve the root cause.
 5. **Natively Notifies**: Dispatches a high-priority summary notification
    message back to your active agent conversation via `agentapi send-message`.
+
+### Without `agentapi`
+
+When `agentapi` is not installed, `analyze_ci_failure.py` prints the
+notification and the full plan to stdout instead. Pass any placeholder as the
+conversation ID and read the plan from the output. If the log download fails,
+read Buildkite logs with `bk job log <job_uuid> --no-timestamps`.

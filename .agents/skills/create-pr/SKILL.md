@@ -52,13 +52,13 @@ to a subagent. NEVER create or draft PRs directly in the main conversation.
 4. **Return Status**: Direct subagent to report the PR number/draft status, AI
    disclosure comment URL (if posted), and the absolute file path to its
    `pr_info.md` artifact back to the caller.
-5. **Publish and Link Artifact in Main Agent**: Upon subagent completion, read
-   the subagent's `pr_info.md` via `view_file`, publish it to the main agent's
-   own artifact directory via `write_to_file` (`UserFacing: true`, and
-   `RequestFeedback: true` when proposing), and output a clickable markdown
-   link to the main agent's `pr_info.md`. When the PR was created immediately,
-   summarize the created PR and posted AI disclosure comment in chat; when
-   proposing, prompt for confirmation.
+5. **Publish and Link Artifact in Main Agent**: Upon subagent completion:
+   - Read the subagent's `pr_info.md`.
+   - Write it to the main agent's own artifact directory (`UserFacing: true`,
+     and `RequestFeedback: true` when proposing).
+   - Output a clickable markdown link to the main agent's `pr_info.md`.
+   - Summarize the created PR and posted AI disclosure comment in chat when the
+     PR was created immediately; otherwise, prompt for confirmation.
 6. **Interactive Actions**: When presenting choices via `ask_question`, always
    include the clickable markdown link to `pr_info.md` in the `question`
    prompt.
