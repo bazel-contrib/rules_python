@@ -484,7 +484,8 @@ def hub_repository_args(mods, hub_name):
         hub_name: {type}`str` the name of the hub.
 
     Returns:
-        {type}`dict` the args for {obj}`hub_repository`.
+        {type}`dict[str, object]` the keyword arguments of
+        {obj}`hub_repository`, keyed by the attribute name.
     """
     return dict(
         name = hub_name,
@@ -1307,6 +1308,7 @@ See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
 # The tag classes of the `pip` extension. The tests use them to create the
 # hubs with the same code path, but without the whl repositories.
 PIP_TAG_CLASSES = {
+    # keep-sorted start block=yes
     "configure": _configure_tag,
     "default": tag_class(
         attrs = _default_attrs,
@@ -1355,6 +1357,7 @@ on the type of attribute. Previously to bzlmod these JSON files where referred
 to as annotations, and were renamed to whl_modifications in this extension.
 """,
     ),
+    # keep-sorted end
 }
 
 pypi = module_extension(
