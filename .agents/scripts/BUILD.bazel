@@ -1,5 +1,5 @@
 load("//python:py_library.bzl", "py_library")
-load("//python:py_test.bzl", "py_test")
+load("//python:pytest_test.bzl", "pytest_test")
 
 package(default_visibility = ["//visibility:private"])
 
@@ -10,7 +10,7 @@ py_library(
     imports = ["."],
 )
 
-py_test(
+pytest_test(
     name = "gh_pr_stack_test",
     size = "small",
     srcs = ["gh_pr_stack_test.py"],
