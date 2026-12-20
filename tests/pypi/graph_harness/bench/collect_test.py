@@ -1,5 +1,6 @@
 import gzip
 import json
+from unittest import mock
 
 import pytest
 
@@ -65,8 +66,10 @@ def test_parse_analyzed_one_target():
 
 
 def test_parse_analyzed_fails_without_the_summary():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as e:
         collect.parse_analyzed("INFO: Found 462 targets...")
+
+    _assert_stderr(str(e.value), "INFO: Found 462 targets...")
 
 
 def test_parse_steps():
@@ -118,20 +121,6 @@ def test_count_extension_repos():
     assert collect.count_extension_repos(lock) == 2
 
 
-def test_count_packages():
-    stdout = "\n".join(
-        [
-            "@hub//:BUILD.bazel",
-            "@hub//:requirements.bzl",
-            "@hub//foo:foo",
-            "@hub//foo:pkg",
-            "@hub//bar:bar",
-        ]
-    )
-
-    assert collect.count_packages(stdout) == 3
-
-
 def test_tree_size(tmp_path):
     (tmp_path / "a").write_text("12345")
     (tmp_path / "sub").mkdir()
@@ -143,26 +132,15 @@ def test_tree_size(tmp_path):
 def test_merge():
     got = collect.merge(
         [
-            {"version": 1, "bazel": "9.1.1", "fixtures": {"a": {"x": 1}}},
-            {"version": 1, "bazel": "9.1.1", "fixtures": {"b": {"x": 2}}},
+            {"bazel": "9.1.1", "fixtures": {"a": {"x": 1}}},
+            {"bazel": "9.1.1", "fixtures": {"b": {"x": 2}}},
         ]
     )
 
     assert got == {
-        "version": 1,
         "bazel": "9.1.1",
         "fixtures": {"a": {"x": 1}, "b": {"x": 2}},
     }
-
-
-def test_merge_fails_on_duplicate_fixtures():
-    with pytest.raises(ValueError):
-        collect.merge(
-            [
-                {"version": 1, "bazel": "9", "fixtures": {"a": {}}},
-                {"version": 1, "bazel": "9", "fixtures": {"a": {}}},
-            ]
-        )
 
 
 def test_module_bazel():
@@ -171,3 +149,43 @@ def test_module_bazel():
     assert 'hub_name = "bench_dev"' in got
     assert 'path = "rules_python"' in got
     assert 'use_repo(bench, "bench_dev")' in got
+
+
+def _fake_bazel(tmp_path, script):
+    """Return a `_Bazel` that runs a shell script instead of Bazel."""
+    bazel = tmp_path / "bazel"
+    bazel.write_text("#!/bin/sh\n" + script)
+    bazel.chmod(0o755)
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    return collect._Bazel(str(bazel), str(tmp_path), str(tmp_path / "u"), str(tmp))
+
+
+def _assert_stderr(message, stderr):
+    assert (
+        "==================== STDERR BEGIN ====================\n"
+        + stderr
+        + "\n==================== STDERR END ===================="
+    ) in message
+
+
+def test_run_fails_with_the_stderr(tmp_path):
+    bazel = _fake_bazel(tmp_path, "echo boom >&2\nexit 3\n")
+
+    with pytest.raises(SystemExit) as e:
+        bazel.run("info")
+
+    assert "failed with exit code 3" in str(e.value)
+    _assert_stderr(str(e.value), "boom\n")
+
+
+def test_run_times_out_with_the_stderr(tmp_path):
+    # `exec`, so that the timeout kills the process that holds the pipes.
+    bazel = _fake_bazel(tmp_path, "echo hung >&2\nexec sleep 30\n")
+
+    with mock.patch.object(collect, "_TIMEOUT_SECS", 0.5):
+        with pytest.raises(SystemExit) as e:
+            bazel.run("info")
+
+    assert "timed out after 0.5 s" in str(e.value)
+    _assert_stderr(str(e.value), "hung\n")

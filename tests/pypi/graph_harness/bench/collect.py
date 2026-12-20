@@ -2,17 +2,19 @@
 
 `collect.py measure` copies the declared files of rules_python into a
 temporary workspace, with a root module that creates the hub
-`@bench_<fixture>` from the uv.lock file, and runs on a cold Bazel server:
+`@bench_<fixture>` from the uv.lock file, measures it on a cold Bazel server
+with the steps of README.md and writes the metrics as JSON. `collect.py
+merge` merges the JSON files of several fixtures.
 
-1. `bazel query @bench_<fixture>//:BUILD.bazel`: the module extension.
-2. `bazel query @bench_<fixture>//...`: the loading of the hub packages.
-3. `bazel build --nobuild //:warmup`: the analysis of the toolchains.
-4. `bazel build --nobuild @bench_<fixture>//...`: the analysis of the hub.
-5. `bazel query --max_computation_steps=1 @bench_<fixture>//...`: the
-   Starlark steps of each hub BUILD file, from the errors.
+Usage:
 
-The metrics are written as JSON. `collect.py merge` merges the JSON files of
-several fixtures.
+    collect.py measure --fixture=NAME --uv-lock=FILE --bazelversion=FILE \
+        --bazel=BAZELISK --files=FILE --out=FILE
+    collect.py merge --out=FILE FILE...
+
+Each line of the `--files` file is `<path>\t<path in rules_python>`: the
+path of a file relative to the working directory and the path of its copy
+relative to the copy of rules_python.
 """
 
 import argparse
@@ -29,14 +31,16 @@ import subprocess
 import sys
 import tempfile
 
-# The version of the JSON format.
-_VERSION = 1
-
 # The rules_python package of the extension of the benchmark hubs.
 _HARNESS_PACKAGE = "tests/pypi/graph_harness"
 _EXTENSION_LABEL = "@rules_python//{}:extension.bzl".format(_HARNESS_PACKAGE)
 _EXTENSION_ID = "@@rules_python+//{}:extension.bzl%bench".format(_HARNESS_PACKAGE)
 _PYTHON_VERSION = "--@rules_python//python/config_settings:python_version=3.12"
+
+# The timeout of each nested Bazel command. It is generous, because a cold
+# command may download Bazel and the registry files on a slow machine, but a
+# hung fetch fails the action instead of blocking it.
+_TIMEOUT_SECS = 30 * 60
 
 # The startup flags of the nested Bazel server. It runs while the outer
 # server runs, so its heap is limited.
@@ -96,6 +100,9 @@ _STEPS_RE = re.compile(
     r"no such package '([^']*)': BUILD file computation took (\d+) steps"
 )
 
+_STDERR_BEGIN = "=" * 20 + " STDERR BEGIN " + "=" * 20
+_STDERR_END = "=" * 20 + " STDERR END " + "=" * 20
+
 
 def module_bazel(fixture):
     """Return the root MODULE.bazel of the nested workspace of a fixture."""
@@ -103,9 +110,6 @@ def module_bazel(fixture):
         extension=_EXTENSION_LABEL,
         hub="bench_" + fixture,
     )
-
-
-Profile = collections.namedtuple("Profile", ["durations_ms", "peak_mb", "fetched"])
 
 
 def parse_profile(path):
@@ -136,10 +140,15 @@ def parse_analyzed(stderr):
     """Parse the `INFO: Analyzed ...` summary of a build."""
     match = _ANALYZED_RE.search(stderr)
     if not match:
-        raise ValueError("No analysis summary in:\n" + stderr[-2000:])
+        raise ValueError("No analysis summary in:\n" + _stderr_block(stderr))
     targets, packages, configured = match.groups()
+    if targets:
+        analysis_targets = int(targets)
+    else:
+        # `Analyzed target <label>` of a single target.
+        analysis_targets = 1
     return {
-        "analysis_targets": int(targets) if targets else 1,
+        "analysis_targets": analysis_targets,
         "analysis_packages_loaded": int(packages),
         "analysis_targets_configured": int(configured),
     }
@@ -178,15 +187,6 @@ def count_extension_repos(lock):
     return count
 
 
-def count_packages(stdout):
-    """Count the packages of the targets that a query printed."""
-    packages = set()
-    for line in stdout.splitlines():
-        if line.strip():
-            packages.add(line.split(":")[0])
-    return len(packages)
-
-
 def tree_size(root):
     """Return the number of files and their bytes under a directory."""
     files = 0
@@ -199,16 +199,16 @@ def tree_size(root):
 
 
 def merge(results):
-    """Merge the metrics of several fixtures into one result."""
-    merged = {"version": _VERSION, "bazel": None, "fixtures": {}}
+    """Merge the metrics of several fixtures of the same Bazel into one."""
+    merged = {"bazel": results[0]["bazel"], "fixtures": {}}
     for result in results:
-        if merged["bazel"] is None:
-            merged["bazel"] = result.get("bazel")
-        for fixture, metrics in result["fixtures"].items():
-            if fixture in merged["fixtures"]:
-                raise ValueError("Duplicate fixture: " + fixture)
-            merged["fixtures"][fixture] = metrics
+        merged["fixtures"].update(result["fixtures"])
     return merged
+
+
+def _stderr_block(stderr):
+    """Return the tail of a captured stderr between the STDERR markers."""
+    return "\n".join([_STDERR_BEGIN, stderr[-4000:], _STDERR_END])
 
 
 def _home():
@@ -226,6 +226,191 @@ def _repository_cache():
     user = getpass.getuser()
     root = os.path.join(_home(), ".cache", "bazel", "_bazel_" + user)
     return os.path.join(root, "cache", "repos", "v1")
+
+
+def _copy_files(files_list, dest):
+    """Copy the files of a `--files` file into `dest`."""
+    with open(files_list) as f:
+        lines = f.read().splitlines()
+    for line in lines:
+        src, short_path = line.split("\t")
+        out = os.path.join(dest, short_path)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        shutil.copyfile(src, out)
+
+
+def _workspace(args, root):
+    """Create the nested workspace of the fixture from the declared files."""
+    workspace = os.path.join(root, "ws")
+    rules_python = os.path.join(workspace, "rules_python")
+    _copy_files(args.files, rules_python)
+    # The package of the extension, without the test targets of the harness.
+    pathlib.Path(rules_python, _HARNESS_PACKAGE, "BUILD.bazel").write_text("")
+    shutil.copyfile(args.uv_lock, os.path.join(workspace, "uv.lock"))
+    shutil.copyfile(args.bazelversion, os.path.join(workspace, ".bazelversion"))
+    pathlib.Path(workspace, "MODULE.bazel").write_text(module_bazel(args.fixture))
+    pathlib.Path(workspace, "BUILD.bazel").write_text(_BUILD_BAZEL)
+    pathlib.Path(workspace, "warmup.py").write_text("")
+    return workspace
+
+
+def _hub_dir(output_base, hub):
+    external = os.path.join(output_base, "external")
+    for name in sorted(os.listdir(external)):
+        if name.endswith("+" + hub) and os.path.isdir(os.path.join(external, name)):
+            return os.path.join(external, name)
+    raise ValueError("No repository of {} in {}".format(hub, external))
+
+
+def _heap_mb(bazel):
+    return parse_heap_mb(bazel.info("used-heap-size-after-gc"))
+
+
+def _measure_extension(bazel, hub):
+    """Measure the module extension on a cold server.
+
+    Returns:
+        dict[str, int | float]: the metrics of the extension.
+    """
+    _, profile = bazel.profiled("query", "@{}//:BUILD.bazel".format(hub))
+    lock_file = os.path.join(bazel.workspace, "MODULE.bazel.lock")
+    with open(lock_file) as f:
+        repos = count_extension_repos(json.load(f))
+    return {
+        "extension_ms": profile.durations_ms.get(
+            "evaluate module extension: " + _EXTENSION_ID, 0.0
+        ),
+        "extension_peak_mb": profile.peak_mb,
+        "repos_fetched_extension": len(profile.fetched),
+        "extension_repos": repos,
+        "heap_after_extension_mb": _heap_mb(bazel),
+    }
+
+
+def _measure_loading(bazel, hub):
+    """Measure the loading of the hub packages.
+
+    Returns:
+        dict[str, int | float]: the metrics of the loading.
+    """
+    result, profile = bazel.profiled("query", "@{}//...".format(hub))
+    hub_files, hub_bytes = tree_size(_hub_dir(bazel.info("output_base"), hub))
+    return {
+        "loading_ms": profile.durations_ms.get("queryEnv.evaluateQuery", 0.0),
+        "repos_fetched_loading": len(profile.fetched),
+        "hub_targets": len(result.stdout.splitlines()),
+        "hub_files": hub_files,
+        "hub_bytes": hub_bytes,
+        "heap_after_loading_mb": _heap_mb(bazel),
+    }
+
+
+def _measure_analysis(bazel, hub):
+    """Measure the analysis of the hub after the analysis of the toolchains.
+
+    Returns:
+        dict[str, int | float]: the metrics of the analysis.
+    """
+    bazel.run("build", "--nobuild", _PYTHON_VERSION, "//:warmup")
+    result, profile = bazel.profiled(
+        "build",
+        "--nobuild",
+        _PYTHON_VERSION,
+        "@{}//...".format(hub),
+    )
+    metrics = {
+        "analysis_ms": profile.durations_ms.get("runAnalysisPhase", 0.0),
+        "repos_fetched_analysis": len(profile.fetched),
+        "configurations": count_configurations(bazel.run("config").stdout),
+        "heap_after_analysis_mb": _heap_mb(bazel),
+    }
+    metrics.update(parse_analyzed(result.stderr))
+    return metrics
+
+
+def _measure_steps(bazel, hub):
+    """Measure the Starlark steps of the hub BUILD files.
+
+    It runs last, because the flag makes the packages fail to load.
+
+    Returns:
+        dict[str, int]: the metrics of the steps.
+    """
+    result = bazel.run(
+        "query",
+        "--keep_going",
+        "--max_computation_steps=1",
+        "@{}//...".format(hub),
+        check=False,
+    )
+    steps = parse_steps(result.stderr)
+    return {
+        "hub_packages": len(steps),
+        "hub_build_steps": sum(steps.values()),
+        "hub_build_steps_max": max(steps.values()),
+    }
+
+
+def _measure(bazel, fixture):
+    """Measure the hub of a fixture with the steps of README.md.
+
+    Returns:
+        dict[str, int | float]: the metrics, the floats rounded to a decimal.
+    """
+    hub = "bench_" + fixture
+    metrics = {}
+    metrics.update(_measure_extension(bazel, hub))
+    metrics.update(_measure_loading(bazel, hub))
+    metrics.update(_measure_analysis(bazel, hub))
+    metrics.update(_measure_steps(bazel, hub))
+    for key, value in metrics.items():
+        if isinstance(value, float):
+            metrics[key] = round(value, 1)
+    return metrics
+
+
+def _measure_main(args):
+    with open(args.bazelversion) as f:
+        bazel_version = f.read().strip()
+    # Next to the output, because the temporary directory may be a small
+    # tmpfs and the nested output base has the Bazel installation.
+    out_dir = os.path.dirname(os.path.abspath(args.out))
+    root = tempfile.mkdtemp(prefix="_bench_", dir=out_dir)
+    try:
+        workspace = _workspace(args, root)
+        bazel = _Bazel(
+            os.path.abspath(args.bazel),
+            workspace,
+            os.path.join(root, "u"),
+            root,
+        )
+        try:
+            metrics = _measure(bazel, args.fixture)
+        finally:
+            bazel.shutdown()
+    finally:
+        shutil.rmtree(root)
+
+    result = {
+        "bazel": bazel_version,
+        "fixtures": {args.fixture: metrics},
+    }
+    with open(args.out, "w") as f:
+        json.dump(result, f, indent=2, sort_keys=True)
+        f.write("\n")
+
+
+def _merge_main(args):
+    results = []
+    for path in args.srcs:
+        with open(path) as f:
+            results.append(json.load(f))
+    with open(args.out, "w") as f:
+        json.dump(merge(results), f, indent=2, sort_keys=True)
+        f.write("\n")
+
+
+Profile = collections.namedtuple("Profile", ["durations_ms", "peak_mb", "fetched"])
 
 
 class _Bazel:
@@ -256,18 +441,37 @@ class _Bazel:
         )
         self.profiles = 0
 
+    def _call(self, cmd, check):
+        """Run a command with `_TIMEOUT_SECS` and exit when it fails."""
+        try:
+            result = subprocess.run(
+                cmd,
+                cwd=self.workspace,
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=_TIMEOUT_SECS,
+            )
+        except subprocess.TimeoutExpired as e:
+            # The output is bytes even with `text=True`, or None if there
+            # was none.
+            stderr = (e.stderr or b"").decode(errors="replace")
+            sys.exit(
+                "{} timed out after {} s:\n{}".format(
+                    " ".join(cmd), _TIMEOUT_SECS, _stderr_block(stderr)
+                )
+            )
+        if check and result.returncode:
+            sys.exit(
+                "{} failed with exit code {}:\n{}".format(
+                    " ".join(cmd), result.returncode, _stderr_block(result.stderr)
+                )
+            )
+        return result
+
     def run(self, command, *args, check=True):
         cmd = [self.bazel] + self.startup + [command] + self.common + list(args)
-        result = subprocess.run(
-            cmd,
-            cwd=self.workspace,
-            env=self.env,
-            capture_output=True,
-            text=True,
-        )
-        if check and result.returncode:
-            sys.exit("{} failed:\n{}".format(" ".join(cmd), result.stderr[-4000:]))
-        return result
+        return self._call(cmd, check)
 
     def profiled(self, command, *args):
         """Run a command with a profile, return the result and the profile."""
@@ -280,158 +484,7 @@ class _Bazel:
         return self.run("info", key).stdout.strip()
 
     def shutdown(self):
-        subprocess.run(
-            [self.bazel] + self.startup + ["shutdown"],
-            cwd=self.workspace,
-            env=self.env,
-            capture_output=True,
-        )
-
-
-def _copy_files(files_list, dest):
-    with open(files_list) as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line:
-                continue
-            src, short_path = line.split("\t")
-            out = os.path.join(dest, short_path)
-            os.makedirs(os.path.dirname(out), exist_ok=True)
-            shutil.copyfile(src, out)
-
-
-def _workspace(args, root):
-    """Create the nested workspace of the fixture from the declared files."""
-    workspace = os.path.join(root, "ws")
-    rules_python = os.path.join(workspace, "rules_python")
-    _copy_files(args.files, rules_python)
-    # The package of the extension, without the test targets of the harness.
-    pathlib.Path(rules_python, _HARNESS_PACKAGE, "BUILD.bazel").write_text("")
-    shutil.copyfile(args.uv_lock, os.path.join(workspace, "uv.lock"))
-    shutil.copyfile(args.bazelversion, os.path.join(workspace, ".bazelversion"))
-    pathlib.Path(workspace, "MODULE.bazel").write_text(module_bazel(args.fixture))
-    pathlib.Path(workspace, "BUILD.bazel").write_text(_BUILD_BAZEL)
-    pathlib.Path(workspace, "warmup.py").write_text("")
-    return workspace
-
-
-def _hub_dir(output_base, hub):
-    external = os.path.join(output_base, "external")
-    for name in sorted(os.listdir(external)):
-        if name.endswith("+" + hub) and os.path.isdir(os.path.join(external, name)):
-            return os.path.join(external, name)
-    raise ValueError("No repository of {} in {}".format(hub, external))
-
-
-def _measure(bazel, workspace, fixture):
-    hub = "bench_" + fixture
-    m = {}
-
-    # 1. The module extension on a cold server.
-    _, profile = bazel.profiled("query", "@{}//:BUILD.bazel".format(hub))
-    m["extension_ms"] = profile.durations_ms.get(
-        "evaluate module extension: " + _EXTENSION_ID, 0.0
-    )
-    m["extension_peak_mb"] = profile.peak_mb
-    m["repos_fetched_extension"] = len(profile.fetched)
-    with open(os.path.join(workspace, "MODULE.bazel.lock")) as f:
-        m["extension_repos"] = count_extension_repos(json.load(f))
-    m["heap_after_extension_mb"] = parse_heap_mb(bazel.info("used-heap-size-after-gc"))
-
-    # 2. The loading of the hub packages.
-    result, profile = bazel.profiled("query", "@{}//...".format(hub))
-    m["loading_ms"] = profile.durations_ms.get("queryEnv.evaluateQuery", 0.0)
-    m["repos_fetched_loading"] = len(profile.fetched)
-    m["hub_targets"] = len(result.stdout.splitlines())
-    packages_with_targets = count_packages(result.stdout)
-    m["hub_files"], m["hub_bytes"] = tree_size(
-        _hub_dir(bazel.info("output_base"), hub),
-    )
-    m["heap_after_loading_mb"] = parse_heap_mb(bazel.info("used-heap-size-after-gc"))
-
-    # 3. and 4. The analysis of the hub after the toolchains.
-    bazel.run("build", "--nobuild", _PYTHON_VERSION, "//:warmup")
-    result, profile = bazel.profiled(
-        "build",
-        "--nobuild",
-        _PYTHON_VERSION,
-        "@{}//...".format(hub),
-    )
-    m["analysis_ms"] = profile.durations_ms.get("runAnalysisPhase", 0.0)
-    m["repos_fetched_analysis"] = len(profile.fetched)
-    m.update(parse_analyzed(result.stderr))
-    m["configurations"] = count_configurations(bazel.run("config").stdout)
-    m["heap_after_analysis_mb"] = parse_heap_mb(bazel.info("used-heap-size-after-gc"))
-
-    # 5. The Starlark steps of the hub BUILD files, last, because the flag
-    # makes the packages fail to load.
-    result = bazel.run(
-        "query",
-        "--keep_going",
-        "--max_computation_steps=1",
-        "@{}//...".format(hub),
-        check=False,
-    )
-    steps = parse_steps(result.stderr)
-    # Some packages have no targets, so they are not in the query output.
-    if len(steps) < packages_with_targets:
-        sys.exit(
-            "Expected the steps of at least {} packages, got {}:\n{}".format(
-                packages_with_targets,
-                len(steps),
-                result.stderr[-4000:],
-            ),
-        )
-    m["hub_packages"] = len(steps)
-    m["hub_build_steps"] = sum(steps.values())
-    m["hub_build_steps_max"] = max(steps.values())
-
-    for key, value in m.items():
-        if isinstance(value, float):
-            m[key] = round(value, 1)
-    return m
-
-
-def _measure_main(args):
-    with open(args.bazelversion) as f:
-        bazel_version = f.read().strip()
-    # Next to the output, because the temporary directory may be a small
-    # tmpfs and the nested output base has the Bazel installation.
-    out_dir = os.path.dirname(os.path.abspath(args.out))
-    root = tempfile.mkdtemp(prefix="_bench_", dir=out_dir)
-    try:
-        workspace = _workspace(args, root)
-        bazel = _Bazel(
-            os.path.abspath(args.bazel),
-            workspace,
-            os.path.join(root, "u"),
-            root,
-        )
-        try:
-            metrics = _measure(bazel, workspace, args.fixture)
-        finally:
-            bazel.shutdown()
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
-
-    result = {
-        "version": _VERSION,
-        "bazel": bazel_version,
-        "fixtures": {args.fixture: metrics},
-    }
-    with open(args.out, "w") as f:
-        json.dump(result, f, indent=2, sort_keys=True)
-        f.write("\n")
-
-
-def _merge_main(args):
-    results = []
-    for path in args.srcs:
-        with open(path) as f:
-            results.append(json.load(f))
-    with open(args.out, "w") as f:
-        json.dump(merge(results), f, indent=2, sort_keys=True)
-        f.write("\n")
+        self._call([self.bazel] + self.startup + ["shutdown"], check=False)
 
 
 def main(argv=None):

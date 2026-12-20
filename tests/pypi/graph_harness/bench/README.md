@@ -56,11 +56,14 @@ with a `local_path_override`. Then the action runs the bazelisk binary of
 
 1. `bazel query @bench_<fixture>//:BUILD.bazel`: the module extension.
 2. `bazel query @bench_<fixture>//...`: the loading of the hub packages.
-3. `bazel build --nobuild @bench_<fixture>//...`: the analysis of the hub,
-   after the analysis of a `py_library`, so that the toolchains are not a
-   part of it.
-4. `bazel query --max_computation_steps=1 @bench_<fixture>//...`: each hub
+3. `bazel build --nobuild //:warmup`: the analysis of a `py_library`, so
+   that the toolchains are not a part of the next step.
+4. `bazel build --nobuild @bench_<fixture>//...`: the analysis of the hub.
+5. `bazel query --max_computation_steps=1 @bench_<fixture>//...`: each hub
    package fails to load with the number of its Starlark steps.
+
+Each command has a timeout of 30 minutes, so that a hung fetch fails the
+action.
 
 The nested server shares the repository cache of Bazel's default output
 root and bazelisk shares the downloads of the user, which are not a part of
@@ -78,9 +81,6 @@ Starlark steps, the targets that the analysis configures and the number of
 configurations. The noisy metrics depend on the machine: the wall time of
 each step, the peak memory of the extension and the retained heap after
 each step.
-
-A follow-up could add the allocations of each step with the Java allocation
-instrumenter, which needs its jar on the machine.
 
 ## Comparing refs
 
