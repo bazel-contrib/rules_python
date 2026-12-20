@@ -148,6 +148,13 @@ matrix:
   # LINT.ThenChange(//.bcr/presubmit.yml:matrix)
 
 tasks:
+  # Runs next to the `buildifier` job above: BazelCI's buildifier job can't
+  # run other commands.
+  gazelle_check:
+    name: "Lint: Gazelle"
+    platform: ubuntu2204
+    shell_commands:
+      - ".bazelci/check_gazelle.sh"
   # LINT.IfChange(bcr_test)
   bcr_test:
     name: "BCR: Bazel {bazel}"
