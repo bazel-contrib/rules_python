@@ -26,6 +26,7 @@ import argparse
 import importlib.metadata
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -269,7 +270,7 @@ def _populate_scratch_bin_dir(
             with open(dest, "w", encoding="utf-8", newline="\n") as f:
                 f.write(
                     "#!/bin/sh\n"
-                    '\'\'\'exec\' "$(dirname "$0")/python3" "$0" "$@"\n'
+                    f"'''exec' {shlex.quote(str(build_py_abs))} \"$0\" \"$@\"\n"
                     "' '''\n"
                     f"import re, sys\nfrom {module_name.strip()} import {attr_name.strip()}\n"
                     "if __name__ == '__main__':\n"
@@ -293,6 +294,73 @@ def _get_macos_sysroot_cflag() -> str:
             if proc.returncode == 0 and proc.stdout.strip():
                 return f"-isysroot {proc.stdout.strip()}"
     return ""
+
+
+def _resolve_tool(prefix: Path, raw: str) -> str:
+    """Resolve an execroot-relative tool path to an absolute path when it exists."""
+    if not raw or os.path.isabs(raw):
+        return raw
+    candidate = (prefix / raw).absolute()
+    return str(candidate) if candidate.exists() else raw
+
+
+def _absolutize_operand(prefix: Path, rel: str) -> str | None:
+    """Return the absolute path for an existing execroot-relative operand, or None."""
+    if rel and not os.path.isabs(rel) and (prefix / rel).exists():
+        return str((prefix / rel).absolute())
+    return None
+
+
+def _absolutize_flag(prefix: Path, flag: str) -> str:
+    """Turn execroot-relative paths in a compiler/linker flag into absolute paths."""
+    if flag.startswith(("-D", "-U")):
+        return flag
+    if flag.startswith("-Wl,"):
+        parts = flag[4:].split(",")
+        return "-Wl," + ",".join(_absolutize_flag(prefix, p) for p in parts)
+    for opt in ("--sysroot=", "-resource-dir=", "-isystem", "-I", "-L", "-B"):
+        if flag.startswith(opt) and len(flag) > len(opt):
+            resolved = _absolutize_operand(prefix, flag[len(opt) :])
+            return opt + resolved if resolved is not None else flag
+    if flag.startswith("-") and "=" in flag:
+        key, _, rel = flag.partition("=")
+        if "/" in rel:
+            resolved = _absolutize_operand(prefix, rel)
+            if resolved is not None:
+                return f"{key}={resolved}"
+    if flag and not flag.startswith("-"):
+        resolved = _absolutize_operand(prefix, flag)
+        if resolved is not None:
+            return resolved
+    return flag
+
+
+def _absolutize_flags(prefix: Path, flags: list[str]) -> list[str]:
+    """Absolutize execroot-relative paths in a flag sequence, keeping macro operands intact."""
+    out: list[str] = []
+    prev = ""
+    for flag in flags:
+        if prev in ("-D", "-U"):
+            out.append(flag)
+        else:
+            out.append(_absolutize_flag(prefix, flag))
+        prev = flag
+    return out
+
+
+def _use_link_resource_dir(flags: list[str], ldflags: list[str]) -> list[str]:
+    """Replace compile -resource-dir with the link action's value when present.
+
+    Some hermetic LLVM toolchains (e.g. toolchains_llvm) emit a different
+    `-resource-dir=` on compile actions than on dynamic-link actions; using
+    the link action's value keeps compile and link flags consistent.
+    """
+    link_resource_dirs = [f for f in ldflags if f.startswith("-resource-dir=")]
+    if not link_resource_dirs:
+        return list(flags)
+    return [
+        link_resource_dirs[-1] if f.startswith("-resource-dir=") else f for f in flags
+    ]
 
 
 def main() -> None:
@@ -354,6 +422,19 @@ def main() -> None:
     parser.add_argument("--target-os", default="")
     parser.add_argument("--target-cpu", default="")
     parser.add_argument("--target-python-version", default="")
+    parser.add_argument("--cc", default="")
+    parser.add_argument("--cxx", default="")
+    parser.add_argument("--ar", default="")
+    parser.add_argument("--cflag", action="append", dest="cflags", default=[])
+    parser.add_argument("--cxxflag", action="append", dest="cxxflags", default=[])
+    parser.add_argument("--ldflag", action="append", dest="ldflags", default=[])
+    parser.add_argument("--sysroot", default="")
+    parser.add_argument(
+        "--target-python-include",
+        action="append",
+        dest="target_python_includes",
+        default=[],
+    )
     args = parser.parse_args()
 
     host_os = _detect_host_os()
@@ -409,6 +490,11 @@ def main() -> None:
                 *(f"{bp}/site-packages" for bp in bootstrap_py_paths),
             ],
         )
+        for sp in site_pkg_imports:
+            sibling_bin = Path(sp).parent / "bin"
+            if sibling_bin.is_dir() and sibling_bin not in bin_dirs:
+                bin_dirs.append(sibling_bin)
+
         resolved_python_paths = [
             *wheel_py_paths,
             *site_pkg_imports,
@@ -455,8 +541,51 @@ def main() -> None:
             else rust_remap_flag
         )
 
-        include_dir = sysconfig.get_path("include") or ""
+        cc_bin = _resolve_tool(prefix, args.cc)
+        cxx_bin = _resolve_tool(prefix, args.cxx)
+        ar_bin = _resolve_tool(prefix, args.ar)
+        if cc_bin:
+            env["CC"] = cc_bin
+        if cxx_bin:
+            env["CXX"] = cxx_bin
+        if ar_bin:
+            env["AR"] = ar_bin
+        if args.sysroot:
+            sysroot_abs = _resolve_tool(prefix, args.sysroot)
+            quoted_sysroot = shlex.quote(f"--sysroot={sysroot_abs}")
+            for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
+                env[var] = (
+                    f"{env[var]} {quoted_sysroot}" if env.get(var) else quoted_sysroot
+                )
+
+        # Because pip wheel runs with cwd=sdist_root (`scratch_dir/src/...`)
+        # rather than the Bazel execroot, any execroot-relative paths
+        # (`external/...`) in those flags need to be turned into absolute
+        # paths (`prefix / ...`).
+        for var, raw_flags in (
+            ("CFLAGS", _use_link_resource_dir(args.cflags, args.ldflags)),
+            ("CXXFLAGS", _use_link_resource_dir(args.cxxflags, args.ldflags)),
+            ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
+        ):
+            if raw_flags:
+                resolved = " ".join(
+                    shlex.quote(f) for f in _absolutize_flags(prefix, raw_flags)
+                )
+                env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
+
         cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
+        if args.target_python_includes:
+            # Use -isystem so warnings inside Python.h don't fail -Werror builds.
+            # Note: GCC/Clang search -I before -isystem, so backends (e.g.
+            # setuptools) that pass -I for the exec interpreter's headers take
+            # precedence if a custom py_cc_toolchain provides different headers.
+            for inc in args.target_python_includes:
+                inc_abs = str((prefix / inc).absolute())
+                cppflags.append(f"-isystem {shlex.quote(inc_abs)}")
+        else:
+            include_dir = sysconfig.get_path("include") or ""
+            if include_dir and os.path.isdir(include_dir):
+                cppflags.append(f"-isystem {shlex.quote(include_dir)}")
         sysroot_flag = _get_macos_sysroot_cflag()
         if (
             sysroot_flag
@@ -464,16 +593,20 @@ def main() -> None:
             and "-isysroot" not in env.get("CFLAGS", "")
         ):
             cppflags.append(sysroot_flag)
-        if include_dir and os.path.isdir(include_dir):
-            cppflags.append(f"-isystem {include_dir}")
         if cppflags:
             env["CPPFLAGS"] = " ".join(cppflags)
 
         env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
+        path_entries = [str(scratch_bin_dir)]
+        for tool_bin in (cc_bin, cxx_bin, ar_bin):
+            if tool_bin and os.path.isabs(tool_bin):
+                tool_dir = str(Path(tool_bin).parent)
+                if tool_dir not in path_entries:
+                    path_entries.append(tool_dir)
         orig_path = env.get("PATH", "")
-        env["PATH"] = os.pathsep.join(
-            [str(scratch_bin_dir)] + ([orig_path] if orig_path else [])
-        )
+        if orig_path:
+            path_entries.append(orig_path)
+        env["PATH"] = os.pathsep.join(path_entries)
 
         if args.add_libdir_to_library_search_path:
             libdir_flag = f"-L{sys.exec_prefix}/lib"
