@@ -60,7 +60,7 @@ def test_creates_the_comment(report_dir, mocker):
         (
             "POST",
             "repos/{}/issues/42/comments".format(_REPO),
-            MARKER + "\n## uv.lock hub benchmarks\n\n| metric | value |\n",
+            MARKER + "\n| metric | value |\n",
         )
     ]
 

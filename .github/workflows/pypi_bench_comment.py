@@ -86,7 +86,7 @@ def _comment_body(report: str) -> str:
     report = report.replace(MARKER, "")
     # An HTML entity, so that `@user` does not notify the user.
     report = report.replace("@", "&#64;")
-    return "{}\n## uv.lock hub benchmarks\n\n{}".format(MARKER, report)
+    return "{}\n{}".format(MARKER, report)
 
 
 def _find_comment(repo: str, pr_number: int) -> int | None:
