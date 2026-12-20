@@ -14,7 +14,7 @@ import sys
 
 # The metrics that are the same on each run with the same Bazel version, and
 # their labels, in the order of the report.
-EXACT = [
+_EXACT = [
     ("extension_repos", "repos the extension creates"),
     ("repos_fetched_extension", "repos fetched by the extension"),
     ("hub_files", "hub files"),
@@ -32,7 +32,7 @@ EXACT = [
 ]
 
 # The metrics that depend on the machine and its load.
-NOISY = [
+_NOISY = [
     ("extension_ms", "wall ms of the extension"),
     ("loading_ms", "wall ms of the loading"),
     ("analysis_ms", "wall ms of the analysis"),
@@ -47,10 +47,18 @@ def _format(key, value, sign=False):
     """Format a value, the floats in ms without and in MB with a decimal."""
     if value is None:
         return "-"
+    signed = sign and value
     if not isinstance(value, float):
-        return "{:+d}".format(value) if sign and value else str(value)
-    spec = ".0f" if key.endswith("_ms") else ".1f"
-    return format(value, ("+" if sign and value else "") + spec)
+        if signed:
+            return "{:+d}".format(value)
+        return str(value)
+    if key.endswith("_ms"):
+        spec = ".0f"
+    else:
+        spec = ".1f"
+    if signed:
+        spec = "+" + spec
+    return format(value, spec)
 
 
 def _delta(key, base, head):
@@ -61,19 +69,9 @@ def _delta(key, base, head):
     text = _format(key, delta, sign=True)
     if not base:
         return text, "-"
-    return text, "{:+.1f}%".format(100.0 * delta / base) if delta else "0.0%"
-
-
-def _sections(metrics):
-    """Return the exact and the noisy metrics, with the unknown ones exact."""
-    known = set()
-    for key, _ in EXACT + NOISY:
-        known.add(key)
-    unknown = []
-    for key in sorted(metrics):
-        if key not in known:
-            unknown.append((key, key))
-    return EXACT + unknown, NOISY
+    if not delta:
+        return text, "0.0%"
+    return text, "{:+.1f}%".format(100.0 * delta / base)
 
 
 def _present(rows, results):
@@ -112,12 +110,8 @@ def _diff_table(rows, base, head):
 
 def _fixture(name, results):
     lines = ["## " + name, ""]
-    merged = {}
-    for metrics in results:
-        merged.update(metrics)
-    exact, noisy = _sections(merged)
-    exact = _present(exact, results)
-    noisy = _present(noisy, results)
+    exact = _present(_EXACT, results)
+    noisy = _present(_NOISY, results)
 
     if len(results) == 1:
         lines += _single_table(exact, results[0])
@@ -149,7 +143,7 @@ def render(results):
 
     versions = []
     for result in results:
-        versions.append(str(result.get("bazel")))
+        versions.append(result["bazel"])
     lines = ["# uv.lock hub benchmarks", "", "Bazel " + " → ".join(versions)]
     for name in sorted(names):
         fixture_results = []

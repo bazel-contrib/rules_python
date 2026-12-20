@@ -8,7 +8,6 @@ from tests.pypi.graph_harness.bench import report
 @pytest.fixture(name="base")
 def fixture_base():
     return {
-        "version": 1,
         "bazel": "9.1.1",
         "fixtures": {
             "dev": {
@@ -83,14 +82,6 @@ def test_fixture_only_in_head(base, head):
 
     assert "## synth" in got
     assert "| hub targets | - | 3 | - | - |" in got
-
-
-def test_unknown_metrics_are_shown(base):
-    base["fixtures"]["dev"]["new_metric"] = 7
-
-    got = report.render([base])
-
-    assert "| new_metric | 7 |" in got
 
 
 def test_main_reads_the_files(tmp_path, base, capsys):
