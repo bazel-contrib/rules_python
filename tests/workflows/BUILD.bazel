@@ -164,3 +164,42 @@ pytest_test(
         "//python/runfiles",
     ],
 )
+
+py_library(
+    name = "pypi_bench_comment",
+    testonly = True,
+    srcs = ["//.github/workflows:pypi_bench_comment.py"],
+    imports = ["../../.github/workflows"],
+    target_compatible_with = NOT_WINDOWS,
+)
+
+pytest_test(
+    name = "pypi_bench_comment_test",
+    srcs = ["pypi_bench_comment_test.py"],
+    data = ["//.github/workflows:all_files"],
+    target_compatible_with = NOT_WINDOWS,
+    deps = [
+        ":pypi_bench_comment",
+        "//python/runfiles",
+        "@pypi//pytest_mock",
+        "@pypi//pyyaml",
+    ],
+)
+
+py_library(
+    name = "pypi_bench_report",
+    testonly = True,
+    srcs = ["//.github/workflows:pypi_bench_report.py"],
+    imports = ["../../.github/workflows"],
+    target_compatible_with = NOT_WINDOWS,
+)
+
+pytest_test(
+    name = "pypi_bench_report_test",
+    srcs = ["pypi_bench_report_test.py"],
+    target_compatible_with = NOT_WINDOWS,
+    deps = [
+        ":pypi_bench_report",
+        "@pypi//pytest_mock",
+    ],
+)
