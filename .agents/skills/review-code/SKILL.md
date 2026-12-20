@@ -176,7 +176,9 @@ file from `.agents/skills/review-code/`:
   `invoke_subagent`, matching each checklist entry's `Run when` scope against
   `git diff $(git merge-base HEAD upstream/main)`. Skip entries whose scope
   does not match and list them as `no matching files changed` under
-  `Passing Domains`.
+  `Passing Domains`. When domains are still pending, list their names under
+  `Pending Domains` and in progress updates instead of writing only `pending`
+  or a bare count.
 - Pass candidate findings from the domain sub-agents through the
   `Comment Readability Sub-Agent` (`Role: "Comment Readability Editor"`, prompt
   `.agents/skills/review-code/review-comment-readability-prompt.md`) to
