@@ -7,7 +7,6 @@ pytest_test(
         "pipeline_test.py",
     ],
     data = [
-        "//.bazelci:presubmit_yml",
         "//.buildkite:pipeline.py",
         "//dev/release_artifacts:cross_build.sh",
     ],
