@@ -198,3 +198,9 @@ py_test(
 ```
 
 See {gh-issue}`3076` for more information.
+
+:::{versionchanged} VERSION_NEXT_PATCH
+For multi-source {bzl:obj}`py_test` targets, annotations in different source
+files must agree. An annotation in one source file is no longer overwritten by
+an unset value in another source file.
+:::
