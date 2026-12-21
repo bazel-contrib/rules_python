@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import http.client
 import os
 import pathlib
 import re
@@ -141,7 +142,7 @@ def fetch_log(job_name, build_id, job_id, output_path):
         try:
             buildkite_web.download_job_log(build, bk_job_id, output_path)
             return True
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:
             print(f"⚠️ Failed to download the Buildkite log: {e}", file=sys.stderr)
             with open(output_path, "w") as f:
                 f.write(f"Failed to download the log of job {bk_job_id}: {e}\n")

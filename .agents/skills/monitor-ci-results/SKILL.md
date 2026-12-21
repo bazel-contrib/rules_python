@@ -48,9 +48,10 @@ or when monitoring CI after PR updates:
    - Soft failures (e.g. `*rolling*` Bazel) don't block merging, but the
      monitor counts them as passed. Before reporting that everything
      passed, list them with `bk build view <build_number> --pipeline
-     bazel/rules-python-python --json | jq '.jobs[] | select(.soft_failed)
-     | {id, name}'` and compare their failing tests with the latest `main`
-     build's.
+     <org>/<pipeline> --json | jq '.jobs[] | select(.soft_failed) | {id,
+     name}'`, taking `<org>/<pipeline>` from the build URL
+     (`https://buildkite.com/<org>/<pipeline>/builds/<build_number>`), and
+     compare their failing tests with the latest `main` build's.
    - If `blocks-do-not-merge` fails while the PR intentionally carries the
      `"do not merge"` label, treat it as an expected merge gate rather than a
      code failure.
@@ -69,24 +70,26 @@ or when monitoring CI after PR updates:
    autonomously** launch a separate subagent using `invoke_subagent` with the
    role "CI Job Retrier" and the prompt template in
    `.agents/skills/monitor-ci-results/retry-job-prompt.md`, passing
-   `--buildkite-build bazel/rules-python-python/<n> --rebuild` for mass
-   Buildkite failures, `--buildkite-job-id <uuid>` for isolated Buildkite
-   failures, `--github-job-id <id>` for isolated GitHub Actions failures, or
-   `--pr <pr_number>` as `{retry_target}`. Do not execute the script directly;
-   use the subagent and skill orchestration instead. During sustained `504`
-   outages, verify HTTP `GET` liveness with `schedule` timer backoff before
-   retrying. Continue monitoring without pausing to ask the user.
+   `--buildkite-build <org>/<pipeline>/<n> --rebuild` (from the build URL)
+   for mass Buildkite failures, `--buildkite-job-id <uuid>` for isolated
+   Buildkite failures, `--github-job-id <id>` for isolated GitHub Actions
+   failures, or `--pr <pr_number>` as `{retry_target}`. Do not execute the
+   script directly; use the subagent and skill orchestration instead. During
+   sustained `504` outages, verify HTTP `GET` liveness with `schedule` timer
+   backoff before retrying. Continue monitoring without pausing to ask the
+   user.
 
 ### In Claude Code
 
 Claude Code has no `agentapi`. Omit the conversation ID: the script then
-prints each notification as one stdout line starting with `=== CI `.
+prints each notification as one stdout line starting with `=== CI `. Its own
+state comes as `=== CI Monitor ===` lines: another process already monitors
+the PR, the monitor completed its iterations, or it stopped on an error.
 
-1. Run the script with the Monitor tool, keeping only notification lines and
-   crashes:
+1. Run the script with the Monitor tool, keeping only notification lines:
    ```bash
    ./.agents/skills/monitor-ci-results/scripts/monitor_remote_ci.py \
-     <pr_number> 2>&1 | grep --line-buffered -E '^=== |Traceback'
+     <pr_number> | grep --line-buffered '^=== '
    ```
 2. Set `timeout_ms` to the maximum and re-arm the monitor when it expires.
    The state file in `scratch/` keeps already reported failures quiet.

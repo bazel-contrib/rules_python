@@ -1,7 +1,18 @@
 #!/usr/bin/env python3
+"""Monitors the CI of a PR and notifies the agent of failures.
+
+Besides the failure notifications, the monitor reports its own state as
+`=== CI Monitor === ...` lines (or `agentapi` messages): another monitor holds
+the lock of the PR, it completed its iterations, or it stopped on an error.
+
+Usage:
+  ./.agents/skills/monitor-ci-results/scripts/monitor_remote_ci.py \\
+      <pr_number> ["<conversation_id>"]
+"""
 
 import argparse
 import fcntl
+import http.client
 import json
 import os
 import pathlib
@@ -15,6 +26,9 @@ import traceback
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
 import agent_notify  # noqa: E402
 import buildkite_web  # noqa: E402
+
+_SCRATCH_DIR = pathlib.Path(__file__).resolve().parent.parent / "scratch"
+_MONITOR_TITLE = "CI Monitor"
 
 
 def check_cli(cmd_name):
@@ -75,15 +89,15 @@ def get_buildkite_jobs(build_url):
         return []
     try:
         return buildkite_web.fetch_jobs(parsed[0])
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:
         print(
-            f"⚠️ Could not fetch Buildkite jobs of {build_url}: {e}",
+            f"⚠️ Could not fetch Buildkite jobs of {build_url}: {e!r}",
             file=sys.stderr,
         )
         return []
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Monitor remote CI for failures and trigger analysis."
     )
@@ -108,10 +122,21 @@ def main():
         default=120,
         help="Maximum number of polling cycles",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    try:
+        _monitor(args)
+    except Exception as e:
+        details = "".join(traceback.format_exception_only(e)).strip()
+        agent_notify.send_message(
+            _MONITOR_TITLE,
+            f"❌ CI monitoring for PR #{args.pr} stopped: {details}",
+            args.conv_id,
+        )
+        raise
 
-    skill_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    scratch_dir = os.path.join(skill_dir, "scratch")
+
+def _monitor(args):
+    scratch_dir = str(_SCRATCH_DIR)
     os.makedirs(scratch_dir, exist_ok=True)
 
     # Acquire lock for PR to avoid duplicate monitoring processes
@@ -147,8 +172,11 @@ def main():
             if existing_agent_conv
             else ""
         )
-        print(
-            f"ℹ️ Continuous remote CI monitoring for PR #{args.pr} is already running in another process{subagent_str}. Exiting."
+        agent_notify.send_message(
+            _MONITOR_TITLE,
+            f"ℹ️ Continuous remote CI monitoring for PR #{args.pr} is already "
+            f"running in another process{subagent_str}. Exiting.",
+            args.conv_id,
         )
         sys.exit(0)
 
@@ -289,7 +317,9 @@ def main():
                             f"⚠️ Remote CI Buildkite Job '{jname}' completed with errors!\n\n"
                             f"Build ID: {build_id} | Job ID: {jid}\n"
                             f"Log URL: {log_url}\n\n"
-                            f"Action required: Start a subagent to run the analyze-ci-failure skill for '{jname}' with build URL '{link}' and job ID '{jid}'."
+                            "Action required: Start a subagent to run the "
+                            f"analyze-ci-failure skill for '{jname}' with build "
+                            f"URL '{link}' and job ID '{jid}'."
                         )
                         agent_notify.send_message("CI Job Failed", msg, args.conv_id)
                         monitored[jkey] = time.time()
@@ -355,7 +385,12 @@ def main():
 
         time.sleep(args.interval)
 
-    print("🏁 CI monitoring service completed its scheduled iterations.")
+    agent_notify.send_message(
+        _MONITOR_TITLE,
+        f"🏁 CI monitoring for PR #{args.pr} completed its "
+        f"{args.max_iterations} scheduled iterations.",
+        args.conv_id,
+    )
 
 
 if __name__ == "__main__":

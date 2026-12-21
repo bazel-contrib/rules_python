@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for analyze_ci_failure.py."""
 
+import http.client
 import io
 import tempfile
 import unittest
@@ -215,6 +216,15 @@ class FetchBuildkiteLogTest(unittest.TestCase):
             )
         self.assertFalse(ok)
         self.assertIn("returned an HTML page", Path(self.log_path).read_text())
+
+    def test_records_broken_off_download(self, mock_download) -> None:
+        mock_download.side_effect = http.client.IncompleteRead(b"partial")
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            ok = analyze_ci_failure.fetch_log(
+                "lint", "bazel-contrib/rules-python/23", _JOB_ID, self.log_path
+            )
+        self.assertFalse(ok)
+        self.assertIn("IncompleteRead", Path(self.log_path).read_text())
 
 
 if __name__ == "__main__":
