@@ -19,6 +19,21 @@ pytest_test(
 )
 
 py_library(
+    name = "buildkite_web",
+    testonly = True,
+    srcs = ["buildkite_web.py"],
+    imports = ["."],
+    visibility = ["//.agents:__subpackages__"],
+)
+
+pytest_test(
+    name = "buildkite_web_test",
+    size = "small",
+    srcs = ["buildkite_web_test.py"],
+    deps = [":buildkite_web"],
+)
+
+py_library(
     name = "gh_pr_stack",
     testonly = True,
     srcs = ["gh_pr_stack.py"],

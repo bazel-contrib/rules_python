@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Unit tests for buildkite_web.py."""
+
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from email.message import Message
+from pathlib import Path
+from unittest import mock
+
+import buildkite_web
+
+_JOB_ID = "01a298dc-9269-4154-8146-59bdece58f4d"
+_BUILD = buildkite_web.Build("bazel-contrib", "rules-python", "23")
+_LOG_URL = (
+    "https://buildkite.com/organizations/bazel-contrib/pipelines/rules-python"
+    f"/builds/23/jobs/{_JOB_ID}/download.txt"
+)
+_PUBLIC_JOBS = {
+    "records": [
+        {
+            "id": _JOB_ID,
+            "name": ":pipeline: Set up test jobs",
+            "state": "finished",
+            "exit_status": 127,
+            "path": f"/bazel-contrib/rules-python/builds/23#{_JOB_ID}",
+        }
+    ],
+    "has_next_page": False,
+}
+
+
+class _FakeResponse(io.BytesIO):
+    """Stands in for the response of `urllib.request.urlopen`."""
+
+    def __init__(self, body: bytes, content_type: str = "application/json"):
+        super().__init__(body)
+        self.headers = Message()
+        self.headers["Content-Type"] = content_type
+
+
+def _completed(returncode: int, stdout="", stderr=""):
+    return subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout=stdout, stderr=stderr
+    )
+
+
+class ParseTest(unittest.TestCase):
+    def test_parse_url(self) -> None:
+        cases = {
+            "https://buildkite.com/bazel-contrib/rules-python/builds/23": "",
+            "https://buildkite.com/bazel-contrib/rules-python/builds/23.json": "",
+            f"https://buildkite.com/bazel-contrib/rules-python/builds/23#{_JOB_ID}": _JOB_ID,
+            f"https://www.buildkite.com/organizations/bazel-contrib/pipelines/rules-python/builds/23/jobs/{_JOB_ID}/log": _JOB_ID,
+            _LOG_URL: _JOB_ID,
+        }
+        for url, job_id in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(buildkite_web.parse_url(url), (_BUILD, job_id))
+
+    def test_parse_url_rejects_other_urls(self) -> None:
+        for url in (
+            "https://evil.com/bazel-contrib/rules-python/builds/23",
+            "https://buildkite.com.evil.com/bazel-contrib/rules-python/builds/23",
+            "https://buildkite.com/bazel-contrib/rules-python",
+            "https://github.com/bazel-contrib/rules_python/actions/runs/1/job/2",
+            "23",
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(buildkite_web.parse_url(url))
+
+    def test_parse_spec(self) -> None:
+        cases = {
+            "https://buildkite.com/bazel-contrib/rules-python/builds/23": _BUILD,
+            "bazel-contrib/rules-python/23": _BUILD,
+            "15707": buildkite_web.Build("bazel", "rules-python-python", "15707"),
+        }
+        for spec, build in cases.items():
+            with self.subTest(spec=spec):
+                self.assertEqual(buildkite_web.parse_spec(spec), build)
+
+    def test_parse_spec_rejects_invalid(self) -> None:
+        for spec in ("", "a/b", "a/b/c", "../b/1", "https://evil.com/a/b/builds/1"):
+            with self.subTest(spec=spec):
+                with self.assertRaises(ValueError):
+                    buildkite_web.parse_spec(spec)
+
+    def test_urls(self) -> None:
+        self.assertEqual(_BUILD.slug, "bazel-contrib/rules-python")
+        self.assertEqual(
+            _BUILD.web_url, "https://buildkite.com/bazel-contrib/rules-python/builds/23"
+        )
+        self.assertEqual(_BUILD.job_log_url(_JOB_ID), _LOG_URL)
+
+
+@mock.patch.object(urllib.request, "urlopen", autospec=True)
+@mock.patch.object(subprocess, "run", autospec=True)
+class FetchJobsTest(unittest.TestCase):
+    def _assert_public_jobs(self, jobs, mock_urlopen: mock.MagicMock) -> None:
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(
+            jobs[0]["web_url"],
+            f"https://buildkite.com/bazel-contrib/rules-python/builds/23#{_JOB_ID}",
+        )
+        (req,), _ = mock_urlopen.call_args
+        self.assertEqual(
+            req.full_url,
+            "https://buildkite.com/bazel-contrib/rules-python/builds/23/data/jobs.json",
+        )
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value="/bin/bk")
+    def test_uses_bk(self, unused_which, mock_run, mock_urlopen) -> None:
+        mock_run.return_value = _completed(0, stdout='{"jobs": [{"id": "x"}]}')
+        self.assertEqual(buildkite_web.fetch_jobs(_BUILD), [{"id": "x"}])
+        mock_run.assert_called_once_with(
+            ["bk", "build", "view", "23", "-p", "bazel-contrib/rules-python", "--json"],
+            capture_output=True,
+            text=True,
+        )
+        mock_urlopen.assert_not_called()
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value="/bin/bk")
+    def test_falls_back_when_bk_fails(self, unused_which, mock_run, mock_urlopen):
+        mock_run.return_value = _completed(
+            1,
+            stderr="Error: GET https://api.buildkite.com/v2/organizations/"
+            "bazel-contrib/pipelines/rules-python/builds/23: 404 No organization found",
+        )
+        mock_urlopen.return_value = _FakeResponse(json.dumps(_PUBLIC_JOBS).encode())
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            jobs = buildkite_web.fetch_jobs(_BUILD)
+        self._assert_public_jobs(jobs, mock_urlopen)
+        self.assertIn("404 No organization found", stderr.getvalue())
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_falls_back_without_bk(self, unused_which, mock_run, mock_urlopen):
+        mock_urlopen.return_value = _FakeResponse(json.dumps(_PUBLIC_JOBS).encode())
+        jobs = buildkite_web.fetch_jobs(_BUILD)
+        self._assert_public_jobs(jobs, mock_urlopen)
+        mock_run.assert_not_called()
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_public_error_bubbles_up(self, unused_which, mock_run, mock_urlopen):
+        mock_urlopen.side_effect = urllib.error.HTTPError(
+            _BUILD.web_url, 404, "Not Found", Message(), None
+        )
+        with self.assertRaises(urllib.error.HTTPError):
+            buildkite_web.fetch_jobs(_BUILD)
+
+
+@mock.patch.object(urllib.request, "urlopen", autospec=True)
+@mock.patch.object(subprocess, "run", autospec=True)
+class DownloadJobLogTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.log_path = Path(tmp_dir.name) / "job.log"
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value="/bin/bk")
+    def test_uses_bk(self, unused_which, mock_run, mock_urlopen) -> None:
+        mock_run.return_value = _completed(0, stdout=b"bk log\n", stderr=b"")
+        buildkite_web.download_job_log(_BUILD, _JOB_ID, str(self.log_path))
+        self.assertEqual(self.log_path.read_bytes(), b"bk log\n")
+        mock_urlopen.assert_not_called()
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value="/bin/bk")
+    def test_falls_back_when_bk_fails(self, unused_which, mock_run, mock_urlopen):
+        mock_run.return_value = _completed(1, stdout=b"", stderr=b"404 No job found")
+        mock_urlopen.return_value = _FakeResponse(b"public log\n", "text/plain")
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            buildkite_web.download_job_log(_BUILD, _JOB_ID, str(self.log_path))
+        self.assertEqual(self.log_path.read_bytes(), b"public log\n")
+        (req,), _ = mock_urlopen.call_args
+        self.assertEqual(req.full_url, _LOG_URL)
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_rejects_html_page(self, unused_which, mock_run, mock_urlopen) -> None:
+        mock_urlopen.return_value = _FakeResponse(b"<!DOCTYPE html>", "text/html")
+        with self.assertRaises(ValueError):
+            buildkite_web.download_job_log(_BUILD, _JOB_ID, str(self.log_path))
+        self.assertFalse(self.log_path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
