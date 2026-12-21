@@ -12,6 +12,14 @@ _ENV = {
     # keep-sorted end
 }
 
+# The variables of `--action_env` that the action gets, see `_bench_env`.
+_CACHE_ENV = [
+    # keep-sorted start
+    "BAZELISK_HOME",
+    "XDG_CACHE_HOME",
+    # keep-sorted end
+]
+
 # The light fixtures that CI measures, see README.md.
 _CI_FIXTURES = [
     # keep-sorted start
@@ -53,6 +61,19 @@ def _resource_set(_os, _inputs):
     # run out of memory. A nested server has a heap of 1 GiB, see collect.py.
     return {"cpu": 8, "memory": 2048}
 
+def _bench_env(ctx):
+    """Return the environment of the action.
+
+    It is `_ENV` and the `_CACHE_ENV` variables of `--action_env`, which tell
+    collect.py the caches of the user to share with the nested Bazel. They
+    are a part of the cache key only when they are set with `--action_env`.
+    """
+    env = dict(_ENV)
+    for key in _CACHE_ENV:
+        if key in ctx.configuration.default_shell_env:
+            env[key] = ctx.configuration.default_shell_env[key]
+    return env
+
 def _bench_metrics_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".json")
 
@@ -75,7 +96,7 @@ def _bench_metrics_impl(ctx):
     ctx.actions.run(
         executable = ctx.executable._collect,
         arguments = [args],
-        env = _ENV,
+        env = _bench_env(ctx),
         inputs = ctx.files._srcs + [
             ctx.file.uv_lock,
             ctx.file._bazelversion,

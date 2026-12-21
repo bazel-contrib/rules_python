@@ -92,8 +92,13 @@ Each command has a timeout of 30 minutes, so that a hung fetch fails the
 action.
 
 The nested server shares the repository cache of Bazel's default output
-root and bazelisk shares the downloads of the user, which are not a part of
-the cache key. The action runs locally without a sandbox, because the nested
+user root, `<cache>/bazel/_bazel_<user>/cache/repos/v1`, and bazelisk
+shares the downloads of the user, `BAZELISK_HOME` or `<cache>/bazelisk`,
+which are not a part of the cache key. `<cache>` is `XDG_CACHE_HOME`, or
+`~/Library/Caches` on macOS and `~/.cache` on Linux, like Bazel does, but
+bazelisk ignores `XDG_CACHE_HOME` on macOS. The environment of the action
+is fixed, so set `XDG_CACHE_HOME` or `BAZELISK_HOME` with `--action_env`
+for the action to see them. The action runs locally without a sandbox, because the nested
 Bazel writes to these caches, and needs the network for the registry and for
 bazelisk. The nested server has a heap of 1 GiB, see `collect.py`.
 
@@ -140,7 +145,8 @@ bazel run //tests/pypi/graph_harness/bench:report -- /tmp/base.json \
 The metrics are cached by the content of the declared inputs, so building
 them again for a commit that was measured is a cache hit with a disk or
 remote cache. The environment of the action is fixed, so the shell
-environment, e.g. `PATH`, is not a part of the cache key. The base and the
+environment, e.g. `PATH`, is not a part of the cache key, except for the
+`XDG_CACHE_HOME` and `BAZELISK_HOME` of `--action_env`. The base and the
 head need the same host platform, because the bazelisk binary and the tools
 are built for it. The state of the registry is not a part of the cache key
 either, so the cached metrics of a commit can be stale after the registry

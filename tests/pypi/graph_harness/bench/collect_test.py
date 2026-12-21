@@ -220,3 +220,49 @@ def test_run_times_out_with_the_stderr(tmp_path):
 
     assert "timed out after 0.5 s" in str(e.value)
     _assert_stderr(str(e.value), "hung\n")
+
+
+@pytest.mark.parametrize(
+    "platform, environ, want",
+    [
+        ("linux", {}, "/home/u/.cache/bazel/_bazel_u/cache/repos/v1"),
+        (
+            "linux",
+            {"XDG_CACHE_HOME": "/xdg"},
+            "/xdg/bazel/_bazel_u/cache/repos/v1",
+        ),
+        (
+            "darwin",
+            {},
+            "/home/u/Library/Caches/bazel/_bazel_u/cache/repos/v1",
+        ),
+        (
+            "darwin",
+            {"XDG_CACHE_HOME": "/xdg"},
+            "/xdg/bazel/_bazel_u/cache/repos/v1",
+        ),
+    ],
+)
+def test_repository_cache(platform, environ, want):
+    got = collect.repository_cache(
+        platform=platform, environ=environ, home="/home/u", user="u"
+    )
+
+    assert got == want
+
+
+@pytest.mark.parametrize(
+    "platform, environ, want",
+    [
+        ("linux", {}, "/home/u/.cache/bazelisk"),
+        ("linux", {"XDG_CACHE_HOME": "/xdg"}, "/xdg/bazelisk"),
+        ("darwin", {}, "/home/u/Library/Caches/bazelisk"),
+        # Go's os.UserCacheDir of bazelisk ignores XDG_CACHE_HOME on macOS.
+        ("darwin", {"XDG_CACHE_HOME": "/xdg"}, "/home/u/Library/Caches/bazelisk"),
+        ("linux", {"BAZELISK_HOME": "/bh"}, "/bh"),
+    ],
+)
+def test_bazelisk_home(platform, environ, want):
+    got = collect.bazelisk_home(platform=platform, environ=environ, home="/home/u")
+
+    assert got == want

@@ -256,15 +256,45 @@ def _home():
     return pwd.getpwuid(os.getuid()).pw_dir
 
 
-def _bazelisk_home():
-    """Return the download cache of bazelisk to share with the user."""
-    return os.path.join(_home(), ".cache", "bazelisk")
+def _user_cache_dir(platform, environ, home):
+    """Return the cache directory of the user like Bazel does.
+
+    It is `XDG_CACHE_HOME`, or `~/Library/Caches` on macOS and `~/.cache`
+    elsewhere, see `GetCacheDir` of `blaze_util_<os>.cc`.
+    """
+    if environ.get("XDG_CACHE_HOME"):
+        return environ["XDG_CACHE_HOME"]
+    if platform == "darwin":
+        return os.path.join(home, "Library", "Caches")
+    return os.path.join(home, ".cache")
 
 
-def _repository_cache():
-    """Return the repository cache of Bazel to share with the nested Bazel."""
-    user = getpass.getuser()
-    root = os.path.join(_home(), ".cache", "bazel", "_bazel_" + user)
+def bazelisk_home(platform=sys.platform, environ=os.environ, home=None):
+    """Return the download cache of bazelisk to share with the user.
+
+    It is `BAZELISK_HOME`, or `bazelisk` in the cache directory of Go's
+    `os.UserCacheDir`, which ignores `XDG_CACHE_HOME` on macOS.
+    """
+    if environ.get("BAZELISK_HOME"):
+        return environ["BAZELISK_HOME"]
+    home = home or _home()
+    if platform == "darwin":
+        cache = os.path.join(home, "Library", "Caches")
+    else:
+        cache = _user_cache_dir(platform, environ, home)
+    return os.path.join(cache, "bazelisk")
+
+
+def repository_cache(platform=sys.platform, environ=os.environ, home=None, user=None):
+    """Return the repository cache of Bazel to share with the nested Bazel.
+
+    It is the repository cache of the default output user root.
+    """
+    root = os.path.join(
+        _user_cache_dir(platform, environ, home or _home()),
+        "bazel",
+        "_bazel_" + (user or getpass.getuser()),
+    )
     return os.path.join(root, "cache", "repos", "v1")
 
 
@@ -499,7 +529,7 @@ class _Bazel:
             "--output_user_root=" + output_user_root,
         ]
         self.common = [
-            "--repository_cache=" + _repository_cache(),
+            "--repository_cache=" + repository_cache(),
             "--lockfile_mode=update",
             "--curses=no",
             "--color=no",
@@ -509,7 +539,7 @@ class _Bazel:
         os.makedirs(home)
         self.env = dict(
             os.environ,
-            BAZELISK_HOME=_bazelisk_home(),
+            BAZELISK_HOME=bazelisk_home(),
             # A new HOME and TMPDIR, so that the user's files, e.g.
             # `~/.bazeliskrc`, do not change the metrics.
             HOME=home,
