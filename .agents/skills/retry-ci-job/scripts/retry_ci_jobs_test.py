@@ -11,10 +11,16 @@ import retry_ci_jobs
 _TARGET = retry_ci_jobs.BuildkiteBuildTarget(
     pipeline="bazel-contrib/rules-python", build_number="23"
 )
-_NO_ORG = (
+_JOB_ID = "01a298dc-9269-4154-8146-59bdece58f4d"
+_API_ERROR = (
     "Error: GET https://api.buildkite.com/v2/organizations/bazel-contrib/"
-    "pipelines/rules-python/builds/23: 404 No organization found\n"
+    "pipelines/rules-python/builds/23: "
 )
+_NO_ORG = _API_ERROR + "404 No organization found\n"
+
+
+def _failed(stderr: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr=stderr)
 
 
 @mock.patch.object(retry_ci_jobs, "_check_cli", autospec=True)
@@ -38,13 +44,71 @@ class BuildkiteAccessTest(unittest.TestCase):
         )
         mock_run.assert_called_once()
 
+    def test_unauthorized_token_reports_access(self, mock_run, unused_check) -> None:
+        for status in ("401 Unauthorized", "403 Forbidden"):
+            with self.subTest(status=status):
+                mock_run.return_value = _failed(_API_ERROR + status + "\n")
+                provider = retry_ci_jobs.BuildkiteProvider()
+                with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    ok = provider.handle_build(
+                        _TARGET, retry_ci_jobs.OperationMode.UNBLOCK
+                    )
+                self.assertFalse(ok)
+                self.assertIn("cannot access the Buildkite org", stderr.getvalue())
+
     def test_other_bk_errors_raise(self, mock_run, unused_check) -> None:
-        mock_run.return_value = subprocess.CompletedProcess(
-            args=[], returncode=1, stdout="", stderr="Error: timeout\n"
-        )
+        # A missing build in an org that the token can access is no access
+        # error.
+        for stderr in ("Error: timeout\n", _API_ERROR + "404 Not Found\n"):
+            with self.subTest(stderr=stderr):
+                mock_run.return_value = _failed(stderr)
+                provider = retry_ci_jobs.BuildkiteProvider()
+                with self.assertRaises(subprocess.CalledProcessError):
+                    provider.handle_build(_TARGET, retry_ci_jobs.OperationMode.UNBLOCK)
+
+    def test_match_jobs_reports_access_error_once(self, mock_run, unused_check) -> None:
+        mock_run.return_value = _failed(_NO_ORG)
         provider = retry_ci_jobs.BuildkiteProvider()
-        with self.assertRaises(subprocess.CalledProcessError):
-            provider.handle_build(_TARGET, retry_ci_jobs.OperationMode.UNBLOCK)
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            ok = provider.handle_build(
+                _TARGET, retry_ci_jobs.OperationMode.MATCH_JOBS, "lint"
+            )
+        self.assertFalse(ok)
+        self.assertEqual(stderr.getvalue().count("❌"), 1, stderr.getvalue())
+
+    def test_rebuild_reports_inaccessible_org(self, mock_run, unused_check) -> None:
+        mock_run.return_value = _failed(_NO_ORG)
+        provider = retry_ci_jobs.BuildkiteProvider()
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                ok = provider.handle_build(_TARGET, retry_ci_jobs.OperationMode.REBUILD)
+        self.assertFalse(ok)
+        self.assertIn(
+            "the 'bk' token cannot access the Buildkite org 'bazel-contrib'",
+            stderr.getvalue(),
+        )
+        (cmd,), _ = mock_run.call_args
+        self.assertEqual(cmd[:3], ["bk", "build", "rebuild"])
+
+    def test_retry_job_reports_inaccessible_org(self, mock_run, unused_check) -> None:
+        mock_run.return_value = _failed(_NO_ORG)
+        provider = retry_ci_jobs.BuildkiteProvider()
+        target = retry_ci_jobs.BuildkiteJobTarget(job_uuid=_JOB_ID)
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            with self.assertRaises(retry_ci_jobs.BuildkiteAccessError) as ctx:
+                provider.retry_job_by_uuid(target)
+        self.assertIn("cannot access the Buildkite org", str(ctx.exception))
+
+    def test_retry_job_passes_other_errors_through(
+        self, mock_run, unused_check
+    ) -> None:
+        mock_run.return_value = _failed("Error: job not retryable\n")
+        provider = retry_ci_jobs.BuildkiteProvider()
+        target = retry_ci_jobs.BuildkiteJobTarget(job_uuid=_JOB_ID)
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertFalse(provider.retry_job_by_uuid(target))
+        self.assertEqual(stderr.getvalue(), "Error: job not retryable\n")
 
 
 if __name__ == "__main__":

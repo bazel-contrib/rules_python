@@ -44,7 +44,8 @@ _GH_ACTIONS_URL_RE = re.compile(
 _BK_BUILD_URL_RE = re.compile(r"buildkite\.com/([^/]+/[^/]+)/builds/(\d+)")
 # `bk` errors for an org that its token cannot access, e.g.
 # `GET https://api.buildkite.com/v2/...: 404 No organization found`.
-_BK_ACCESS_ERROR_RE = re.compile(r": (?:401|403|404) ")
+# A 404 for a missing build of an accessible org is no access error.
+_BK_ACCESS_ERROR_RE = re.compile(r": (?:401|403) |: 404 No organization found")
 
 # GitHub rejects `gh run rerun` while sibling matrix jobs in the workflow run are
 # still executing; poll up to 15 minutes (60 * 15s) for the parent run to finish.
@@ -167,6 +168,35 @@ def _check_cli(cmd_name: str, install_url: str) -> None:
             f"❌ Error: '{cmd_name}' CLI is not installed or not in PATH.\n"
             f"Please install it from {install_url}"
         ) from e
+
+
+def _bk_org(target: BuildkiteBuildTarget) -> str:
+    return target.pipeline.split("/")[0]
+
+
+def _bk_web_url(target: BuildkiteBuildTarget) -> str:
+    return f"https://buildkite.com/{target.pipeline}/builds/{target.build_number}"
+
+
+def _check_bk_access(
+    res: subprocess.CompletedProcess[str], org: str, web_url: str
+) -> None:
+    """Raises `BuildkiteAccessError` if `bk` failed for lack of access to `org`.
+
+    Args:
+        res: The finished `bk` command, with its stderr captured as text.
+        org: The Buildkite org slug, or empty if unknown.
+        web_url: The page to retry in the web UI, or empty if unknown.
+    """
+    if res.returncode == 0 or not _BK_ACCESS_ERROR_RE.search(res.stderr or ""):
+        return
+    org_name = f"the Buildkite org '{org}'" if org else "the Buildkite org"
+    where = f" at {web_url}" if web_url else ""
+    raise BuildkiteAccessError(
+        f"❌ Error: the 'bk' token cannot access {org_name} "
+        f"({res.stderr.strip()}). Retrying needs a token for that org: run "
+        f"'bk configure' for it, or retry in the web UI{where}."
+    )
 
 
 def _extract_json_object(raw_output: str) -> dict[str, object]:
@@ -388,15 +418,7 @@ class BuildkiteProvider:
             "--json",
         ]
         res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0 and _BK_ACCESS_ERROR_RE.search(res.stderr):
-            org = target.pipeline.split("/")[0]
-            raise BuildkiteAccessError(
-                f"❌ Error: the 'bk' token cannot access the Buildkite org "
-                f"'{org}' ({res.stderr.strip()}). Retrying needs a token for "
-                f"that org: run 'bk configure' for '{org}', or retry in the "
-                f"web UI at https://buildkite.com/{target.pipeline}/builds/"
-                f"{target.build_number}."
-            )
+        _check_bk_access(res, _bk_org(target), _bk_web_url(target))
         res.check_returncode()
         data = json.loads(res.stdout)
         jobs = data.get("jobs", []) if isinstance(data, dict) else []
@@ -404,11 +426,24 @@ class BuildkiteProvider:
             return jobs
         return []
 
+    def _run_bk(self, cmd: list[str], org: str, web_url: str) -> bool:
+        """Runs a `bk` command that changes a build.
+
+        Returns:
+            Whether the command succeeded.
+
+        Raises:
+            BuildkiteAccessError: If the `bk` token cannot access `org`.
+        """
+        res = subprocess.run(cmd, stderr=subprocess.PIPE, text=True)
+        _check_bk_access(res, org, web_url)
+        sys.stderr.write(res.stderr or "")
+        return res.returncode == 0
+
     def retry_job_by_uuid(self, target: BuildkiteJobTarget) -> bool:
         self._ensure_cli()
         print(f"🚀 Retrying individual Buildkite job UUID: {target.job_uuid}")
-        res = subprocess.run(["bk", "job", "retry", target.job_uuid])
-        return res.returncode == 0
+        return self._run_bk(["bk", "job", "retry", target.job_uuid], "", "")
 
     def rebuild_build(self, target: BuildkiteBuildTarget) -> bool:
         self._ensure_cli()
@@ -416,18 +451,16 @@ class BuildkiteProvider:
             f"🚀 Rebuilding entire build #{target.build_number} "
             f"for pipeline: {target.pipeline}"
         )
-        res = subprocess.run(
-            [
-                "bk",
-                "build",
-                "rebuild",
-                target.build_number,
-                "-p",
-                target.pipeline,
-                "--yes",
-            ]
-        )
-        return res.returncode == 0
+        cmd = [
+            "bk",
+            "build",
+            "rebuild",
+            target.build_number,
+            "-p",
+            target.pipeline,
+            "--yes",
+        ]
+        return self._run_bk(cmd, _bk_org(target), _bk_web_url(target))
 
     def unblock_manual_jobs(
         self, jobs: Sequence[Mapping[str, object]]
@@ -462,11 +495,10 @@ class BuildkiteProvider:
         """
         try:
             jobs = self._view_build(target)
-        except (
-            BuildkiteAccessError,
-            subprocess.SubprocessError,
-            json.JSONDecodeError,
-        ) as e:
+        except BuildkiteAccessError as e:
+            print(str(e), file=sys.stderr)
+            return False, False
+        except (subprocess.SubprocessError, json.JSONDecodeError) as e:
             print(f"❌ Error fetching build jobs: {e}", file=sys.stderr)
             return False, False
 
