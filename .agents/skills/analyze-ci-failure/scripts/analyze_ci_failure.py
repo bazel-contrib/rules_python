@@ -21,6 +21,11 @@ _ANSI_ESCAPE = re.compile(
 _BUILDKITE_TIMESTAMP = re.compile(r"^_?bk;t=\d+\s*")
 _HTTP_5XX_DOWNLOAD_ERROR = re.compile(r"get returned 5\d\d\b", re.IGNORECASE)
 _JVM_CRASH_LOG = re.compile(r"\bhs_err_pid\d+\.log\b", re.IGNORECASE)
+# A shell that cannot run a command, e.g.
+# `/bin/bash: line 2: .buildkite/pipeline.py: No such file or directory`.
+_SHELL_MISSING_FILE = re.compile(
+    r"^(?:\S*/)?(?:ba|da|z)?sh: (?:line \d+: )?\S.*: No such file or directory$"
+)
 
 _BAZEL_SERVER_CRASH_ERRORS = (
     # keep-sorted start
@@ -306,7 +311,11 @@ def parse_log(log_path):
         if not clean_line:
             continue
         matches_keyword = any(kw in lower_line for kw in _ERROR_KEYWORDS)
-        if matches_keyword or _JVM_CRASH_LOG.search(clean_line):
+        if (
+            matches_keyword
+            or _JVM_CRASH_LOG.search(clean_line)
+            or _SHELL_MISSING_FILE.match(clean_line)
+        ):
             errors.append(clean_line)
 
     head = errors[:30]

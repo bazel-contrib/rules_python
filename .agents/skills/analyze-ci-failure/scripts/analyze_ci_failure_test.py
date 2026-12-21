@@ -26,6 +26,30 @@ class AnalyzeCiFailureTest(unittest.TestCase):
             )
         return errors, plan
 
+    def test_missing_shell_command_file_captured(self) -> None:
+        # The log of bazel-contrib/rules-python build 23.
+        errors, _ = self._classify_log(
+            "bk;t=1797860929701$ set -euo pipefail\n"
+            "bk;t=1797860929701/bin/bash: line 2: .buildkite/pipeline.py: "
+            "No such file or directory\n"
+            "bk;t=1797860929710INFO   Reading pipeline config from STDIN\n"
+            "bk;t=1797860929712user command error: exit status 127\n"
+        )
+        self.assertEqual(
+            errors,
+            [
+                "/bin/bash: line 2: .buildkite/pipeline.py: No such file or directory",
+                "user command error: exit status 127",
+            ],
+        )
+
+    def test_other_missing_file_lines_not_captured(self) -> None:
+        errors, _ = self._classify_log(
+            "ls: cannot access 'foo': No such file or directory\n"
+            "INFO: cache dir /tmp/x: No such file or directory, creating it\n"
+        )
+        self.assertEqual(errors, [])
+
     def test_bazel_http_5xx_download_classified_as_flake_with_mirror_advice(
         self,
     ) -> None:
