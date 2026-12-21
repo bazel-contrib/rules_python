@@ -15,8 +15,6 @@ filegroup(
     srcs = [
         "//:distribution",
         "//tests/pypi/graph_harness:extension.bzl",
-        "//tests/support/whl_from_dir:whl_from_dir_repo.bzl",
-        "//tests/support/whl_from_dir:zip.ps1",
     ],
     visibility = ["//tests/workflows:__pkg__"],
 )
@@ -29,6 +27,16 @@ py_binary(
 py_library(
     name = "gen_synth_lock_lib",
     srcs = ["gen_synth_lock.py"],
+)
+
+py_binary(
+    name = "gen_wheels",
+    srcs = ["gen_wheels.py"],
+)
+
+py_library(
+    name = "gen_wheels_lib",
+    srcs = ["gen_wheels.py"],
 )
 
 py_library(
@@ -74,6 +82,18 @@ pytest_test(
     size = "small",
     srcs = ["gen_synth_lock_test.py"],
     deps = [":gen_synth_lock_lib"],
+)
+
+pytest_test(
+    name = "gen_wheels_test",
+    size = "small",
+    srcs = ["gen_wheels_test.py"],
+    data = ["@bazel_tools//tools/zip:zipper"],
+    env = {"ZIPPER": "$(rlocationpath @bazel_tools//tools/zip:zipper)"},
+    deps = [
+        ":gen_wheels_lib",
+        "//python/runfiles",
+    ],
 )
 
 pytest_test(

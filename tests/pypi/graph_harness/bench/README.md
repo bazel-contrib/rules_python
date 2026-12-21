@@ -12,16 +12,22 @@ keeps them like any other build output. The targets are `manual`, so
 Each fixture is a hub `@bench_<fixture>`, created like the `pip` hubs by
 `../extension.bzl`, for Python 3.12 and four platforms. The extension uses
 the same code as `pip`, including the `whl_library` of each wheel, but
-`whl_library` extracts a dummy wheel instead of downloading the wheel. The
-repository `@bench_wheels` writes the dummy wheels: each has the filename of
-the wheel in the uv.lock file, an empty package and a METADATA with the
-`Requires-Dist` and `Provides-Extra` of the package in the uv.lock file, so
-the whl repositories depend on each other like with `pip`. A package that
-`pip` would build from an sdist, a git or a URL source gets a
-`<name>-0-py3-none-any.whl`. The wheels are zipped with `zip` from `PATH`,
-`/usr/bin/zip` on Linux and macOS, like `whl_from_dir_repo` of
-`tests/support/whl_from_dir`. The zip files store the modification times,
-so their bytes differ on each run, but no exact metric depends on them.
+`whl_library` extracts a dummy wheel instead of downloading the wheel.
+
+The outer Bazel builds the dummy wheels, so no metric includes zipping them:
+`:wheels_<fixture>` (`bench_wheels`, `gen_wheels.py`) writes a directory with a
+dummy wheel of each wheel of the uv.lock file. Each has the filename of the
+wheel, an empty package and a METADATA with the `Requires-Dist` and
+`Provides-Extra` of its package, so the whl repositories depend on each other
+like with `pip`. A wheel without a `url` is named after its `path`, else its
+`filename`. A package that `pip` would build, from an sdist, a git or a URL
+source, gets a `<name>-<version>-py3-none-any.whl`, so each version has its own
+dummy. `direct_references.json` in the same directory has the dummy of each git
+or URL source, whose requirement line has no version. The wheels are zipped with
+`@bazel_tools//tools/zip:zipper`, which stores a fixed time, so the wheels have
+the same bytes on each build and are cached like any other output. `collect.py`
+copies them into the `wheels` package of the nested workspace, where each whl
+repository gets its own `@@//wheels:<filename>`.
 
 | Fixture | uv.lock |
 |---------|---------|
@@ -66,14 +72,14 @@ per fixture. With two files, base and head, it prints the base, the head and
 their difference for each metric, and how many of the exact metrics are
 unchanged.
 
-The action (`collect.py`) copies its declared inputs into a temporary
-workspace next to its output: the `//:distribution` files of rules_python,
-the harness extension, `whl_from_dir_repo.bzl`, `.bazelversion` and the
-uv.lock file. The workspace has a root module with the hub, which depends on
-the copy of rules_python with a `local_path_override`. Then the action runs the bazelisk binary of
-`@bazel_binaries_bazelisk`, which runs the Bazel of the copied
-`.bazelversion`, on a new server, with its own output root, `HOME` and
-`TMPDIR` and without rc files:
+The action (`collect.py`) copies its declared inputs into a temporary workspace
+next to its output: the `//:distribution` files of rules_python, the harness
+extension, the dummy wheels, `.bazelversion` and the uv.lock file. The workspace
+has a root module with the hub, which depends on the copy of rules_python with a
+`local_path_override`. Then the action runs the bazelisk binary of
+`@bazel_binaries_bazelisk`, which runs the Bazel of the copied `.bazelversion`,
+on a new server, with its own output root, `HOME` and `TMPDIR` and without rc
+files:
 
 1. `bazel query @bench_<fixture>//:BUILD.bazel`: the module extension.
 2. `bazel query @bench_<fixture>//...`: the loading of the hub packages.
@@ -83,7 +89,7 @@ the copy of rules_python with a `local_path_override`. Then the action runs the 
    which fetches and analyzes the whl repositories that it points to.
 5. `bazel mod show_extension`: the repositories that the extension creates.
 6. `bazel query` of the packages of all whl repositories, the repositories
-   of step 5 without the hub and `@bench_wheels`.
+   of step 5 without the hub.
 7. `bazel query --max_computation_steps=1` of the hub and then of the whl
    repositories: each package fails to load with the number of its Starlark
    steps.
@@ -142,12 +148,13 @@ bazel run //tests/pypi/graph_harness/bench:report -- /tmp/base.json \
     $PWD/bazel-bin/tests/pypi/graph_harness/bench/metrics_dev.json
 ```
 
-The metrics are cached by the content of the declared inputs, so building
-them again for a commit that was measured is a cache hit with a disk or
-remote cache. The environment of the action is fixed, so the shell
-environment, e.g. `PATH`, is not a part of the cache key, except for the
-`XDG_CACHE_HOME` and `BAZELISK_HOME` of `--action_env`. The base and the
-head need the same host platform, because the bazelisk binary and the tools
-are built for it. The state of the registry is not a part of the cache key
-either, so the cached metrics of a commit can be stale after the registry
-changes, e.g. after a yanked version.
+The metrics are cached by the content of the declared inputs, including the
+dummy wheels, which are cached by the uv.lock file, `gen_wheels.py` and the
+`zipper` of the Bazel version, so building them again for a commit that was
+measured is a cache hit with a disk or remote cache. The environment of the
+action is fixed, so the shell environment, e.g. `PATH`, is not a part of the
+cache key, except for the `XDG_CACHE_HOME` and `BAZELISK_HOME` of
+`--action_env`. The base and the head need the same host platform, because the
+bazelisk binary and the tools are built for it. The state of the registry is not
+a part of the cache key either, so the cached metrics of a commit can be stale
+after the registry changes, e.g. after a yanked version.

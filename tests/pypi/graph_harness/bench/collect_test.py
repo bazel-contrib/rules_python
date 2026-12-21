@@ -135,14 +135,33 @@ def test_extension_repos():
 def test_whl_repos_query():
     got = collect.whl_repos_query(
         "rules_python++bench+",
-        ["bench_dev", "bench_dev_a", "bench_wheels", "bench_dev_b"],
+        ["bench_dev", "bench_dev_a", "bench_dev_b"],
         hub="bench_dev",
     )
 
-    # Without the hub and the repository of the dummy wheels.
+    # Without the hub.
     assert got == (
         "@@rules_python++bench+bench_dev_a//... + "
         "@@rules_python++bench+bench_dev_b//..."
+    )
+
+
+def test_copy_wheels(tmp_path):
+    wheels = tmp_path / "wheels_dev"
+    wheels.mkdir()
+    (wheels / "foo-1.0-py3-none-any.whl").write_bytes(b"foo")
+    # Like the tree artifact of `bench_wheels`.
+    (wheels / "foo-1.0-py3-none-any.whl").chmod(0o444)
+    wheels.chmod(0o555)
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+
+    collect.copy_wheels(str(wheels), str(workspace))
+
+    # A package of the root module, see extension.bzl.
+    assert (workspace / "wheels" / "foo-1.0-py3-none-any.whl").read_bytes() == b"foo"
+    assert (workspace / "wheels" / "BUILD.bazel").read_text() == (
+        'exports_files(glob(["*.whl"]))\n'
     )
 
 

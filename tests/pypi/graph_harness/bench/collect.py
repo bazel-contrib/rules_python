@@ -1,15 +1,16 @@
 """Measure the hub of a uv.lock benchmark with a nested Bazel, see README.md.
 
-`collect.py measure` copies the declared files of rules_python into a
-temporary workspace, with a root module that creates the hub
-`@bench_<fixture>` from the uv.lock file, measures it on a cold Bazel server
-with the steps of README.md and writes the metrics as JSON. `collect.py
-merge` merges the JSON files of several fixtures.
+`collect.py measure` copies the declared files of rules_python and the
+dummy wheels of `bench_wheels` into a temporary workspace, with a root
+module that creates the hub `@bench_<fixture>` from the uv.lock file,
+measures it on a cold Bazel server with the steps of README.md and writes
+the metrics as JSON. `collect.py merge` merges the JSON files of several
+fixtures.
 
 Usage:
 
     collect.py measure --fixture=NAME --uv-lock=FILE --bazelversion=FILE \
-        --bazel=BAZELISK --files=FILE --out=FILE
+        --bazel=BAZELISK --files=FILE --wheels=DIR --out=FILE
     collect.py merge --out=FILE FILE...
 
 Each line of the `--files` file is `<path>\t<path in rules_python>`: the
@@ -37,16 +38,17 @@ _EXTENSION_LABEL = "@rules_python//{}:extension.bzl".format(_HARNESS_PACKAGE)
 _EXTENSION_ID = "@@rules_python+//{}:extension.bzl%bench".format(_HARNESS_PACKAGE)
 _PYTHON_VERSION = "--@rules_python//python/config_settings:python_version=3.12"
 
-# The repository of the dummy wheels of the whl repositories, see
-# extension.bzl.
-_WHEELS_REPO = "bench_wheels"
+# The package of the root module with the dummy wheels of the whl
+# repositories, see extension.bzl.
+_WHEELS_PACKAGE = "wheels"
+
+_WHEELS_BUILD_BAZEL = 'exports_files(glob(["*.whl"]))\n'
 
 # The packages of the copied files that are not in `//:distribution`. They get
 # an empty BUILD.bazel, without the test targets of rules_python.
 _EXTRA_PACKAGES = [
     # keep-sorted start
     "tests/pypi/graph_harness",
-    "tests/support/whl_from_dir",
     # keep-sorted end
 ]
 
@@ -217,12 +219,11 @@ def canonical_prefix(hub_dir):
 def whl_repos_query(prefix, repos, hub):
     """Return the query of the targets of the whl repositories.
 
-    They are the repositories of the extension without the hub and the
-    repository of the dummy wheels.
+    They are the repositories of the extension without the hub.
     """
     patterns = []
     for repo in repos:
-        if repo not in (hub, _WHEELS_REPO):
+        if repo != hub:
             patterns.append("@@{}{}//...".format(prefix, repo))
     return " + ".join(patterns)
 
@@ -309,6 +310,16 @@ def _copy_files(files_list, dest):
         shutil.copyfile(src, out)
 
 
+def copy_wheels(wheels, workspace):
+    """Copy the dummy wheels into a package of the nested workspace."""
+    dest = os.path.join(workspace, _WHEELS_PACKAGE)
+    os.makedirs(dest)
+    # Only the contents, because the outputs of Bazel are read-only.
+    for filename in sorted(os.listdir(wheels)):
+        shutil.copyfile(os.path.join(wheels, filename), os.path.join(dest, filename))
+    pathlib.Path(dest, "BUILD.bazel").write_text(_WHEELS_BUILD_BAZEL)
+
+
 def _workspace(args, root):
     """Create the nested workspace of the fixture from the declared files."""
     workspace = os.path.join(root, "ws")
@@ -316,6 +327,7 @@ def _workspace(args, root):
     _copy_files(args.files, rules_python)
     for package in _EXTRA_PACKAGES:
         pathlib.Path(rules_python, package, "BUILD.bazel").write_text("")
+    copy_wheels(args.wheels, workspace)
     shutil.copyfile(args.uv_lock, os.path.join(workspace, "uv.lock"))
     shutil.copyfile(args.bazelversion, os.path.join(workspace, ".bazelversion"))
     pathlib.Path(workspace, "MODULE.bazel").write_text(module_bazel(args.fixture))
@@ -617,6 +629,11 @@ def main(argv=None):
         "--files",
         required=True,
         help="lines of `<path>\\t<path in rules_python>` to copy",
+    )
+    measure.add_argument(
+        "--wheels",
+        required=True,
+        help="the directory of the dummy wheels of `bench_wheels`",
     )
     measure.add_argument("--out", required=True)
 

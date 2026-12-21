@@ -74,6 +74,48 @@ def _bench_env(ctx):
             env[key] = ctx.configuration.default_shell_env[key]
     return env
 
+def _bench_wheels_impl(ctx):
+    out = ctx.actions.declare_directory(ctx.label.name)
+    args = ctx.actions.args()
+    args.add(ctx.file.uv_lock, format = "--uv-lock=%s")
+    args.add(ctx.executable._zipper, format = "--zipper=%s")
+    args.add(out.path, format = "--out=%s")
+    ctx.actions.run(
+        executable = ctx.executable._gen_wheels,
+        arguments = [args],
+        inputs = [ctx.file.uv_lock],
+        tools = [ctx.executable._zipper],
+        outputs = [out],
+        mnemonic = "BenchWheels",
+        progress_message = "Writing the dummy wheels of %{label}",
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+bench_wheels = rule(
+    implementation = _bench_wheels_impl,
+    attrs = {
+        "uv_lock": attr.label(
+            allow_single_file = True,
+            mandatory = True,
+            doc = "The uv.lock file of the hub.",
+        ),
+        "_gen_wheels": attr.label(
+            cfg = "exec",
+            default = ":gen_wheels",
+            executable = True,
+        ),
+        "_zipper": attr.label(
+            cfg = "exec",
+            default = "@bazel_tools//tools/zip:zipper",
+            executable = True,
+        ),
+    },
+    doc = """
+Write the dummy wheels of the whl repositories of a uv.lock hub into the
+directory `<name>`, see README.md.
+""",
+)
+
 def _bench_metrics_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + ".json")
 
@@ -92,6 +134,7 @@ def _bench_metrics_impl(ctx):
     args.add(ctx.executable.bazelisk, format = "--bazel=%s")
     args.add(out, format = "--out=%s")
     args.add(files_list, format = "--files=%s")
+    args.add(ctx.file.wheels.path, format = "--wheels=%s")
 
     ctx.actions.run(
         executable = ctx.executable._collect,
@@ -100,6 +143,7 @@ def _bench_metrics_impl(ctx):
         inputs = ctx.files._srcs + [
             ctx.file.uv_lock,
             ctx.file._bazelversion,
+            ctx.file.wheels,
             files_list,
         ],
         tools = [ctx.executable.bazelisk],
@@ -139,6 +183,11 @@ bench_metrics = rule(
             allow_single_file = True,
             mandatory = True,
             doc = "The uv.lock file of the hub.",
+        ),
+        "wheels": attr.label(
+            allow_single_file = True,
+            mandatory = True,
+            doc = "The `bench_wheels` directory of the dummy wheels.",
         ),
         "_bazelversion": attr.label(
             allow_single_file = True,
@@ -199,8 +248,9 @@ bench_metrics_merge = rule(
 def bench_metrics_targets(name):
     """Define the targets of the benchmarks of all fixtures.
 
-    They are a genrule per synthetic lock, a `bench_metrics` target
-    `metrics_<fixture>` per fixture, a `bench_metrics_merge` target `name`
+    They are a genrule per synthetic lock, a `bench_wheels` target
+    `wheels_<fixture>` and a `bench_metrics` target `metrics_<fixture>` per
+    fixture, a `bench_metrics_merge` target `name`
     of all fixtures and `<name>_ci` of the light fixtures that CI measures.
     All of them are `manual`.
 
@@ -218,12 +268,18 @@ def bench_metrics_targets(name):
 
     metrics = []
     for fixture, uv_lock in _FIXTURES.items():
+        bench_wheels(
+            name = "wheels_" + fixture,
+            tags = ["manual"],
+            uv_lock = uv_lock,
+        )
         bench_metrics(
             name = "metrics_" + fixture,
             bazelisk = _BAZELISK,
             fixture = fixture,
             tags = ["manual"],
             uv_lock = uv_lock,
+            wheels = ":wheels_" + fixture,
         )
         metrics.append(":metrics_" + fixture)
 

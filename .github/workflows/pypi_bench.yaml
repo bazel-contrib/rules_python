@@ -32,7 +32,6 @@ on:
       - "python/**"
       - "sphinxdocs/dev/uv.lock"
       - "tests/pypi/graph_harness/**"
-      - "tests/support/whl_from_dir/**"
       - "tools/**"
       # keep-sorted end
     # LINT.ThenChange(:pr_paths)
@@ -60,7 +59,6 @@ on:
       - "python/**"
       - "sphinxdocs/dev/uv.lock"
       - "tests/pypi/graph_harness/**"
-      - "tests/support/whl_from_dir/**"
       - "tools/**"
       # keep-sorted end
     # LINT.ThenChange(:push_paths)

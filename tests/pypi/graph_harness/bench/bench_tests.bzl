@@ -3,7 +3,7 @@
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
-load(":bench.bzl", "bench_metrics")
+load(":bench.bzl", "bench_metrics", "bench_wheels")
 
 _tests = []
 
@@ -13,6 +13,12 @@ def _test_hermetic_env(name):
         # A stub, so that the test does not fetch bazelisk.
         bazelisk = "bazelisk_stub.sh",
         fixture = "dev",
+        tags = ["manual"],
+        uv_lock = "//dev:uv.lock",
+        wheels = name + "_wheels",
+    )
+    bench_wheels(
+        name = name + "_wheels",
         tags = ["manual"],
         uv_lock = "//dev:uv.lock",
     )
@@ -35,12 +41,51 @@ def _test_hermetic_env_impl(env, target):
         matching.file_basename_equals("bazelisk_stub.sh"),
     )
 
+    # The dummy wheels are built by a cached action of the outer Bazel.
+    action.inputs().contains_predicate(
+        matching.file_basename_equals("test_hermetic_env_wheels"),
+    )
+
+def _test_wheels(name):
+    bench_wheels(
+        name = name + "_subject",
+        tags = ["manual"],
+        uv_lock = "//dev:uv.lock",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_wheels_impl,
+        target = name + "_subject",
+    )
+
+_tests.append(_test_wheels)
+
+def _test_wheels_impl(env, target):
+    action = env.expect.that_target(target).action_named("BenchWheels")
+
+    # Only the uv.lock file and the tools are the cache key of the wheels.
+    action.inputs().contains_predicate(
+        matching.file_basename_equals("uv.lock"),
+    )
+    action.inputs().contains_predicate(
+        matching.file_basename_equals("zipper"),
+    )
+    env.expect.that_target(target).default_outputs().contains_exactly([
+        "{package}/{name}",
+    ])
+
 def _test_cache_env(name):
     bench_metrics(
         name = name + "_subject",
         # A stub, so that the test does not fetch bazelisk.
         bazelisk = "bazelisk_stub.sh",
         fixture = "dev",
+        tags = ["manual"],
+        uv_lock = "//dev:uv.lock",
+        wheels = name + "_wheels",
+    )
+    bench_wheels(
+        name = name + "_wheels",
         tags = ["manual"],
         uv_lock = "//dev:uv.lock",
     )
