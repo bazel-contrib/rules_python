@@ -61,11 +61,14 @@ this PR", or monitor its merge):
    - **Blocked Merge Queue Builds**: If the PR changes a file under
      `.bazelci/` or a `.yml` file outside `.github/`, the merge queue build
      is blocked again, even with the `presubmit-auto-run` label, and
-     `monitor_remote_ci.py` doesn't watch it. Find it with `bk build list
-     --pipeline bazel/rules-python-python --branch <queue_branch> --json |
-     jq '.[] | {number, state, blocked}'`, then unblock it with
+     `monitor_remote_ci.py` doesn't watch it. Take `<org>/<pipeline>` from
+     the build URL of each Buildkite check of the PR
+     (`https://buildkite.com/<org>/<pipeline>/builds/<n>` in `gh pr checks
+     <pr_number> --json name,link`). Find the queue build with `bk build list
+     --pipeline <org>/<pipeline> --branch <queue_branch> --json | jq '.[] |
+     {number, state, blocked}'`, then unblock it with
      `./.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py
-     --buildkite-build bazel/rules-python-python/<build_number> --unblock`.
+     --buildkite-build <org>/<pipeline>/<build_number> --unblock`.
      `--pr <pr_number>` resolves to the PR's build, not the queue build.
 4. **Queue Shepherding**: Periodically check
    `gh pr view <pr_number> --repo bazel-contrib/rules_python --json
