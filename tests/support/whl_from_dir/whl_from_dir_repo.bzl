@@ -6,21 +6,17 @@ security risks.
 
 load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 
-def zip_dir(rctx, *, root, output, zip_script):
-    """Zip the files under a directory without compression.
+def _whl_from_dir_repo(rctx):
+    root = rctx.path(rctx.attr.root).dirname
+    rctx.watch_tree(root)
 
-    It uses `zip` on PATH, or `zip_script` with powershell on Windows.
-
-    Args:
-        rctx: {type}`repository_ctx` the repository context.
-        root: {type}`path` the directory whose files are put into the zip.
-        output: {type}`path` the zip file to write.
-        zip_script: {type}`path` the path of `zip.ps1`.
-    """
+    output = rctx.path(rctx.attr.output)
     if repo_utils.get_platforms_os_name(rctx) == "windows":
         powershell_exe = rctx.which("powershell.exe") or rctx.which("powershell")
         if not powershell_exe:
             fail("powershell not found on PATH")
+
+        zip_script = rctx.path(rctx.attr._zip_script)
 
         repo_utils.execute_checked(
             rctx,
@@ -50,17 +46,6 @@ def zip_dir(rctx, *, root, output, zip_script):
                 ".",
             ],
         )
-
-def _whl_from_dir_repo(rctx):
-    root = rctx.path(rctx.attr.root).dirname
-    rctx.watch_tree(root)
-
-    zip_dir(
-        rctx,
-        root = root,
-        output = rctx.path(rctx.attr.output),
-        zip_script = rctx.path(rctx.attr._zip_script),
-    )
     rctx.file("BUILD.bazel", 'exports_files(glob(["*"]))')
 
 whl_from_dir_repo = repository_rule(

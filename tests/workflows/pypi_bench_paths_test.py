@@ -43,7 +43,9 @@ def _bench_srcs():
     """Return the paths in the repository of the files of `:bench_srcs`."""
     paths = []
     for rlocation in os.environ["BENCH_SRCS"].split():
-        # `_main/<path>` of the files of the main repository.
+        # `$(rlocationpaths)` gives `_main/<path>`: the canonical name of the
+        # main repository, not its apparent name `rules_python` that
+        # `_workflow` resolves with the repository mapping of `rf.root()`.
         _, _, path = rlocation.partition("/")
         paths.append(path)
     return paths
