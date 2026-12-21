@@ -214,17 +214,26 @@ _tests.append(_test_full_version_from_toolchain)
 
 def _test_configured_python_version_keys(name):
     # The configured keys of `pip_env_marker_config` and the expected values
-    # of the three version keys; the missing ones come from the toolchain.
+    # of the three version keys; the toolchain version always wins.
     cases = {
+        "all_keys_other_version": ({
+            "implementation_version": "3.9.1",
+            "python_full_version": "3.9.1",
+            "python_version": "3.9",
+        }, {
+            "implementation_version": "3.12.4",
+            "python_full_version": "3.12.4",
+            "python_version": "3.12",
+        }),
         "full_version_only": ({
             "python_full_version": "3.12.1",
         }, {
             "implementation_version": "3.12.4",
-            "python_full_version": "3.12.1",
+            "python_full_version": "3.12.4",
             "python_version": "3.12",
         }),
         "version_only": ({
-            "python_version": "3.12",
+            "python_version": "3.9",
         }, {
             "implementation_version": "3.12.4",
             "python_full_version": "3.12.4",
