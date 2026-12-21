@@ -22,14 +22,15 @@ _CI_FIXTURES = [
 ]
 
 # dict[str fixture, Label uv.lock]: the uv.lock file of each fixture, see
-# README.md.
+# README.md. The `pypi_bench_*` files are downloaded at a pinned commit of
+# their project, see MODULE.bazel.
 _FIXTURES = {
     # keep-sorted start
     "dev": Label("//dev:uv.lock"),
     "examples_bzlmod": Label("//examples:bzlmod/uv.lock"),
-    "lerobot": Label("//tests/pypi/graph_harness:cases/lerobot/uv.lock"),
-    "litellm": Label("//tests/pypi/graph_harness:cases/litellm/uv.lock"),
-    "pydantic_ai": Label("//tests/pypi/graph_harness:cases/pydantic_ai/uv.lock"),
+    "lerobot": Label("@pypi_bench_lerobot_uv_lock//file"),
+    "litellm": Label("@pypi_bench_litellm_uv_lock//file"),
+    "pydantic_ai": Label("@pypi_bench_pydantic_ai_uv_lock//file"),
     "sphinxdocs": Label("@sphinxdocs//dev:uv.lock"),
     "synth": Label(":synth/uv.lock"),
     "synth_forks": Label(":synth_forks/uv.lock"),

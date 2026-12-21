@@ -1,9 +1,3 @@
-# The fixtures of the benchmarks of the uv.lock hub graph.
-exports_files(
-    glob(["cases/*/uv.lock"]),
-    visibility = ["//tests/pypi/graph_harness/bench:__pkg__"],
-)
-
 # The nested workspace of the benchmarks uses the extension, see
 # bench/README.md.
 exports_files(

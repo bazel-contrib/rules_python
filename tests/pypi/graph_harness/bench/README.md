@@ -19,9 +19,21 @@ empty targets, so no wheel is downloaded.
 | `dev` | `dev/uv.lock` |
 | `examples_bzlmod` | `examples/bzlmod/uv.lock` |
 | `sphinxdocs` | `sphinxdocs/dev/uv.lock` |
-| `lerobot`, `litellm`, `pydantic_ai` | `../cases/<fixture>/uv.lock` |
+| `lerobot` | [`huggingface/lerobot@caf8e96`][lerobot] |
+| `litellm` | [`BerriAI/litellm@0be643d`][litellm] |
+| `pydantic_ai` | [`pydantic/pydantic-ai@9136fe9`][pydantic_ai] |
 | `synth` | `gen_synth_lock.py 1000` |
 | `synth_forks` | `gen_synth_lock.py 200 --forks-list-both` |
+
+The `lerobot`, `litellm` and `pydantic_ai` locks are the uv.lock files of
+these projects at a pinned commit. The root `MODULE.bazel` downloads only
+the uv.lock file with `http_file` and its `sha256`, see
+`pypi_bench_<fixture>_uv_lock`. To update one, change the commit in the URL
+and the `sha256`.
+
+[lerobot]: https://github.com/huggingface/lerobot/blob/caf8e96a1fdb765b0af1ea99a17818788ce79bfa/uv.lock
+[litellm]: https://github.com/BerriAI/litellm/blob/0be643d575a22874e49ea7a9778135d7d5886d3c/uv.lock
+[pydantic_ai]: https://github.com/pydantic/pydantic-ai/blob/9136fe90a8ba7cafcfe7146799583ab571101c99/uv.lock
 
 The synthetic lock has extras on every third package, cycles between the
 extras of a package, a cycle of three packages every 25 packages and a
