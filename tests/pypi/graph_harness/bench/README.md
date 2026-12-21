@@ -79,10 +79,14 @@ the copy of rules_python with a `local_path_override`. Then the action runs the 
 2. `bazel query @bench_<fixture>//...`: the loading of the hub packages.
 3. `bazel build --nobuild //:warmup`: the analysis of a `py_library`, so
    that the toolchains are not a part of the next step.
-4. `bazel build --nobuild @bench_<fixture>//...`: the analysis of the hub.
-5. `bazel query --max_computation_steps=1 @bench_<fixture>//...`: each hub
-   package fails to load with the number of its Starlark steps.
-6. `bazel mod show_extension`: the repositories that the extension creates.
+4. `bazel build --nobuild @bench_<fixture>//...`: the analysis of the hub,
+   which fetches and analyzes the whl repositories that it points to.
+5. `bazel mod show_extension`: the repositories that the extension creates.
+6. `bazel query` of the packages of all whl repositories, the repositories
+   of step 5 without the hub and `@bench_wheels`.
+7. `bazel query --max_computation_steps=1` of the hub and then of the whl
+   repositories: each package fails to load with the number of its Starlark
+   steps.
 
 Each command has a timeout of 30 minutes, so that a hung fetch fails the
 action.
@@ -100,6 +104,7 @@ host platform: the repositories that the extension creates (from `bazel
 mod show_extension`, because the extension is reproducible like `pip`, so
 the lockfile does not list them) and that each step fetches, the files
 and bytes of the hub repository, the hub packages, targets and their
+Starlark steps, the targets of the whl repositories, their packages and
 Starlark steps, the targets that the analysis configures and the number of
 configurations. The noisy metrics depend on the machine: the wall time of
 each step, the peak memory of the extension and the retained heap after

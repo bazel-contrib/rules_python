@@ -37,6 +37,10 @@ _EXTENSION_LABEL = "@rules_python//{}:extension.bzl".format(_HARNESS_PACKAGE)
 _EXTENSION_ID = "@@rules_python+//{}:extension.bzl%bench".format(_HARNESS_PACKAGE)
 _PYTHON_VERSION = "--@rules_python//python/config_settings:python_version=3.12"
 
+# The repository of the dummy wheels of the whl repositories, see
+# extension.bzl.
+_WHEELS_REPO = "bench_wheels"
+
 # The packages of the copied files that are not in `//:distribution`. They get
 # an empty BUILD.bazel, without the test targets of rules_python.
 _EXTRA_PACKAGES = [
@@ -185,18 +189,42 @@ def count_configurations(stdout):
     return count
 
 
-def count_extension_repos(stdout):
-    """Count the repositories that `bazel mod show_extension` lists.
+def extension_repos(stdout):
+    """Return the repositories that `bazel mod show_extension` lists.
 
-    They are the `  - <repo>` lines before the usages of the extension.
+    They are the `  - <repo>` lines before the usages of the extension, e.g.
+    `  - bench_dev (imported by <root>)`.
     """
-    count = 0
+    repos = []
     for line in stdout.splitlines():
         if line.startswith("## Usage"):
             break
         if line.startswith("  - "):
-            count += 1
-    return count
+            repos.append(line.removeprefix("  - ").split(" ")[0])
+    return repos
+
+
+def canonical_prefix(hub_dir):
+    """Return the prefix of the canonical names of the extension repos.
+
+    It is the canonical name of the hub without the hub name, e.g.
+    `rules_python++bench+` of `<output base>/external/rules_python++bench+hub`.
+    """
+    name = os.path.basename(hub_dir)
+    return name[: name.rindex("+") + 1]
+
+
+def whl_repos_query(prefix, repos, hub):
+    """Return the query of the targets of the whl repositories.
+
+    They are the repositories of the extension without the hub and the
+    repository of the dummy wheels.
+    """
+    patterns = []
+    for repo in repos:
+        if repo not in (hub, _WHEELS_REPO):
+            patterns.append("@@{}{}//...".format(prefix, repo))
+    return " + ".join(patterns)
 
 
 def tree_size(root):
@@ -336,42 +364,62 @@ def _measure_analysis(bazel, hub):
     return metrics
 
 
-def _measure_steps(bazel, hub):
-    """Measure the Starlark steps of the hub BUILD files.
+def _measure_repos(bazel):
+    """List the repositories that the extension creates.
+
+    The extension is reproducible like `pip`, so the lockfile does not list
+    them. It runs after the analysis, because `bazel mod` fetches and loads
+    the repositories that the analysis measures.
+
+    Returns:
+        list[str]: the apparent names of the repositories.
+    """
+    result = bazel.run("mod", "show_extension", _EXTENSION_LABEL + "%bench")
+    return extension_repos(result.stdout)
+
+
+def _measure_whl_loading(bazel, whl_query):
+    """Measure the loading of the packages of the whl repositories.
+
+    Returns:
+        dict[str, int]: the metrics of the loading.
+    """
+    result = bazel.run("query", "--query_file=" + bazel.write_query(whl_query))
+    return {"whl_targets": len(result.stdout.splitlines())}
+
+
+def _steps(bazel, *args):
+    """Return the Starlark steps of each package of a query.
 
     It runs after the other steps, because the flag makes the packages fail
     to load.
-
-    Returns:
-        dict[str, int]: the metrics of the steps.
     """
     result = bazel.run(
         "query",
         "--keep_going",
         "--max_computation_steps=1",
-        "@{}//...".format(hub),
+        *args,
         check=False,
     )
-    steps = parse_steps(result.stderr)
-    return {
-        "hub_packages": len(steps),
-        "hub_build_steps": sum(steps.values()),
-        "hub_build_steps_max": max(steps.values()),
-    }
+    return parse_steps(result.stderr)
 
 
-def _measure_repos(bazel):
-    """Count the repositories that the extension creates.
-
-    The extension is reproducible like `pip`, so the lockfile does not list
-    them. It runs last, because `bazel mod` fetches and loads the
-    repositories that the other steps measure.
+def _measure_steps(bazel, hub, whl_query):
+    """Measure the Starlark steps of the hub and the whl repository BUILD files.
 
     Returns:
-        dict[str, int]: the metrics of the repositories.
+        dict[str, int]: the metrics of the steps.
     """
-    result = bazel.run("mod", "show_extension", _EXTENSION_LABEL + "%bench")
-    return {"extension_repos": count_extension_repos(result.stdout)}
+    hub_steps = _steps(bazel, "@{}//...".format(hub))
+    whl_steps = _steps(bazel, "--query_file=" + bazel.write_query(whl_query))
+    return {
+        "hub_packages": len(hub_steps),
+        "hub_build_steps": sum(hub_steps.values()),
+        "hub_build_steps_max": max(hub_steps.values()),
+        "whl_packages": len(whl_steps),
+        "whl_build_steps": sum(whl_steps.values()),
+        "whl_build_steps_max": max(whl_steps.values()),
+    }
 
 
 def _measure(bazel, fixture):
@@ -385,8 +433,12 @@ def _measure(bazel, fixture):
     metrics.update(_measure_extension(bazel, hub))
     metrics.update(_measure_loading(bazel, hub))
     metrics.update(_measure_analysis(bazel, hub))
-    metrics.update(_measure_steps(bazel, hub))
-    metrics.update(_measure_repos(bazel))
+    repos = _measure_repos(bazel)
+    prefix = canonical_prefix(_hub_dir(bazel.info("output_base"), hub))
+    whl_query = whl_repos_query(prefix, repos, hub)
+    metrics["extension_repos"] = len(repos)
+    metrics.update(_measure_whl_loading(bazel, whl_query))
+    metrics.update(_measure_steps(bazel, hub, whl_query))
     for key, value in metrics.items():
         if isinstance(value, float):
             metrics[key] = round(value, 1)
@@ -503,6 +555,13 @@ class _Bazel:
         profile = os.path.join(self.tmp, "profile{}.json.gz".format(self.profiles))
         result = self.run(command, "--profile=" + profile, *args)
         return result, parse_profile(profile)
+
+    def write_query(self, query):
+        """Write a query into a file for `--query_file`, return its path."""
+        path = os.path.join(self.tmp, "query.txt")
+        with open(path, "w") as f:
+            f.write(query)
+        return path
 
     def info(self, key):
         return self.run("info", key).stdout.strip()

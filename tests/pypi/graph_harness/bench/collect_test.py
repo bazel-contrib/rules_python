@@ -106,7 +106,7 @@ def test_count_configurations():
     assert collect.count_configurations(stdout) == 2
 
 
-def test_count_extension_repos():
+def test_extension_repos():
     stdout = "\n".join(
         [
             "## @@rules_python+//tests/pypi/graph_harness:extension.bzl%bench:",
@@ -125,7 +125,31 @@ def test_count_extension_repos():
         ]
     )
 
-    assert collect.count_extension_repos(stdout) == 3
+    assert collect.extension_repos(stdout) == [
+        "bench_dev",
+        "bench_dev_a",
+        "bench_dev_b",
+    ]
+
+
+def test_whl_repos_query():
+    got = collect.whl_repos_query(
+        "rules_python++bench+",
+        ["bench_dev", "bench_dev_a", "bench_wheels", "bench_dev_b"],
+        hub="bench_dev",
+    )
+
+    # Without the hub and the repository of the dummy wheels.
+    assert got == (
+        "@@rules_python++bench+bench_dev_a//... + "
+        "@@rules_python++bench+bench_dev_b//..."
+    )
+
+
+def test_canonical_prefix():
+    got = collect.canonical_prefix("/out/external/rules_python++bench+bench_dev")
+
+    assert got == "rules_python++bench+"
 
 
 def test_tree_size(tmp_path):
