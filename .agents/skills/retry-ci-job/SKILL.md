@@ -15,6 +15,10 @@ rejects rerun requests until the parent workflow run completes. The script
 automatically waits for an in-progress workflow run to finish before triggering
 `gh run rerun`.
 
+Retrying needs a `bk` token for the org of the build. For an org the token
+cannot access, such as `bazel-contrib`, the script reports so; retry in the
+Buildkite web UI instead.
+
 ### Retrying & Unblocking Modes
 
 1. **Default Retry & Unblock (by PR, URL, or Buildkite Build)**:

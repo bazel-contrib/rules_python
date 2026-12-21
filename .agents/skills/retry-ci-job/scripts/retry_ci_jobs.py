@@ -42,6 +42,9 @@ _GH_ACTIONS_URL_RE = re.compile(
     r"github\.com/([^/]+/[^/]+)/actions/runs/(\d+)(?:/job/(\d+))?"
 )
 _BK_BUILD_URL_RE = re.compile(r"buildkite\.com/([^/]+/[^/]+)/builds/(\d+)")
+# `bk` errors for an org that its token cannot access, e.g.
+# `GET https://api.buildkite.com/v2/...: 404 No organization found`.
+_BK_ACCESS_ERROR_RE = re.compile(r": (?:401|403|404) ")
 
 # GitHub rejects `gh run rerun` while sibling matrix jobs in the workflow run are
 # still executing; poll up to 15 minutes (60 * 15s) for the parent run to finish.
@@ -315,6 +318,10 @@ class CiRetryError(Exception):
     """Raised when CLI prerequisites or target arguments are invalid."""
 
 
+class BuildkiteAccessError(CiRetryError):
+    """Raised when the `bk` token cannot access the org of a build."""
+
+
 class OperationMode(enum.Enum):
     """Execution mode for retrying, unblocking, or rebuilding CI targets."""
 
@@ -380,7 +387,17 @@ class BuildkiteProvider:
             target.pipeline,
             "--json",
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0 and _BK_ACCESS_ERROR_RE.search(res.stderr):
+            org = target.pipeline.split("/")[0]
+            raise BuildkiteAccessError(
+                f"❌ Error: the 'bk' token cannot access the Buildkite org "
+                f"'{org}' ({res.stderr.strip()}). Retrying needs a token for "
+                f"that org: run 'bk configure' for '{org}', or retry in the "
+                f"web UI at https://buildkite.com/{target.pipeline}/builds/"
+                f"{target.build_number}."
+            )
+        res.check_returncode()
         data = json.loads(res.stdout)
         jobs = data.get("jobs", []) if isinstance(data, dict) else []
         if isinstance(jobs, list):
@@ -445,7 +462,11 @@ class BuildkiteProvider:
         """
         try:
             jobs = self._view_build(target)
-        except (subprocess.SubprocessError, json.JSONDecodeError) as e:
+        except (
+            BuildkiteAccessError,
+            subprocess.SubprocessError,
+            json.JSONDecodeError,
+        ) as e:
             print(f"❌ Error fetching build jobs: {e}", file=sys.stderr)
             return False, False
 
@@ -480,6 +501,21 @@ class BuildkiteProvider:
         mode: OperationMode,
         job_pattern: str = "",
         rebuild_if_no_failed_jobs: bool = True,
+    ) -> bool:
+        try:
+            return self._handle_build(
+                target, mode, job_pattern, rebuild_if_no_failed_jobs
+            )
+        except BuildkiteAccessError as e:
+            print(str(e), file=sys.stderr)
+            return False
+
+    def _handle_build(
+        self,
+        target: BuildkiteBuildTarget,
+        mode: OperationMode,
+        job_pattern: str,
+        rebuild_if_no_failed_jobs: bool,
     ) -> bool:
         if mode == OperationMode.MATCH_JOBS:
             matched, all_ok = self.retry_jobs_by_name(
