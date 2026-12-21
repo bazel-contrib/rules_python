@@ -16,6 +16,7 @@ from unittest import mock
 import buildkite_web
 
 _JOB_ID = "01a298dc-9269-4154-8146-59bdece58f4d"
+_STEP_ID = "01a298dc-9260-492e-8dc3-b0ac872f9d9f"
 _BUILD = buildkite_web.Build("bazel-contrib", "rules-python", "23")
 _LOG_URL = (
     "https://buildkite.com/organizations/bazel-contrib/pipelines/rules-python"
@@ -58,6 +59,14 @@ class ParseTest(unittest.TestCase):
             f"https://buildkite.com/bazel-contrib/rules-python/builds/23#{_JOB_ID}": _JOB_ID,
             f"https://www.buildkite.com/organizations/bazel-contrib/pipelines/rules-python/builds/23/jobs/{_JOB_ID}/log": _JOB_ID,
             _LOG_URL: _JOB_ID,
+            f"https://BuildKite.com:443/bazel-contrib/rules-python/builds/23#{_JOB_ID}": _JOB_ID,
+            f"https://buildkite.com/bazel-contrib/rules-python/builds/23/steps/canvas?jid={_JOB_ID}": _JOB_ID,
+            f"https://buildkite.com/bazel-contrib/rules-python/builds/23?jid={_JOB_ID}#{_STEP_ID}": _JOB_ID,
+            # `sid` names a step, not a job.
+            f"https://buildkite.com/bazel-contrib/rules-python/builds/23/steps/canvas?sid={_STEP_ID}": "",
+            "https://buildkite.com/bazel-contrib/rules-python/builds/23#not-a-uuid": "",
+            "https://buildkite.com/bazel-contrib/rules-python/builds/23#"
+            + "-" * 36: "",
         }
         for url, job_id in cases.items():
             with self.subTest(url=url):
@@ -73,6 +82,13 @@ class ParseTest(unittest.TestCase):
         ):
             with self.subTest(url=url):
                 self.assertIsNone(buildkite_web.parse_url(url))
+
+    def test_is_job_id(self) -> None:
+        self.assertTrue(buildkite_web.is_job_id(_JOB_ID))
+        self.assertTrue(buildkite_web.is_job_id(_JOB_ID.upper()))
+        for value in ("", "-" * 36, _JOB_ID.replace("-", "") + "abcd", _JOB_ID + "0"):
+            with self.subTest(value=value):
+                self.assertFalse(buildkite_web.is_job_id(value))
 
     def test_parse_spec(self) -> None:
         cases = {
@@ -137,6 +153,45 @@ class FetchJobsTest(unittest.TestCase):
         self._assert_public_jobs(jobs, mock_urlopen)
         self.assertIn("404 No organization found", stderr.getvalue())
 
+    @mock.patch.object(shutil, "which", autospec=True, return_value="/bin/bk")
+    def test_falls_back_when_bk_output_is_unusable(
+        self, unused_which, mock_run, mock_urlopen
+    ) -> None:
+        cases = {
+            "not json": "invalid JSON",
+            '{"state": "passed"}': "no 'jobs' list",
+            '[{"id": "x"}]': "no 'jobs' list",
+        }
+        for stdout, reason in cases.items():
+            with self.subTest(stdout=stdout):
+                mock_run.return_value = _completed(0, stdout=stdout)
+                mock_urlopen.return_value = _FakeResponse(
+                    json.dumps(_PUBLIC_JOBS).encode()
+                )
+                with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    jobs = buildkite_web.fetch_jobs(_BUILD)
+                self._assert_public_jobs(jobs, mock_urlopen)
+                self.assertIn(reason, stderr.getvalue())
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_warns_about_next_page(self, unused_which, mock_run, mock_urlopen):
+        data = dict(_PUBLIC_JOBS, has_next_page=True)
+        mock_urlopen.return_value = _FakeResponse(json.dumps(data).encode())
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            jobs = buildkite_web.fetch_jobs(_BUILD)
+        self._assert_public_jobs(jobs, mock_urlopen)
+        self.assertIn("Only the first page of jobs", stderr.getvalue())
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_rejects_unexpected_public_json(
+        self, unused_which, mock_run, mock_urlopen
+    ) -> None:
+        for body in (b"[]", b'"records"', b'{"records": {}}'):
+            with self.subTest(body=body):
+                mock_urlopen.return_value = _FakeResponse(body)
+                with self.assertRaises(ValueError):
+                    buildkite_web.fetch_jobs(_BUILD)
+
     @mock.patch.object(shutil, "which", autospec=True, return_value=None)
     def test_falls_back_without_bk(self, unused_which, mock_run, mock_urlopen):
         mock_urlopen.return_value = _FakeResponse(json.dumps(_PUBLIC_JOBS).encode())
@@ -177,6 +232,17 @@ class DownloadJobLogTest(unittest.TestCase):
         self.assertEqual(self.log_path.read_bytes(), b"public log\n")
         (req,), _ = mock_urlopen.call_args
         self.assertEqual(req.full_url, _LOG_URL)
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value="/bin/bk")
+    def test_falls_back_when_bk_log_is_empty(
+        self, unused_which, mock_run, mock_urlopen
+    ) -> None:
+        mock_run.return_value = _completed(0, stdout=b"\n", stderr=b"")
+        mock_urlopen.return_value = _FakeResponse(b"public log\n", "text/plain")
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            buildkite_web.download_job_log(_BUILD, _JOB_ID, str(self.log_path))
+        self.assertEqual(self.log_path.read_bytes(), b"public log\n")
+        self.assertIn("empty log", stderr.getvalue())
 
     @mock.patch.object(shutil, "which", autospec=True, return_value=None)
     def test_rejects_html_page(self, unused_which, mock_run, mock_urlopen) -> None:

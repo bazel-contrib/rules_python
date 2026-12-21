@@ -36,7 +36,8 @@ DEFAULT_PIPELINE = "bazel/rules-python-python"
 _WEB_ROOT = "https://buildkite.com"
 _HOSTS = frozenset(["buildkite.com", "www.buildkite.com"])
 _NAME = r"[A-Za-z0-9_-]+"
-_JOB_ID = r"[0-9a-fA-F-]{36}"
+_HEX = "[0-9a-fA-F]"
+_JOB_ID = rf"{_HEX}{{8}}-{_HEX}{{4}}-{_HEX}{{4}}-{_HEX}{{4}}-{_HEX}{{12}}"
 # `/<org>/<pipeline>/builds/<n>`, the URL of the build page.
 _BUILD_PATH_RE = re.compile(rf"^/({_NAME})/({_NAME})/builds/(\d+)(?:\.json|/|$)")
 # `/organizations/<org>/pipelines/<pipeline>/builds/<n>/jobs/<job>/...`, the
@@ -87,17 +88,26 @@ def parse_url(url: str) -> tuple[Build, str] | None:
     """Parses a Buildkite build, job or job log URL.
 
     Args:
-        url: e.g. `https://buildkite.com/<org>/<pipeline>/builds/<n>#<job>` or
+        url: e.g. `https://buildkite.com/<org>/<pipeline>/builds/<n>#<job>`,
+            `https://buildkite.com/<org>/<pipeline>/builds/<n>/steps/canvas?jid=<job>`
+            or
             `https://buildkite.com/organizations/<org>/pipelines/<pipeline>/builds/<n>/jobs/<job>/log`.
+            A `sid` query parameter names a step, not a job, and is ignored.
 
     Returns:
         The build and the job UUID (empty if the URL names no job), or None if
         `url` is not a Buildkite build URL.
     """
     parsed = urllib.parse.urlsplit(url)
-    if parsed.netloc not in _HOSTS:
+    if parsed.hostname not in _HOSTS:
         return None
-    job_id = parsed.fragment if is_job_id(parsed.fragment) else ""
+    job_id = ""
+    candidates = urllib.parse.parse_qs(parsed.query).get("jid", [])
+    candidates.append(parsed.fragment)
+    for candidate in candidates:
+        if is_job_id(candidate):
+            job_id = candidate
+            break
     match = _ORG_BUILD_PATH_RE.match(parsed.path)
     if match:
         job_id = match.group(4) or job_id
@@ -157,11 +167,15 @@ def fetch_public_jobs(build: Build) -> list[dict[str, object]]:
     Raises:
         urllib.error.URLError: If the request fails, e.g. for a private
             pipeline.
-        json.JSONDecodeError: If the response is not JSON.
+        ValueError: If the response is not a JSON object with a `records`
+            list.
     """
-    req = urllib.request.Request(f"{build.web_url}/data/jobs.json", headers=_HEADERS)
+    url = f"{build.web_url}/data/jobs.json"
+    req = urllib.request.Request(url, headers=_HEADERS)
     with urllib.request.urlopen(req) as resp:
         data = json.loads(resp.read().decode())
+    if not isinstance(data, dict) or not isinstance(data.get("records", []), list):
+        raise ValueError(f"{url} returned no list of job records.")
     if data.get("has_next_page"):
         print(
             f"⚠️ Only the first page of jobs of {build.web_url} was read.",
@@ -185,13 +199,15 @@ def fetch_jobs(build: Build) -> list[dict[str, object]]:
 
     Raises:
         urllib.error.URLError: If `bk` fails and so does the public endpoint.
-        json.JSONDecodeError: If the public endpoint does not return JSON.
+        http.client.HTTPException: If the public response breaks off.
+        ValueError: If the public endpoint returns no list of job records.
     """
     if shutil.which("bk"):
         cmd = ["bk", "build", "view", build.number, "-p", build.slug, "--json"]
         res = subprocess.run(cmd, capture_output=True, text=True)
         reason = _first_line(res.stderr) or f"exit code {res.returncode}"
         if res.returncode == 0:
+            reason = "no 'jobs' list in its JSON"
             try:
                 data = json.loads(res.stdout)
             except json.JSONDecodeError as e:
@@ -243,6 +259,7 @@ def download_job_log(build: Build, job_id: str, output_path: str) -> None:
 
     Raises:
         urllib.error.URLError: If `bk` fails and so does the public URL.
+        http.client.HTTPException: If the public response breaks off.
         ValueError: If the public URL returns an HTML page.
     """
     if shutil.which("bk"):
@@ -253,9 +270,12 @@ def download_job_log(build: Build, job_id: str, output_path: str) -> None:
                 f.write(res.stdout)
             return
         reason = _first_line(res.stderr.decode(errors="replace"))
+        if not reason:
+            reason = (
+                "empty log" if res.returncode == 0 else f"exit code {res.returncode}"
+            )
         print(
-            f"ℹ️ 'bk job log' failed for job {job_id} "
-            f"({reason or f'exit code {res.returncode}'}); "
+            f"ℹ️ 'bk job log' failed for job {job_id} ({reason}); "
             "downloading the public log instead.",
             file=sys.stderr,
         )
