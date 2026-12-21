@@ -176,8 +176,19 @@ def select_actionable_prs(
 
 
 def notify_conversation(conv_id: str | None, title: str, message: str) -> None:
-    """Refer to `agent_notify.send_message`."""
-    agent_notify.send_message(title, message, conv_id, check=True)
+    """Notifies `conv_id`, or prints the message as one stdout line without it.
+
+    Refer to `agent_notify.send_message`.
+
+    Raises:
+        FileNotFoundError: If `conv_id` is set and `agentapi` is missing.
+        subprocess.CalledProcessError: If `agentapi` fails.
+    """
+    sent = agent_notify.send_message(title, message, conv_id, check=True)
+    if conv_id and not sent:
+        raise FileNotFoundError(
+            f"'agentapi' is not on PATH; cannot notify conversation {conv_id}."
+        )
 
 
 def format_notification_message(prs: Sequence[Mapping[str, object]]) -> str:
@@ -205,7 +216,7 @@ def format_notification_message(prs: Sequence[Mapping[str, object]]) -> str:
     return "\n".join(lines)
 
 
-def poll_once(conv_id: str) -> int:
+def poll_once(conv_id: str | None) -> int:
     """Executes one polling cycle and returns the count of newly notified PRs."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     open_prs = fetch_open_dependabot_prs()
@@ -223,9 +234,9 @@ def poll_once(conv_id: str) -> int:
     msg = format_notification_message(actionable)
     notify_conversation(conv_id, "Dependabot PRs Ready", msg)
     save_seen_state(updated_seen)
+    target = f"conversation {conv_id}" if conv_id else "stdout"
     print(
-        f"[{timestamp}] Notified conversation {conv_id} about {len(actionable)} "
-        "Dependabot PR(s).",
+        f"[{timestamp}] Notified {target} about {len(actionable)} Dependabot PR(s).",
         flush=True,
     )
     return len(actionable)

@@ -1,0 +1,19 @@
+load("//python:py_library.bzl", "py_library")
+load("//python:pytest_test.bzl", "pytest_test")
+
+package(default_visibility = ["//visibility:private"])
+
+py_library(
+    name = "monitor_dependabot_prs",
+    testonly = True,
+    srcs = ["monitor_dependabot_prs.py"],
+    imports = ["."],
+    deps = ["//.agents/scripts:agent_notify"],
+)
+
+pytest_test(
+    name = "monitor_dependabot_prs_test",
+    size = "small",
+    srcs = ["monitor_dependabot_prs_test.py"],
+    deps = [":monitor_dependabot_prs"],
+)
