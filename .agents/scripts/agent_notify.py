@@ -53,7 +53,8 @@ def send_message(
         message: Notification body.
         conv_id: Antigravity conversation ID to notify. Without it, or without
             `agentapi` on `PATH`, the message goes to stdout.
-        check: Raise when `agentapi` fails instead of returning False.
+        check: Raise when `agentapi` fails instead of printing the message
+            and returning False.
 
     Returns:
         True if `agentapi` delivered the message, False otherwise.
@@ -66,7 +67,11 @@ def send_message(
         return False
     cmd = ["agentapi", "send-message", f"--title={title}", conv_id, message]
     if not check:
-        return subprocess.run(cmd).returncode == 0
+        if subprocess.run(cmd).returncode == 0:
+            return True
+        # Keep the notification when `agentapi` cannot deliver it.
+        print(format_line(title, message), flush=True)
+        return False
     try:
         subprocess.run(cmd, capture_output=True, text=True, check=True)
     except subprocess.CalledProcessError as e:

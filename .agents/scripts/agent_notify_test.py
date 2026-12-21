@@ -67,7 +67,10 @@ class SendMessageTest(unittest.TestCase):
         self, unused_which: mock.MagicMock, mock_run: mock.MagicMock
     ) -> None:
         mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=1)
-        self.assertFalse(agent_notify.send_message("Title", "Body", "conv"))
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            sent = agent_notify.send_message("Title", "Body\nMore", "conv")
+        self.assertFalse(sent)
+        self.assertEqual(stdout.getvalue(), "=== Title === Body | More\n")
 
     @mock.patch.object(shutil, "which", autospec=True, return_value=_AGENTAPI)
     def test_check_raises_with_output_note(
