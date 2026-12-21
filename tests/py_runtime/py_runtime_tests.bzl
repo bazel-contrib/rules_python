@@ -13,6 +13,7 @@
 # limitations under the License.
 """Starlark tests for py_runtime rule."""
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
@@ -21,7 +22,8 @@ load("//python:py_library.bzl", "py_library")
 load("//python:py_runtime.bzl", "py_runtime")
 load("//python:py_runtime_info.bzl", "PyRuntimeInfo")
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
-load("//python/private:py_runtime_rule.bzl", "coverage_tool_missing_message")  # buildifier: disable=bzl-visibility
+load("//python/private:py_runtime_rule.bzl", "coverage_tool_missing_message", "has_coverage_dep")  # buildifier: disable=bzl-visibility
+load("//python/private:sentinel_impl.bzl", "SentinelInfo")  # buildifier: disable=bzl-visibility
 load("//tests/support:py_runtime_info_subject.bzl", "py_runtime_info_subject")
 
 _tests = []
@@ -78,6 +80,29 @@ def _test_no_coverage_warning_when_coverage_flag_set(env):
     env.expect.that_bool(msg == None).equals(True)
 
 _basic_tests.append(_test_no_coverage_warning_when_coverage_flag_set)
+
+def _test_has_coverage_dep(env):
+    # The targets are faked with dicts, which support the same `in` and `[]`
+    # provider lookups.
+    sentinel = {SentinelInfo: SentinelInfo()}
+    for coverage_flag, toolchain_coverage, want in [
+        (False, sentinel, False),
+        (True, sentinel, True),
+        # The `coverage` package of `python.toolchain.configure_coverage_tool`.
+        (False, {}, True),
+    ]:
+        attr = struct(
+            _has_coverage_flag = [
+                {BuildSettingInfo: BuildSettingInfo(value = coverage_flag)},
+            ],
+            _has_toolchain_coverage = toolchain_coverage,
+        )
+        env.expect.where(
+            coverage_flag = coverage_flag,
+            toolchain_coverage = toolchain_coverage,
+        ).that_bool(has_coverage_dep(attr)).equals(want)
+
+_basic_tests.append(_test_has_coverage_dep)
 
 def _simple_binary_impl(ctx):
     executable = ctx.actions.declare_file(ctx.label.name)

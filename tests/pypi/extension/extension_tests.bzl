@@ -229,6 +229,47 @@ def _test_simple(env):
 
 _tests.append(_test_simple)
 
+def _test_coverage_hub_only_for_configured_versions(env):
+    # The `rules_python_coverage` hub of `rules_python` is parsed only for the
+    # versions that `python.toolchain.configure_coverage_tool` is set for, and
+    # it is created without packages for the others.
+    for coverage_python_versions, want in [
+        ([], {}),
+        (["3.15"], {"simple": {
+            "rules_python_coverage_315_simple": [
+                whl_config_setting(version = "3.15"),
+            ],
+        }}),
+    ]:
+        pypi = _parse_modules(
+            env,
+            module_ctx = _pypi_mock_mctx(
+                _mod(
+                    name = "rules_python",
+                    parse = [
+                        _parse(
+                            hub_name = "rules_python_coverage",
+                            python_version = "3.15",
+                            simpleapi_skip = ["simple"],
+                            requirements_lock = "requirements.txt",
+                        ),
+                    ],
+                ),
+                os_name = "linux",
+                arch_name = "x86_64",
+            ),
+            available_interpreters = {
+                "python_3_15_host": "unit_test_interpreter_target",
+            },
+            coverage_python_versions = coverage_python_versions,
+            interpreter_platforms = {"python_3_15_host": ["linux_x86_64"]},
+            minor_mapping = {"3.15": "3.15.19"},
+        )
+
+        pypi.hub_whl_map().contains_exactly({"rules_python_coverage": want})
+
+_tests.append(_test_coverage_hub_only_for_configured_versions)
+
 def _test_pip_parse_pyproject_toml(env):
     # pip.parse() reads the version from pyproject.toml's requires-python when
     # python_version is not set explicitly. Verify it works both when the

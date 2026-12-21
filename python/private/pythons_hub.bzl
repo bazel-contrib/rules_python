@@ -16,9 +16,14 @@
 
 load("//python:versions.bzl", "PLATFORMS")
 load(":pbs_manifest.bzl", "parse_runtime_manifest")
+load(":repo_utils.bzl", "repo_utils")
 load(":runtimes_manifest.bzl", "MANIFEST_TEXT")
 load(":text_util.bzl", "render")
 load(":toolchains_repo.bzl", "toolchain_suites_content")
+
+# The `coverage` package from the `rules_python_coverage` pip hub, which is
+# configured in the `MODULE.bazel` file of `rules_python`.
+_COVERAGE = Label("@rules_python_coverage//coverage")
 
 def _have_same_length(*lists):
     if not lists:
@@ -43,8 +48,92 @@ bzl_library(
     visibility = ["@rules_python//:__subpackages__"],
 )
 
+# The `coverage` package that is added to the dependencies of the executables
+# when coverage is collected, see `python.toolchain.configure_coverage_tool`.
+alias(
+    name = "coverage",
+    actual = {coverage},
+    # Not actually public. Only public because it's an implicit dependency of
+    # the rules built via py_binary_rule_builder() / py_test_rule_builder().
+    visibility = ["//visibility:public"],
+)
+
+# Whether `:coverage` is set. Used by `py_runtime`, which cannot depend on
+# `:coverage`, because it would be a dependency cycle.
+alias(
+    name = "has_coverage",
+    actual = {has_coverage},
+    # Not actually public. Only public because it's an implicit dependency of
+    # `py_runtime`.
+    visibility = ["//visibility:public"],
+)
+
+filegroup(name = "_has_coverage")
+
 {toolchains}
 """
+
+def coverage_select(*, python_versions, actual):
+    """Render a select that is `actual` if the Python version has `coverage`.
+
+    Args:
+        python_versions: {type}`list[str]` the `X.Y` Python versions that use
+            the `coverage` package from the hub.
+        actual: {type}`str` the label to use for the configured versions.
+
+    Returns:
+        {type}`str` the rendered label or `select`.
+    """
+    sentinel = str(Label("//python/private:sentinel"))
+    if not python_versions:
+        return render.str(sentinel)
+
+    conditions = {}
+    for python_version in sorted(python_versions):
+        conditions[str(Label(
+            "//python/config_settings:is_python_" + python_version,
+        ))] = actual
+    conditions["//conditions:default"] = sentinel
+    return render.select(conditions)
+
+def coverage_host_versions(
+        *,
+        coverage_python_versions,
+        host_compatible_repo_platforms,
+        host_platform):
+    """Return the Python versions that the `coverage` pip hub has.
+
+    The `rules_python_coverage` pip hub skips the `X.Y` versions that have no
+    host interpreter, so they must not select its `coverage` package, which
+    would fail the analysis. The interpreters are looked up like the pip hubs
+    do, i.e. by the `python_X_Y_host` and `python_X_Y_Z_host` names.
+
+    Args:
+        coverage_python_versions: {type}`list[str]` the `X.Y` Python versions
+            that use the `coverage` package from the hub.
+        host_compatible_repo_platforms: {type}`dict[str, list[str]]` the host
+            interpreter repos and the `{os}_{arch}` platforms of each.
+        host_platform: {type}`str` the `{os}_{arch}` platform of the host.
+
+    Returns:
+        {type}`list[str]` the `coverage_python_versions` that have a host
+        interpreter.
+    """
+    host_versions = {}
+    for name, platforms in host_compatible_repo_platforms.items():
+        if host_platform not in platforms:
+            continue
+        if not (name.startswith("python_") and name.endswith("_host")):
+            continue
+        parts = name[len("python_"):-len("_host")].split("_")
+        if len(parts) in (2, 3):
+            host_versions["{}.{}".format(parts[0], parts[1])] = True
+
+    return [
+        python_version
+        for python_version in coverage_python_versions
+        if python_version in host_versions
+    ]
 
 def _hub_build_file_content(rctx):
     # Verify a precondition. If these don't match, then something went wrong.
@@ -80,8 +169,26 @@ def _hub_build_file_content(rctx):
             python_version = rctx.attr.toolchain_python_versions[key],
         ))
 
+    coverage_versions = coverage_host_versions(
+        coverage_python_versions = rctx.attr.coverage_python_versions,
+        host_compatible_repo_platforms = (
+            rctx.attr.host_compatible_repo_platforms
+        ),
+        host_platform = repo_utils.platform_key(
+            repo_utils.get_platforms_os_name(rctx),
+            repo_utils.get_platforms_cpu_name(rctx),
+        ),
+    )
     return _HUB_BUILD_FILE_TEMPLATE.format(
         toolchains = toolchain_suites_content(toolchains),
+        coverage = coverage_select(
+            python_versions = coverage_versions,
+            actual = str(_COVERAGE),
+        ),
+        has_coverage = coverage_select(
+            python_versions = coverage_versions,
+            actual = ":_has_coverage",
+        ),
         rules_python = rctx.attr._rules_python_workspace.repo_name,
     )
 
@@ -90,6 +197,10 @@ INTERPRETER_LABELS = {labels}
 
 # The `{{os}}_{{arch}}` platforms each interpreter has a runtime for.
 INTERPRETER_PLATFORMS = {platforms}
+
+# The `X.Y` versions that use the `coverage` package from the
+# `rules_python_coverage` pip hub.
+COVERAGE_PYTHON_VERSIONS = {coverage_python_versions}
 """
 
 _versions_bzl_template = """
@@ -121,6 +232,9 @@ def _hub_repo_impl(rctx):
                 value_repr = str,
             ),
             platforms = json.encode_indent(rctx.attr.host_compatible_repo_platforms, indent = "    "),
+            coverage_python_versions = render.list(
+                rctx.attr.coverage_python_versions,
+            ),
         ),
         executable = False,
     )
@@ -156,6 +270,9 @@ This rule also writes out the various toolchains for the different Python versio
 """,
     implementation = _hub_repo_impl,
     attrs = {
+        "coverage_python_versions": attr.string_list(
+            doc = "The Python versions in the `X.Y` format that use the `coverage` package from the `rules_python_coverage` pip hub.",
+        ),
         "default_python_version": attr.string(
             doc = "Default Python version for the build in `X.Y` or `X.Y.Z` format.",
             mandatory = True,
