@@ -6,13 +6,13 @@ import pathlib
 import re
 import subprocess
 import sys
-import urllib.parse
 import urllib.request
 
 # Skill scripts run directly from the source tree, not through Bazel, so put
 # the shared `.agents/scripts` on the import path.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
 import agent_notify  # noqa: E402
+import buildkite_web  # noqa: E402
 
 _ANSI_ESCAPE = re.compile(
     r"\x1B(?:[_\]][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])"
@@ -88,6 +88,29 @@ _ERROR_KEYWORDS = (
 )
 
 
+def resolve_buildkite_job(build_id, job_id):
+    """Returns the Buildkite build and job UUID named by the arguments.
+
+    Args:
+        build_id: Buildkite build URL, `<org>/<pipeline>/<n>`, or a build
+            number of `buildkite_web.DEFAULT_PIPELINE`.
+        job_id: Job UUID, or a Buildkite job or job log URL.
+
+    Returns:
+        `(build, job_uuid)`, or None if the arguments name no Buildkite job.
+    """
+    for url in (job_id, build_id):
+        parsed = buildkite_web.parse_url(url)
+        if parsed and parsed[1]:
+            return parsed
+    if not buildkite_web.is_job_id(job_id):
+        return None
+    try:
+        return buildkite_web.parse_spec(build_id), job_id
+    except ValueError:
+        return None
+
+
 def fetch_log(job_name, build_id, job_id, output_path):
     if (
         "readthedocs" in job_name.lower()
@@ -111,12 +134,24 @@ def fetch_log(job_name, build_id, job_id, output_path):
                     f"⚠️ Failed to download RTD log from {rtd_url}: {e}", file=sys.stderr
                 )
 
+    buildkite_job = resolve_buildkite_job(build_id, job_id)
+    if buildkite_job:
+        build, bk_job_id = buildkite_job
+        print(f"📥 Downloading the log of job {bk_job_id} of {build.web_url}...")
+        try:
+            buildkite_web.download_job_log(build, bk_job_id, output_path)
+            return True
+        except (OSError, ValueError) as e:
+            print(f"⚠️ Failed to download the Buildkite log: {e}", file=sys.stderr)
+            with open(output_path, "w") as f:
+                f.write(f"Failed to download the log of job {bk_job_id}: {e}\n")
+            return False
+
+    log_url = ""
     if build_id.startswith("http"):
         log_url = build_id
     elif job_id.startswith("http"):
         log_url = job_id
-    else:
-        log_url = f"https://buildkite.com/organizations/bazel/pipelines/rules-python-python/builds/{build_id}/jobs/{job_id}/download.txt"
 
     # Check if this is a GitHub Actions job
     gh_repo_match = re.search(
@@ -171,12 +206,11 @@ def fetch_log(job_name, build_id, job_id, output_path):
                 file=sys.stderr,
             )
 
-    parsed_url = urllib.parse.urlsplit(log_url)
-    if not log_url.endswith("/download.txt") and parsed_url.netloc in (
-        "buildkite.com",
-        "www.buildkite.com",
-    ):
-        log_url = re.sub(r"/log$", "/download.txt", log_url)
+    if not log_url:
+        print(f"⚠️ No log URL for '{job_name}'.", file=sys.stderr)
+        with open(output_path, "w") as f:
+            f.write(f"No log URL for build '{build_id}' and job '{job_id}'.\n")
+        return False
 
     print(f"📥 Downloading CI failure log from {log_url}...")
     req = urllib.request.Request(log_url, headers={"User-Agent": "ci-analyzer"})

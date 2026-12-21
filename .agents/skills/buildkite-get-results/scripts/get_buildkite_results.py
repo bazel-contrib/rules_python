@@ -1,11 +1,29 @@
 #!/usr/bin/env python3
+"""Gets Buildkite build results with `bk`, or without auth for public builds.
+
+Usage:
+  get_buildkite_results.py <pr_number | build_url | org/pipeline/number>
+      [--jobs <glob>] [--download]
+
+Without `bk`, or when `bk` cannot read the org of the build, the script lists
+the jobs of the public build and `--download` writes the logs of the jobs that
+match `--jobs` to `<job_name>_<job_id>.log` in the current directory.
+"""
 
 import argparse
+import fnmatch
 import json
+import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import urllib.parse
+
+# Skill scripts run directly from the source tree, not through Bazel, so put
+# the shared `.agents/scripts` on the import path.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
+import buildkite_web  # noqa: E402
 
 
 def check_cli(cmd_name, install_url):
@@ -43,13 +61,51 @@ def get_build_url_from_pr(pr_number):
         sys.exit(1)
 
 
-def normalize_build_target(target):
-    # Transforms https://buildkite.com/bazel/rules-python-python/builds/15707
-    # into bazel/rules-python-python/15707
-    m = re.search(r"buildkite\.com/([^/]+)/([^/]+)/builds/(\d+)", target)
-    if m:
-        return f"{m.group(1)}/{m.group(2)}/{m.group(3)}"
-    return target
+def view_with_bk(build, download):
+    """Shows the build with `bk`.
+
+    Returns:
+        False if `bk` is missing or cannot read the build.
+    """
+    if shutil.which("bk") is None:
+        return False
+    res = subprocess.run(["bk", "build", "view", build.number, "-p", build.slug])
+    if res.returncode != 0:
+        print(
+            f"ℹ️ 'bk' cannot read build '{build.web_url}'; reading the public "
+            "build instead.",
+            file=sys.stderr,
+        )
+        return False
+    if download:
+        print(f"\n📥 Downloading logs for build: {build.web_url}", file=sys.stderr)
+        spec = f"{build.slug}/{build.number}"
+        dl_res = subprocess.run(["bk", "build", "download", spec])
+        if dl_res.returncode != 0:
+            print(
+                "⚠️ 'bk build download' failed or not supported. Try using 'bk job log <job-id>' for specific jobs.",
+                file=sys.stderr,
+            )
+    return True
+
+
+def view_public(build, job_glob, download):
+    """Lists the jobs of a public build and downloads their logs."""
+    jobs = buildkite_web.fetch_public_jobs(build)
+    print(f"Build {build.web_url}: {len(jobs)} jobs")
+    for job in jobs:
+        name = str(job.get("name") or job.get("label") or "")
+        if job_glob and not fnmatch.fnmatch(name, job_glob):
+            continue
+        job_id = str(job.get("id") or "")
+        print(f"{job.get('state')}\texit={job.get('exit_status')}\t{job_id}\t{name}")
+        if download and job_id and job.get("type") == "script":
+            safe_name = re.sub(r"[^a-zA-Z0-9]", "_", name)
+            log_path = f"{safe_name}_{job_id}.log"
+            content = buildkite_web.download_public_job_log(build, job_id)
+            with open(log_path, "wb") as f:
+                f.write(content)
+            print(f"📥 Wrote {log_path}", file=sys.stderr)
 
 
 def main():
@@ -66,8 +122,6 @@ def main():
     parser.add_argument("--download", action="store_true", help="Download job logs")
     args = parser.parse_args()
 
-    check_cli("bk", "https://github.com/buildkite/cli")
-
     target = args.pr
     if target.isdigit() and len(target) < 10:
         print(
@@ -76,26 +130,15 @@ def main():
         )
         target = get_build_url_from_pr(target)
 
-    build_id = normalize_build_target(target)
-    print(f"🚀 Querying Buildkite for build: {build_id}\n", file=sys.stderr)
+    try:
+        build = buildkite_web.parse_spec(target)
+    except ValueError as e:
+        print(f"❌ {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"🚀 Querying Buildkite for build: {build.web_url}\n", file=sys.stderr)
 
-    # Run bk build view
-    res = subprocess.run(["bk", "build", "view", build_id])
-    if res.returncode != 0:
-        print(
-            f"❌ Failed to view build '{build_id}' via 'bk' CLI.",
-            file=sys.stderr,
-        )
-        sys.exit(res.returncode)
-
-    if args.download:
-        print(f"\n📥 Downloading logs for build: {build_id}", file=sys.stderr)
-        dl_res = subprocess.run(["bk", "build", "download", build_id])
-        if dl_res.returncode != 0:
-            print(
-                "⚠️ 'bk build download' failed or not supported. Try using 'bk job log <job-id>' for specific jobs.",
-                file=sys.stderr,
-            )
+    if not view_with_bk(build, args.download):
+        view_public(build, args.jobs, args.download)
 
 
 if __name__ == "__main__":

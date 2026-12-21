@@ -8,7 +8,10 @@ py_library(
     testonly = True,
     srcs = ["analyze_ci_failure.py"],
     imports = ["."],
-    deps = ["//.agents/scripts:agent_notify"],
+    deps = [
+        "//.agents/scripts:agent_notify",
+        "//.agents/scripts:buildkite_web",
+    ],
 )
 
 pytest_test(

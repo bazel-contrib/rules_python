@@ -45,7 +45,7 @@ _ORG_BUILD_PATH_RE = re.compile(
     rf"^/organizations/({_NAME})/pipelines/({_NAME})/builds/(\d+)"
     rf"(?:/jobs/({_JOB_ID}))?(?:/|$)"
 )
-_JOB_ID_RE = re.compile(rf"^{_JOB_ID}$")
+_JOB_ID_RE = re.compile(_JOB_ID)
 _HEADERS = {"Accept": "application/json", "User-Agent": "rules-python-agent"}
 
 
@@ -78,6 +78,11 @@ class Build:
         )
 
 
+def is_job_id(value: str) -> bool:
+    """Returns whether `value` is a Buildkite job UUID."""
+    return bool(_JOB_ID_RE.fullmatch(value))
+
+
 def parse_url(url: str) -> tuple[Build, str] | None:
     """Parses a Buildkite build, job or job log URL.
 
@@ -92,7 +97,7 @@ def parse_url(url: str) -> tuple[Build, str] | None:
     parsed = urllib.parse.urlsplit(url)
     if parsed.netloc not in _HOSTS:
         return None
-    job_id = parsed.fragment if _JOB_ID_RE.match(parsed.fragment) else ""
+    job_id = parsed.fragment if is_job_id(parsed.fragment) else ""
     match = _ORG_BUILD_PATH_RE.match(parsed.path)
     if match:
         job_id = match.group(4) or job_id

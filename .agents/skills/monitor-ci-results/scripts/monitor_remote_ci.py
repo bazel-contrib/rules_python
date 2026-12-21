@@ -5,17 +5,16 @@ import fcntl
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
 import time
 import traceback
-import urllib.request
 
 # Skill scripts run directly from the source tree, not through Bazel, so put
 # the shared `.agents/scripts` on the import path.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
 import agent_notify  # noqa: E402
+import buildkite_web  # noqa: E402
 
 
 def check_cli(cmd_name):
@@ -70,44 +69,18 @@ def _has_do_not_merge_label(pr_number):
 
 
 def get_buildkite_jobs(build_url):
-    base_url = build_url.split("#")[0]
-    if base_url.endswith(".json"):
-        base_url = base_url[:-5]
-
-    m = re.search(r"buildkite\.com/([^/]+/[^/]+)/builds/(\d+)", base_url)
-    if m and check_cli("bk"):
-        pipeline, build_number = m.group(1), m.group(2)
-        try:
-            res = subprocess.run(
-                ["bk", "build", "view", build_number, "-p", pipeline, "--json"],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            data = json.loads(res.stdout)
-            if isinstance(data, dict) and "jobs" in data:
-                return data["jobs"]
-        except Exception as e:
-            print(
-                f"⚠️ Could not fetch Buildkite jobs via bk CLI for {pipeline}#{build_number}: {e}",
-                file=sys.stderr,
-            )
-
-    jobs_url = f"{base_url}/data/jobs.json"
-    req = urllib.request.Request(jobs_url, headers={"User-Agent": "ci-monitor"})
+    parsed = buildkite_web.parse_url(build_url)
+    if not parsed:
+        print(f"⚠️ Not a Buildkite build URL: {build_url}", file=sys.stderr)
+        return []
     try:
-        with urllib.request.urlopen(req) as resp:
-            data = json.loads(resp.read().decode())
-            if isinstance(data, list):
-                return data
-            elif isinstance(data, dict) and "records" in data:
-                return data["records"]
-    except Exception as e:
+        return buildkite_web.fetch_jobs(parsed[0])
+    except (OSError, ValueError) as e:
         print(
-            f"⚠️ Could not fetch Buildkite jobs from {jobs_url}: {e}",
+            f"⚠️ Could not fetch Buildkite jobs of {build_url}: {e}",
             file=sys.stderr,
         )
-    return []
+        return []
 
 
 def main():
@@ -316,7 +289,7 @@ def main():
                             f"⚠️ Remote CI Buildkite Job '{jname}' completed with errors!\n\n"
                             f"Build ID: {build_id} | Job ID: {jid}\n"
                             f"Log URL: {log_url}\n\n"
-                            f"Action required: Start a subagent to run the analyze-ci-failure skill for '{jname}' with build ID '{build_id}' and job ID '{jid}'."
+                            f"Action required: Start a subagent to run the analyze-ci-failure skill for '{jname}' with build URL '{link}' and job ID '{jid}'."
                         )
                         agent_notify.send_message("CI Job Failed", msg, args.conv_id)
                         monitored[jkey] = time.time()

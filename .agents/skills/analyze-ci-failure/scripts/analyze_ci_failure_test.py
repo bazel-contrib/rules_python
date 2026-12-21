@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Unit tests for analyze_ci_failure.py."""
 
+import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import analyze_ci_failure
+import buildkite_web
 
 _FLAKE_BANNER = "Infrastructure / Flake Issue"
 _CODE_BANNER = "Code / Configuration Issue"
@@ -148,6 +151,70 @@ class AnalyzeCiFailureTest(unittest.TestCase):
                 _, plan = self._classify_log(log_text)
                 self.assertIn(_CODE_BANNER, plan)
                 self.assertNotIn(_FLAKE_BANNER, plan)
+
+
+_JOB_ID = "01a298dc-9269-4154-8146-59bdece58f4d"
+_CONTRIB_BUILD = buildkite_web.Build("bazel-contrib", "rules-python", "23")
+
+
+class ResolveBuildkiteJobTest(unittest.TestCase):
+    def test_resolves_job(self) -> None:
+        contrib_url = "https://buildkite.com/bazel-contrib/rules-python/builds/23"
+        cases = (
+            (contrib_url, _JOB_ID, _CONTRIB_BUILD),
+            (f"{contrib_url}#{_JOB_ID}", _JOB_ID, _CONTRIB_BUILD),
+            ("ignored", f"{contrib_url}#{_JOB_ID}", _CONTRIB_BUILD),
+            ("bazel-contrib/rules-python/23", _JOB_ID, _CONTRIB_BUILD),
+            (
+                "15707",
+                _JOB_ID,
+                buildkite_web.Build("bazel", "rules-python-python", "15707"),
+            ),
+        )
+        for build_id, job_id, build in cases:
+            with self.subTest(build_id=build_id, job_id=job_id):
+                self.assertEqual(
+                    analyze_ci_failure.resolve_buildkite_job(build_id, job_id),
+                    (build, _JOB_ID),
+                )
+
+    def test_no_buildkite_job(self) -> None:
+        for build_id, job_id in (
+            ("https://github.com/o/r/actions/runs/1/job/2", "2"),
+            ("https://buildkite.com/bazel-contrib/rules-python/builds/23", "2"),
+            ("https://app.readthedocs.org/projects/x/builds/1/", "1"),
+        ):
+            with self.subTest(build_id=build_id, job_id=job_id):
+                self.assertIsNone(
+                    analyze_ci_failure.resolve_buildkite_job(build_id, job_id)
+                )
+
+
+@mock.patch.object(buildkite_web, "download_job_log", autospec=True)
+class FetchBuildkiteLogTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.log_path = str(Path(tmp_dir.name) / "ci.log")
+
+    def test_downloads_log_of_build_url(self, mock_download) -> None:
+        ok = analyze_ci_failure.fetch_log(
+            ":pipeline: Set up test jobs",
+            "https://buildkite.com/bazel-contrib/rules-python/builds/23",
+            _JOB_ID,
+            self.log_path,
+        )
+        self.assertTrue(ok)
+        mock_download.assert_called_once_with(_CONTRIB_BUILD, _JOB_ID, self.log_path)
+
+    def test_records_download_failure(self, mock_download) -> None:
+        mock_download.side_effect = ValueError("returned an HTML page")
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            ok = analyze_ci_failure.fetch_log(
+                "lint", "bazel-contrib/rules-python/23", _JOB_ID, self.log_path
+            )
+        self.assertFalse(ok)
+        self.assertIn("returned an HTML page", Path(self.log_path).read_text())
 
 
 if __name__ == "__main__":
