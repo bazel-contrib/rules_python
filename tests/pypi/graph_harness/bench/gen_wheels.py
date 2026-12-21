@@ -197,7 +197,8 @@ def _write_wheel(zipper, pkg, output, tmp):
             entries.append(path + "=")
             continue
         src = os.path.join(tmp, str(i))
-        with open(src, "w") as f:
+        # No newline translation, so that the wheels are the same on Windows.
+        with open(src, "w", newline="\n") as f:
             f.write(content)
         os.chmod(src, _MODE)
         entries.append("{}={}".format(path, src))

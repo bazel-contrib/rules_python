@@ -153,6 +153,9 @@ def test_main_writes_the_wheels(lock, zipper, tmp_path):
             "baz/__init__.py",
             "baz-2.0.dist-info/RECORD",
         ]
+        # Wheels use `\n` line endings on every host, also on Windows.
+        for name in whl.namelist():
+            assert b"\r" not in whl.read(name), name
         assert "Version: 2.0\n" in whl.read("baz-2.0.dist-info/METADATA").decode()
         assert whl.read("baz-2.0.dist-info/RECORD").decode() == "\n".join(
             [
