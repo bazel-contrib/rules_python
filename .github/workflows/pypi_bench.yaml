@@ -2,7 +2,9 @@ name: PyPI hub benchmarks
 
 # Measures the uv.lock hub benchmarks of the light fixtures, see
 # tests/pypi/graph_harness/bench/README.md. On main, the metrics of each
-# commit are the baseline artifact of the pull requests based on it.
+# commit are the baseline artifact of the pull requests based on it. The
+# paths cover the files of the cache key of the metrics, see
+# //tests/workflows:pypi_bench_paths_test.
 on:
   push:
     branches:
@@ -13,15 +15,25 @@ on:
       - ".bazelversion"
       - ".github/workflows/pypi_bench.yaml"
       - ".github/workflows/pypi_bench_report.py"
+      - "BUILD.bazel"
+      - "LICENSE"
       - "MODULE.bazel"
+      - "REPO.bazel"
+      - "WORKSPACE"
+      - "WORKSPACE.bzlmod"
+      - "command_line_option/**"
+      - "crates/**"
       - "dev/uv.lock"
+      - "downloader_cfg.bazelrc"
+      - "downloader_config.cfg"
       - "examples/bzlmod/uv.lock"
-      - "python/*.bzl"
-      - "python/extensions/**"
-      - "python/private/*.bzl"
-      - "python/private/pypi/**"
+      - "internal_dev_deps.bzl"
+      - "internal_dev_setup.bzl"
+      - "python/**"
       - "sphinxdocs/dev/uv.lock"
       - "tests/pypi/graph_harness/**"
+      - "tests/support/whl_from_dir/**"
+      - "tools/**"
       # keep-sorted end
     # LINT.ThenChange(:pr_paths)
   pull_request:
@@ -31,15 +43,25 @@ on:
       - ".bazelversion"
       - ".github/workflows/pypi_bench.yaml"
       - ".github/workflows/pypi_bench_report.py"
+      - "BUILD.bazel"
+      - "LICENSE"
       - "MODULE.bazel"
+      - "REPO.bazel"
+      - "WORKSPACE"
+      - "WORKSPACE.bzlmod"
+      - "command_line_option/**"
+      - "crates/**"
       - "dev/uv.lock"
+      - "downloader_cfg.bazelrc"
+      - "downloader_config.cfg"
       - "examples/bzlmod/uv.lock"
-      - "python/*.bzl"
-      - "python/extensions/**"
-      - "python/private/*.bzl"
-      - "python/private/pypi/**"
+      - "internal_dev_deps.bzl"
+      - "internal_dev_setup.bzl"
+      - "python/**"
       - "sphinxdocs/dev/uv.lock"
       - "tests/pypi/graph_harness/**"
+      - "tests/support/whl_from_dir/**"
+      - "tools/**"
       # keep-sorted end
     # LINT.ThenChange(:push_paths)
 

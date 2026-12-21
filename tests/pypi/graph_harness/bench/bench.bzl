@@ -151,15 +151,10 @@ bench_metrics = rule(
         ),
         # The files of the rules_python module that the nested workspace
         # uses. They are the cache key of the metrics, so all files that
-        # affect them must be here.
+        # affect them must be in `:bench_srcs`.
         "_srcs": attr.label_list(
             allow_files = True,
-            default = [
-                "//:distribution",
-                "//tests/pypi/graph_harness:extension.bzl",
-                "//tests/support/whl_from_dir:whl_from_dir_repo.bzl",
-                "//tests/support/whl_from_dir:zip.ps1",
-            ],
+            default = [":bench_srcs"],
         ),
     },
     doc = """

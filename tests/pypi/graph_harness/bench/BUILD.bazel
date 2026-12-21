@@ -7,6 +7,20 @@ load("//tests/support:support.bzl", "NOT_WINDOWS")
 load(":bench.bzl", "bench_metrics_targets")
 load(":bench_tests.bzl", "bench_test_suite")
 
+# The files of rules_python that the nested workspace of `bench_metrics`
+# copies, see bench.bzl. The paths of .github/workflows/pypi_bench.yaml must
+# cover them, see //tests/workflows:pypi_bench_paths_test.
+filegroup(
+    name = "bench_srcs",
+    srcs = [
+        "//:distribution",
+        "//tests/pypi/graph_harness:extension.bzl",
+        "//tests/support/whl_from_dir:whl_from_dir_repo.bzl",
+        "//tests/support/whl_from_dir:zip.ps1",
+    ],
+    visibility = ["//tests/workflows:__pkg__"],
+)
+
 py_binary(
     name = "gen_synth_lock",
     srcs = ["gen_synth_lock.py"],

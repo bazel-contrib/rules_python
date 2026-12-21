@@ -186,6 +186,23 @@ pytest_test(
     ],
 )
 
+pytest_test(
+    name = "pypi_bench_paths_test",
+    srcs = ["pypi_bench_paths_test.py"],
+    data = [
+        "//.github/workflows:all_files",
+        "//tests/pypi/graph_harness/bench:bench_srcs",
+    ],
+    env = {
+        "BENCH_SRCS": "$(rlocationpaths //tests/pypi/graph_harness/bench:bench_srcs)",
+    },
+    target_compatible_with = NOT_WINDOWS,
+    deps = [
+        "//python/runfiles",
+        "@pypi//pyyaml",
+    ],
+)
+
 py_library(
     name = "pypi_bench_report",
     testonly = True,
