@@ -53,6 +53,22 @@ When asked to process, review, triage, or monitor Dependabot pull requests:
    - After the user responds, trigger an immediate poll cycle via `pkill -USR1
      -f "monitor_dependabot_prs.py"`.
 
+### In Claude Code
+
+Claude Code has no `agentapi`, and a Monitor tool watch expires before the
+5-hour poll interval. Instead:
+
+1. Run the monitor as a background Bash task (`run_in_background`) without a
+   conversation ID and with `--exit-on-notify`:
+   ```bash
+   ./.agents/skills/process-dependabot-prs/scripts/monitor_dependabot_prs.py \
+     --exit-on-notify
+   ```
+2. The task exits after its first notification, which wakes the agent. Read
+   the `=== Dependabot ` line in its output, run Steps 2–5, then start the
+   monitor again.
+3. Use the question tool of the harness in place of `ask_question`.
+
 ## 2. Discover and Inspect Open Dependabot PRs
 
 1. Query open Dependabot PRs:

@@ -4,13 +4,18 @@ import argparse
 import fcntl
 import json
 import os
+import pathlib
 import re
-import shutil
 import subprocess
 import sys
 import time
 import traceback
 import urllib.request
+
+# Skill scripts run directly from the source tree, not through Bazel, so put
+# the shared `.agents/scripts` on the import path.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
+import agent_notify  # noqa: E402
 
 
 def check_cli(cmd_name):
@@ -24,30 +29,6 @@ def check_cli(cmd_name):
         return True
     except Exception:
         return False
-
-
-# LINT.IfChange(send_message)
-def send_message(conv_id: str, title: str, message: str) -> bool:
-    """Sends `message` to a conversation, or prints it without `agentapi`.
-
-    Args:
-        conv_id: Conversation ID to notify.
-        title: Notification title.
-        message: Notification body.
-
-    Returns:
-        True if `agentapi` delivered the message, False otherwise. Without
-        `agentapi`, the message goes to stdout for a harness watching the
-        output.
-    """
-    if shutil.which("agentapi") is None:
-        print(f"=== {title} ===\n{message}", flush=True)
-        return False
-    cmd = ["agentapi", "send-message", f"--title={title}", conv_id, message]
-    return subprocess.run(cmd).returncode == 0
-
-
-# LINT.ThenChange(//.agents/skills/analyze-ci-failure/scripts/analyze_ci_failure.py:send_message)
 
 
 def get_pr_checks(pr_number):
@@ -134,7 +115,14 @@ def main():
         description="Monitor remote CI for failures and trigger analysis."
     )
     parser.add_argument("pr", help="PR number to monitor")
-    parser.add_argument("conv_id", help="Conversation ID to report back to")
+    parser.add_argument(
+        "conv_id",
+        nargs="?",
+        help=(
+            "Antigravity conversation ID to notify via agentapi. Without it, "
+            "notifications go to stdout, one line each."
+        ),
+    )
     parser.add_argument(
         "--interval",
         type=int,
@@ -313,7 +301,9 @@ def main():
                                     f"retry-ci-job skill (`retry_ci_jobs.py --pr {args.pr} "
                                     "--unblock`)."
                                 )
-                                send_message(args.conv_id, "CI Job Blocked", msg)
+                                agent_notify.send_message(
+                                    "CI Job Blocked", msg, args.conv_id
+                                )
                             monitored[jkey_blocked] = time.time()
                             with open(state_file, "w") as f:
                                 json.dump(monitored, f)
@@ -328,7 +318,7 @@ def main():
                             f"Log URL: {log_url}\n\n"
                             f"Action required: Start a subagent to run the analyze-ci-failure skill for '{jname}' with build ID '{build_id}' and job ID '{jid}'."
                         )
-                        send_message(args.conv_id, "CI Job Failed", msg)
+                        agent_notify.send_message("CI Job Failed", msg, args.conv_id)
                         monitored[jkey] = time.time()
                         with open(state_file, "w") as f:
                             json.dump(monitored, f)
@@ -343,7 +333,7 @@ def main():
                     f"Link: {link}\n\n"
                     f"The user must confirm whether to run the CI jobs."
                 )
-                send_message(args.conv_id, "CI Check Blocked", msg)
+                agent_notify.send_message("CI Check Blocked", msg, args.conv_id)
                 monitored[f"gh_blocked_{name}"] = time.time()
                 with open(state_file, "w") as f:
                     json.dump(monitored, f)
@@ -385,7 +375,7 @@ def main():
                         f"analyze-ci-failure skill for '{name}' with link "
                         f"'{link}' and job ID '{job_id}'."
                     )
-                    send_message(args.conv_id, "CI Check Failed", msg)
+                    agent_notify.send_message("CI Check Failed", msg, args.conv_id)
                 monitored[gh_key] = time.time()
                 with open(state_file, "w") as f:
                     json.dump(monitored, f)

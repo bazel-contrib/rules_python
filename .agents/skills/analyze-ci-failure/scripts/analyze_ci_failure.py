@@ -2,12 +2,17 @@
 
 import argparse
 import os
+import pathlib
 import re
-import shutil
 import subprocess
 import sys
 import urllib.parse
 import urllib.request
+
+# Skill scripts run directly from the source tree, not through Bazel, so put
+# the shared `.agents/scripts` on the import path.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
+import agent_notify  # noqa: E402
 
 _ANSI_ESCAPE = re.compile(
     r"\x1B(?:[_\]][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])"
@@ -81,30 +86,6 @@ _ERROR_KEYWORDS = (
         # keep-sorted end
     )
 )
-
-
-# LINT.IfChange(send_message)
-def send_message(conv_id: str, title: str, message: str) -> bool:
-    """Sends `message` to a conversation, or prints it without `agentapi`.
-
-    Args:
-        conv_id: Conversation ID to notify.
-        title: Notification title.
-        message: Notification body.
-
-    Returns:
-        True if `agentapi` delivered the message, False otherwise. Without
-        `agentapi`, the message goes to stdout for a harness watching the
-        output.
-    """
-    if shutil.which("agentapi") is None:
-        print(f"=== {title} ===\n{message}", flush=True)
-        return False
-    cmd = ["agentapi", "send-message", f"--title={title}", conv_id, message]
-    return subprocess.run(cmd).returncode == 0
-
-
-# LINT.ThenChange(//.agents/skills/monitor-ci-results/scripts/monitor_remote_ci.py:send_message)
 
 
 def fetch_log(job_name, build_id, job_id, output_path):
@@ -420,7 +401,14 @@ def main():
     parser.add_argument("job_name", help="Name of the failed job")
     parser.add_argument("build_id", help="Buildkite Build ID, Build number, or Log URL")
     parser.add_argument("job_id", help="Buildkite Job ID or link")
-    parser.add_argument("conv_id", help="Conversation ID to report back to")
+    parser.add_argument(
+        "conv_id",
+        nargs="?",
+        help=(
+            "Antigravity conversation ID to notify via agentapi. Without it, "
+            "notifications go to stdout, one line each."
+        ),
+    )
     args = parser.parse_args()
 
     skill_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -441,9 +429,7 @@ def main():
     with open(plan_file, "w") as f:
         f.write(plan)
 
-    print(
-        f"📄 Plan generated at '{plan_file}'. Dispatching notification to conversation {args.conv_id}..."
-    )
+    print(f"📄 Plan generated at '{plan_file}'. Dispatching notification...")
 
     msg = (
         f"⚠️ Remote CI Job '{args.job_name}' Analysis Complete!\n\n"
@@ -451,8 +437,8 @@ def main():
         f"Raw CI Log Path: `{log_path}`"
     )
 
-    if not send_message(args.conv_id, "CI Failure Analysis Plan", msg):
-        print(f"❌ Failed to send agentapi message. Printing plan directly:\n{plan}")
+    if not agent_notify.send_message("CI Failure Analysis Plan", msg, args.conv_id):
+        print(f"ℹ️ Plan not sent via agentapi:\n{plan}")
 
 
 if __name__ == "__main__":

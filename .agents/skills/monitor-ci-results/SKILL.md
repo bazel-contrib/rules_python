@@ -77,16 +77,20 @@ or when monitoring CI after PR updates:
    outages, verify HTTP `GET` liveness with `schedule` timer backoff before
    retrying. Continue monitoring without pausing to ask the user.
 
-### Without `agentapi`
+### In Claude Code
 
-`agentapi` is often not installed. Check with `command -v agentapi`. Without
-it, the scripts print each notification to stdout as a `=== <title> ===`
-block instead of sending it:
+Claude Code has no `agentapi`. Omit the conversation ID: the script then
+prints each notification as one stdout line starting with `=== CI `.
 
-1. Run `monitor_remote_ci.py` as a background task of the harness and watch
-   its output for `=== CI ` lines (e.g. with a `Monitor` tool). Pass any
-   placeholder as the conversation ID.
-2. Or poll by hand with `gh pr checks <pr_number> --repo
-   bazel-contrib/rules_python` until no check is pending.
-3. Read a failed Buildkite job log with `bk job log <job_uuid> --no-timestamps`
-   and pass the failure to the `analyze-ci-failure` skill.
+1. Run the script with the Monitor tool, keeping only notification lines and
+   crashes:
+   ```bash
+   ./.agents/skills/monitor-ci-results/scripts/monitor_remote_ci.py \
+     <pr_number> 2>&1 | grep --line-buffered -E '^=== |Traceback'
+   ```
+2. Set `timeout_ms` to the maximum and re-arm the monitor when it expires.
+   The state file in `scratch/` keeps already reported failures quiet.
+3. On each notification, start a sub-agent with the Agent tool to run the
+   `analyze-ci-failure` skill, in place of `invoke_subagent`.
+4. The script does not report success. When it stays quiet, check with
+   `gh pr checks <pr_number> --repo bazel-contrib/rules_python`.
