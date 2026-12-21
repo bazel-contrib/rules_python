@@ -1,0 +1,9 @@
+# The nested workspace of the uv.lock hub benchmarks zips its dummy wheels
+# with `zip_dir`, see tests/pypi/graph_harness/bench/README.md.
+exports_files(
+    [
+        "whl_from_dir_repo.bzl",
+        "zip.ps1",
+    ],
+    visibility = ["//tests/pypi/graph_harness/bench:__pkg__"],
+)

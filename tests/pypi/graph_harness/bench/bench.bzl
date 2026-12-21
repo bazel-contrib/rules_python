@@ -136,6 +136,8 @@ bench_metrics = rule(
             default = [
                 "//:distribution",
                 "//tests/pypi/graph_harness:extension.bzl",
+                "//tests/support/whl_from_dir:whl_from_dir_repo.bzl",
+                "//tests/support/whl_from_dir:zip.ps1",
             ],
         ),
     },

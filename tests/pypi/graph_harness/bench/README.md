@@ -11,8 +11,17 @@ keeps them like any other build output. The targets are `manual`, so
 
 Each fixture is a hub `@bench_<fixture>`, created like the `pip` hubs by
 `../extension.bzl`, for Python 3.12 and four platforms. The extension uses
-the same code as `pip`, but each whl repository is a local repository with
-empty targets, so no wheel is downloaded.
+the same code as `pip`, including the `whl_library` of each wheel, but
+`whl_library` extracts a dummy wheel instead of downloading the wheel. The
+repository `@bench_wheels` writes the dummy wheels: each has the filename of
+the wheel in the uv.lock file, an empty package and a METADATA with the
+`Requires-Dist` and `Provides-Extra` of the package in the uv.lock file, so
+the whl repositories depend on each other like with `pip`. A package that
+`pip` would build from an sdist, a git or a URL source gets a
+`<name>-0-py3-none-any.whl`. The wheels are zipped with `zip` from `PATH`,
+`/usr/bin/zip` on Linux and macOS, like `whl_from_dir_repo` of
+`tests/support/whl_from_dir`. The zip files store the modification times,
+so their bytes differ on each run, but no exact metric depends on them.
 
 | Fixture | uv.lock |
 |---------|---------|
@@ -59,9 +68,9 @@ unchanged.
 
 The action (`collect.py`) copies its declared inputs into a temporary
 workspace next to its output: the `//:distribution` files of rules_python,
-the harness extension, `.bazelversion` and the uv.lock file. The workspace
-has a root module with the hub, which depends on the copy of rules_python
-with a `local_path_override`. Then the action runs the bazelisk binary of
+the harness extension, `whl_from_dir_repo.bzl`, `.bazelversion` and the
+uv.lock file. The workspace has a root module with the hub, which depends on
+the copy of rules_python with a `local_path_override`. Then the action runs the bazelisk binary of
 `@bazel_binaries_bazelisk`, which runs the Bazel of the copied
 `.bazelversion`, on a new server, with its own output root, `HOME` and
 `TMPDIR` and without rc files:

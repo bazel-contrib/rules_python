@@ -37,6 +37,15 @@ _EXTENSION_LABEL = "@rules_python//{}:extension.bzl".format(_HARNESS_PACKAGE)
 _EXTENSION_ID = "@@rules_python+//{}:extension.bzl%bench".format(_HARNESS_PACKAGE)
 _PYTHON_VERSION = "--@rules_python//python/config_settings:python_version=3.12"
 
+# The packages of the copied files that are not in `//:distribution`. They get
+# an empty BUILD.bazel, without the test targets of rules_python.
+_EXTRA_PACKAGES = [
+    # keep-sorted start
+    "tests/pypi/graph_harness",
+    "tests/support/whl_from_dir",
+    # keep-sorted end
+]
+
 # The timeout of each nested Bazel command. It is generous, because a cold
 # command may download Bazel and the registry files on a slow machine, but a
 # hung fetch fails the action instead of blocking it.
@@ -247,8 +256,8 @@ def _workspace(args, root):
     workspace = os.path.join(root, "ws")
     rules_python = os.path.join(workspace, "rules_python")
     _copy_files(args.files, rules_python)
-    # The package of the extension, without the test targets of the harness.
-    pathlib.Path(rules_python, _HARNESS_PACKAGE, "BUILD.bazel").write_text("")
+    for package in _EXTRA_PACKAGES:
+        pathlib.Path(rules_python, package, "BUILD.bazel").write_text("")
     shutil.copyfile(args.uv_lock, os.path.join(workspace, "uv.lock"))
     shutil.copyfile(args.bazelversion, os.path.join(workspace, ".bazelversion"))
     pathlib.Path(workspace, "MODULE.bazel").write_text(module_bazel(args.fixture))
