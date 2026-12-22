@@ -49,6 +49,8 @@ _PLATFORM_CONSTRAINTS = {
     Label("@platforms//cpu:arm64e"): "cpu=aarch64",
     Label("@platforms//cpu:armv7"): "cpu=arm",
     Label("@platforms//cpu:i386"): "cpu=x86_32",
+    # python/versions.bzl maps ppc64le-unknown-linux-gnu to @platforms//cpu:ppc,
+    # so normalize both ppc and ppc64le to "ppc" to match _detect_host_cpu().
     Label("@platforms//cpu:ppc"): "cpu=ppc",
     Label("@platforms//cpu:ppc64le"): "cpu=ppc",
     Label("@platforms//cpu:riscv64"): "cpu=riscv64",
@@ -115,9 +117,9 @@ flags to the wheel build.
         doc = """
 Environment variables to set during the PEP 517 wheel build action. When a
 Bazel C++ toolchain is resolved, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`, and
-`LDFLAGS` are populated from it (and `CPPFLAGS` is populated from
-`py_cc_toolchain`); set `use_default_shell_env = False` to drop the inherited
-host shell environment for fully hermetic / RBE builds.
+`LDFLAGS` are populated from it (and `CPPFLAGS` is populated from the exec
+`py_cc_toolchain` headers when registered); set `use_default_shell_env = False`
+to drop the inherited host shell environment for fully hermetic / RBE builds.
 """,
     ),
     "pre_build_patch_strips": lambda: attrb.IntList(
@@ -168,7 +170,7 @@ set to `""` so build backends do not query host `pkg-config` files.
     ),
     "_py_cc_headers": lambda: attrb.Label(
         cfg = "exec",
-        default = Label("//python/cc:current_py_cc_headers"),
+        default = Label("//python/private/pypi:current_optional_py_cc_headers"),
     ),
     "_sdist_wheel_builder_helpers": lambda: attrb.Label(
         allow_files = True,
@@ -489,6 +491,9 @@ def _py_sdist_wheel_impl(ctx):
 
     transitive_inputs = [build_deps.files, bootstrap_deps.files]
 
+    # Skip Bazel C/C++ and Python header wiring on Windows: MSVC uses
+    # different flags/env vars (INCLUDE/LIB, no -isystem) and its PATH
+    # entry would override the inherited shell PATH.
     cc_env = {}
     if cc_toolchain and target_os != "windows":
         cc_result = _cc_toolchain_args(ctx, cc_toolchain, args)
@@ -568,7 +573,7 @@ Produces both:
   canonical PEP 427 filename.
 
 :::{note}
-On Linux and macOS, when Bazel C++ (`cc_toolchain`) and Python C
+On Linux and macOS, when Bazel C++ (`cc_toolchain`) and exec Python C
 (`py_cc_toolchain`) toolchains are resolved, the default builder uses them for
 compiling C/C++ extensions. Bazel C/C++ toolchain integration is not yet
 supported on Windows (Windows builds continue to use the host compiler). Set

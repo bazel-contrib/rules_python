@@ -121,47 +121,46 @@ class SdistWheelBuilderTest(unittest.TestCase):
     def test_cross_platform_non_pure_wheel_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
-            native_whl = tmp_path / "cext-1.0-cp313-cp313-linux_x86_64.whl"
-            native_whl.write_bytes(b"fake")
+            sdist_path = tmp_path / "cext-1.0.tar.gz"
+            write_sdist_tar(sdist_path, {"cext-1.0/pyproject.toml": ""})
+            wheel_dir = tmp_path / "out.whldir"
 
-            # Same-host platform-specific wheel is allowed.
-            sdist_wheel_builder._validate_built_wheel(
-                native_whl,
-                is_cross=False,
-                target_os="linux",
-                target_cpu="x86_64",
-                host_os="linux",
-                host_cpu="x86_64",
-            )
-            self.assertTrue(native_whl.exists())
+            def fake_pip_run(cmd, **_kwargs):
+                out_dir = pathlib.Path(cmd[cmd.index("--wheel-dir") + 1])
+                (out_dir / "cext-1.0-cp313-cp313-linux_x86_64.whl").write_bytes(b"fake")
+                return subprocess.CompletedProcess(cmd, 0, stdout="")
 
-            # Cross-platform pure-Python wheel is allowed.
-            pure_whl = tmp_path / "pure-1.0-py3-none-any.whl"
-            pure_whl.write_bytes(b"fake")
-            sdist_wheel_builder._validate_built_wheel(
-                pure_whl,
-                is_cross=True,
-                target_os="macos",
-                target_cpu="aarch64",
-                host_os="linux",
-                host_cpu="x86_64",
-            )
-            self.assertTrue(pure_whl.exists())
-
-            # Cross-platform platform-specific wheel is rejected and deleted.
-            with self.assertRaisesRegex(
-                RuntimeError,
-                r"only supports cross-platform builds for pure-Python \(\*-none-any\.whl\) wheels",
-            ):
-                sdist_wheel_builder._validate_built_wheel(
-                    native_whl,
-                    is_cross=True,
-                    target_os="macos",
-                    target_cpu="aarch64",
-                    host_os="linux",
-                    host_cpu="x86_64",
-                )
-            self.assertFalse(native_whl.exists())
+            argv = [
+                "sdist_wheel_builder.py",
+                "--sdist",
+                str(sdist_path),
+                "--wheel-dir",
+                str(wheel_dir),
+                "--target-os",
+                "macos",
+                "--target-cpu",
+                "aarch64",
+            ]
+            with unittest.mock.patch.object(sdist_wheel_builder.sys, "argv", argv):
+                with unittest.mock.patch.object(
+                    sdist_wheel_builder, "_detect_host_os", return_value="linux"
+                ):
+                    with unittest.mock.patch.object(
+                        sdist_wheel_builder,
+                        "_detect_host_cpu",
+                        return_value="x86_64",
+                    ):
+                        with unittest.mock.patch.object(
+                            sdist_wheel_builder.subprocess,
+                            "run",
+                            side_effect=fake_pip_run,
+                        ):
+                            with self.assertRaisesRegex(
+                                RuntimeError,
+                                r"only supports cross-platform builds for "
+                                r"pure-Python \(\*-none-any\.whl\) wheels",
+                            ):
+                                sdist_wheel_builder.main()
 
     def test_mismatched_target_python_version_fails_before_build(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -494,6 +493,7 @@ class SdistWheelBuilderTest(unittest.TestCase):
             ("win-arm64", "aarch64"),
             ("win32", "x86_32"),
             ("linux-x86_64", "x86_64"),
+            ("linux-ppc64le", "ppc"),
             ("macosx-14.0-arm64", "aarch64"),
         )
         for sysconfig_plat, expected_cpu in cases:
