@@ -16,12 +16,32 @@ Usage:
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
+
+# Local loopback RPC to `agentapi` should complete quickly; cap at 15s so a
+# stalled daemon cannot hang background CI monitors indefinitely.
+_AGENTAPI_TIMEOUT_SECONDS = 15
+
+_ANSI_ESCAPE_RE = re.compile(
+    r"\x1b(?:[_\]][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])"
+)
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _sanitize_single_line(text: str) -> str:
+    """Strips ANSI escape sequences and C0/C1 control characters from `text`."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", text)
+    cleaned = cleaned.replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    return _CONTROL_CHAR_RE.sub("", cleaned).strip()
 
 
 def format_line(title: str, message: str) -> str:
     """Formats a notification as one line with its message lines joined.
+
+    Strips ANSI escape sequences and C0/C1 control characters from `title` and
+    `message` so the output stays a single plain-text line.
 
     Args:
         title: Notification title.
@@ -31,12 +51,13 @@ def format_line(title: str, message: str) -> str:
         `=== <title> === ` followed by the non-blank message lines, stripped and
         joined with ` | `.
     """
+    safe_title = _sanitize_single_line(title)
     lines = []
     for line in message.splitlines():
-        stripped = line.strip()
+        stripped = _sanitize_single_line(line)
         if stripped:
             lines.append(stripped)
-    return f"=== {title} === " + " | ".join(lines)
+    return f"=== {safe_title} === " + " | ".join(lines)
 
 
 def send_message(
@@ -51,29 +72,50 @@ def send_message(
     Args:
         title: Notification title.
         message: Notification body.
-        conv_id: Antigravity conversation ID to notify. Without it, or without
-            `agentapi` on `PATH`, the message goes to stdout.
-        check: Raise when `agentapi` fails instead of printing the message
-            and returning False.
+        conv_id: Antigravity conversation ID to notify. Without it (or without
+            `agentapi` on `PATH` when `check` is False), the message goes to
+            stdout.
+        check: Raise when `conv_id` is set and `agentapi` is missing, times out,
+            or fails instead of printing the message and returning False.
 
     Returns:
         True if `agentapi` delivered the message, False otherwise.
 
     Raises:
+        FileNotFoundError: If `conv_id` and `check` are set and `agentapi` is
+            not on `PATH`.
         subprocess.CalledProcessError: If `check` is set and `agentapi` fails.
+        subprocess.TimeoutExpired: If `check` is set and `agentapi` times out.
     """
-    if not conv_id or shutil.which("agentapi") is None:
+    if not conv_id:
         print(format_line(title, message), flush=True)
         return False
-    cmd = ["agentapi", "send-message", f"--title={title}", conv_id, message]
+    if shutil.which("agentapi") is None:
+        if check:
+            raise FileNotFoundError(
+                f"'agentapi' is not on PATH; cannot notify conversation {conv_id}."
+            )
+        print(format_line(title, message), flush=True)
+        return False
+    cmd = ["agentapi", "send-message", f"--title={title}", "--", conv_id, message]
     if not check:
-        if subprocess.run(cmd).returncode == 0:
-            return True
+        try:
+            res = subprocess.run(cmd, timeout=_AGENTAPI_TIMEOUT_SECONDS)
+            if res.returncode == 0:
+                return True
+        except subprocess.TimeoutExpired:
+            pass
         # Keep the notification when `agentapi` cannot deliver it.
         print(format_line(title, message), flush=True)
         return False
     try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
+        subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=_AGENTAPI_TIMEOUT_SECONDS,
+        )
     except subprocess.CalledProcessError as e:
         e.add_note(
             "==================== STDOUT BEGIN ====================\n"

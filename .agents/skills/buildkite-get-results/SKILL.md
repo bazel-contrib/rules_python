@@ -3,7 +3,8 @@ name: buildkite-get-results
 description: Gets buildkite build results
 ---
 
-Pass the PR number, Build URL, or Build ID to the `scripts/get_buildkite_results.py` script.
+Pass the PR number, Build URL, or Build ID to the
+`scripts/get_buildkite_results.py` script.
 
 For a PR number, the script reads the build of the
 `bazel/rules-python-python` Buildkite check; pass the build URL to read the
@@ -17,7 +18,8 @@ log fails to download, after trying the others.
 
 The `bk` token reads only its own orgs; for other orgs, such as
 `bazel-contrib`, it fails with `404 No organization found`. The script then
-reads the public build and its logs without auth.
+reads the public build and its logs without auth, failing closed if the public
+endpoint reports multiple job pages (`has_next_page`).
 
 For quick checks with the `bk` CLI, `bk job log <job_id> --no-timestamps`
 prints a job's log (it doesn't take `--build`). The output keeps a stray

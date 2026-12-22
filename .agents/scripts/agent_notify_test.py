@@ -24,6 +24,15 @@ class FormatLineTest(unittest.TestCase):
             agent_notify.format_line("Title", "Body"), "=== Title === Body"
         )
 
+    def test_strips_title_newlines_and_control_chars(self) -> None:
+        self.assertEqual(
+            agent_notify.format_line(
+                "Bad\nTitle\x1b[31m\x00",
+                "\x1b[1mAlert\x1b[0m\x07\nSecond\x9bline",
+            ),
+            "=== Bad Title === Alert | Secondline",
+        )
+
 
 @mock.patch.object(subprocess, "run", autospec=True)
 class SendMessageTest(unittest.TestCase):
@@ -39,6 +48,16 @@ class SendMessageTest(unittest.TestCase):
             sent = agent_notify.send_message("Title", "Body\nMore", "conv")
         self.assertFalse(sent)
         self._assert_printed(mock_run, stdout)
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value=None)
+    def test_check_raises_without_printing_when_agentapi_missing(
+        self, unused_which: mock.MagicMock, mock_run: mock.MagicMock
+    ) -> None:
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            with self.assertRaises(FileNotFoundError):
+                agent_notify.send_message("Title", "Body", "conv", check=True)
+        self.assertEqual(stdout.getvalue(), "")
+        mock_run.assert_not_called()
 
     @mock.patch.object(shutil, "which", autospec=True, return_value=_AGENTAPI)
     def test_prints_one_line_without_conv_id(
@@ -59,7 +78,8 @@ class SendMessageTest(unittest.TestCase):
         sent = agent_notify.send_message("Title", "Body\nMore", "conv")
         self.assertTrue(sent)
         mock_run.assert_called_once_with(
-            ["agentapi", "send-message", "--title=Title", "conv", "Body\nMore"]
+            ["agentapi", "send-message", "--title=Title", "--", "conv", "Body\nMore"],
+            timeout=15,
         )
 
     @mock.patch.object(shutil, "which", autospec=True, return_value=_AGENTAPI)
@@ -67,6 +87,16 @@ class SendMessageTest(unittest.TestCase):
         self, unused_which: mock.MagicMock, mock_run: mock.MagicMock
     ) -> None:
         mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=1)
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            sent = agent_notify.send_message("Title", "Body\nMore", "conv")
+        self.assertFalse(sent)
+        self.assertEqual(stdout.getvalue(), "=== Title === Body | More\n")
+
+    @mock.patch.object(shutil, "which", autospec=True, return_value=_AGENTAPI)
+    def test_agentapi_timeout_falls_back_to_stdout(
+        self, unused_which: mock.MagicMock, mock_run: mock.MagicMock
+    ) -> None:
+        mock_run.side_effect = subprocess.TimeoutExpired(["agentapi"], 15)
         with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
             sent = agent_notify.send_message("Title", "Body\nMore", "conv")
         self.assertFalse(sent)
@@ -83,10 +113,11 @@ class SendMessageTest(unittest.TestCase):
             agent_notify.send_message("Title", "Body", "conv", check=True)
         self.assertIn("err", "\n".join(ctx.exception.__notes__))
         mock_run.assert_called_once_with(
-            ["agentapi", "send-message", "--title=Title", "conv", "Body"],
+            ["agentapi", "send-message", "--title=Title", "--", "conv", "Body"],
             capture_output=True,
             text=True,
             check=True,
+            timeout=15,
         )
 
 

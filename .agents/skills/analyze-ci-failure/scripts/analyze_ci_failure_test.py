@@ -13,6 +13,9 @@ import buildkite_web
 
 _FLAKE_BANNER = "Infrastructure / Flake Issue"
 _CODE_BANNER = "Code / Configuration Issue"
+_JOB_ID = "01a298dc-9269-4154-8146-59bdece58f4d"
+_OTHER_JOB_ID = "01a298dc-9269-4154-8146-000000000000"
+_CONTRIB_BUILD = buildkite_web.Build("bazel-contrib", "rules-python", "23")
 
 
 class AnalyzeCiFailureTest(unittest.TestCase):
@@ -178,16 +181,19 @@ class AnalyzeCiFailureTest(unittest.TestCase):
                 self.assertNotIn(_FLAKE_BANNER, plan)
 
 
-_JOB_ID = "01a298dc-9269-4154-8146-59bdece58f4d"
-_CONTRIB_BUILD = buildkite_web.Build("bazel-contrib", "rules-python", "23")
-
-
 class ResolveBuildkiteJobTest(unittest.TestCase):
     def test_resolves_job(self) -> None:
         contrib_url = "https://buildkite.com/bazel-contrib/rules-python/builds/23"
         cases = (
             (contrib_url, _JOB_ID, _CONTRIB_BUILD),
             (f"{contrib_url}#{_JOB_ID}", _JOB_ID, _CONTRIB_BUILD),
+            (f"{contrib_url}#{_OTHER_JOB_ID}", _JOB_ID, _CONTRIB_BUILD),
+            (
+                f"{contrib_url}/steps/canvas?jid={_OTHER_JOB_ID}",
+                _JOB_ID,
+                _CONTRIB_BUILD,
+            ),
+            (f"{contrib_url}#{_JOB_ID}", "not-a-uuid", _CONTRIB_BUILD),
             ("ignored", f"{contrib_url}#{_JOB_ID}", _CONTRIB_BUILD),
             ("bazel-contrib/rules-python/23", _JOB_ID, _CONTRIB_BUILD),
             (

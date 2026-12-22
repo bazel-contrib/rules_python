@@ -11,7 +11,9 @@ import urllib.request
 
 # Skill scripts run directly from the source tree, not through Bazel, so put
 # the shared `.agents/scripts` on the import path.
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[3] / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.append(_SCRIPTS_DIR)
 import agent_notify  # noqa: E402
 import buildkite_web  # noqa: E402
 
@@ -105,16 +107,18 @@ def resolve_buildkite_job(build_id, job_id):
     Returns:
         `(build, job_uuid)`, or None if the arguments name no Buildkite job.
     """
-    for url in (job_id, build_id):
-        parsed = buildkite_web.parse_url(url)
-        if parsed and parsed[1]:
-            return parsed
-    if not buildkite_web.is_job_id(job_id):
-        return None
-    try:
-        return buildkite_web.parse_spec(build_id), job_id
-    except ValueError:
-        return None
+    parsed_job = buildkite_web.parse_url(job_id)
+    if parsed_job and parsed_job[1]:
+        return parsed_job
+    if buildkite_web.is_job_id(job_id):
+        try:
+            return buildkite_web.parse_spec(build_id), job_id
+        except ValueError:
+            return None
+    parsed_build = buildkite_web.parse_url(build_id)
+    if parsed_build and parsed_build[1]:
+        return parsed_build
+    return None
 
 
 def fetch_log(job_name, build_id, job_id, output_path):

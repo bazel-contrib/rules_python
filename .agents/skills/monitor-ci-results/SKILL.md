@@ -31,8 +31,9 @@ or when monitoring CI after PR updates:
 ### ✨ Autonomous Subagent Orchestration
 1. **Background Polling**: `monitor_remote_ci.py` continuously polls both
    GitHub PR checks and Buildkite workflow executions in the background across
-   new commits and CI re-runs. Because it sends messages only on failures or
-   blocked steps, set periodic `schedule` timers (`TimerCondition: "any"`) to
+   new commits and CI re-runs. Because it sends messages only on failures,
+   blocked steps, and `CI Monitor` lifecycle events (never on passing
+   completion), set periodic `schedule` timers (`TimerCondition: "any"`) to
    detect passing completion.
 2. **Blocked Jobs (`.bazelci/presubmit.yml` Approval)**: When a Buildkite build
    is blocked on a manual approval step (e.g., when `.bazelci/presubmit.yml` is
@@ -51,7 +52,9 @@ or when monitoring CI after PR updates:
      <org>/<pipeline> --json | jq '.jobs[] | select(.soft_failed) | {id,
      name}'`, taking `<org>/<pipeline>` from the build URL
      (`https://buildkite.com/<org>/<pipeline>/builds/<build_number>`), and
-     compare their failing tests with the latest `main` build's.
+     compare their failing tests with the latest `main` build's. Note that
+     `bk build view` requires token access to `<org>`; otherwise inspect
+     soft-failed jobs in the Buildkite build web UI.
    - If `blocks-do-not-merge` fails while the PR intentionally carries the
      `"do not merge"` label, treat it as an expected merge gate rather than a
      code failure.
@@ -82,18 +85,28 @@ or when monitoring CI after PR updates:
 ### In Claude Code
 
 Claude Code has no `agentapi`. Omit the conversation ID: the script then
-prints each notification as one stdout line starting with `=== CI `. Its own
-state comes as `=== CI Monitor ===` lines: another process already monitors
-the PR, the monitor completed its iterations, or it stopped on an error.
+prints each notification as one stdout line starting with `=== CI `. Event
+prefixes are `CI Job Failed`, `CI Check Failed`, `CI Job Blocked`, `CI Check
+Blocked`, and `CI Monitor` (lock already held, iterations completed, or fatal
+error).
 
 1. Run the script with the Monitor tool, keeping only notification lines:
    ```bash
    ./.agents/skills/monitor-ci-results/scripts/monitor_remote_ci.py \
-     <pr_number> | grep --line-buffered '^=== '
+     <pr_number> | grep --line-buffered '^=== CI '
    ```
 2. Set `timeout_ms` to the maximum and re-arm the monitor when it expires.
    The state file in `scratch/` keeps already reported failures quiet.
-3. On each notification, start a sub-agent with the Agent tool to run the
-   `analyze-ci-failure` skill, in place of `invoke_subagent`.
+3. Dispatch each notification by its `=== <title> ===` prefix (using the
+   `Agent` tool in place of `invoke_subagent`):
+   - `CI Job Failed` / `CI Check Failed`: launch an `Agent` subagent to run
+     `analyze-ci-failure`, and launch an `Agent` subagent for Step 5 flake
+     retries when the analyzer confirms a flake.
+   - `CI Job Blocked`: unblock via `retry-ci-job` (or the Buildkite web UI
+     when the `bk` token cannot access the org).
+   - `CI Check Blocked`: ask the user for confirmation via the harness
+     question tool.
+   - `CI Monitor`: handle status directly (stop if another monitor holds the
+     lock, re-arm if iterations completed, or recover on fatal error).
 4. The script does not report success. When it stays quiet, check with
    `gh pr checks <pr_number> --repo bazel-contrib/rules_python`.

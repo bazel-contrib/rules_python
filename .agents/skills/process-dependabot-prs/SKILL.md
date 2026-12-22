@@ -64,9 +64,16 @@ Claude Code has no `agentapi`, and a Monitor tool watch expires before the
    ./.agents/skills/process-dependabot-prs/scripts/monitor_dependabot_prs.py \
      --exit-on-notify
    ```
-2. The task exits after its first notification, which wakes the agent. Read
-   the `=== Dependabot ` line in its output, run Steps 2–5, then start the
-   monitor again.
+2. The task exits after its first notification, which wakes the agent. Check
+   the exit status and `=== Dependabot ` line in its output:
+   - `=== Dependabot PRs Ready ===` (exit 0): run Steps 2–5, then start the
+     monitor again.
+   - `=== Dependabot Monitor Error ===` (exit 1): handle the poll or
+     authentication failure (prompting the user via the harness question tool
+     to re-authenticate), then start the monitor again rather than sending
+     `SIGUSR1`, since `--exit-on-notify` has already exited.
+   - Exit 0 with no `=== Dependabot ` line: another monitor already holds the
+     lock; do not start a duplicate process.
 3. Use the question tool of the harness in place of `ask_question`.
 
 ## 2. Discover and Inspect Open Dependabot PRs

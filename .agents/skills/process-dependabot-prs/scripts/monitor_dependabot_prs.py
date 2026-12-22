@@ -33,7 +33,9 @@ from datetime import datetime
 
 # Skill scripts run directly from the source tree, not through Bazel, so put
 # the shared `.agents/scripts` on the import path.
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[3] / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.append(_SCRIPTS_DIR)
 import agent_notify  # noqa: E402
 
 _POLL_TRIGGER = threading.Event()
@@ -183,12 +185,9 @@ def notify_conversation(conv_id: str | None, title: str, message: str) -> None:
     Raises:
         FileNotFoundError: If `conv_id` is set and `agentapi` is missing.
         subprocess.CalledProcessError: If `agentapi` fails.
+        subprocess.TimeoutExpired: If `agentapi` times out.
     """
-    sent = agent_notify.send_message(title, message, conv_id, check=True)
-    if conv_id and not sent:
-        raise FileNotFoundError(
-            f"'agentapi' is not on PATH; cannot notify conversation {conv_id}."
-        )
+    agent_notify.send_message(title, message, conv_id, check=True)
 
 
 def format_notification_message(prs: Sequence[Mapping[str, object]]) -> str:
@@ -286,7 +285,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 if notified and args.exit_on_notify:
                     return
             except (
-                subprocess.CalledProcessError,
+                subprocess.SubprocessError,
                 OSError,
                 json.JSONDecodeError,
             ) as e:
@@ -310,7 +309,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         error_notified = True
                         if args.exit_on_notify:
                             sys.exit(1)
-                    except (subprocess.CalledProcessError, OSError) as notify_err:
+                    except (subprocess.SubprocessError, OSError) as notify_err:
                         print(
                             f"[{timestamp}] Warning: Failed to notify "
                             f"conversation: {notify_err}",

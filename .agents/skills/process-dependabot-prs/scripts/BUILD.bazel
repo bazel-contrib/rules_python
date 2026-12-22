@@ -1,5 +1,6 @@
 load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
+load("//tests/support:support.bzl", "NOT_WINDOWS")
 
 package(default_visibility = ["//visibility:private"])
 
@@ -8,6 +9,7 @@ py_library(
     testonly = True,
     srcs = ["monitor_dependabot_prs.py"],
     imports = ["."],
+    target_compatible_with = NOT_WINDOWS,
     deps = ["//.agents/scripts:agent_notify"],
 )
 
@@ -15,5 +17,6 @@ pytest_test(
     name = "monitor_dependabot_prs_test",
     size = "small",
     srcs = ["monitor_dependabot_prs_test.py"],
+    target_compatible_with = NOT_WINDOWS,
     deps = [":monitor_dependabot_prs"],
 )

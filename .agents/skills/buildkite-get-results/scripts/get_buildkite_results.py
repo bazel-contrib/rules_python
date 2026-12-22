@@ -25,9 +25,13 @@ import sys
 
 # Skill scripts run directly from the source tree, not through Bazel, so put
 # the shared `.agents/scripts` on the import path.
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts"))
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[3] / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.append(_SCRIPTS_DIR)
 import buildkite_web  # noqa: E402
 
+# Cap `bk build view` so a stalled CLI call falls back cleanly.
+_BK_TIMEOUT_SECONDS = 30
 _FETCH_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 
@@ -78,12 +82,31 @@ def get_build_url_from_pr(pr_number):
 def view_with_bk(build):
     """Shows the build with `bk`.
 
+    Args:
+        build: Parsed `buildkite_web.Build` target to inspect.
+
     Returns:
-        False if `bk` is missing or cannot read the build.
+        False if `bk` is missing, times out, or cannot read the build.
     """
     if shutil.which("bk") is None:
         return False
-    res = subprocess.run(["bk", "build", "view", build.number, "-p", build.slug])
+    cmd = [
+        "bk",
+        "build",
+        "view",
+        f"--pipeline={build.slug}",
+        "--",
+        build.number,
+    ]
+    try:
+        res = subprocess.run(cmd, timeout=_BK_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        print(
+            f"ℹ️ 'bk' timed out reading build '{build.web_url}'; reading the "
+            "public build instead.",
+            file=sys.stderr,
+        )
+        return False
     if res.returncode != 0:
         print(
             f"ℹ️ 'bk' cannot read build '{build.web_url}'; reading the public "
@@ -94,10 +117,14 @@ def view_with_bk(build):
     return True
 
 
-def list_jobs(build, job_glob, download):
+def list_jobs(build, job_glob, download, *, use_bk=True):
     """Lists the jobs of a build and downloads their logs.
 
-    Uses `bk`, or the public build if `bk` is missing or fails.
+    Args:
+        build: Parsed `buildkite_web.Build` target to query.
+        job_glob: Optional `fnmatch` pattern filtering job names.
+        download: Whether to download matching script job logs to disk.
+        use_bk: Whether to try `bk` before falling back to public endpoints.
 
     Returns:
         The number of logs that failed to download.
@@ -106,7 +133,10 @@ def list_jobs(build, job_glob, download):
         OSError, ValueError, http.client.HTTPException: If the jobs cannot be
             fetched.
     """
-    jobs = buildkite_web.fetch_jobs(build)
+    if use_bk:
+        jobs = buildkite_web.fetch_jobs(build)
+    else:
+        jobs = buildkite_web.fetch_public_jobs(build)
     print(f"Build {build.web_url}: {len(jobs)} jobs")
     failures = 0
     for job in jobs:
@@ -116,6 +146,13 @@ def list_jobs(build, job_glob, download):
         job_id = str(job.get("id") or "")
         print(f"{job.get('state')}\texit={job.get('exit_status')}\t{job_id}\t{name}")
         if not download or not job_id or job.get("type") != "script":
+            continue
+        if not buildkite_web.is_job_id(job_id):
+            failures += 1
+            print(
+                f"⚠️ Skipping download for invalid Buildkite job ID {job_id!r}.",
+                file=sys.stderr,
+            )
             continue
         safe_name = re.sub(r"[^a-zA-Z0-9]", "_", name)
         log_path = f"{safe_name}_{job_id}.log"
@@ -158,10 +195,13 @@ def main(argv=None):
         sys.exit(1)
     print(f"🚀 Querying Buildkite for build: {build.web_url}\n", file=sys.stderr)
 
-    if not args.jobs and not args.download and view_with_bk(build):
-        return
+    use_bk = True
+    if not args.jobs and not args.download:
+        if view_with_bk(build):
+            return
+        use_bk = False
     try:
-        failures = list_jobs(build, args.jobs, args.download)
+        failures = list_jobs(build, args.jobs, args.download, use_bk=use_bk)
     except _FETCH_ERRORS as e:
         print(f"❌ Could not fetch the jobs of {build.web_url}: {e!r}", file=sys.stderr)
         sys.exit(1)

@@ -62,9 +62,10 @@ class MonitorTest(unittest.TestCase):
     def test_keeps_prs_unseen_without_agentapi(
         self, unused_which, unused_fetch, mock_run
     ) -> None:
-        with mock.patch("sys.stdout", new_callable=io.StringIO):
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
             with self.assertRaises(FileNotFoundError):
                 monitor_dependabot_prs.poll_once("conv")
+        self.assertEqual(stdout.getvalue(), "")
         self.assertFalse(self.state_file.exists())
         mock_run.assert_not_called()
 
@@ -86,8 +87,8 @@ class MonitorTest(unittest.TestCase):
         self.assertTrue(self.state_file.exists())
         (cmd,), _ = mock_run.call_args
         self.assertEqual(
-            cmd[:4],
-            ["agentapi", "send-message", "--title=Dependabot PRs Ready", "conv"],
+            cmd[:5],
+            ["agentapi", "send-message", "--title=Dependabot PRs Ready", "--", "conv"],
         )
 
     @mock.patch.object(shutil, "which", autospec=True, return_value=None)

@@ -2,6 +2,7 @@
 """Unit tests for retry_ci_jobs.py."""
 
 import io
+import json
 import subprocess
 import unittest
 from unittest import mock
@@ -12,15 +13,18 @@ _TARGET = retry_ci_jobs.BuildkiteBuildTarget(
     pipeline="bazel-contrib/rules-python", build_number="23"
 )
 _JOB_ID = "01a298dc-9269-4154-8146-59bdece58f4d"
-_API_ERROR = (
-    "Error: GET https://api.buildkite.com/v2/organizations/bazel-contrib/"
-    "pipelines/rules-python/builds/23: "
-)
+_API_ERROR = "Error: GET https://api.buildkite.com/v2/organizations/bazel-contrib/pipelines/rules-python/builds/23: "
 _NO_ORG = _API_ERROR + "404 No organization found\n"
 
 
 def _failed(stderr: str) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr=stderr)
+
+
+def _jobs_view(jobs: list[dict[str, object]]) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(
+        args=[], returncode=0, stdout=json.dumps({"jobs": jobs}), stderr=""
+    )
 
 
 @mock.patch.object(retry_ci_jobs, "_check_cli", autospec=True)
@@ -45,7 +49,7 @@ class BuildkiteAccessTest(unittest.TestCase):
         mock_run.assert_called_once()
 
     def test_unauthorized_token_reports_access(self, mock_run, unused_check) -> None:
-        for status in ("401 Unauthorized", "403 Forbidden"):
+        for status in ("401 Unauthorized", "403 Forbidden", "403"):
             with self.subTest(status=status):
                 mock_run.return_value = _failed(_API_ERROR + status + "\n")
                 provider = retry_ci_jobs.BuildkiteProvider()
@@ -75,6 +79,83 @@ class BuildkiteAccessTest(unittest.TestCase):
             )
         self.assertFalse(ok)
         self.assertEqual(stderr.getvalue().count("❌"), 1, stderr.getvalue())
+
+    def test_unblock_job_403_reports_access_error(self, mock_run, unused_check) -> None:
+        mock_run.side_effect = [
+            _jobs_view(
+                [
+                    {
+                        "id": _JOB_ID,
+                        "name": "approve",
+                        "state": "blocked",
+                        "type": "manual",
+                    }
+                ]
+            ),
+            _failed(_API_ERROR + "403 Forbidden\n"),
+        ]
+        provider = retry_ci_jobs.BuildkiteProvider()
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                ok = provider.handle_build(_TARGET, retry_ci_jobs.OperationMode.UNBLOCK)
+        self.assertFalse(ok)
+        self.assertIn(
+            "the 'bk' token cannot access the Buildkite org 'bazel-contrib'",
+            stderr.getvalue(),
+        )
+
+    def test_match_jobs_retry_403_reports_access_error(
+        self, mock_run, unused_check
+    ) -> None:
+        mock_run.side_effect = [
+            _jobs_view([{"id": _JOB_ID, "name": "lint", "state": "failed"}]),
+            _failed(_API_ERROR + "403 Forbidden\n"),
+        ]
+        provider = retry_ci_jobs.BuildkiteProvider()
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                matched, ok = provider.retry_jobs_by_name(_TARGET, "lint")
+        self.assertTrue(matched)
+        self.assertFalse(ok)
+        self.assertIn(
+            "the 'bk' token cannot access the Buildkite org 'bazel-contrib'",
+            stderr.getvalue(),
+        )
+
+    def test_retry_failed_job_403_reports_access_error(
+        self, mock_run, unused_check
+    ) -> None:
+        mock_run.side_effect = [
+            _jobs_view([{"id": _JOB_ID, "name": "lint", "state": "failed"}]),
+            _failed(_API_ERROR + "403 Forbidden\n"),
+        ]
+        provider = retry_ci_jobs.BuildkiteProvider()
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                ok = provider.handle_build(
+                    _TARGET, retry_ci_jobs.OperationMode.RETRY_FAILED
+                )
+        self.assertFalse(ok)
+        self.assertIn(
+            "the 'bk' token cannot access the Buildkite org 'bazel-contrib'",
+            stderr.getvalue(),
+        )
+
+    def test_two_part_pipeline_omits_unknown_org_and_url(
+        self, mock_run, unused_check
+    ) -> None:
+        target = retry_ci_jobs.BuildkiteBuildTarget(
+            pipeline="rules-python", build_number="23"
+        )
+        mock_run.return_value = _failed(_NO_ORG)
+        provider = retry_ci_jobs.BuildkiteProvider()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            ok = provider.handle_build(target, retry_ci_jobs.OperationMode.UNBLOCK)
+        self.assertFalse(ok)
+        self.assertIn("cannot access the Buildkite org (", stderr.getvalue())
+        self.assertNotIn(
+            "https://buildkite.com/rules-python/builds/23", stderr.getvalue()
+        )
 
     def test_rebuild_reports_inaccessible_org(self, mock_run, unused_check) -> None:
         mock_run.return_value = _failed(_NO_ORG)
