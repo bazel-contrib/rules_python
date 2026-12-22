@@ -35,7 +35,7 @@ filegroup(
 )
 
 optional_py_cc_headers(
-    name = "optional_py_cc_headers",
+    name = "current_optional_py_cc_headers",
     visibility = ["//visibility:public"],
 )
 
@@ -785,7 +785,7 @@ bzl_library(
 )
 
 bzl_library(
-    name = "optional_py_cc_headers_bzl",
+    name = "optional_py_cc_headers",
     srcs = ["optional_py_cc_headers.bzl"],
     deps = ["//python/private:toolchain_types"],
 )

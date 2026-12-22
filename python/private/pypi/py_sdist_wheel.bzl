@@ -164,7 +164,7 @@ set to `""` so build backends do not query host `pkg-config` files.
     ),
     "_py_cc_headers": lambda: attrb.Label(
         cfg = "exec",
-        default = Label("//python/private/pypi:optional_py_cc_headers"),
+        default = Label("//python/private/pypi:current_optional_py_cc_headers"),
     ),
     "_sdist_wheel_builder_helpers": lambda: attrb.Label(
         allow_files = True,
