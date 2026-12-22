@@ -483,6 +483,9 @@ def _py_sdist_wheel_impl(ctx):
 
     transitive_inputs = [build_deps.files, bootstrap_deps.files]
 
+    # Skip Bazel C/C++ and Python header wiring on Windows: MSVC uses
+    # different flags/env vars (INCLUDE/LIB, no -isystem) and its PATH
+    # entry would override the inherited shell PATH.
     cc_env = {}
     if cc_toolchain and target_os != "windows":
         cc_result = _cc_toolchain_args(ctx, cc_toolchain, args)
