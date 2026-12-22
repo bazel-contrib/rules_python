@@ -446,8 +446,12 @@ def _run_cleanup(
             # No long form: remove untracked directories.
             "-d",
             # No long form: also remove ignored files (e.g. `MODULE.bazel.lock`,
-            # `bazel-*` symlinks, leftover `vendor/`), matching `bazelci.py`.
+            # leftover `vendor/`), matching `bazelci.py`.
             "-x",
+            # Skip Bazel convenience symlinks/junctions: on Windows, `git clean
+            # -d -x` traverses NTFS junctions like `bazel-bzlmod`, recursing
+            # through `external/rules_python~` back into the checkout.
+            "--exclude=bazel-*",
             "--",
             ".",
         ],

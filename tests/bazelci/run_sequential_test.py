@@ -289,6 +289,7 @@ def test_run_task_creates_cache_dir_passes_test_flags_and_cleans(
         "--quiet",
         "-d",
         "-x",
+        "--exclude=bazel-*",
         "--",
         ".",
     ]
@@ -372,7 +373,17 @@ def test_run_task_continues_git_cleanup_when_bazel_shutdown_raises_oserror(
 
     assert commands[-2:] == [
         ["git", "checkout", "--", "."],
-        ["git", "clean", "--force", "--quiet", "-d", "-x", "--", "."],
+        [
+            "git",
+            "clean",
+            "--force",
+            "--quiet",
+            "-d",
+            "-x",
+            "--exclude=bazel-*",
+            "--",
+            ".",
+        ],
     ]
 
 
@@ -395,7 +406,17 @@ def test_run_task_skips_bazel_shutdown_when_not_started(
 
     assert commands == [
         ["git", "checkout", "--", "."],
-        ["git", "clean", "--force", "--quiet", "-d", "-x", "--", "."],
+        [
+            "git",
+            "clean",
+            "--force",
+            "--quiet",
+            "-d",
+            "-x",
+            "--exclude=bazel-*",
+            "--",
+            ".",
+        ],
     ]
 
 
