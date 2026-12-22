@@ -328,7 +328,9 @@ The exact variable names expanded is an unstable API and is subject to change.
 The API will become more stable when the Python rules are moved out of Bazel
 itself.
 
-See @bazel_tools//tools/python:python_bootstrap_template.txt for more variables.
+See {obj}`PyRuntimeInfo.bootstrap_template` and
+`@rules_python//python/private:python_bootstrap_template.txt` for more
+variables.
 """,
             ),
             "coverage_tool": attr.label(
