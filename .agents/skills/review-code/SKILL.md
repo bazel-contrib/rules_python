@@ -157,6 +157,15 @@ file from `.agents/skills/review-code/`:
         `UPPER_SNAKE_CASE` constants) and strip outer backtick wrappers.
 
 ### Action Instructions
+- Read `.agents/skills/review-code/references/artifact-and-synthesis.md` before
+  creating or updating `code-review-results.md`. Follow it for:
+  - The `code-review-results.md` artifact template and formatting rules.
+  - Omitting verbatim code snippets from `Proposed Fix`.
+  - Marking mechanical findings as `Fix directly and push to PR`.
+  - Moving resolved issues, tracking author replies, and handling rule-exception
+    justifications.
+  - Applying the Synthesis & Anti-Noise Gate when aggregating sub-agent findings
+    into `code-review-results.md` and before posting comments.
 - Immediately create a user-facing review artifact named
   `code-review-results.md` in the conversation artifact directory so progress
   is visible right away.
@@ -167,269 +176,24 @@ file from `.agents/skills/review-code/`:
   `invoke_subagent`, matching each checklist entry's `Run when` scope against
   `git diff $(git merge-base HEAD upstream/main)`. Skip entries whose scope
   does not match and list them as `no matching files changed` under
-  `Passing Domains`.
+  `Passing Domains`. When domains are still pending, list their names under
+  `Pending Domains` and in progress updates instead of writing only `pending`
+  or a bare count.
 - Pass candidate findings from the domain sub-agents through the
   `Comment Readability Sub-Agent` (`Role: "Comment Readability Editor"`, prompt
   `.agents/skills/review-code/review-comment-readability-prompt.md`) to
   eliminate jarring backtick-switching across identifier lists and polish prose
   readability as results stream into `code-review-results.md`.
-- Update `code-review-results.md` as sub-agent responses come in, applying the
-  Synthesis & Anti-Noise Gate (below), including a clickable link to the PR (or
-  branch name for local unpushed changes) and a brief 2-sentence overview of
-  what the PR does, and omitting all passing-check prose. Do not use bold for
-  the introduction or lead-in of a bulleted list or bullet item; use **bold**
-  for any questions the user needs to answer. Structure
-  `code-review-results.md` as follows:
-
-  ````markdown
-  # Code Review: [<PR #N: Title>](<PR_URL>)
-
-  <Brief 2-sentence overview of what the PR does and why.>
-
-  Verdict: `<PASS | NEEDS_FIXES | NEEDS_HUMAN_SIGN_OFF>` (<N> open, <H>
-  needing human sign-off, <M> resolved)
-
-  ## Open Issues
-
-  ### <ID>. [<SEVERITY>] <Short title> — [<file>:<line>](file:///...)
-  * Action: <Post comment | Fix directly and push to PR |
-    Wait for author (already requested) | Human sign-off required>
-  * Problem: <1-2 sentences stating what is wrong and why.>
-  * Proposed Fix: <First sentence under 20 words, high-level, direct, and to the
-    point, stating the suggested fix. Up to 50 additional words for more
-    information on the fix.>
-  * Where: <Other locations where this applies, included only when more than
-    just the primary location is affected; not subject to the 50-word limit.>
-  * Author Response: <If the author replied to this comment thread, quote or
-    summarize their response here, bolding any question to answer.>
-  * Draft Reply: <proposed reply in user's voice, if applicable>
-
-  ## Resolved Issues
-
-  * ~~<ID>. [<SEVERITY>] <Short title> ([<file>:<line>](file:///...))~~ —
-    Resolved: <How it was fixed or resolved (e.g., fixed in commit N,
-    updated in working copy, or dismissed per reviewer).>
-
-  ## Passing Domains
-  <Comma-separated list of audited domains with 0 issues, plus skipped domains
-  noted as `no matching files changed`>
-  ````
-- Omit verbatim code snippets from `Proposed Fix` when a concise prose
-  instruction suffices:
-  - Formatting and line wrapping: state what formatting rule to apply (e.g.,
-    wrap lines and `doc` strings to 80 columns) instead of pasting re-wrapped
-    code.
-  - Per-field `struct(...)` comments: state to document each field with a
-    comment instead of pasting a commented `struct(...)` block.
-  - Compound boolean or inline ternary expressions: describe how to split them
-    into explicit `if` statements instead of pasting a replacement block.
-- When push access to the PR branch is available (`maintainerCanModify` is true
-  or the branch is in `rules_python`), set `Action: Fix directly and push to PR`
-  on mechanical, behavior-preserving findings rather than leaving nit review
-  comments for the author:
-  - Formatting and 80-column line wrapping (`*.bzl`, `doc` strings, `.md`).
-  - Trailing backslashes (`\`) on opening triple-quotes (`"""`) in multi-line
-    docstrings.
-  - `{ref}` roles when linking to narrative docs from `.bzl` docstrings.
-  - Per-field comments on returned `struct(...)` definitions.
-  - Splitting compound boolean guards and inline `or`/ternary expressions into
-    explicit `if` statements.
-  - `Args:` and `Returns:` sections on Starlark helper function docstrings.
-  - Defining module-level constants (including test constants) before
-    functions.
-  - Short-circuiting immediately after injectable `_fail(...)` calls (using
-    bare `return`, `return False`, or `return None` to match the function's
-    return convention) and guarding error returns in callers.
-- Whenever an open issue in `code-review-results.md` is resolved (via local
-  edit, a new commit, or reviewer decision), move it from `## Open Issues` to
-  `## Resolved Issues` (never delete it) and record how it was resolved.
-- If the PR author posts a question or reply requiring reviewer input on a
-  comment thread, record their response (`* Author Response: ...`) and a
-  proposed `* Draft Reply` under the corresponding issue in
-  `code-review-results.md`, then prompt the user via `ask_question` (including a
-  clickable `[code-review-results.md](file:///...#L<start>-L<end>)` link in the
-  `question` prompt text).
-- Never auto-resolve a rule exception solely because the author added a
-  justification comment or reply. Whenever a justification is present or added,
-  use the `Justification & Exception Auditor` to evaluate it, rejecting weak or
-  inaccurate justifications as `SHOULD-FIX` and keeping plausible justifications
-  open as `[HUMAN-SIGN-OFF]` (with `Action: Human sign-off required`) until the
-  user explicitly signs off.
-- When reviewing an existing GitHub PR whose description has incorrect line
-  wrapping against `.agents/rules/pr.md` (body prose over 72 columns,
-  excluding long URLs, Markdown links, fenced code blocks, and Markdown
-  tables):
-  - As an explicit exception to the `ask_question` gate for candidate comments
-    on another user's PR, run
-    `.agents/skills/review-code/scripts/wrap_pr_body.py` with
-    `--repo=bazel-contrib/rules_python -- "<pr>"` directly during synthesis.
-    Do not pull raw PR descriptions into LLM context to re-wrap manually or
-    propose a long formatting comment; the script re-fetches via `gh pr view`,
-    strips control characters, wraps prose deterministically, verifies
-    non-whitespace token equivalence, and applies `gh pr edit`.
-  - Only after `wrap_pr_body.py` exits `0` with `status=updated`:
-    - If modifying another contributor's PR, write a brief notice saying PR
-      description prose was wrapped to 72 columns (ending with
-      `*This is an agent-generated comment unreviewed by the user.*`) to
-      `<artifact_dir>/scratch/pr-wrap-notice.md` and post via
-      `gh pr comment --repo=bazel-contrib/rules_python` with
-      `--body-file="<artifact_dir>/scratch/pr-wrap-notice.md" -- "<pr>"`.
-    - On the user's own PR, omit the notice comment.
-    - Record the fix under `## Resolved Issues` in `code-review-results.md`.
-  - If `wrap_pr_body.py` exits `0` with `status=unchanged` (for example, when
-    the PR was wrapped in the interim or no prose lines exceed 72 columns),
-    omit the notice comment and drop the finding (or move it to
-    `## Resolved Issues` if previously recorded).
-  - If `wrap_pr_body.py` fails (e.g., `gh pr edit` lacks permissions), keep
-    the finding under `## Open Issues` in `code-review-results.md` requesting
-    72-column prose wrapping.
+- When reviewing an existing GitHub PR, read
+  `.agents/skills/review-code/references/github-pr-actions.md`. Follow it for:
+  - Wrapping PR description prose directly during synthesis via
+    `wrap_pr_body.py`.
+  - Post-review `ask_question` prompts for open issues and `PASS` verdicts.
+  - Fixing trivial issues, pushing commits, replying to threads, and resolving
+    completed review threads.
+  - Approving and merging the PR.
+  - Re-fetching state before posting and formatting posted review comments with
+    the disclosure line.
 - Once all sub-agents finish, finalize `code-review-results.md` and provide a
   concise summary with the overall verdict and a clickable markdown link to
   `code-review-results.md` in the response.
-- If reviewing a PR belonging to another user and at least one open issue
-  remains in `## Open Issues` after the Anti-Noise Gate, prompt the user via
-  `ask_question` (including a clickable `[code-review-results.md](file:///...)`
-  link in the `question` prompt text). Include a targeted single-select
-  question for each open `[HUMAN-SIGN-OFF]` item or PR title/description
-  discrepancy, plus a multi-select (`is_multi_select: true`) action question
-  with the following options:
-  1. Post non-draft comments
-  2. Post draft comments
-  3. Also fix trivial issues and push to PR
-  4. Review feedback further
-  5. Also approve PR
-  6. Also merge PR
-  7. Also fix all issues
-  8. Also push fixes to PR
-  9. Also resolve completed review threads
-  - Omit options 1–2 when no `Post comment` issues remain.
-  - Omit option 3 when no `Fix directly and push to PR` issues remain.
-  - Omit option 7 when no local fixes remain to implement.
-  - Omit option 8 when no local fixes remain to push.
-  - Omit option 9 when no unresolved completed review threads exist on the PR.
-- When `Also fix trivial issues and push to PR` is selected:
-  - Implement all `Fix directly and push to PR` issues locally.
-  - Verify with `pre-commit` hooks (see `.agents/rules/testing.md`) and
-    relevant `bazel test --config=fast-tests` targets.
-  - Commit the fixes without amending existing PR commits.
-  - Validate `<remote>` and `<branch>` fail-closed (rejecting `..`, leading
-    `-`, `:`, control characters, and shell metacharacters) and push via
-    `git push -- <remote> "HEAD:refs/heads/<branch>"`.
-  - Post a single PR comment summarizing the trivial issues fixed instead of
-    posting individual inline review comments for them.
-- When fixing and pushing open issues that already had non-draft review comments
-  posted, reply to each fixed review thread with the commit SHA (and disclosure
-  line) without resolving the thread unless explicitly instructed.
-- When resolving completed review threads is selected:
-  - Re-fetch unresolved threads on the target PR after `ask_question` returns
-    and skip any thread with new replies or unverified fixes.
-  - Validate each thread ID fail-closed against the target PR (rejecting
-    whitespace, quotes, control characters, and leading `-` or `@`) and pass
-    IDs via `gh api graphql --raw-field` (`-f`) variables rather than string
-    interpolation or `--field` (`-F`).
-  - Call `resolveReviewThread` for each verified thread, batching at most 4
-    mutations per request to avoid GitHub `502 Bad Gateway` timeouts (see
-    `.agents/rules/pr.md`).
-- If reviewing or re-reviewing a PR belonging to another user and the verdict is
-  `PASS` (0 open issues and 0 net-new candidate comments) while the PR is not
-  yet approved by the user, prompt the user via `ask_question` (including a
-  clickable `[code-review-results.md](file:///...)` link in the `question`
-  prompt text) to choose whether to:
-  1. Approve PR
-  2. Approve and merge PR
-  3. Do nothing
-  4. Re-review
-  - When unresolved completed review threads remain on the PR, also offer an
-    opt-in choice to resolve them (handled by the `resolveReviewThread` rules
-    above).
-- When `Also merge PR` or `Approve and merge PR` is selected:
-  - Finish any selected local fixes, pushes, confirmed PR title or description
-    updates, and `resolveReviewThread` calls first.
-  - Re-fetch `headRefOid`, `comments`, `reviews`, and `reviewDecision` via
-    `gh pr view`; stop if unexpected commits or new unresolved findings appear.
-  - Approve the PR if not already approved by the user.
-  - Follow `.agents/skills/merge-pr/SKILL.md` without passing `--admin` or
-    `--delete-branch` and without auto-unblocking Buildkite builds blocked for
-    `.bazelci/` or non-`.github/` `.yml` changes.
-- Immediately before posting comments (after `ask_question` returns), re-fetch
-  the latest PR description, commits, and review comments (`gh pr view`), move
-  any issues addressed in the interim to `## Resolved Issues` in
-  `code-review-results.md`, and drop their candidate comments.
-- When posting review comments to a PR, phrase them mechanically in the user's
-  voice from `Problem`, `Proposed Fix`, and (when multiple locations are
-  affected) `Where` without storing the verbatim comment in
-  `code-review-results.md`:
-
-  ```markdown
-  <brief/concise description of issue>
-
-  Suggested fix: <fix, under 10 lines / 50 words>
-
-  Where: <other locations where this is applicable, if more than just the
-  commented location>
-  ```
-
-  Include `Where:` only when more than just the commented location is affected
-  (omit `Where:` for single-location issues). Append an italicized disclosure
-  line at the end of every posted comment or reply:
-  `*This is an agent-generated comment reviewed and approved by the user.*` if
-  the user reviewed and approved posting the comment, or
-  `*This is an agent-generated comment unreviewed by the user.*` if posted
-  without user review.
-
-### Synthesis & Anti-Noise Gate (Guardrails)
-
-When aggregating sub-agent findings into `code-review-results.md` and before
-posting comments, filter out noise:
-
-1. Starlark is not Python: Do not leak Python complaints into Starlark (`.bzl`,
-   `BUILD`, `*.bazel`). Starlark has no `is` operator (`== None` is correct),
-   freezes default arguments (mutable defaults are safe), accepts `# @unused` or
-   `# buildifier: disable=...` suppressions, and prefers explicit `len()`
-   checks. Do not suggest Python stdlib functions.
-2. Third-Party, Vendored, & Generated Code: Never nitpick style or structure in
-   third-party imported, vendored, lockfile, or generated files (such as
-   `*requirements*.txt`, `gazelle_python_manifest.yaml`, or patches). Only flag
-   build breakages or license issues.
-3. Formatter-Handled Output: Never ask to revert a formatter's output (such as
-   `buildifier`, `ruff`, or `rustfmt` quote/comma/order changes, trailing
-   newlines, or markdown hard-break backslashes).
-4. `TODO` Syntax: Do not complain about `TODO(...)` formatting or demand a
-   username or issue number. Drop `TODO` syntax nits entirely.
-5. Rule Over-Application:
-   - Only flag a redundant comment when it literally restates the code. Never
-     remove a "why" rationale or Arrange/Act/Assert test headers.
-   - Naming nits must be objective (redundant qualifier, misleading term, or
-     cryptic abbreviation), not subjective taste.
-   - Do not require docstrings on wrapper macros where the signature is
-     forwarded via `**kwargs`, or enforce explicit types when duck-typing is the
-     established pattern.
-6. Verify Before Claiming: A finding that asserts a behavior must quote the
-   exact line(s). If uncertain about external tool or API semantics, phrase it
-   as a `QUESTION` ("Does X do Y here?") rather than a factual assertion.
-7. No Persona Flourishes in Posted Comments: Review comments posted to GitHub
-   must contain only technical review content and the trailing italicized
-   agent-generated disclosure line. Never include conversational chat persona
-   flourishes (song lyrics, jokes, sassy remarks) in posted review comments.
-8. Follow-Up Etiquette: Do not block on explicit "postponed to a follow-up"
-   notes or minor out-of-scope follow-ups.
-9. No Speculative Defensive Checks: Do not invent hypothetical edge cases (such
-   as "if list is empty, indexing raises"). Assume callers provide valid domain
-   inputs unless there is concrete evidence otherwise.
-10. Specific Test Requests: Do not demand tests vaguely ("please add tests");
-    always specify the exact behavior, edge case, or branch that needs testing.
-11. Consolidation (>= 15 Findings): If sub-agents produce 15 or more findings
-    total, consolidate repeated nits into a single comment ("same here and N
-    other places") or omit the lowest-priority formatting nits first without
-    suppressing naming precision or simplification findings.
-12. Deduplicate Against Existing Comments: Inspect existing PR review comments
-    and suppress candidate comments that duplicate feedback already posted.
-    Keep unresolved maintainer requests in `## Open Issues` with
-    `Action: Wait for author (already requested)` so approve-and-merge stays
-    blocked without posting duplicate comments.
-13. Pre-PR Commit History Only: Drop any sub-agent findings flagging `#<issue>`
-    references or non-Conventional-Commit titles in branch commit history when
-    reviewing an existing PR; commit-message checks apply only pre-PR.
-14. Preserve Documented Rule Findings: Keep every sub-agent finding backed by
-    `.agents/rules/` or `AGENTS.md` in `## Open Issues`, regardless of `NIT`
-    severity or legacy patterns in existing files.
