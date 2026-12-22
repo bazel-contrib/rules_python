@@ -191,6 +191,23 @@ class BuildkiteAccessTest(unittest.TestCase):
                 self.assertFalse(provider.retry_job_by_uuid(target))
         self.assertEqual(stderr.getvalue(), "Error: job not retryable\n")
 
+    def test_retry_job_timeout_returns_false(self, mock_run, unused_check) -> None:
+        mock_run.side_effect = subprocess.TimeoutExpired(["bk", "job", "retry"], 60)
+        provider = retry_ci_jobs.BuildkiteProvider()
+        target = retry_ci_jobs.BuildkiteJobTarget(job_uuid=_JOB_ID)
+        with mock.patch("sys.stdout", new_callable=io.StringIO):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertFalse(provider.retry_job_by_uuid(target))
+        self.assertIn("timed out after 60s", stderr.getvalue())
+
+    def test_unblock_view_timeout_returns_false(self, mock_run, unused_check) -> None:
+        mock_run.side_effect = subprocess.TimeoutExpired(["bk", "build", "view"], 60)
+        provider = retry_ci_jobs.BuildkiteProvider()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            ok = provider.handle_build(_TARGET, retry_ci_jobs.OperationMode.UNBLOCK)
+        self.assertFalse(ok)
+        self.assertIn("timed out after 60s", stderr.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

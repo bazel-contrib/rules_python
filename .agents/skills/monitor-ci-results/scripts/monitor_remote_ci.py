@@ -276,7 +276,7 @@ def _monitor(args):
                             unblocked = False
                             if buildkite_web.is_job_id(jid) and check_cli("bk"):
                                 print(
-                                    f"🔓 Automatically unblocking Buildkite approval step '{jname}' (ID: {jid})..."
+                                    f"🔓 Automatically unblocking Buildkite approval step '{_sanitize_metadata_value(jname)}' (ID: {jid})..."
                                 )
                                 try:
                                     res = subprocess.run(
@@ -296,7 +296,7 @@ def _monitor(args):
 
                             if not unblocked:
                                 print(
-                                    f"⏸️ Notifying blocked state for Buildkite job '{jname}' (ID: {jid})..."
+                                    f"⏸️ Notifying blocked state for Buildkite job '{_sanitize_metadata_value(jname)}' (ID: {jid})..."
                                 )
                                 metadata = _format_untrusted_metadata(
                                     {
@@ -323,7 +323,7 @@ def _monitor(args):
 
                     elif is_failed and jkey not in monitored:
                         print(
-                            f"🚨 Notifying failure for Buildkite job '{jname}' (ID: {jid})..."
+                            f"🚨 Notifying failure for Buildkite job '{_sanitize_metadata_value(jname)}' (ID: {jid})..."
                         )
                         metadata = _format_untrusted_metadata(
                             {
@@ -350,7 +350,9 @@ def _monitor(args):
                 state.upper() in ["ACTION_REQUIRED", "BLOCKED"]
                 and f"gh_blocked_{name}" not in monitored
             ):
-                print(f"⏸️ Notifying blocked state for GitHub check '{name}'...")
+                print(
+                    f"⏸️ Notifying blocked state for GitHub check '{_sanitize_metadata_value(name)}'..."
+                )
                 metadata = _format_untrusted_metadata(
                     {
                         "check_name": name,
@@ -396,7 +398,9 @@ def _monitor(args):
                         "while 'do not merge' label is present."
                     )
                 else:
-                    print(f"🚨 Notifying failure for GitHub check '{name}'...")
+                    print(
+                        f"🚨 Notifying failure for GitHub check '{_sanitize_metadata_value(name)}'..."
+                    )
                     metadata = _format_untrusted_metadata(
                         {
                             "check_name": name,
@@ -418,6 +422,9 @@ def _monitor(args):
 
         time.sleep(args.interval)
 
+    # Release the PR lock before emitting the completion notification so an
+    # immediate re-arm by a caller does not race with this exiting process.
+    lock_file.close()
     agent_notify.send_message(
         _MONITOR_TITLE,
         f"🏁 CI monitoring for PR #{args.pr} completed its "

@@ -9,7 +9,7 @@ Usage:
   ./.agents/skills/process-dependabot-prs/scripts/monitor_dependabot_prs.py \\
       ["<conversation_id>"] [--exit-on-notify]
 
-Without a conversation ID or `agentapi`, each notification is one stdout line.
+Without a conversation ID, each notification is one stdout line.
 With `--exit-on-notify`, the monitor exits after its first notification.
 
 Triggering an immediate poll cycle:

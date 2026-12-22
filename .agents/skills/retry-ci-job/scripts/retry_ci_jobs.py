@@ -451,9 +451,17 @@ class BuildkiteProvider:
         Raises:
             BuildkiteAccessError: If the `bk` token cannot access `org`.
         """
-        res = subprocess.run(
-            cmd, stderr=subprocess.PIPE, text=True, timeout=_BK_TIMEOUT_SECONDS
-        )
+        try:
+            res = subprocess.run(
+                cmd, stderr=subprocess.PIPE, text=True, timeout=_BK_TIMEOUT_SECONDS
+            )
+        except subprocess.TimeoutExpired:
+            print(
+                f"❌ Error: '{' '.join(cmd[:3])}' timed out after "
+                f"{_BK_TIMEOUT_SECONDS}s.",
+                file=sys.stderr,
+            )
+            return False
         _check_bk_access(res, org, web_url)
         sys.stderr.write(res.stderr or "")
         return res.returncode == 0
@@ -586,7 +594,15 @@ class BuildkiteProvider:
         web_url = _bk_web_url(target)
 
         if mode == OperationMode.UNBLOCK:
-            jobs = self._view_build(target)
+            try:
+                jobs = self._view_build(target)
+            except subprocess.TimeoutExpired:
+                print(
+                    f"❌ Error: 'bk build view' timed out after "
+                    f"{_BK_TIMEOUT_SECONDS}s.",
+                    file=sys.stderr,
+                )
+                return False
             unblocked, all_ok = self.unblock_manual_jobs(jobs, org, web_url)
             if not unblocked:
                 print(
