@@ -49,8 +49,10 @@ _PLATFORM_CONSTRAINTS = {
     Label("@platforms//cpu:arm64e"): "cpu=aarch64",
     Label("@platforms//cpu:armv7"): "cpu=arm",
     Label("@platforms//cpu:i386"): "cpu=x86_32",
+    # python/versions.bzl maps ppc64le-unknown-linux-gnu to @platforms//cpu:ppc,
+    # so normalize both ppc and ppc64le to "ppc" to match _detect_host_cpu().
     Label("@platforms//cpu:ppc"): "cpu=ppc",
-    Label("@platforms//cpu:ppc64le"): "cpu=ppc64le",
+    Label("@platforms//cpu:ppc64le"): "cpu=ppc",
     Label("@platforms//cpu:riscv64"): "cpu=riscv64",
     Label("@platforms//cpu:s390x"): "cpu=s390x",
     Label("@platforms//cpu:x86_32"): "cpu=x86_32",

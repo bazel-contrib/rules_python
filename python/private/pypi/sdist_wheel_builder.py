@@ -74,8 +74,9 @@ def _detect_host_cpu() -> str:
         return "x86_32"
     if machine.startswith("arm"):
         return "arm"
+    # python/versions.bzl maps ppc64le-unknown-linux-gnu to @platforms//cpu:ppc.
     if machine in ("ppc64le", "ppc64", "ppc"):
-        return machine
+        return "ppc"
     return machine
 
 

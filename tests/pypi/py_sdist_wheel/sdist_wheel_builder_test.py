@@ -493,8 +493,7 @@ class SdistWheelBuilderTest(unittest.TestCase):
             ("win-arm64", "aarch64"),
             ("win32", "x86_32"),
             ("linux-x86_64", "x86_64"),
-            ("linux-ppc64le", "ppc64le"),
-            ("linux-ppc64", "ppc64"),
+            ("linux-ppc64le", "ppc"),
             ("macosx-14.0-arm64", "aarch64"),
         )
         for sysconfig_plat, expected_cpu in cases:
