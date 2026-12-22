@@ -18,6 +18,7 @@ load("//python:py_library.bzl", "py_library")
 load("//python/private:cc_common_deps.bzl", "cc_common_deps")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 load("//python/private:py_interpreter_program.bzl", "py_interpreter_program")
+load(":optional_py_cc_headers.bzl", "optional_py_cc_headers")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -31,6 +32,11 @@ exports_files(
 filegroup(
     name = "sdist_wheel_builder_helpers",
     srcs = ["sdist_wheel_helpers.py"],
+)
+
+optional_py_cc_headers(
+    name = "optional_py_cc_headers",
+    visibility = ["//visibility:public"],
 )
 
 py_interpreter_program(
@@ -775,7 +781,13 @@ bzl_library(
         "//python/private:rules_cc_srcs",
         "//python/private:toolchain_types",
         "@pypackaging.bzl//:pypackaging",
-    ] + cc_common_deps("cc_common"),
+    ] + cc_common_deps("cc_common", "cc_info"),
+)
+
+bzl_library(
+    name = "optional_py_cc_headers_bzl",
+    srcs = ["optional_py_cc_headers.bzl"],
+    deps = ["//python/private:toolchain_types"],
 )
 
 bzl_library(
