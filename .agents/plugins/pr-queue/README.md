@@ -13,7 +13,9 @@ buttons to launch manual code reviews in isolated Git worktrees.
   (using GitHub PR stack metadata, base/head branch chains, and dependency
   references in PR descriptions), sorting each box by the most recently modified
   PR within it.
-- Fetches on demand without automatic reviews or background polling.
+- Fetches on demand without automatic reviews or background polling. Transient
+  queue fetch timeouts and network errors retry with jittered exponential
+  backoff, surfacing live retry attempt status in the panel while refreshing.
 - Clicking `Restart` in the header terminates the server cleanly so the IDE
   supervisor restarts it; click `Refresh` once it is back.
 - Looking up a number shows live PR details (or detects asynchronously if a
