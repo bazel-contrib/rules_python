@@ -1,5 +1,5 @@
 load("//python:py_library.bzl", "py_library")
-load("//python:py_test.bzl", "py_test")
+load("//python:pytest_test.bzl", "pytest_test")
 load("//tests/support:support.bzl", "NOT_WINDOWS")
 
 package(default_visibility = ["//visibility:private"])
@@ -12,7 +12,7 @@ py_library(
     target_compatible_with = NOT_WINDOWS,
 )
 
-py_test(
+pytest_test(
     name = "cleanup_test",
     size = "small",
     srcs = ["cleanup_test.py"],
