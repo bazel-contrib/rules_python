@@ -444,8 +444,13 @@ specification](https://packaging.python.org/en/latest/specifications/dependency-
 You can return a subset of the keys. The markers can only use the variables
 from the specification, so additional keys are not used.
 
+The `python_version`, `python_full_version` and `implementation_version` keys
+always come from the Python toolchain when it sets `interpreter_version_info`;
+the configured values are used only for toolchains without it.
+
 :::{versionchanged} VERSION_NEXT_FEATURE
 The markers that use variables outside of the specification are now errors.
+The version keys of the Python toolchain now win over the configured ones.
 :::
 
 [metadata]: https://packaging.python.org/en/latest/specifications/core-metadata/
