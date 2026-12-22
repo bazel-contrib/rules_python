@@ -1,14 +1,18 @@
 # Builds all deliverables for a release without publishing them:
-# - `//dev/release_artifacts:artifacts_for_release` for the platforms in
-#   dev/platforms, which cover python-build-standalone's platforms except s390x;
-#   see dev/release_artifacts/build.sh. Linux x86_64 runners cross-compile the
-#   files for other Linux CPUs. macOS and Windows files need those OSes' SDKs,
-#   so they're built on those OSes.
+# - `//dev/release_artifacts:artifacts_for_release` for the platforms that
+#   python-build-standalone supports. The release artifacts job of
+#   dev/buildkite/pipeline.py cross-builds them from Linux on Buildkite; for
+#   releases, the download job downloads the files of the ref's commit from
+#   there; see dev/release_artifacts/download_from_buildkite.py.
+#   Only i686-pc-windows-msvc, which the hermetic toolchain doesn't target,
+#   is built here; see dev/release_artifacts/build.sh.
 # - `SHA256SUMS`, `artifacts_manifest.json`, and `artifacts_manifest.bzl` for
 #   the built platform binaries.
 # - The release source archive (`rules_python-<ref>.tar.gz`) and
 #   `release_notes.txt`.
-# - The `bazel_runfiles` wheel (`//python/runfiles:wheel.dist`).
+# - The `bazel_runfiles` wheel (`//python/runfiles:wheel.dist`), which the
+#   same Buildkite job builds; for releases, the download job downloads it.
+#   It's only checked: publish_pypi.yaml builds the published wheel.
 name: "Release: Build Artifacts"
 
 on:
@@ -40,21 +44,13 @@ jobs:
       # failure.
       fail-fast: false
       matrix:
+        # The platforms that Buildkite doesn't cross-build; see
+        # cross_built_artifacts in dev/release_artifacts/BUILD.bazel.
         include:
-          - triple: aarch64-apple-darwin
-            runner: macos-15
-          - triple: aarch64-pc-windows-msvc
-            runner: windows-11-arm
-          - triple: x86_64-apple-darwin
-            runner: macos-15-intel
-          - triple: x86_64-pc-windows-msvc
-            runner: windows-2022
           # Cross-compiled; see dev/platforms/BUILD.bazel and
           # dev/release_artifacts/BUILD.bazel.
           - triple: i686-pc-windows-msvc
             runner: windows-2022
-          - triple: linux
-            runner: ubuntu-latest
     env:
       REF: ${{ inputs.ref || github.sha }}
       TRIPLE: ${{ matrix.triple }}
@@ -99,12 +95,16 @@ jobs:
           path: ${{ steps.build.outputs.files }}
           if-no-files-found: error
 
-  build_wheel:
-    name: Build wheel
+  download:
+    name: Download cross-built artifacts
+    # Only for releases: Buildkite only builds the release artifacts of pull
+    # requests in untrusted builds, which the download rejects.
+    if: inputs.ref != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 30
+    # The download waits for Buildkite to finish building the commit.
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -112,40 +112,41 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      - name: Setup Bazel
-        uses: ./.github/actions/setup-bazel
-        with:
-          buildbuddy_api_key: >-
-            ${{ github.event_name == 'pull_request'
-            && secrets.BUILDBUDDY_CAS_ONLY_KEY
-            || (github.event_name != 'pull_request' && secrets.BUILDBUDDY_READ_WRITE_KEY)
-            || '' }}
-
-      - name: Build runfiles wheel
+      # The pipeline is public, so no Buildkite token is needed. The token
+      # only raises the rate limit of the GitHub API calls that find the
+      # commit's builds. Refs of older release branches have no cross-built
+      # files, so skip them, like build.sh's builds.
+      - name: Download artifacts
+        if: hashFiles('dev/platforms/cross/BUILD.bazel') != ''
         env:
-          INPUT_REF: ${{ inputs.ref }}
-        # ${INPUT_REF:+...} expands to the --stamp and --embed_label flags only
-        # when INPUT_REF is non-empty (release builds, not CI builds).
+          GITHUB_TOKEN: ${{ github.token }}
         run: >-
-          bazel build
-          ${INPUT_REF:+--stamp "--embed_label=$INPUT_REF"}
-          //python/runfiles:wheel.dist
-          //python/runfiles:wheel.publish
-          //tools/publish:twine
+          dev/release_artifacts/download_from_buildkite.py
+          --commit "$(git rev-parse HEAD)"
+          --out-dir release-artifacts
+          --wheel-dir release-wheel
 
-      - name: Check runfiles wheel
-        run: bazel-bin/tools/publish/twine check bazel-bin/python/runfiles/dist/*.whl
+      - name: Upload artifacts
+        if: hashFiles('dev/platforms/cross/BUILD.bazel') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-artifacts-buildkite
+          path: release-artifacts/*
+          if-no-files-found: error
 
       - name: Upload runfiles wheel
+        if: hashFiles('dev/platforms/cross/BUILD.bazel') != ''
         uses: actions/upload-artifact@v7
         with:
           name: release-wheel
-          path: bazel-bin/python/runfiles/dist/*.whl
+          path: release-wheel/*.whl
           if-no-files-found: error
 
   package:
     name: Package release
-    needs: build
+    needs: [build, download]
+    # download is skipped outside releases.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

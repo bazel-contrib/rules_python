@@ -6,6 +6,10 @@ pytest_test(
         "pipeline.py",
         "pipeline_test.py",
     ],
+    data = [
+        "//.buildkite:pipeline.py",
+        "//dev/release_artifacts:cross_build.sh",
+    ],
     imports = ["."],
     target_compatible_with = select({
         "@platforms//os:windows": ["@platforms//:incompatible"],

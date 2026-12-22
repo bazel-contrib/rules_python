@@ -13,7 +13,11 @@ _ReleaseFilesInfo = provider(
 def _release_transition_impl(settings, attr):
     features = []
     rustc_flags = ["-Cstrip=symbols"]
-    if attr.target_os == "linux":
+
+    # For "gnu", hermetic-llvm links glibc dynamically, against an old glibc's
+    # symbols, so the files run on older distros too; it can't link glibc
+    # statically. See dev/platforms/cross.
+    if attr.target_os == "linux" and attr.target_libc != "gnu":
         # Rust links glibc dynamically, so the files would require at least
         # the build machine's glibc version. Link it statically so they run on
         # older distros too. Rust links musl statically for most CPUs, but not
@@ -53,6 +57,8 @@ def _triple(ctx):
     if os == "macos":
         return "{}-apple-darwin".format(cpu)
     if os == "windows":
+        if ctx.attr.target_libc == "gnullvm":
+            return "{}-pc-windows-gnullvm".format(cpu)
         return "{}-pc-windows-msvc".format(cpu)
     if os == "linux":
         if cpu == "armv7":
@@ -141,10 +147,14 @@ def release_files(name, srcs, **kwargs):
             Label("@platforms//cpu:armv7"): "armv7",
             Label("@platforms//cpu:ppc64le"): "powerpc64le",
             Label("@platforms//cpu:riscv64"): "riscv64gc",
+            Label("@platforms//cpu:s390x"): "s390x",
             Label("@platforms//cpu:x86_32"): "i686",
             Label("@platforms//cpu:x86_64"): "x86_64",
         }),
         target_libc = select({
+            # Only cross_built_artifacts builds for these platforms.
+            "//dev/platforms/cross:is_linux_llvm_glibc": "gnu",
+            "//dev/platforms/cross:is_windows_gnullvm": "gnullvm",
             "//dev/platforms:musl": "musl",
             "//conditions:default": "",
         }),

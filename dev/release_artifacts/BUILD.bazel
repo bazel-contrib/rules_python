@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("//python:pytest_test.bzl", "pytest_test")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load(
     ":cc_toolchain_available_config_setting.bzl",
@@ -9,8 +10,8 @@ load(":release_files.bzl", "cross_compiled_files", "release_files")
 
 package(default_visibility = ["//:__subpackages__"])
 
-# Files that the release workflow builds for each platform in dev/platforms;
-# see build.sh.
+# Files that are released for each platform in dev/platforms; see
+# cross_built_artifacts and build.sh.
 release_files(
     name = "artifacts_for_release",
     srcs = [
@@ -55,6 +56,32 @@ cross_compiled_files(
     }),
     # See artifacts_for_release.
     tags = [] if BZLMOD_ENABLED else ["manual"],
+)
+
+# artifacts_for_release for every platform in dev/platforms except
+# i686-pc-windows-msvc, cross-built from Linux x86_64 in one build, with gnullvm
+# instead of MSVC for Windows, and also for s390x glibc; see
+# dev/platforms/cross. Needs
+# --config=release_cross. The release artifacts job of dev/buildkite/pipeline.py
+# builds it with cross_build.sh. hermetic-llvm has no 32-bit Windows target, so
+# the release workflow still builds i686-pc-windows-msvc on Windows.
+cross_compiled_files(
+    name = "cross_built_artifacts",
+    src = ":artifacts_for_release",
+    platforms = [
+        "//dev/platforms:aarch64-unknown-linux-musl",
+        "//dev/platforms:armv7-unknown-linux-musleabihf",
+        "//dev/platforms:i686-unknown-linux-musl",
+        "//dev/platforms:powerpc64le-unknown-linux-musl",
+        "//dev/platforms:riscv64gc-unknown-linux-musl",
+        "//dev/platforms:x86_64-unknown-linux-musl",
+        "//dev/platforms/cross:aarch64-apple-darwin",
+        "//dev/platforms/cross:aarch64-pc-windows-gnullvm",
+        "//dev/platforms/cross:s390x-unknown-linux-gnu",
+        "//dev/platforms/cross:x86_64-apple-darwin",
+        "//dev/platforms/cross:x86_64-pc-windows-gnullvm",
+    ],
+    tags = ["manual"],
 )
 
 # Matches on Windows x86_64 if Visual Studio's optional ARM64 build tools
@@ -122,3 +149,25 @@ bzl_library(
 exports_files([
     "generate_artifacts_manifest.py",
 ])
+
+# For the test that the release workflow builds each platform once, and the
+# test of the Buildkite pipeline.
+exports_files(
+    [
+        "BUILD.bazel",
+        "cross_build.sh",
+    ],
+    visibility = [
+        "//dev/buildkite:__pkg__",
+        "//tests/workflows:__pkg__",
+    ],
+)
+
+pytest_test(
+    name = "binary_info_test",
+    srcs = [
+        "binary_info.py",
+        "binary_info_test.py",
+    ],
+    imports = ["."],
+)

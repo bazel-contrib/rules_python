@@ -90,6 +90,7 @@ pytest_test(
     data = [
         "//.github/workflows:all_files",
         "//dev/platforms:BUILD.bazel",
+        "//dev/release_artifacts:BUILD.bazel",
     ],
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
