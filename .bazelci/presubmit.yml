@@ -344,6 +344,14 @@ matrix:
   # LINT.ThenChange(//.bcr/presubmit.yml:matrix)
 
 tasks:
+  # Runs next to the `buildifier` job above: BazelCI's buildifier job can't
+  # run other commands.
+  gazelle_check:
+    name: "Lint: Gazelle"
+    platform: ubuntu2204
+    shell_commands:
+      - ".bazelci/check_gazelle.sh"
+
   # Tasks are listed without the matrix so that the jobs appear in this order;
   # bazelci.py appends matrix-expanded tasks after all the others. The
   # bazel-in-bazel jobs are the slowest, so they come first and start first

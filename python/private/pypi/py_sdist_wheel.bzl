@@ -1,6 +1,8 @@
 """Rule for building a Python wheel (.whl) from an sdist archive in a Bazel build action."""
 
 load("@pypackaging.bzl", "pypackaging")
+load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("//python/private:attr_builders.bzl", "attrb")
 load("//python/private:attributes.bzl", "REQUIRED_EXEC_GROUP_BUILDERS")
 load("//python/private:builders.bzl", "builders")
@@ -12,7 +14,9 @@ load("//python/private:reexports.bzl", "BuiltinPyInfo")
 load("//python/private:rule_builders.bzl", "ruleb")
 load(
     "//python/private:toolchain_types.bzl",
+    "CC_TOOLCHAIN_TYPE",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
+    "PY_CC_TOOLCHAIN_TYPE",
     "TARGET_TOOLCHAIN_TYPE",
 )
 load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
@@ -107,8 +111,11 @@ flags to the wheel build.
     "environment": lambda: attrb.StringDict(
         default = {},
         doc = """
-Environment variables to set during the PEP 517 wheel build action. Note that
-the default builder uses the host system toolchain (`use_default_shell_env`).
+Environment variables to set during the PEP 517 wheel build action. When a
+Bazel C++ toolchain is resolved, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`, and
+`LDFLAGS` are populated from it (and `CPPFLAGS` is populated from
+`py_cc_toolchain`); set `use_default_shell_env = False` to drop the inherited
+host shell environment for fully hermetic / RBE builds.
 """,
     ),
     "pre_build_patch_strips": lambda: attrb.IntList(
@@ -130,6 +137,16 @@ Note that git-formatted patches with `a/` and `b/` path prefixes require strip `
         doc = """
 The source distribution archive (`.tar.gz` per PEP 625, "Filename of a Source
 Distribution", or legacy `.zip` as accepted by upstream `packaging`).
+""",
+    ),
+    "use_default_shell_env": lambda: attrb.Bool(
+        default = True,
+        doc = """
+Whether the build action inherits the default shell environment (e.g. host
+`PATH` for tools such as `cargo`, `cmake`, `make`, or `git`). Set to `False`
+for fully hermetic / RBE builds when a hermetic C/C++ toolchain is configured;
+when `False`, coreutils are not provided on `PATH` and `PKG_CONFIG_LIBDIR` is
+set to `""` so build backends do not query host `pkg-config` files.
 """,
     ),
     "version": lambda: attrb.String(
@@ -230,6 +247,126 @@ def _resolve_sdist_output_names(name):
         return stem + ".whldir", name
     return name + ".whldir", name + ".sdist_build.whl"
 
+def _cc_toolchain_args(ctx, cc_toolchain, args):
+    """Populates builder args for a resolved C/C++ toolchain.
+
+    Args:
+        ctx: Rule context.
+        cc_toolchain: Resolved `CcToolchainInfo`.
+        args: `ctx.actions.args()` builder to append C/C++ flags to.
+
+    Returns:
+        `struct(env = dict[str, str], transitive_inputs = list[depset[File]])`.
+    """
+    feature_config = cc_common.configure_features(
+        ctx = ctx,
+        cc_toolchain = cc_toolchain,
+        requested_features = ctx.features,
+        unsupported_features = ctx.disabled_features,
+    )
+    cc_bin = cc_common.get_tool_for_action(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.c_compile,
+    )
+    cxx_bin = cc_common.get_tool_for_action(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.cpp_compile,
+    )
+    pic_enabled = cc_common.is_enabled(
+        feature_configuration = feature_config,
+        feature_name = "pic",
+    )
+    supports_pic = cc_common.is_enabled(
+        feature_configuration = feature_config,
+        feature_name = "supports_pic",
+    )
+    use_pic = pic_enabled or supports_pic
+    compile_vars = cc_common.create_compile_variables(
+        cc_toolchain = cc_toolchain,
+        feature_configuration = feature_config,
+        use_pic = use_pic,
+    )
+    c_flags = cc_common.get_memory_inefficient_command_line(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.c_compile,
+        variables = compile_vars,
+    )
+    cxx_flags = cc_common.get_memory_inefficient_command_line(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.cpp_compile,
+        variables = compile_vars,
+    )
+    link_vars = cc_common.create_link_variables(
+        cc_toolchain = cc_toolchain,
+        feature_configuration = feature_config,
+        is_using_linker = True,
+        is_linking_dynamic_library = True,
+    )
+    cc_env = {}
+    for action_name, variables in (
+        (ACTION_NAMES.c_compile, compile_vars),
+        (ACTION_NAMES.cpp_compile, compile_vars),
+        (ACTION_NAMES.cpp_link_dynamic_library, link_vars),
+    ):
+        for k, v in cc_common.get_environment_variables(
+            feature_configuration = feature_config,
+            action_name = action_name,
+            variables = variables,
+        ).items():
+            if k not in cc_env:
+                cc_env[k] = v
+    ld_flags = cc_common.get_memory_inefficient_command_line(
+        feature_configuration = feature_config,
+        action_name = ACTION_NAMES.cpp_link_dynamic_library,
+        variables = link_vars,
+    )
+    static_rt_libs = cc_toolchain.static_runtime_lib(
+        feature_configuration = feature_config,
+    )
+    if cc_bin:
+        args.add(cc_bin, format = "--cc=%s")
+    if cxx_bin:
+        args.add(cxx_bin, format = "--cxx=%s")
+    if cc_toolchain.ar_executable:
+        args.add(cc_toolchain.ar_executable, format = "--ar=%s")
+    if cc_toolchain.sysroot:
+        args.add(cc_toolchain.sysroot, format = "--sysroot=%s")
+    args.add_all(c_flags, format_each = "--cflag=%s")
+    args.add_all(cxx_flags, format_each = "--cxxflag=%s")
+    args.add_all(ld_flags, format_each = "--ldflag=%s")
+    args.add_all(static_rt_libs, format_each = "--ldflag=%s")
+    return struct(
+        env = cc_env,
+        transitive_inputs = [cc_toolchain.all_files, static_rt_libs],
+    )
+
+def _py_cc_header_args(py_cc_toolchain, args):
+    """Populates builder args for Python C headers from `py_cc_toolchain`.
+
+    Collects `includes`, `system_includes` (populated by
+    `cc_library(includes=...)` on Bazel 8), and `external_includes`.
+
+    Args:
+        py_cc_toolchain: Resolved `PyCcToolchainInfo`.
+        args: `ctx.actions.args()` builder to append include flags to.
+
+    Returns:
+        `depset[File]` of Python header files.
+    """
+    headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
+    comp_ctx = headers_cc_info.compilation_context
+    include_depsets = [
+        comp_ctx.includes,
+        comp_ctx.system_includes,
+        comp_ctx.external_includes,
+    ]
+    args.add_all(
+        depset(transitive = include_depsets),
+        uniquify = True,
+        format_each = "--target-python-include=%s",
+    )
+    return comp_ctx.headers
+
 def _py_sdist_wheel_impl(ctx):
     if ctx.attr.add_libdir_to_library_search_path and "LDFLAGS" in ctx.attr.environment:
         fail("Can't set both environment LDFLAGS and add_libdir_to_library_search_path")
@@ -245,6 +382,11 @@ def _py_sdist_wheel_impl(ctx):
     target_tc = ctx.toolchains[TARGET_TOOLCHAIN_TYPE]
     target_runtime = target_tc.py3_runtime if target_tc else None
     _validate_sdist_toolchains(exec_runtime, target_runtime)
+
+    cc_tc_info = ctx.toolchains[CC_TOOLCHAIN_TYPE]
+    cc_toolchain = cc_tc_info.cc if cc_tc_info else None
+    py_cc_tc_info = ctx.toolchains[PY_CC_TOOLCHAIN_TYPE]
+    py_cc_toolchain = py_cc_tc_info.py_cc_toolchain if py_cc_tc_info else None
 
     if not ctx.attr.distribution or not ctx.attr.version:
         parsed = pypackaging.utils.parse_sdist_filename(ctx.file.sdist.basename)
@@ -338,18 +480,30 @@ def _py_sdist_wheel_impl(ctx):
     for patch_file, strip_val in zip(patches, strips):
         args.add("--patch", "{}:{}".format(patch_file.path, strip_val))
 
+    transitive_inputs = [build_deps.files, bootstrap_deps.files]
+
+    cc_env = {}
+    if cc_toolchain and target_os != "windows":
+        cc_result = _cc_toolchain_args(ctx, cc_toolchain, args)
+        cc_env = cc_result.env
+        transitive_inputs.extend(cc_result.transitive_inputs)
+
+    if py_cc_toolchain and target_os != "windows":
+        transitive_inputs.append(_py_cc_header_args(py_cc_toolchain, args))
+
     helper_files = (
         ctx.files._sdist_wheel_builder_helpers if PyInterpreterProgramInfo in ctx.attr.builder else []
     )
-    action_env = (
-        {
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONPATH": helper_files[0].dirname,
-        } if helper_files else {}
-    )
+    action_env = dict(cc_env)
+    if not ctx.attr.use_default_shell_env:
+        if "PKG_CONFIG_LIBDIR" not in action_env:
+            action_env["PKG_CONFIG_LIBDIR"] = ""
+    if helper_files:
+        action_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        action_env["PYTHONPATH"] = helper_files[0].dirname
     inputs = depset(
         direct = [ctx.file.sdist] + patches + helper_files,
-        transitive = [build_deps.files, bootstrap_deps.files],
+        transitive = transitive_inputs,
     )
 
     actions_run(
@@ -361,7 +515,7 @@ def _py_sdist_wheel_impl(ctx):
         outputs = [out_wheel_dir, out_wheel_file],
         mnemonic = "PySdistWheelBuild",
         progress_message = "Building wheel from sdist {} into %{{output}}".format(ctx.file.sdist.basename),
-        use_default_shell_env = True,
+        use_default_shell_env = ctx.attr.use_default_shell_env,
     )
 
     return [
@@ -393,26 +547,37 @@ Produces both:
   canonical PEP 427 filename.
 
 :::{note}
-The default builder uses the host system toolchain (`use_default_shell_env`)
-and only supports building wheels compatible with the host platform.
+On Linux and macOS, when Bazel C++ (`cc_toolchain`) and Python C
+(`py_cc_toolchain`) toolchains are resolved, the default builder uses them for
+compiling C/C++ extensions. Bazel C/C++ toolchain integration is not yet
+supported on Windows (Windows builds continue to use the host compiler). Set
+`use_default_shell_env = False` to disable inheriting the host shell
+environment for fully hermetic builds (note that coreutils are not provided on
+`PATH` in this mode). The default builder only supports building wheels
+compatible with the host platform.
 :::
 
 :::{warning}
-C extensions are built with the host compiler, not the C/C++ toolchain. The
-host compiler, libc and environment are not part of the action key, so a
-remote cache may share outputs between hosts with different toolchains. Use a
-separate remote cache per host toolchain (e.g. `--remote_instance_name`) or
-`--noremote_upload_local_results` for builds of sdists with C extensions.
+When no Bazel C/C++ toolchain is resolved (or when `use_default_shell_env` is
+`True` and an sdist invokes ambient host tools), the host compiler, libc, and
+environment are not part of the action key, so a remote cache may share outputs
+between hosts with different toolchains. Configure a hermetic C/C++ toolchain
+with `use_default_shell_env = False`, or use a separate remote cache per host
+toolchain (e.g. `--remote_instance_name`) or
+`--noremote_upload_local_results`.
 :::
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
 """,
     exec_groups = dict(REQUIRED_EXEC_GROUP_BUILDERS),
+    fragments = ["cpp"],
     attrs = PY_SDIST_WHEEL_ATTRS,
     provides = [PyBuiltWheelInfo],
     toolchains = [
         ruleb.ToolchainType(TARGET_TOOLCHAIN_TYPE, mandatory = False),
         ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = True),
+        ruleb.ToolchainType(CC_TOOLCHAIN_TYPE, mandatory = False),
+        ruleb.ToolchainType(PY_CC_TOOLCHAIN_TYPE, mandatory = False),
     ],
 ).build()
