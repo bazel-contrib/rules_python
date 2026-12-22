@@ -1122,6 +1122,15 @@ class PrQueueService:
         self._refresh_lock = asyncio.Lock()
         self._launch_locks: dict[str, asyncio.Lock] = {}
         self._cached_queue: dict[str, object] | None = None
+        cfg = store.get_config()
+        disk_cache = self._load_matching_disk_cache(cfg.repo)
+        if disk_cache is not None and disk_cache.get(
+            "cache_config"
+        ) == self._queue_cache_config(cfg):
+            self._cached_queue = disk_cache
+        # Cache resolved `gh api user` login in memory to avoid repeating the
+        # lookup on every refresh/PR lookup when `cfg.user` is blank.
+        self._cached_viewer = ""
         self._config_generation = 0
         self._refresh_in_progress = False
         self._refresh_is_explicit = False
@@ -1185,6 +1194,8 @@ class PrQueueService:
         self._store.save_config(new_cfg)
         self._config_generation += 1
         self._cached_queue = None
+        if new_cfg.user != current["user"]:
+            self._cached_viewer = ""
         return await self.get_config_payload()
 
     def _attach_triggered_metadata(
@@ -1205,6 +1216,43 @@ class PrQueueService:
                 if isinstance(item, dict)
             ]
         return enriched
+
+    @staticmethod
+    def _queue_cache_config(cfg: PrQueueConfig) -> dict[str, object]:
+        return {
+            # keep-sorted start
+            "custom_query": cfg.custom_query,
+            "exclude_approved_by_me": cfg.exclude_approved_by_me,
+            "exclude_authored_by_me": cfg.exclude_authored_by_me,
+            "exclude_drafts": cfg.exclude_drafts,
+            "max_age_days": cfg.max_age_days,
+            "repo": cfg.repo.lower(),
+            "review_requested_only": cfg.review_requested_only,
+            "user": cfg.user.lower(),
+            # keep-sorted end
+        }
+
+    @staticmethod
+    def _cache_matches_repo(cache: Mapping[str, object] | None, repo: str) -> bool:
+        return (
+            cache is not None and str(cache.get("repo") or "").lower() == repo.lower()
+        )
+
+    def _load_matching_disk_cache(self, repo: str) -> dict[str, object] | None:
+        disk_cache = self._store.get_disk_cache()
+        if not self._cache_matches_repo(disk_cache, repo):
+            return None
+        assert disk_cache is not None  # type assert
+        if not isinstance(disk_cache.get("prs"), list):
+            return None
+        disk_cache["error"] = ""
+        disk_cache["stale_cache"] = False
+        return disk_cache
+
+    def _get_repo_cache(self, repo: str) -> dict[str, object] | None:
+        if self._cache_matches_repo(self._cached_queue, repo):
+            return self._cached_queue
+        return self._load_matching_disk_cache(repo)
 
     def _cached_queue_response(self, cache: Mapping[str, object]) -> dict[str, object]:
         cached = self._attach_triggered_metadata(cache)
@@ -1305,11 +1353,12 @@ class PrQueueService:
 
             cfg = self._store.get_config()
             start_gen = self._config_generation
+            effective_user = cfg.user or self._cached_viewer
             self._begin_refresh(refresh=refresh)
             try:
                 result = await self._fetcher(
                     repo=cfg.repo,
-                    user=cfg.user,
+                    user=effective_user,
                     max_age_days=cfg.max_age_days,
                     review_requested_only=cfg.review_requested_only,
                     exclude_approved_by_me=cfg.exclude_approved_by_me,
@@ -1333,10 +1382,13 @@ class PrQueueService:
             payload["fetched_at"] = (
                 datetime.datetime.now(datetime.UTC).replace(microsecond=0).isoformat()
             )
+            payload["cache_config"] = self._queue_cache_config(cfg)
             payload["error"] = ""
             payload["stale_cache"] = False
             if start_gen == self._config_generation:
                 self._cached_queue = payload
+                if not cfg.user and result.viewer:
+                    self._cached_viewer = result.viewer
                 await asyncio.to_thread(self._store.save_disk_cache, payload)
             enriched = self._attach_triggered_metadata(payload)
             enriched["from_cache"] = False
@@ -1346,11 +1398,8 @@ class PrQueueService:
     def _build_fallback_queue_payload(
         self, cfg: PrQueueConfig, exc: FetchError
     ) -> dict[str, object]:
-        fallback = self._cached_queue or self._store.get_disk_cache()
-        if (
-            fallback is not None
-            and str(fallback.get("repo") or "").lower() == cfg.repo.lower()
-        ):
+        fallback = self._get_repo_cache(cfg.repo)
+        if fallback is not None:
             enriched = self._cached_queue_response(fallback)
             enriched["error"] = str(exc)
             enriched["stale_cache"] = True
@@ -1373,13 +1422,17 @@ class PrQueueService:
         return empty_payload
 
     async def _resolve_viewer(self, cfg: PrQueueConfig) -> str:
-        viewer = cfg.user
-        if not viewer:
-            with contextlib.suppress(FetchError):
-                viewer = await get_current_gh_user_async(
-                    runner=self._single_gh_runner()
-                )
-        return viewer
+        if cfg.user:
+            return cfg.user
+        if self._cached_viewer:
+            return self._cached_viewer
+        start_gen = self._config_generation
+        with contextlib.suppress(FetchError):
+            resolved = await get_current_gh_user_async(runner=self._single_gh_runner())
+            if start_gen == self._config_generation:
+                self._cached_viewer = resolved
+            return resolved
+        return ""
 
     async def _collect_pr_conversations(
         self, repo: str, pr_number: int
@@ -1555,10 +1608,8 @@ class PrQueueService:
         return {"response": {"conversationMetadata": meta}}
 
     def _find_cached_pr(self, repo: str, pr_number: int) -> dict[str, object] | None:
-        cache = self._cached_queue or self._store.get_disk_cache()
-        if not cache:
-            return None
-        if str(cache.get("repo") or "").lower() != repo.lower():
+        cache = self._get_repo_cache(repo)
+        if cache is None:
             return None
         for key in ("prs", "stale_prs"):
             items = cache.get(key)

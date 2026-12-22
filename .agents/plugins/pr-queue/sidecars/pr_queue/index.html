@@ -795,9 +795,10 @@
   <script>
     "use strict";
 
-    // Covers a single worst-case backend refresh (5x30s + 30s jittered backoff = 180s)
-    // plus 20s headroom. Note: concurrent refreshes from other clients serialize on
-    // `_refresh_lock`, and any shorter host-side `window.sidecar.fetch` timeout applies.
+    // Covers a single worst-case backend refresh (15s..45s escalated timeouts =
+    // 150s + 30s jittered backoff = 180s) plus 20s headroom. Note: concurrent
+    // refreshes from other clients serialize on `_refresh_lock`, and any
+    // shorter host-side `window.sidecar.fetch` timeout applies.
     const QUEUE_FETCH_TIMEOUT_MS = 200000;
   </script>
   <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/fetch_pr_queue.py:queue_retry_budget) -->
@@ -882,7 +883,7 @@
 
       async function apiFetch(relPath, options = {}) {
         const cleanPath = relPath.replace(/^\//, "");
-        // Exceeds default 3x30s gh retry budget plus jittered backoff (~92s).
+        // Exceeds default 15s/30s/45s gh retry budget plus jittered backoff (~92s).
         const timeoutMs = options.timeoutMs ?? 100000;
         const { timeoutMs: _ignored, ...fetchOpts } = options;
         const runner =

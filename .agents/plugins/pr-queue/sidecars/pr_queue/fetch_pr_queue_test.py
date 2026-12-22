@@ -591,7 +591,12 @@ class FetchPrQueueAsyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("timed out after 30s", str(exc_ctx.exception))
         self.assertIn("gave up after 5 attempts", str(exc_ctx.exception))
         self.assertIn(
-            ("gh pr list --repo=bazel-contrib/rules_python", "failed", 5, 5),
+            (
+                "gh pr list --repo=bazel-contrib/rules_python --state=open --limit=100",
+                "failed",
+                5,
+                5,
+            ),
             [(ev.label, ev.phase, ev.attempt, ev.max_attempts) for ev in events],
         )
         self.assertIn(
@@ -629,6 +634,55 @@ class FetchPrQueueAsyncTest(unittest.IsolatedAsyncioTestCase):
             await fetch_pr_queue.run_gh_command_async(
                 ["api", "user"], 10, max_attempts=0
             )
+
+    async def test_run_gh_command_escalates_timeouts_across_retries(self) -> None:
+        cases = (
+            (30, 3, [15, 30, 45]),
+            (15, 3, [8, 15, 22]),
+            (1, 3, [1, 1, 2]),
+            (30, 5, [15, 22, 30, 38, 45]),
+            (15, 5, [8, 11, 15, 19, 22]),
+            (30, 1, [30]),
+        )
+        for base_timeout, max_attempts, expected in cases:
+            seen_timeouts: list[int] = []
+
+            async def always_times_out(_args: object, timeout: int) -> str:
+                seen_timeouts.append(timeout)
+                raise fetch_pr_queue.FetchError(
+                    f"`gh pr list` timed out after {timeout}s"
+                )
+
+            with self.subTest(base_timeout=base_timeout, max_attempts=max_attempts):
+                with mock.patch.object(
+                    fetch_pr_queue, "_run_gh_once_async", side_effect=always_times_out
+                ), mock.patch.object(
+                    fetch_pr_queue.asyncio, "sleep", return_value=None
+                ), self.assertRaises(fetch_pr_queue.FetchError):
+                    await fetch_pr_queue.run_gh_command_async(
+                        ["pr", "list"], base_timeout, max_attempts=max_attempts
+                    )
+                self.assertEqual(seen_timeouts, expected)
+
+    def test_format_gh_command_label_includes_pr_list_bounds(self) -> None:
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(
+                fetch_pr_queue._build_pr_list_args(
+                    "bazel-contrib/rules_python", "", 100
+                )
+            ),
+            "gh pr list --repo=bazel-contrib/rules_python --state=open --limit=100",
+        )
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(
+                fetch_pr_queue._build_pr_list_args("owner/repo", "label:docs", 25)
+            ),
+            "gh pr list --repo=owner/repo --state=open --limit=25 --search=...",
+        )
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(["api", "user", "--jq", ".login"]),
+            "gh api user --jq",
+        )
 
     def test_subprocess_error_uses_demarcated_blocks(self) -> None:
         msg = fetch_pr_queue.format_subprocess_error("gh pr list", 2, "out", "err")
