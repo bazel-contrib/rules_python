@@ -465,12 +465,21 @@ class WheelLayoutAndInstallerTest(unittest.TestCase):
                 "    py_compile.compile(s, cfile=c, doraise=True)\n",
                 encoding="utf-8",
             )
-            fake_tool = pathlib.Path(tmp) / "fake_precompiler.sh"
-            fake_tool.write_text(
-                f'#!/bin/sh\nexec "{sys.executable}" "{fake_py}" "$@"\n',
-                encoding="utf-8",
-            )
-            fake_tool.chmod(0o755)
+            if sys.platform == "win32":
+                fake_tool = pathlib.Path(tmp) / "fake_precompiler.bat"
+                escaped_py = sys.executable.replace("%", "%%")
+                escaped_script = str(fake_py).replace("%", "%%")
+                fake_tool.write_text(
+                    f'@echo off\r\n"{escaped_py}" "{escaped_script}" %*\r\n',
+                    encoding="utf-8",
+                )
+            else:
+                fake_tool = pathlib.Path(tmp) / "fake_precompiler.sh"
+                fake_tool.write_text(
+                    f'#!/bin/sh\nexec "{sys.executable}" "{fake_py}" "$@"\n',
+                    encoding="utf-8",
+                )
+                fake_tool.chmod(0o755)
 
             valid_whl = _write_zip(
                 pathlib.Path(tmp) / "goodpy-1.0-py3-none-any.whl",
