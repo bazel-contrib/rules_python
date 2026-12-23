@@ -21,7 +21,11 @@ load("//python:versions.bzl", "FREETHREADED")
 load("//python/private:repo_utils.bzl", "repo_utils")
 load("//python/private:version_label.bzl", "version_label")
 load("//python/private/pypi:python_tag.bzl", "python_major_minor")
-load("//python/private/pypi:select_whl.bzl", "select_whl")
+load(
+    "//python/private/pypi:select_whl.bzl",
+    "select_whl",
+    "whl_platform_priorities",
+)
 
 # The wheels below were generated with:
 #
@@ -1361,14 +1365,40 @@ _coverage_wheels = [
 ]
 # END: maintained by 'bazel run //dev/update_deps:update_coverage_deps <version>'
 
-# The whl platform tags that each of the supported toolchain platforms can use.
-# Any toolchain platform that is not listed here can only use the `any` wheels.
+# The whl platform tags that each of the supported toolchain platforms can use,
+# newest first. Any toolchain platform that is not listed here can only use the
+# `any` wheels. `pypackaging.bzl` cannot compute the compatible tags here,
+# because `//python:repositories.bzl` loads this file before `py_repositories`
+# creates it, so these are the platform tags of the wheels above. Update them
+# when `update_coverage_deps` brings wheels with new platform tags.
 _WHL_PLATFORM_TAGS = {
-    "aarch64-apple-darwin": ["macosx_*_arm64"],
-    "aarch64-unknown-linux-gnu": ["manylinux_*_aarch64"],
-    "x86_64-apple-darwin": ["macosx_*_x86_64"],
-    "x86_64-unknown-linux-gnu": ["manylinux_*_x86_64"],
+    # keep-sorted start block=yes
+    "aarch64-apple-darwin": ["macosx_11_0_arm64"],
+    "aarch64-unknown-linux-gnu": [
+        "manylinux_2_28_aarch64",
+        "manylinux_2_17_aarch64",
+        "manylinux2014_aarch64",
+    ],
+    "x86_64-apple-darwin": [
+        "macosx_10_15_x86_64",
+        "macosx_10_13_x86_64",
+        "macosx_10_9_x86_64",
+    ],
+    "x86_64-unknown-linux-gnu": [
+        "manylinux_2_28_x86_64",
+        "manylinux_2_5_x86_64",
+        "manylinux1_x86_64",
+    ],
+    # keep-sorted end
 }
+
+_COMPATIBLE_PLATFORM_TAGS = {
+    tags[0]: tags
+    for tags in _WHL_PLATFORM_TAGS.values()
+}
+
+def _compatible_platform_tags(tag):
+    return _COMPATIBLE_PLATFORM_TAGS[tag]
 
 _coverage_patch = Label("//python/private:coverage.patch")
 
@@ -1405,10 +1435,15 @@ def select_coverage_whl(*, python_version, platform):
             sha256 = whl.hash.removeprefix("sha256:"),
         ))
 
+    whl_platform_tags = _WHL_PLATFORM_TAGS.get(base_platform, [])
     whl = select_whl(
         whls = whls,
         python_version = python_version,
-        whl_platform_tags = ["any"] + _WHL_PLATFORM_TAGS.get(base_platform, []),
+        platform_priorities = whl_platform_priorities(
+            # The newest one, which `_compatible_platform_tags` expands.
+            whl_platform_tags = ["any"] + whl_platform_tags[:1],
+            expand_platform_tag = _compatible_platform_tags,
+        ),
         whl_abi_tags = ["none", abi],
         logger = repo_utils.logger(name = "coverage_dep", verbosity_level = "WARN"),
     )
