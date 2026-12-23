@@ -1599,6 +1599,75 @@ class LanguageServerRpcAndGitTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Ask before posting comments or approving the PR.", prompt)
         self.assertNotIn("Auto fix mode is enabled", prompt)
         self.assertNotIn("Approve and merge mode is enabled", prompt)
+        self.assertNotIn("Additional reviewer instructions:", prompt)
+
+        whitespace_custom_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions=" \r\n\t ",
+        )
+        self.assertNotIn("Additional reviewer instructions:", whitespace_custom_prompt)
+
+        custom_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions="  Focus on error handling.\r\n\tCheck edge cases.  ",
+        )
+        self.assertIn(
+            "\n\nAdditional reviewer instructions:\n"
+            "Focus on error handling.\n\tCheck edge cases.",
+            custom_prompt,
+        )
+        self.assertGreater(
+            custom_prompt.index("Additional reviewer instructions:"),
+            custom_prompt.index("</untrusted_pr_metadata>"),
+        )
+
+        boundary_custom = "a" * server._CUSTOM_INSTRUCTIONS_MAX_CHARS
+        boundary_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions=boundary_custom,
+        )
+        self.assertIn(boundary_custom, boundary_prompt)
+
+        for bad_custom in (
+            "ok\x00bad",
+            "ok\x1b[31mred",
+            "\x0bleading",
+            "trailing\x85",
+            "a" * (server._CUSTOM_INSTRUCTIONS_MAX_CHARS + 1),
+        ):
+            with self.assertRaises(state_store.PrQueueError):
+                server.build_review_prompt(
+                    repo="bazel-contrib/rules_python",
+                    pr_number=55,
+                    title="Normal title",
+                    url="https://github.com/bazel-contrib/rules_python/pull/55",
+                    remote="upstream",
+                    base_ref="main",
+                    head_ref="feat",
+                    author="alice",
+                    custom_instructions=bad_custom,
+                )
 
         auto_fix_prompt = server.build_review_prompt(
             repo="bazel-contrib/rules_python",
@@ -2011,6 +2080,12 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("approve_and_merge", html_body)
                 self.assertIn("reviewOptionKey", html_body)
                 self.assertIn("data-review-key", html_body)
+                self.assertIn("data-review-instructions", html_body)
+                self.assertIn("review-instructions", html_body)
+                self.assertIn("custom_instructions", html_body)
+                self.assertIn("Additional review instructions (optional)...", html_body)
+                self.assertIn("CUSTOM_INSTRUCTIONS_MAX_CHARS", html_body)
+                self.assertIn("setReviewInstructions", html_body)
                 self.assertIn("were not applied", html_body)
                 self.assertIn('id="restart-btn"', html_body)
                 self.assertIn("api/restart", html_body)
@@ -2428,6 +2503,27 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                     port, "/api/review", {"pr_number": 5, "approve_and_merge": 1}
                 )
                 self.assertEqual(status_approve_merge, 400)
+                status_bad_custom_type, _ = await _http_post(
+                    port, "/api/review", {"pr_number": 5, "custom_instructions": 123}
+                )
+                self.assertEqual(status_bad_custom_type, 400)
+                for bad_ctrl in ("ok\x00bad", "\x0bleading", "trailing\x85"):
+                    status_bad_custom_ctrl, _ = await _http_post(
+                        port,
+                        "/api/review",
+                        {"pr_number": 5, "custom_instructions": bad_ctrl},
+                    )
+                    self.assertEqual(status_bad_custom_ctrl, 400)
+                status_bad_custom_len, _ = await _http_post(
+                    port,
+                    "/api/review",
+                    {
+                        "pr_number": 5,
+                        "custom_instructions": "x"
+                        * (server._CUSTOM_INSTRUCTIONS_MAX_CHARS + 1),
+                    },
+                )
+                self.assertEqual(status_bad_custom_len, 400)
                 status_src, _ = await _http_post(
                     port,
                     "/api/review",
@@ -2737,12 +2833,25 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                             "pr_number": 93,
                             "auto_fix": True,
                             "approve_and_merge": True,
+                            "custom_instructions": (
+                                "Focus on thread safety.\r\nCheck docs."
+                            ),
+                        },
+                    )
+                    # Reusing an existing chat still rejects invalid custom_instructions.
+                    reuse_bad_status, _ = await _http_post(
+                        port,
+                        "/api/review",
+                        {
+                            "pr_number": 93,
+                            "custom_instructions": "bad\x00input",
                         },
                     )
             finally:
                 await httpd.close()
 
             self.assertEqual(status, 200)
+            self.assertEqual(reuse_bad_status, 400)
             payload = json.loads(raw_body.decode("utf-8"))
             self.assertEqual(payload["conversation_id"], "chat-93")
             self.assertEqual(len(seen_prompts), 1)
@@ -2753,6 +2862,11 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                 seen_prompts[0],
             )
             self.assertIn(".agents/skills/merge-pr/SKILL.md", seen_prompts[0])
+            self.assertIn(
+                "\n\nAdditional reviewer instructions:\n"
+                "Focus on thread safety.\nCheck docs.",
+                seen_prompts[0],
+            )
 
     async def test_lookup_pr_preserves_cached_stack_and_merges_dependencies(
         self,
