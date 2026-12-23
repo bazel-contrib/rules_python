@@ -431,12 +431,43 @@
       font-size: 11px;
     }
 
+    .pr-actions-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 2px;
+    }
+
     .pr-actions {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      padding-top: 2px;
+    }
+
+    .review-instructions {
+      width: 100%;
+      min-width: 0;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--surface-fg);
+      font: inherit;
+      font-size: 11.5px;
+      line-height: 1.35;
+      resize: vertical;
+      min-height: 36px;
+    }
+
+    .review-instructions:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: -1px;
+    }
+
+    .review-instructions:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
     }
 
     .review-option-checkbox {
@@ -810,6 +841,17 @@
     const REFRESH_PHASE_RETRYING = "retrying";
   </script>
   <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/server.py:refresh_status_phases) -->
+  <!-- LINT.IfChange(custom_instructions_max_chars) -->
+  <script>
+    "use strict";
+
+    // Cap reviewer-entered instructions at 4,000 characters to bound spawned
+    // review prompts and match server-side validation.
+    const CUSTOM_INSTRUCTIONS_MAX_CHARS = 4000;
+  </script>
+  <!-- LINT.ThenChange( -->
+  <!--   //.agents/plugins/pr-queue/sidecars/pr_queue/server.py:custom_instructions_max_chars -->
+  <!-- ) -->
 
   <script>
     (function () {
@@ -1058,6 +1100,7 @@
         return state.reviewOptions[reviewOptionKey(prNum, repo)] || {
           autoFix: false,
           approveAndMerge: false,
+          customInstructions: "",
         };
       }
 
@@ -1083,11 +1126,52 @@
         }
       }
 
+      function setReviewInstructions(prNum, text, repo) {
+        if (!Number.isInteger(prNum) || prNum <= 0) return;
+        const optKey = reviewOptionKey(prNum, repo);
+        const value = String(text || "");
+        state.reviewOptions[optKey] = {
+          ...getReviewOptions(prNum, repo),
+          customInstructions: value,
+        };
+        const boxes = document.querySelectorAll(
+          "textarea[data-review-key][data-review-instructions]"
+        );
+        for (const box of boxes) {
+          if (box.dataset.reviewKey === optKey && box.value !== value) {
+            box.value = value;
+          }
+        }
+      }
+
       function formatReviewModeSuffix(opts) {
         const modes = [];
         if (opts.autoFix) modes.push("auto fix");
         if (opts.approveAndMerge) modes.push("approve and merge");
+        if (opts.customInstructions && opts.customInstructions.trim()) {
+          modes.push("custom instructions");
+        }
         return modes.length ? ` (${modes.join(", ")})` : "";
+      }
+
+      function makeReviewInstructionsBox(prNum, disabled, repo) {
+        const textarea = document.createElement("textarea");
+        textarea.className = "review-instructions";
+        textarea.rows = 2;
+        textarea.maxLength = CUSTOM_INSTRUCTIONS_MAX_CHARS;
+        textarea.placeholder = "Additional review instructions (optional)...";
+        textarea.setAttribute(
+          "aria-label",
+          `Additional review instructions for PR #${prNum}`
+        );
+        textarea.dataset.reviewKey = reviewOptionKey(prNum, repo);
+        textarea.dataset.reviewInstructions = "1";
+        textarea.value = String(getReviewOptions(prNum, repo).customInstructions || "");
+        textarea.disabled = disabled;
+        textarea.addEventListener("input", () => {
+          setReviewInstructions(prNum, textarea.value, repo);
+        });
+        return textarea;
       }
 
       function makeReviewOptionCheckbox(prNum, key, labelText, disabled, repo) {
@@ -1124,19 +1208,36 @@
         );
       }
 
+      function makeReviewActionsGroup(
+        actionsRow,
+        prNum,
+        disabled,
+        repo,
+        extraClass = ""
+      ) {
+        const group = document.createElement("div");
+        group.className = extraClass
+          ? `pr-actions-group ${extraClass}`
+          : "pr-actions-group";
+        group.appendChild(actionsRow);
+        group.appendChild(makeReviewInstructionsBox(prNum, disabled, repo));
+        return group;
+      }
+
       function renderCardActions(pr, isStaleCard) {
         const actions = document.createElement("div");
         actions.className = "pr-actions";
         const prNum = asSafeInt(pr.number);
         const repo = state.queue?.repo || state.config?.repo || "";
         const busy = state.launchingPr === prNum;
+        const controlsDisabled = busy || prNum <= 0;
         const chat = pr.triggered_chat;
 
         if (!(chat && chat.conversation_id)) {
           const reviewBtn = document.createElement("button");
           reviewBtn.type = "button";
           reviewBtn.className = isStaleCard ? "" : "primary";
-          reviewBtn.disabled = busy || prNum <= 0;
+          reviewBtn.disabled = controlsDisabled;
           let buttonText = "Review in Worktree ↗";
           if (busy) {
             buttonText = "Preparing Worktree...";
@@ -1146,40 +1247,41 @@
           reviewBtn.textContent = buttonText;
           reviewBtn.addEventListener("click", () => launchReview(prNum, false, repo));
           actions.appendChild(reviewBtn);
-          appendReviewOptionCheckboxes(actions, prNum, busy || prNum <= 0, repo);
-          return actions;
+          appendReviewOptionCheckboxes(actions, prNum, controlsDisabled, repo);
+        } else {
+          const openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "primary";
+          openBtn.textContent = "Open Review Chat ↗";
+          openBtn.addEventListener("click", () =>
+            openConversation(chat.conversation_id)
+          );
+          actions.appendChild(openBtn);
+
+          const rerunBtn = document.createElement("button");
+          rerunBtn.type = "button";
+          rerunBtn.disabled = controlsDisabled;
+          rerunBtn.textContent = busy ? "Launching..." : "Re-run";
+          rerunBtn.addEventListener("click", () => launchReview(prNum, true, repo));
+          actions.appendChild(rerunBtn);
+          appendReviewOptionCheckboxes(actions, prNum, controlsDisabled, repo);
+
+          if (chat.stale_commit) {
+            const staleTag = document.createElement("span");
+            staleTag.className = "pill pill-warn";
+            staleTag.textContent = "New commits since review";
+            actions.appendChild(staleTag);
+          }
+
+          if (chat.worktree_path) {
+            const wt = document.createElement("span");
+            wt.className = "worktree-note mono";
+            wt.textContent = chat.worktree_path;
+            wt.title = chat.worktree_path;
+            actions.appendChild(wt);
+          }
         }
-
-        const openBtn = document.createElement("button");
-        openBtn.type = "button";
-        openBtn.className = "primary";
-        openBtn.textContent = "Open Review Chat ↗";
-        openBtn.addEventListener("click", () => openConversation(chat.conversation_id));
-        actions.appendChild(openBtn);
-
-        const rerunBtn = document.createElement("button");
-        rerunBtn.type = "button";
-        rerunBtn.disabled = busy || prNum <= 0;
-        rerunBtn.textContent = busy ? "Launching..." : "Re-run";
-        rerunBtn.addEventListener("click", () => launchReview(prNum, true, repo));
-        actions.appendChild(rerunBtn);
-        appendReviewOptionCheckboxes(actions, prNum, busy || prNum <= 0, repo);
-
-        if (chat.stale_commit) {
-          const staleTag = document.createElement("span");
-          staleTag.className = "pill pill-warn";
-          staleTag.textContent = "New commits since review";
-          actions.appendChild(staleTag);
-        }
-
-        if (chat.worktree_path) {
-          const wt = document.createElement("span");
-          wt.className = "worktree-note mono";
-          wt.textContent = chat.worktree_path;
-          wt.title = chat.worktree_path;
-          actions.appendChild(wt);
-        }
-        return actions;
+        return makeReviewActionsGroup(actions, prNum, controlsDisabled, repo);
       }
 
       function prStateOrActionBadge(pr) {
@@ -1757,11 +1859,12 @@
         }
         const disabled = state.launchingPr !== null;
         btn.disabled = disabled;
-        const checkboxes = el.lookupPanel.querySelectorAll(
-          ".lookup-actions input[type='checkbox']"
+        const controls = el.lookupPanel.querySelectorAll(
+          ".lookup-actions input[type='checkbox'], " +
+            ".lookup-actions textarea.review-instructions"
         );
-        for (const box of checkboxes) {
-          box.disabled = disabled;
+        for (const control of controls) {
+          control.disabled = disabled;
         }
       }
 
@@ -1771,7 +1874,12 @@
         const opts = getReviewOptions(prNumber, repo);
         const autoFix = Boolean(opts.autoFix);
         const approveAndMerge = Boolean(opts.approveAndMerge);
-        const modeSuffix = formatReviewModeSuffix({ autoFix, approveAndMerge });
+        const customInstructions = String(opts.customInstructions || "").trim();
+        const modeSuffix = formatReviewModeSuffix({
+          autoFix,
+          approveAndMerge,
+          customInstructions,
+        });
         state.launchingPr = prNumber;
         showError("");
         showStatus(
@@ -1789,6 +1897,7 @@
               force: Boolean(force),
               auto_fix: autoFix,
               approve_and_merge: approveAndMerge,
+              custom_instructions: customInstructions,
               source_conversation_id: sourceConversationId,
             }),
             // Covers worst-case sequential retries: two 3x60s git fetches (~364s),
@@ -1800,7 +1909,7 @@
             `in ${res.worktree_path}`;
           if (res.reused && modeSuffix) {
             statusMsg =
-              `Opened existing review chat for PR #${prNumber}; checked options` +
+              `Opened existing review chat for PR #${prNumber}; review options` +
               `${modeSuffix} were not applied (use Re-run for a fresh chat).`;
           } else if (res.reused) {
             statusMsg = `Opened existing review chat for PR #${prNumber}.`;
@@ -2015,28 +2124,37 @@
 
           const hasExisting =
             convs.length > 0 || Boolean(res.pr?.triggered_chat?.conversation_id);
+          const controlsDisabled = state.launchingPr !== null;
           const newBtn = document.createElement("button");
           newBtn.type = "button";
           newBtn.className = "lookup-rerun-btn";
           newBtn.dataset.prNumber = String(prNum);
           newBtn.dataset.hasExisting = hasExisting ? "1" : "0";
-          newBtn.disabled = state.launchingPr !== null;
+          newBtn.disabled = controlsDisabled;
           newBtn.textContent = hasExisting
             ? `Re-run Review PR #${prNum} in Worktree ↗`
             : `Review PR #${prNum} in Worktree ↗`;
           newBtn.addEventListener("click", () =>
             launchReview(prNum, newBtn.dataset.hasExisting === "1", repoLabel)
           );
-          const actionsWrap = document.createElement("div");
-          actionsWrap.className = "pr-actions lookup-actions";
-          actionsWrap.appendChild(newBtn);
+          const actionsRow = document.createElement("div");
+          actionsRow.className = "pr-actions";
+          actionsRow.appendChild(newBtn);
           appendReviewOptionCheckboxes(
-            actionsWrap,
+            actionsRow,
             prNum,
-            state.launchingPr !== null,
+            controlsDisabled,
             repoLabel
           );
-          el.lookupPanel.appendChild(actionsWrap);
+          el.lookupPanel.appendChild(
+            makeReviewActionsGroup(
+              actionsRow,
+              prNum,
+              controlsDisabled,
+              repoLabel,
+              "lookup-actions"
+            )
+          );
         } catch (err) {
           if (seq !== state.lookupSeq) return;
           el.lookupPanel.classList.add("hidden");

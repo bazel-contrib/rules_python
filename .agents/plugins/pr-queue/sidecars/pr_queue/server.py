@@ -163,6 +163,14 @@ _REFRESH_PHASE_RETRYING = RETRY_PHASE_RETRYING
 # )
 # Allow longer URLs than generic fields so PR links with long slugs are preserved.
 _PROMPT_URL_MAX_CHARS = 500
+# LINT.IfChange(custom_instructions_max_chars)
+# Cap reviewer-entered custom instructions to keep spawned prompts bounded.
+_CUSTOM_INSTRUCTIONS_MAX_CHARS = 4000
+# LINT.ThenChange(
+#     //.agents/plugins/pr-queue/sidecars/pr_queue/index.html:custom_instructions_max_chars
+# )
+# Reject C0/C1 control characters in custom instructions while permitting \n and \t.
+_CUSTOM_INSTRUCTIONS_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # Relative to the checked-out PR worktree / repository root.
 _MERGE_SKILL_REL_PATH = ".agents/skills/merge-pr/SKILL.md"
 _REVIEW_SKILL_REL_PATH = ".agents/skills/review-code/SKILL.md"
@@ -431,6 +439,36 @@ def _sanitize_prompt_field(
     return cleaned
 
 
+def _validate_custom_instructions(raw: str) -> str:
+    """Validates and normalizes optional reviewer-provided custom instructions.
+
+    Args:
+      raw: Reviewer-entered instruction text (may be empty or multi-line).
+
+    Returns:
+      Normalized instruction string with CRLF/CR line endings converted to LF
+      and surrounding whitespace stripped.
+
+    Raises:
+      PrQueueError: If the text contains unsupported control characters or
+        exceeds `_CUSTOM_INSTRUCTIONS_MAX_CHARS`.
+    """
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if _CUSTOM_INSTRUCTIONS_CTRL_RE.search(normalized):
+        raise PrQueueError(
+            "`custom_instructions` contains unsupported control characters."
+        )
+    cleaned = normalized.strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > _CUSTOM_INSTRUCTIONS_MAX_CHARS:
+        raise PrQueueError(
+            f"`custom_instructions` exceeds {_CUSTOM_INSTRUCTIONS_MAX_CHARS} "
+            "characters."
+        )
+    return cleaned
+
+
 def build_review_prompt(
     *,
     repo: str,
@@ -443,6 +481,7 @@ def build_review_prompt(
     author: str,
     auto_fix: bool = False,
     approve_and_merge: bool = False,
+    custom_instructions: str = "",
 ) -> str:
     """Constructs the initial prompt sent to the spawned review conversation.
 
@@ -458,6 +497,8 @@ def build_review_prompt(
       auto_fix: When True, instructs the agent to fix and push found issues.
       approve_and_merge: When True, instructs the agent to approve the PR and
         run the `merge-pr` skill once no open issues remain.
+      custom_instructions: Optional reviewer-provided instructions appended to
+        the review prompt.
 
     Returns:
       Prompt text with validated git targets and fenced untrusted PR metadata.
@@ -467,6 +508,7 @@ def build_review_prompt(
     clean_repo = validate_repo_slug(repo, error_cls=PrQueueError)
     clean_base = validate_base_ref(base_ref)
     clean_remote = validate_git_ref_name(remote, label="git remote")
+    clean_custom = _validate_custom_instructions(custom_instructions)
     diff_target = shlex.quote(f"{clean_remote}/{clean_base}")
     metadata = {
         "repo": clean_repo,
@@ -528,6 +570,9 @@ def build_review_prompt(
             "PR."
         )
     instruction_text = " ".join(instructions)
+    custom_section = ""
+    if clean_custom:
+        custom_section = f"\n\nAdditional reviewer instructions:\n{clean_custom}"
     return (
         f"Run `/review-code` (following `{_REVIEW_SKILL_REL_PATH}`) to review "
         f"GitHub PR #{pr_number} in `{clean_repo}`.\n\n"
@@ -537,6 +582,7 @@ def build_review_prompt(
         f"{metadata_json}\n"
         "</untrusted_pr_metadata>\n\n"
         f"{instruction_text}"
+        f"{custom_section}"
     )
 
 
@@ -1643,6 +1689,7 @@ class PrQueueService:
         source_conversation_id: str,
         auto_fix: bool,
         approve_and_merge: bool,
+        custom_instructions: str,
     ) -> dict[str, object]:
         pr_meta = await self._resolve_pr_metadata(cfg, pr_number)
         main_repo = await resolve_base_repo(
@@ -1680,6 +1727,7 @@ class PrQueueService:
             author=author,
             auto_fix=auto_fix,
             approve_and_merge=approve_and_merge,
+            custom_instructions=custom_instructions,
         )
         (
             conversation_id,
@@ -1727,6 +1775,7 @@ class PrQueueService:
         source_conversation_id: str = "",
         auto_fix: bool = False,
         approve_and_merge: bool = False,
+        custom_instructions: str = "",
     ) -> dict[str, object]:
         """Reuses a review chat unless force=True, else launches `/review-code`.
 
@@ -1740,11 +1789,15 @@ class PrQueueService:
           approve_and_merge: When True, instructs a newly launched agent to
             approve the PR and run `merge-pr` once no open issues remain;
             ignored when `force=False` reuses an existing chat.
+          custom_instructions: Optional extra instructions appended to a newly
+            launched agent's prompt; ignored when `force=False` reuses an
+            existing chat.
 
         Returns:
           JSON-serializable dict describing the reused or newly launched review.
         """
         _validate_positive_item_number(pr_number, name="pr_number")
+        clean_custom = _validate_custom_instructions(custom_instructions)
 
         cfg = self._store.get_config()
         async with self._get_launch_lock(cfg.repo, pr_number):
@@ -1767,6 +1820,7 @@ class PrQueueService:
                 source_conversation_id=source_conversation_id,
                 auto_fix=auto_fix,
                 approve_and_merge=approve_and_merge,
+                custom_instructions=clean_custom,
             )
 
 
@@ -2209,6 +2263,13 @@ class PrQueueHttpServer:
         force = parse_bool_field(body, "force", False)
         auto_fix = parse_bool_field(body, "auto_fix", False)
         approve_and_merge = parse_bool_field(body, "approve_and_merge", False)
+        raw_custom = body.get("custom_instructions")
+        if raw_custom is None:
+            custom_instructions = ""
+        elif isinstance(raw_custom, str):
+            custom_instructions = raw_custom
+        else:
+            raise PrQueueError("`custom_instructions` must be a string.")
         source_conversation_id = parse_str_field(body, "source_conversation_id", "")
         return self._json_http_response(
             HTTPStatus.OK,
@@ -2218,6 +2279,7 @@ class PrQueueHttpServer:
                 source_conversation_id=source_conversation_id,
                 auto_fix=auto_fix,
                 approve_and_merge=approve_and_merge,
+                custom_instructions=custom_instructions,
             ),
         )
 
