@@ -274,6 +274,7 @@ use_repo(
 # precedence over rules_rust's default toolchains, e.g. its Linux x86_64 to
 # aarch64 one also matches the aarch64 musl platform.
 register_toolchains(
+    # keep-sorted start
     "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable",
     "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable__cargo",
     "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable__clippy",
@@ -304,6 +305,7 @@ register_toolchains(
     "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable__clippy",
     "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable__rust_analyzer",
     "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable__rustdoc",
+    # keep-sorted end
     dev_dependency = True,
 )
 
