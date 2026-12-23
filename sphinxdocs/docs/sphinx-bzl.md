@@ -272,7 +272,7 @@ My docs
 :::
 ````
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 The `:scope:` directive option was added.
 :::
 :::::

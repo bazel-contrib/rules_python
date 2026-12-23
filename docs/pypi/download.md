@@ -243,7 +243,7 @@ the `pyproject.toml` selects the optional dependencies of the project. The
 packages that are not part of the hub are ignored, so a single `pyproject.toml`
 can list tools that are missing from the lock file.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 
 (per-os-arch-requirements)=
@@ -364,7 +364,7 @@ have the package make its targets incompatible, and only if the
 `default_version` is unset or does not have the package either; otherwise the
 package of the `default_version` is used. There is no per-platform handling.
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 The targets of a package without a wheel for a configured platform are
 incompatible instead of failing the analysis. Added the
 {flag}`--unavailable_package_mode` flag.
@@ -448,7 +448,7 @@ The `python_version`, `python_full_version` and `implementation_version` keys
 always come from the Python toolchain when it sets `interpreter_version_info`;
 the configured values are used only for toolchains without it.
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 The markers that use variables outside of the specification are now errors.
 The version keys of the Python toolchain now win over the configured ones.
 :::
@@ -504,7 +504,7 @@ allows the user to configure the behaviour by using the following publicly
 available flags:
 * {obj}`--@rules_python//python/config_settings:py_linux_libc` for selecting the Linux libc variant.
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 Packages with `--hash` on every requirement line now resolve each hash across
 configured indexes in declared order and cache locked-hash URLs in
 `MODULE.bazel.lock` facts.
