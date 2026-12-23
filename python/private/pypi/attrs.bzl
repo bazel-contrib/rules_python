@@ -42,7 +42,7 @@ and py_test targets must specify either `legacy_create_init=False` or the global
 
 This option is required to support some packages which cannot handle the conversion to pkg-util style.
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 Namespace conversion recognizes `__init__.pyc` as the package initializer
 when it is explicitly included in wheel data.
 :::

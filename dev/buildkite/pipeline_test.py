@@ -38,6 +38,11 @@ def test_executable_emits_json():
         "linux-bazel-8",
         "linux-bazel-9",
     ]
+    assert [step["agents"] for step in steps] == [
+        {"queue": "linux-medium"},
+        {"queue": "linux-medium"},
+        {"queue": "linux-medium"},
+    ]
 
 
 @pytest.mark.parametrize(
@@ -60,4 +65,12 @@ def test_commands_preserve_arguments_and_bazel_failure(fake_bazel_dir, step, exi
     )
 
     assert result.returncode == exit_code
-    assert result.stdout == "test\n--config=ci\n--config=fast-tests\n//...\n"
+    assert result.stdout == (
+        "--host_jvm_args=-Xmx8g\n"
+        "test\n"
+        "--config=ci\n"
+        "--config=fast-tests\n"
+        "--notrack_incremental_state\n"
+        "--nokeep_state_after_build\n"
+        "//...\n"
+    )

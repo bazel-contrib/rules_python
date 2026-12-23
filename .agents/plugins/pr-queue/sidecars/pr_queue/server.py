@@ -52,9 +52,16 @@ from urllib.parse import parse_qs, urlparse, urlsplit
 from fetch_pr_queue import (
     DEFAULT_MAX_AGE_DAYS,
     DEFAULT_REPO,
+    GH_LIST_RETRY_MAX_ATTEMPTS,
     PR_JSON_FIELDS,
+    RETRY_PHASE_FAILED,
+    RETRY_PHASE_RETRYING,
+    RETRY_PHASE_SUCCEEDED,
+    RETRY_PHASE_WAITING,
+    SUBPROCESS_ERROR_BANNER,
     FetchError,
     PrQueueResult,
+    RetryEvent,
     compute_age_days,
     fetch_pr_queue_async,
     get_current_gh_user_async,
@@ -131,8 +138,39 @@ _ISSUE_NOT_FOUND_MARKERS = (
 )
 # Cap interpolated PR metadata fields to limit prompt bloat and injection surface.
 _PROMPT_META_MAX_CHARS = 300
+# Keep inline UI retry status error snippets compact without STDOUT/STDERR dumps.
+_RETRY_ERROR_MAX_CHARS = 160
+# Ordered `(command_prefix, priority, friendly_target)` specs for concurrent retries.
+_RETRY_TARGET_SPECS: tuple[tuple[str, int, str], ...] = (
+    ("gh pr list", 0, "PR list"),
+    ("gh api user", 1, "GitHub user"),
+    ("gh api graphql", 2, "PR metadata"),
+)
+_DEFAULT_RETRY_PRIORITY = len(_RETRY_TARGET_SPECS)
+# LINT.IfChange(retry_event_phases)
+_ACTIVE_RETRY_PHASES = frozenset({RETRY_PHASE_RETRYING, RETRY_PHASE_WAITING})
+_TERMINAL_RETRY_PHASES = frozenset({RETRY_PHASE_FAILED, RETRY_PHASE_SUCCEEDED})
+# LINT.ThenChange(
+#     //.agents/plugins/pr-queue/sidecars/pr_queue/fetch_pr_queue.py:retry_event_phases
+# )
+# LINT.IfChange(refresh_status_phases)
+_REFRESH_PHASE_IDLE = "idle"
+_REFRESH_PHASE_FETCHING = "fetching"
+_REFRESH_PHASE_WAITING = RETRY_PHASE_WAITING
+_REFRESH_PHASE_RETRYING = RETRY_PHASE_RETRYING
+# LINT.ThenChange(
+#     //.agents/plugins/pr-queue/sidecars/pr_queue/index.html:refresh_status_phases
+# )
 # Allow longer URLs than generic fields so PR links with long slugs are preserved.
 _PROMPT_URL_MAX_CHARS = 500
+# LINT.IfChange(custom_instructions_max_chars)
+# Cap reviewer-entered custom instructions to keep spawned prompts bounded.
+_CUSTOM_INSTRUCTIONS_MAX_CHARS = 4000
+# LINT.ThenChange(
+#     //.agents/plugins/pr-queue/sidecars/pr_queue/index.html:custom_instructions_max_chars
+# )
+# Reject C0/C1 control characters in custom instructions while permitting \n and \t.
+_CUSTOM_INSTRUCTIONS_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # Relative to the checked-out PR worktree / repository root.
 _MERGE_SKILL_REL_PATH = ".agents/skills/merge-pr/SKILL.md"
 _REVIEW_SKILL_REL_PATH = ".agents/skills/review-code/SKILL.md"
@@ -401,6 +439,36 @@ def _sanitize_prompt_field(
     return cleaned
 
 
+def _validate_custom_instructions(raw: str) -> str:
+    """Validates and normalizes optional reviewer-provided custom instructions.
+
+    Args:
+      raw: Reviewer-entered instruction text (may be empty or multi-line).
+
+    Returns:
+      Normalized instruction string with CRLF/CR line endings converted to LF
+      and surrounding whitespace stripped.
+
+    Raises:
+      PrQueueError: If the text contains unsupported control characters or
+        exceeds `_CUSTOM_INSTRUCTIONS_MAX_CHARS`.
+    """
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if _CUSTOM_INSTRUCTIONS_CTRL_RE.search(normalized):
+        raise PrQueueError(
+            "`custom_instructions` contains unsupported control characters."
+        )
+    cleaned = normalized.strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > _CUSTOM_INSTRUCTIONS_MAX_CHARS:
+        raise PrQueueError(
+            f"`custom_instructions` exceeds {_CUSTOM_INSTRUCTIONS_MAX_CHARS} "
+            "characters."
+        )
+    return cleaned
+
+
 def build_review_prompt(
     *,
     repo: str,
@@ -413,6 +481,7 @@ def build_review_prompt(
     author: str,
     auto_fix: bool = False,
     approve_and_merge: bool = False,
+    custom_instructions: str = "",
 ) -> str:
     """Constructs the initial prompt sent to the spawned review conversation.
 
@@ -428,6 +497,8 @@ def build_review_prompt(
       auto_fix: When True, instructs the agent to fix and push found issues.
       approve_and_merge: When True, instructs the agent to approve the PR and
         run the `merge-pr` skill once no open issues remain.
+      custom_instructions: Optional reviewer-provided instructions appended to
+        the review prompt.
 
     Returns:
       Prompt text with validated git targets and fenced untrusted PR metadata.
@@ -437,6 +508,7 @@ def build_review_prompt(
     clean_repo = validate_repo_slug(repo, error_cls=PrQueueError)
     clean_base = validate_base_ref(base_ref)
     clean_remote = validate_git_ref_name(remote, label="git remote")
+    clean_custom = _validate_custom_instructions(custom_instructions)
     diff_target = shlex.quote(f"{clean_remote}/{clean_base}")
     metadata = {
         "repo": clean_repo,
@@ -498,6 +570,9 @@ def build_review_prompt(
             "PR."
         )
     instruction_text = " ".join(instructions)
+    custom_section = ""
+    if clean_custom:
+        custom_section = f"\n\nAdditional reviewer instructions:\n{clean_custom}"
     return (
         f"Run `/review-code` (following `{_REVIEW_SKILL_REL_PATH}`) to review "
         f"GitHub PR #{pr_number} in `{clean_repo}`.\n\n"
@@ -507,6 +582,7 @@ def build_review_prompt(
         f"{metadata_json}\n"
         "</untrusted_pr_metadata>\n\n"
         f"{instruction_text}"
+        f"{custom_section}"
     )
 
 
@@ -649,6 +725,47 @@ def _query_sqlite_pr_conversations(
 def _matches_error_marker(exc: Exception, markers: Sequence[str]) -> bool:
     lowered = str(exc).lower()
     return any(marker in lowered for marker in markers)
+
+
+def _classify_retry_label(label: str) -> tuple[int, str]:
+    """Maps a `gh` command label to `(priority, friendly_target)`."""
+    for prefix, priority, target in _RETRY_TARGET_SPECS:
+        if label.startswith(prefix):
+            return (priority, target)
+    return (_DEFAULT_RETRY_PRIORITY, label or "PR queue")
+
+
+def _truncate_retry_error(error: str) -> str:
+    """Extracts a concise single-line failure summary for live retry banners."""
+    summary = error.split(SUBPROCESS_ERROR_BANNER, 1)[0]
+    cleaned = " ".join(summary.split())
+    if len(cleaned) <= _RETRY_ERROR_MAX_CHARS:
+        return cleaned
+    return cleaned[: _RETRY_ERROR_MAX_CHARS - 3] + "..."
+
+
+def _make_refresh_status(
+    *,
+    in_progress: bool,
+    refresh: bool = False,
+    phase: str = _REFRESH_PHASE_IDLE,
+    attempt: int = 0,
+    max_attempts: int = 0,
+    target: str = "",
+    retry_in_seconds: float = 0.0,
+    error: str = "",
+) -> dict[str, object]:
+    """Builds the structured JSON payload for `GET /api/queue/status`."""
+    return {
+        "in_progress": in_progress,
+        "refresh": refresh,
+        "phase": phase,
+        "attempt": attempt,
+        "max_attempts": max_attempts,
+        "target": target,
+        "retry_in_seconds": retry_in_seconds,
+        "error": error,
+    }
 
 
 def _enrich_pr_item(
@@ -1038,9 +1155,7 @@ class PrQueueService:
         projects_file: Path,
         daemon_dir: Path,
         fetcher: Callable[..., Awaitable[PrQueueResult]] = fetch_pr_queue_async,
-        gh_runner: Callable[
-            [Sequence[str], int], Awaitable[str]
-        ] = run_gh_command_async,
+        gh_runner: Callable[[Sequence[str], int], Awaitable[str]] | None = None,
     ) -> None:
         self._store = store
         self._worktrees_dir = worktrees_dir
@@ -1053,7 +1168,20 @@ class PrQueueService:
         self._refresh_lock = asyncio.Lock()
         self._launch_locks: dict[str, asyncio.Lock] = {}
         self._cached_queue: dict[str, object] | None = None
+        cfg = store.get_config()
+        disk_cache = self._load_matching_disk_cache(cfg.repo)
+        if disk_cache is not None and disk_cache.get(
+            "cache_config"
+        ) == self._queue_cache_config(cfg):
+            self._cached_queue = disk_cache
+        # Cache resolved `gh api user` login in memory to avoid repeating the
+        # lookup on every refresh/PR lookup when `cfg.user` is blank.
+        self._cached_viewer = ""
         self._config_generation = 0
+        self._refresh_in_progress = False
+        self._refresh_is_explicit = False
+        self._refresh_retries: dict[str, tuple[RetryEvent, float, int]] = {}
+        self._refresh_event_seq = 0
         self._started_monotonic = time.monotonic()
         self._started_at = (
             datetime.datetime.now(datetime.UTC).replace(microsecond=0).isoformat()
@@ -1112,6 +1240,8 @@ class PrQueueService:
         self._store.save_config(new_cfg)
         self._config_generation += 1
         self._cached_queue = None
+        if new_cfg.user != current["user"]:
+            self._cached_viewer = ""
         return await self.get_config_payload()
 
     def _attach_triggered_metadata(
@@ -1133,11 +1263,123 @@ class PrQueueService:
             ]
         return enriched
 
+    @staticmethod
+    def _queue_cache_config(cfg: PrQueueConfig) -> dict[str, object]:
+        return {
+            # keep-sorted start
+            "custom_query": cfg.custom_query,
+            "exclude_approved_by_me": cfg.exclude_approved_by_me,
+            "exclude_authored_by_me": cfg.exclude_authored_by_me,
+            "exclude_drafts": cfg.exclude_drafts,
+            "max_age_days": cfg.max_age_days,
+            "repo": cfg.repo.lower(),
+            "review_requested_only": cfg.review_requested_only,
+            "user": cfg.user.lower(),
+            # keep-sorted end
+        }
+
+    @staticmethod
+    def _cache_matches_repo(cache: Mapping[str, object] | None, repo: str) -> bool:
+        return (
+            cache is not None and str(cache.get("repo") or "").lower() == repo.lower()
+        )
+
+    def _load_matching_disk_cache(self, repo: str) -> dict[str, object] | None:
+        disk_cache = self._store.get_disk_cache()
+        if not self._cache_matches_repo(disk_cache, repo):
+            return None
+        assert disk_cache is not None  # type assert
+        if not isinstance(disk_cache.get("prs"), list):
+            return None
+        disk_cache["error"] = ""
+        disk_cache["stale_cache"] = False
+        return disk_cache
+
+    def _get_repo_cache(self, repo: str) -> dict[str, object] | None:
+        if self._cache_matches_repo(self._cached_queue, repo):
+            return self._cached_queue
+        return self._load_matching_disk_cache(repo)
+
     def _cached_queue_response(self, cache: Mapping[str, object]) -> dict[str, object]:
         cached = self._attach_triggered_metadata(cache)
         cached["from_cache"] = True
         cached.update(self.server_runtime_info())
         return cached
+
+    def _single_gh_runner(self) -> Callable[[Sequence[str], int], Awaitable[str]]:
+        return self._gh_runner if self._gh_runner is not None else run_gh_command_async
+
+    def _begin_refresh(self, *, refresh: bool) -> None:
+        self._refresh_in_progress = True
+        self._refresh_is_explicit = refresh
+        self._refresh_retries.clear()
+        self._refresh_event_seq = 0
+
+    def _end_refresh(self) -> None:
+        self._refresh_in_progress = False
+        self._refresh_is_explicit = False
+        self._refresh_retries.clear()
+
+    def _record_retry_event(self, event: RetryEvent) -> None:
+        if not self._refresh_in_progress:
+            return
+        if event.phase in _ACTIVE_RETRY_PHASES:
+            if event.phase == RETRY_PHASE_WAITING:
+                if event.delay_seconds < 0:
+                    raise ValueError("`delay_seconds` must be non-negative.")
+                deadline = time.monotonic() + event.delay_seconds
+            else:
+                deadline = 0.0
+            self._refresh_event_seq += 1
+            self._refresh_retries[event.label] = (
+                event,
+                deadline,
+                self._refresh_event_seq,
+            )
+            return
+        if event.phase in _TERMINAL_RETRY_PHASES:
+            self._refresh_retries.pop(event.label, None)
+            return
+        raise ValueError(f"Unsupported retry event phase: {event.phase!r}")
+
+    def get_refresh_status(self) -> dict[str, object]:
+        """Returns the current in-flight queue refresh and retry status snapshot."""
+        if not self._refresh_in_progress:
+            return _make_refresh_status(in_progress=False)
+        if not self._refresh_retries:
+            max_attempts = GH_LIST_RETRY_MAX_ATTEMPTS if self._gh_runner is None else 0
+            return _make_refresh_status(
+                in_progress=True,
+                refresh=self._refresh_is_explicit,
+                phase=_REFRESH_PHASE_FETCHING,
+                attempt=1,
+                max_attempts=max_attempts,
+            )
+        event, deadline, _seq = min(
+            self._refresh_retries.values(),
+            key=lambda item: (_classify_retry_label(item[0].label)[0], -item[2]),
+        )
+        _priority, target = _classify_retry_label(event.label)
+        if event.phase == RETRY_PHASE_WAITING:
+            retry_in = round(max(0.0, deadline - time.monotonic()), 2)
+            phase = _REFRESH_PHASE_WAITING
+            error = _truncate_retry_error(event.error)
+        elif event.phase == RETRY_PHASE_RETRYING:
+            retry_in = 0.0
+            phase = _REFRESH_PHASE_RETRYING
+            error = ""
+        else:
+            raise ValueError(f"Unexpected active retry phase: {event.phase!r}")
+        return _make_refresh_status(
+            in_progress=True,
+            refresh=self._refresh_is_explicit,
+            phase=phase,
+            attempt=event.attempt,
+            max_attempts=event.max_attempts,
+            target=target,
+            retry_in_seconds=retry_in,
+            error=error,
+        )
 
     async def get_queue(self, *, refresh: bool = False) -> dict[str, object]:
         """Returns cached PR queue, fetching from GitHub only when needed/requested.
@@ -1157,10 +1399,12 @@ class PrQueueService:
 
             cfg = self._store.get_config()
             start_gen = self._config_generation
+            effective_user = cfg.user or self._cached_viewer
+            self._begin_refresh(refresh=refresh)
             try:
                 result = await self._fetcher(
                     repo=cfg.repo,
-                    user=cfg.user,
+                    user=effective_user,
                     max_age_days=cfg.max_age_days,
                     review_requested_only=cfg.review_requested_only,
                     exclude_approved_by_me=cfg.exclude_approved_by_me,
@@ -1168,6 +1412,7 @@ class PrQueueService:
                     exclude_drafts=cfg.exclude_drafts,
                     custom_query=cfg.custom_query,
                     runner=self._gh_runner,
+                    on_retry_event=self._record_retry_event,
                 )
             except FetchError as exc:
                 _LOGGER.warning(
@@ -1176,15 +1421,20 @@ class PrQueueService:
                     sanitize_log_text(exc),
                 )
                 return self._build_fallback_queue_payload(cfg, exc)
+            finally:
+                self._end_refresh()
 
             payload = result.to_dict()
             payload["fetched_at"] = (
                 datetime.datetime.now(datetime.UTC).replace(microsecond=0).isoformat()
             )
+            payload["cache_config"] = self._queue_cache_config(cfg)
             payload["error"] = ""
             payload["stale_cache"] = False
             if start_gen == self._config_generation:
                 self._cached_queue = payload
+                if not cfg.user and result.viewer:
+                    self._cached_viewer = result.viewer
                 await asyncio.to_thread(self._store.save_disk_cache, payload)
             enriched = self._attach_triggered_metadata(payload)
             enriched["from_cache"] = False
@@ -1194,11 +1444,8 @@ class PrQueueService:
     def _build_fallback_queue_payload(
         self, cfg: PrQueueConfig, exc: FetchError
     ) -> dict[str, object]:
-        fallback = self._cached_queue or self._store.get_disk_cache()
-        if (
-            fallback is not None
-            and str(fallback.get("repo") or "").lower() == cfg.repo.lower()
-        ):
+        fallback = self._get_repo_cache(cfg.repo)
+        if fallback is not None:
             enriched = self._cached_queue_response(fallback)
             enriched["error"] = str(exc)
             enriched["stale_cache"] = True
@@ -1221,11 +1468,17 @@ class PrQueueService:
         return empty_payload
 
     async def _resolve_viewer(self, cfg: PrQueueConfig) -> str:
-        viewer = cfg.user
-        if not viewer:
-            with contextlib.suppress(FetchError):
-                viewer = await get_current_gh_user_async(runner=self._gh_runner)
-        return viewer
+        if cfg.user:
+            return cfg.user
+        if self._cached_viewer:
+            return self._cached_viewer
+        start_gen = self._config_generation
+        with contextlib.suppress(FetchError):
+            resolved = await get_current_gh_user_async(runner=self._single_gh_runner())
+            if start_gen == self._config_generation:
+                self._cached_viewer = resolved
+            return resolved
+        return ""
 
     async def _collect_pr_conversations(
         self, repo: str, pr_number: int
@@ -1277,7 +1530,9 @@ class PrQueueService:
             clean_repo = validate_repo_slug(cfg.repo, error_cls=FetchError)
             viewer, raw_pr = await asyncio.gather(
                 self._resolve_viewer(cfg),
-                _fetch_pr_view_raw(clean_repo, pr_number, runner=self._gh_runner),
+                _fetch_pr_view_raw(
+                    clean_repo, pr_number, runner=self._single_gh_runner()
+                ),
             )
         except FetchError as exc:
             _LOGGER.warning(
@@ -1350,7 +1605,7 @@ class PrQueueService:
         try:
             clean_repo = validate_repo_slug(cfg.repo, error_cls=FetchError)
             issue_meta = await _fetch_issue_summary(
-                clean_repo, issue_number, runner=self._gh_runner
+                clean_repo, issue_number, runner=self._single_gh_runner()
             )
         except FetchError as exc:
             _LOGGER.warning(
@@ -1399,10 +1654,8 @@ class PrQueueService:
         return {"response": {"conversationMetadata": meta}}
 
     def _find_cached_pr(self, repo: str, pr_number: int) -> dict[str, object] | None:
-        cache = self._cached_queue or self._store.get_disk_cache()
-        if not cache:
-            return None
-        if str(cache.get("repo") or "").lower() != repo.lower():
+        cache = self._get_repo_cache(repo)
+        if cache is None:
             return None
         for key in ("prs", "stale_prs"):
             items = cache.get(key)
@@ -1425,7 +1678,7 @@ class PrQueueService:
             return cached
         viewer = await self._resolve_viewer(cfg)
         return await _fetch_single_pr(
-            cfg.repo, pr_number, viewer, runner=self._gh_runner
+            cfg.repo, pr_number, viewer, runner=self._single_gh_runner()
         )
 
     async def _launch_new_review(
@@ -1436,6 +1689,7 @@ class PrQueueService:
         source_conversation_id: str,
         auto_fix: bool,
         approve_and_merge: bool,
+        custom_instructions: str,
     ) -> dict[str, object]:
         pr_meta = await self._resolve_pr_metadata(cfg, pr_number)
         main_repo = await resolve_base_repo(
@@ -1473,6 +1727,7 @@ class PrQueueService:
             author=author,
             auto_fix=auto_fix,
             approve_and_merge=approve_and_merge,
+            custom_instructions=custom_instructions,
         )
         (
             conversation_id,
@@ -1520,6 +1775,7 @@ class PrQueueService:
         source_conversation_id: str = "",
         auto_fix: bool = False,
         approve_and_merge: bool = False,
+        custom_instructions: str = "",
     ) -> dict[str, object]:
         """Reuses a review chat unless force=True, else launches `/review-code`.
 
@@ -1533,11 +1789,15 @@ class PrQueueService:
           approve_and_merge: When True, instructs a newly launched agent to
             approve the PR and run `merge-pr` once no open issues remain;
             ignored when `force=False` reuses an existing chat.
+          custom_instructions: Optional extra instructions appended to a newly
+            launched agent's prompt; ignored when `force=False` reuses an
+            existing chat.
 
         Returns:
           JSON-serializable dict describing the reused or newly launched review.
         """
         _validate_positive_item_number(pr_number, name="pr_number")
+        clean_custom = _validate_custom_instructions(custom_instructions)
 
         cfg = self._store.get_config()
         async with self._get_launch_lock(cfg.repo, pr_number):
@@ -1560,6 +1820,7 @@ class PrQueueService:
                 source_conversation_id=source_conversation_id,
                 auto_fix=auto_fix,
                 approve_and_merge=approve_and_merge,
+                custom_instructions=clean_custom,
             )
 
 
@@ -2002,6 +2263,13 @@ class PrQueueHttpServer:
         force = parse_bool_field(body, "force", False)
         auto_fix = parse_bool_field(body, "auto_fix", False)
         approve_and_merge = parse_bool_field(body, "approve_and_merge", False)
+        raw_custom = body.get("custom_instructions")
+        if raw_custom is None:
+            custom_instructions = ""
+        elif isinstance(raw_custom, str):
+            custom_instructions = raw_custom
+        else:
+            raise PrQueueError("`custom_instructions` must be a string.")
         source_conversation_id = parse_str_field(body, "source_conversation_id", "")
         return self._json_http_response(
             HTTPStatus.OK,
@@ -2011,6 +2279,7 @@ class PrQueueHttpServer:
                 source_conversation_id=source_conversation_id,
                 auto_fix=auto_fix,
                 approve_and_merge=approve_and_merge,
+                custom_instructions=custom_instructions,
             ),
         )
 
@@ -2092,6 +2361,11 @@ class PrQueueHttpServer:
                 refresh=(refresh_values[0] == "1")
             )
             return self._json_http_response(HTTPStatus.OK, queue_payload)
+
+        if path == "/api/queue/status":
+            return self._json_http_response(
+                HTTPStatus.OK, self.service.get_refresh_status()
+            )
 
         if path == "/api/lookup-pr":
             return await self._handle_lookup_pr(query)

@@ -1,0 +1,22 @@
+load("//python:py_library.bzl", "py_library")
+load("//python:pytest_test.bzl", "pytest_test")
+
+package(default_visibility = ["//visibility:private"])
+
+py_library(
+    name = "get_buildkite_results",
+    testonly = True,
+    srcs = ["get_buildkite_results.py"],
+    imports = ["."],
+    deps = ["//.agents/scripts:buildkite_web"],
+)
+
+pytest_test(
+    name = "get_buildkite_results_test",
+    size = "small",
+    srcs = ["get_buildkite_results_test.py"],
+    deps = [
+        ":get_buildkite_results",
+        "//.agents/scripts:buildkite_web",
+    ],
+)

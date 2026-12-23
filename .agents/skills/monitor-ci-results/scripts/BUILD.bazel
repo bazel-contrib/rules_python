@@ -1,0 +1,28 @@
+load("//python:py_library.bzl", "py_library")
+load("//python:pytest_test.bzl", "pytest_test")
+load("//tests/support:support.bzl", "NOT_WINDOWS")
+
+package(default_visibility = ["//visibility:private"])
+
+py_library(
+    name = "monitor_remote_ci",
+    testonly = True,
+    srcs = ["monitor_remote_ci.py"],
+    imports = ["."],
+    target_compatible_with = NOT_WINDOWS,
+    deps = [
+        "//.agents/scripts:agent_notify",
+        "//.agents/scripts:buildkite_web",
+    ],
+)
+
+pytest_test(
+    name = "monitor_remote_ci_test",
+    size = "small",
+    srcs = ["monitor_remote_ci_test.py"],
+    target_compatible_with = NOT_WINDOWS,
+    deps = [
+        ":monitor_remote_ci",
+        "//.agents/scripts:buildkite_web",
+    ],
+)
