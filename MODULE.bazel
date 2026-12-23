@@ -101,7 +101,7 @@ use_repo(pip, "pypi", "rules_python_publish_deps")
 # LINT.IfChange(rules_rust_version)
 bazel_dep(
     name = "rules_rust",
-    version = "0.73.0",
+    version = "0.76.2",
     dev_dependency = TOOL_DEPS_DEV_ONLY,
 )
 # LINT.ThenChange(:rust_release_linux_sha256s)
@@ -117,7 +117,10 @@ rust_crates = use_extension(
 # and OS, e.g. i686-unknown-linux-gnu also matches the i686-unknown-linux-musl
 # platform. Direct dependencies live in //crates:Cargo.toml so Dependabot can
 # track Cargo updates and security alerts.
+# Use an explicit hub name rather than the default "crates" so other non-dev
+# modules (such as protobuf) that also use crate_universe do not collide.
 rust_crates.from_cargo(
+    name = "rules_python_crates",
     cargo_lockfile = "//crates:Cargo.lock",
     lockfile = "//crates:Cargo.Bazel.lock",
     manifests = ["//crates:Cargo.toml"],
@@ -142,7 +145,7 @@ rust_crates.from_cargo(
 rust_crates.render_config(
     generate_target_compatible_with = False,
 )
-use_repo(rust_crates, "crates")
+use_repo(rust_crates, crates = "rules_python_crates")
 
 # ===== DEV ONLY DEPS AND SETUP BELOW HERE =====
 bazel_dep(name = "sphinxdocs", version = "0.0.0", dev_dependency = True)
@@ -186,14 +189,19 @@ rust.repository_set(
     allocator_library = "@rules_rust//rust/private/cc:empty",
     edition = "2024",
     exec_triple = "x86_64-unknown-linux-gnu",
-    # known_shas.bzl in rules_rust omits powerpc64le and riscv64gc musl; pin
-    # them here so rust_toolchain_tools_repository marks every repo in this set
-    # reproducible and shares it via Bazel's repo contents cache.
+    # known_shas.bzl in rules_rust omits musl rust-std archives; pin them here
+    # so Bazel < 8.5.0 (including Bazel 7) avoids per-repo channel manifest
+    # fetches and Bazel 8.3-8.4 marks every repo in this set reproducible to
+    # share it via the repo contents cache.
     # LINT.IfChange(rust_release_linux_sha256s)
     sha256s = {
         # keep-sorted start
-        "rust-std-1.97.1-powerpc64le-unknown-linux-musl.tar.xz": "0085770b6613425845ff5bec59d27d38d5cb0c677447936cac8d85872c6c9e59",
-        "rust-std-1.97.1-riscv64gc-unknown-linux-musl.tar.xz": "3d4b7ca701a24e092f9256c9d68e117d9a7563dbb49013946763077f4f49d66b",
+        "rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz": "af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353",
+        "rust-std-1.100.1-armv7-unknown-linux-musleabihf.tar.xz": "98c1d4a30cbb764d30b1448b91eb2238d66cbecf2574a5674af749212f8972f9",
+        "rust-std-1.100.1-i686-unknown-linux-musl.tar.xz": "441c229b2c47e2dfdc2559474e675f313e5813b1606d37278266e9cd45d0cbce",
+        "rust-std-1.100.1-powerpc64le-unknown-linux-musl.tar.xz": "46296a7868c6d19d5d7c70d0d827a78022a71af55c7f4665c0f9a230f70f45cd",
+        "rust-std-1.100.1-riscv64gc-unknown-linux-musl.tar.xz": "0748605822f887827b6f8ff1dd52af841d9ace2f196b5216fb234f10cdb28189",
+        "rust-std-1.100.1-x86_64-unknown-linux-musl.tar.xz": "077a34ee391534782ff4b33e7d47f9517f694b92ae7c60e2a8526cce043da8ad",
         # keep-sorted end
     },
     # LINT.ThenChange(:rust_release_linux_version)
@@ -203,12 +211,12 @@ rust.repository_set(
         "//dev/platforms:musl",
     ],
     target_triple = "aarch64-unknown-linux-musl",
-    # rules_rust 0.73.0's default version; update it with rules_rust. The
+    # rules_rust 0.76.2's default version; update it with rules_rust. The
     # default toolchain builds proc-macros, which rustc only loads if they were
     # built by the same version.
     # LINT.IfChange(rust_release_linux_version)
-    versions = ["1.97.1"],
-    # LINT.ThenChange(:rust_release_windows_version)
+    versions = ["1.100.1"],
+    # LINT.ThenChange(:rust_release_windows_sha256s)
 )
 
 # Other targets for the same set; the first tag sets the shared attributes.
@@ -259,24 +267,43 @@ rust.repository_set(
 )
 use_repo(
     rust,
-    "rust_release_linux__aarch64-unknown-linux-musl__stable",
-    "rust_release_linux__armv7-unknown-linux-musleabihf__stable",
-    "rust_release_linux__i686-unknown-linux-musl__stable",
-    "rust_release_linux__powerpc64le-unknown-linux-musl__stable",
-    "rust_release_linux__riscv64gc-unknown-linux-musl__stable",
-    "rust_release_linux__x86_64-unknown-linux-musl__stable",
+    "rust_toolchains",
 )
 
-# Registered here so that they take precedence over rules_rust's default
-# toolchains, e.g. its Linux x86_64 to aarch64 one also matches the aarch64
-# musl platform.
+# Registered here (along with their companion toolchains) so that they take
+# precedence over rules_rust's default toolchains, e.g. its Linux x86_64 to
+# aarch64 one also matches the aarch64 musl platform.
 register_toolchains(
-    "@rust_release_linux__aarch64-unknown-linux-musl__stable//:toolchain",
-    "@rust_release_linux__armv7-unknown-linux-musleabihf__stable//:toolchain",
-    "@rust_release_linux__i686-unknown-linux-musl__stable//:toolchain",
-    "@rust_release_linux__powerpc64le-unknown-linux-musl__stable//:toolchain",
-    "@rust_release_linux__riscv64gc-unknown-linux-musl__stable//:toolchain",
-    "@rust_release_linux__x86_64-unknown-linux-musl__stable//:toolchain",
+    "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable__clippy",
+    "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable__rust_analyzer",
+    "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable__rustdoc",
+    "@rust_toolchains//:rust_release_linux__armv7-unknown-linux-musleabihf__stable",
+    "@rust_toolchains//:rust_release_linux__armv7-unknown-linux-musleabihf__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__armv7-unknown-linux-musleabihf__stable__clippy",
+    "@rust_toolchains//:rust_release_linux__armv7-unknown-linux-musleabihf__stable__rust_analyzer",
+    "@rust_toolchains//:rust_release_linux__armv7-unknown-linux-musleabihf__stable__rustdoc",
+    "@rust_toolchains//:rust_release_linux__i686-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__i686-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__i686-unknown-linux-musl__stable__clippy",
+    "@rust_toolchains//:rust_release_linux__i686-unknown-linux-musl__stable__rust_analyzer",
+    "@rust_toolchains//:rust_release_linux__i686-unknown-linux-musl__stable__rustdoc",
+    "@rust_toolchains//:rust_release_linux__powerpc64le-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__powerpc64le-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__powerpc64le-unknown-linux-musl__stable__clippy",
+    "@rust_toolchains//:rust_release_linux__powerpc64le-unknown-linux-musl__stable__rust_analyzer",
+    "@rust_toolchains//:rust_release_linux__powerpc64le-unknown-linux-musl__stable__rustdoc",
+    "@rust_toolchains//:rust_release_linux__riscv64gc-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__riscv64gc-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__riscv64gc-unknown-linux-musl__stable__clippy",
+    "@rust_toolchains//:rust_release_linux__riscv64gc-unknown-linux-musl__stable__rust_analyzer",
+    "@rust_toolchains//:rust_release_linux__riscv64gc-unknown-linux-musl__stable__rustdoc",
+    "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable__clippy",
+    "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable__rust_analyzer",
+    "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable__rustdoc",
     dev_dependency = True,
 )
 
@@ -292,6 +319,16 @@ rust.repository_set(
     name = "rust_release_windows",
     edition = "2024",
     exec_triple = "x86_64-pc-windows-msvc",
+    # known_shas.bzl in rules_rust omits i686-pc-windows-msvc rust-std; pin it
+    # here so Bazel < 8.5.0 avoids per-repo channel manifest fetches and
+    # Bazel 8.3-8.4 marks it reproducible.
+    # LINT.IfChange(rust_release_windows_sha256s)
+    sha256s = {
+        # keep-sorted start
+        "rust-std-1.100.1-i686-pc-windows-msvc.tar.xz": "b43ddc5c2b65e467f3c57f5c5bacb699581d87f9410105f3ffc6cf6f99b96c8c",
+        # keep-sorted end
+    },
+    # LINT.ThenChange(:rust_release_windows_version)
     target_compatible_with = [
         "@platforms//cpu:x86_32",
         "@platforms//os:windows",
@@ -299,7 +336,7 @@ rust.repository_set(
     target_triple = "i686-pc-windows-msvc",
     # See above.
     # LINT.IfChange(rust_release_windows_version)
-    versions = ["1.97.1"],
+    versions = ["1.100.1"],
     # LINT.ThenChange(:rules_rust_version)
 )
 
