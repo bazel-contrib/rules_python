@@ -579,7 +579,7 @@ toolchain (e.g. `--remote_instance_name`) or
 `--noremote_upload_local_results`.
 :::
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
     exec_groups = dict(REQUIRED_EXEC_GROUP_BUILDERS),

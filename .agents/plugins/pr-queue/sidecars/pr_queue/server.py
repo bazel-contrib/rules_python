@@ -163,6 +163,14 @@ _REFRESH_PHASE_RETRYING = RETRY_PHASE_RETRYING
 # )
 # Allow longer URLs than generic fields so PR links with long slugs are preserved.
 _PROMPT_URL_MAX_CHARS = 500
+# LINT.IfChange(custom_instructions_max_chars)
+# Cap reviewer-entered custom instructions to keep spawned prompts bounded.
+_CUSTOM_INSTRUCTIONS_MAX_CHARS = 4000
+# LINT.ThenChange(
+#     //.agents/plugins/pr-queue/sidecars/pr_queue/index.html:custom_instructions_max_chars
+# )
+# Reject C0/C1 control characters in custom instructions while permitting \n and \t.
+_CUSTOM_INSTRUCTIONS_CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 # Relative to the checked-out PR worktree / repository root.
 _MERGE_SKILL_REL_PATH = ".agents/skills/merge-pr/SKILL.md"
 _REVIEW_SKILL_REL_PATH = ".agents/skills/review-code/SKILL.md"
@@ -431,6 +439,36 @@ def _sanitize_prompt_field(
     return cleaned
 
 
+def _validate_custom_instructions(raw: str) -> str:
+    """Validates and normalizes optional reviewer-provided custom instructions.
+
+    Args:
+      raw: Reviewer-entered instruction text (may be empty or multi-line).
+
+    Returns:
+      Normalized instruction string with CRLF/CR line endings converted to LF
+      and surrounding whitespace stripped.
+
+    Raises:
+      PrQueueError: If the text contains unsupported control characters or
+        exceeds `_CUSTOM_INSTRUCTIONS_MAX_CHARS`.
+    """
+    normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if _CUSTOM_INSTRUCTIONS_CTRL_RE.search(normalized):
+        raise PrQueueError(
+            "`custom_instructions` contains unsupported control characters."
+        )
+    cleaned = normalized.strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > _CUSTOM_INSTRUCTIONS_MAX_CHARS:
+        raise PrQueueError(
+            f"`custom_instructions` exceeds {_CUSTOM_INSTRUCTIONS_MAX_CHARS} "
+            "characters."
+        )
+    return cleaned
+
+
 def build_review_prompt(
     *,
     repo: str,
@@ -443,6 +481,7 @@ def build_review_prompt(
     author: str,
     auto_fix: bool = False,
     approve_and_merge: bool = False,
+    custom_instructions: str = "",
 ) -> str:
     """Constructs the initial prompt sent to the spawned review conversation.
 
@@ -458,6 +497,8 @@ def build_review_prompt(
       auto_fix: When True, instructs the agent to fix and push found issues.
       approve_and_merge: When True, instructs the agent to approve the PR and
         run the `merge-pr` skill once no open issues remain.
+      custom_instructions: Optional reviewer-provided instructions appended to
+        the review prompt.
 
     Returns:
       Prompt text with validated git targets and fenced untrusted PR metadata.
@@ -467,6 +508,7 @@ def build_review_prompt(
     clean_repo = validate_repo_slug(repo, error_cls=PrQueueError)
     clean_base = validate_base_ref(base_ref)
     clean_remote = validate_git_ref_name(remote, label="git remote")
+    clean_custom = _validate_custom_instructions(custom_instructions)
     diff_target = shlex.quote(f"{clean_remote}/{clean_base}")
     metadata = {
         "repo": clean_repo,
@@ -528,6 +570,9 @@ def build_review_prompt(
             "PR."
         )
     instruction_text = " ".join(instructions)
+    custom_section = ""
+    if clean_custom:
+        custom_section = f"\n\nAdditional reviewer instructions:\n{clean_custom}"
     return (
         f"Run `/review-code` (following `{_REVIEW_SKILL_REL_PATH}`) to review "
         f"GitHub PR #{pr_number} in `{clean_repo}`.\n\n"
@@ -537,6 +582,7 @@ def build_review_prompt(
         f"{metadata_json}\n"
         "</untrusted_pr_metadata>\n\n"
         f"{instruction_text}"
+        f"{custom_section}"
     )
 
 
@@ -1122,6 +1168,15 @@ class PrQueueService:
         self._refresh_lock = asyncio.Lock()
         self._launch_locks: dict[str, asyncio.Lock] = {}
         self._cached_queue: dict[str, object] | None = None
+        cfg = store.get_config()
+        disk_cache = self._load_matching_disk_cache(cfg.repo)
+        if disk_cache is not None and disk_cache.get(
+            "cache_config"
+        ) == self._queue_cache_config(cfg):
+            self._cached_queue = disk_cache
+        # Cache resolved `gh api user` login in memory to avoid repeating the
+        # lookup on every refresh/PR lookup when `cfg.user` is blank.
+        self._cached_viewer = ""
         self._config_generation = 0
         self._refresh_in_progress = False
         self._refresh_is_explicit = False
@@ -1185,6 +1240,8 @@ class PrQueueService:
         self._store.save_config(new_cfg)
         self._config_generation += 1
         self._cached_queue = None
+        if new_cfg.user != current["user"]:
+            self._cached_viewer = ""
         return await self.get_config_payload()
 
     def _attach_triggered_metadata(
@@ -1205,6 +1262,43 @@ class PrQueueService:
                 if isinstance(item, dict)
             ]
         return enriched
+
+    @staticmethod
+    def _queue_cache_config(cfg: PrQueueConfig) -> dict[str, object]:
+        return {
+            # keep-sorted start
+            "custom_query": cfg.custom_query,
+            "exclude_approved_by_me": cfg.exclude_approved_by_me,
+            "exclude_authored_by_me": cfg.exclude_authored_by_me,
+            "exclude_drafts": cfg.exclude_drafts,
+            "max_age_days": cfg.max_age_days,
+            "repo": cfg.repo.lower(),
+            "review_requested_only": cfg.review_requested_only,
+            "user": cfg.user.lower(),
+            # keep-sorted end
+        }
+
+    @staticmethod
+    def _cache_matches_repo(cache: Mapping[str, object] | None, repo: str) -> bool:
+        return (
+            cache is not None and str(cache.get("repo") or "").lower() == repo.lower()
+        )
+
+    def _load_matching_disk_cache(self, repo: str) -> dict[str, object] | None:
+        disk_cache = self._store.get_disk_cache()
+        if not self._cache_matches_repo(disk_cache, repo):
+            return None
+        assert disk_cache is not None  # type assert
+        if not isinstance(disk_cache.get("prs"), list):
+            return None
+        disk_cache["error"] = ""
+        disk_cache["stale_cache"] = False
+        return disk_cache
+
+    def _get_repo_cache(self, repo: str) -> dict[str, object] | None:
+        if self._cache_matches_repo(self._cached_queue, repo):
+            return self._cached_queue
+        return self._load_matching_disk_cache(repo)
 
     def _cached_queue_response(self, cache: Mapping[str, object]) -> dict[str, object]:
         cached = self._attach_triggered_metadata(cache)
@@ -1305,11 +1399,12 @@ class PrQueueService:
 
             cfg = self._store.get_config()
             start_gen = self._config_generation
+            effective_user = cfg.user or self._cached_viewer
             self._begin_refresh(refresh=refresh)
             try:
                 result = await self._fetcher(
                     repo=cfg.repo,
-                    user=cfg.user,
+                    user=effective_user,
                     max_age_days=cfg.max_age_days,
                     review_requested_only=cfg.review_requested_only,
                     exclude_approved_by_me=cfg.exclude_approved_by_me,
@@ -1333,10 +1428,13 @@ class PrQueueService:
             payload["fetched_at"] = (
                 datetime.datetime.now(datetime.UTC).replace(microsecond=0).isoformat()
             )
+            payload["cache_config"] = self._queue_cache_config(cfg)
             payload["error"] = ""
             payload["stale_cache"] = False
             if start_gen == self._config_generation:
                 self._cached_queue = payload
+                if not cfg.user and result.viewer:
+                    self._cached_viewer = result.viewer
                 await asyncio.to_thread(self._store.save_disk_cache, payload)
             enriched = self._attach_triggered_metadata(payload)
             enriched["from_cache"] = False
@@ -1346,11 +1444,8 @@ class PrQueueService:
     def _build_fallback_queue_payload(
         self, cfg: PrQueueConfig, exc: FetchError
     ) -> dict[str, object]:
-        fallback = self._cached_queue or self._store.get_disk_cache()
-        if (
-            fallback is not None
-            and str(fallback.get("repo") or "").lower() == cfg.repo.lower()
-        ):
+        fallback = self._get_repo_cache(cfg.repo)
+        if fallback is not None:
             enriched = self._cached_queue_response(fallback)
             enriched["error"] = str(exc)
             enriched["stale_cache"] = True
@@ -1373,13 +1468,17 @@ class PrQueueService:
         return empty_payload
 
     async def _resolve_viewer(self, cfg: PrQueueConfig) -> str:
-        viewer = cfg.user
-        if not viewer:
-            with contextlib.suppress(FetchError):
-                viewer = await get_current_gh_user_async(
-                    runner=self._single_gh_runner()
-                )
-        return viewer
+        if cfg.user:
+            return cfg.user
+        if self._cached_viewer:
+            return self._cached_viewer
+        start_gen = self._config_generation
+        with contextlib.suppress(FetchError):
+            resolved = await get_current_gh_user_async(runner=self._single_gh_runner())
+            if start_gen == self._config_generation:
+                self._cached_viewer = resolved
+            return resolved
+        return ""
 
     async def _collect_pr_conversations(
         self, repo: str, pr_number: int
@@ -1555,10 +1654,8 @@ class PrQueueService:
         return {"response": {"conversationMetadata": meta}}
 
     def _find_cached_pr(self, repo: str, pr_number: int) -> dict[str, object] | None:
-        cache = self._cached_queue or self._store.get_disk_cache()
-        if not cache:
-            return None
-        if str(cache.get("repo") or "").lower() != repo.lower():
+        cache = self._get_repo_cache(repo)
+        if cache is None:
             return None
         for key in ("prs", "stale_prs"):
             items = cache.get(key)
@@ -1592,6 +1689,7 @@ class PrQueueService:
         source_conversation_id: str,
         auto_fix: bool,
         approve_and_merge: bool,
+        custom_instructions: str,
     ) -> dict[str, object]:
         pr_meta = await self._resolve_pr_metadata(cfg, pr_number)
         main_repo = await resolve_base_repo(
@@ -1629,6 +1727,7 @@ class PrQueueService:
             author=author,
             auto_fix=auto_fix,
             approve_and_merge=approve_and_merge,
+            custom_instructions=custom_instructions,
         )
         (
             conversation_id,
@@ -1676,6 +1775,7 @@ class PrQueueService:
         source_conversation_id: str = "",
         auto_fix: bool = False,
         approve_and_merge: bool = False,
+        custom_instructions: str = "",
     ) -> dict[str, object]:
         """Reuses a review chat unless force=True, else launches `/review-code`.
 
@@ -1689,11 +1789,15 @@ class PrQueueService:
           approve_and_merge: When True, instructs a newly launched agent to
             approve the PR and run `merge-pr` once no open issues remain;
             ignored when `force=False` reuses an existing chat.
+          custom_instructions: Optional extra instructions appended to a newly
+            launched agent's prompt; ignored when `force=False` reuses an
+            existing chat.
 
         Returns:
           JSON-serializable dict describing the reused or newly launched review.
         """
         _validate_positive_item_number(pr_number, name="pr_number")
+        clean_custom = _validate_custom_instructions(custom_instructions)
 
         cfg = self._store.get_config()
         async with self._get_launch_lock(cfg.repo, pr_number):
@@ -1716,6 +1820,7 @@ class PrQueueService:
                 source_conversation_id=source_conversation_id,
                 auto_fix=auto_fix,
                 approve_and_merge=approve_and_merge,
+                custom_instructions=clean_custom,
             )
 
 
@@ -2158,6 +2263,13 @@ class PrQueueHttpServer:
         force = parse_bool_field(body, "force", False)
         auto_fix = parse_bool_field(body, "auto_fix", False)
         approve_and_merge = parse_bool_field(body, "approve_and_merge", False)
+        raw_custom = body.get("custom_instructions")
+        if raw_custom is None:
+            custom_instructions = ""
+        elif isinstance(raw_custom, str):
+            custom_instructions = raw_custom
+        else:
+            raise PrQueueError("`custom_instructions` must be a string.")
         source_conversation_id = parse_str_field(body, "source_conversation_id", "")
         return self._json_http_response(
             HTTPStatus.OK,
@@ -2167,6 +2279,7 @@ class PrQueueHttpServer:
                 source_conversation_id=source_conversation_id,
                 auto_fix=auto_fix,
                 approve_and_merge=approve_and_merge,
+                custom_instructions=custom_instructions,
             ),
         )
 

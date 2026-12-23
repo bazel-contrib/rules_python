@@ -61,12 +61,19 @@ this PR", or monitor its merge):
    - **Blocked Merge Queue Builds**: If the PR changes a file under
      `.bazelci/` or a `.yml` file outside `.github/`, the merge queue build
      is blocked again, even with the `presubmit-auto-run` label, and
-     `monitor_remote_ci.py` doesn't watch it. Find it with `bk build list
-     --pipeline bazel/rules-python-python --branch <queue_branch> --json |
-     jq '.[] | {number, state, blocked}'`, then unblock it with
+     `monitor_remote_ci.py` doesn't watch it. Take `<org>/<pipeline>` from
+     the build URL of each Buildkite check of the PR
+     (`https://buildkite.com/<org>/<pipeline>/builds/<n>` in `gh pr checks
+     <pr_number> --json name,link`). Find the queue build with `bk build list
+     --pipeline <org>/<pipeline> --branch <queue_branch> --json | jq '.[] |
+     {number, state, blocked}'`, then unblock it with
      `./.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py
-     --buildkite-build bazel/rules-python-python/<build_number> --unblock`.
-     `--pr <pr_number>` resolves to the PR's build, not the queue build.
+     --buildkite-build <org>/<pipeline>/<build_number> --unblock`.
+     `--pr <pr_number>` resolves to the PR's build, not the queue build. If
+     the `bk` token cannot access `<org>`, find the queue build URL from the
+     queue branch's commit statuses (`gh api
+     repos/bazel-contrib/rules_python/commits/<queue_branch>/statuses`) and
+     unblock it in the Buildkite web UI.
 4. **Queue Shepherding**: Periodically check
    `gh pr view <pr_number> --repo bazel-contrib/rules_python --json
    state,autoMergeRequest,mergeStateStatus,mergeable`. While `state` is
@@ -76,3 +83,14 @@ this PR", or monitor its merge):
    once checks are green.
 5. **Completion Notification**: Once `state` becomes `"MERGED"`, send a
    high-priority message back to the parent conversation.
+
+### In Claude Code
+
+Claude Code has no `manage_task` or parent-messaging tool. Instead:
+
+1. Stop any active `Monitor` watch for the PR before starting the shepherd so
+   it can acquire `.monitored_pr_<pr_number>.lock`.
+2. Launch `Merge PR Shepherd` with the `Agent` tool (in place of
+   `invoke_subagent`).
+3. Return the final merged status directly in the shepherd subagent's result
+   instead of sending a separate parent-conversation message.

@@ -26,6 +26,29 @@ import server
 import state_store
 
 _SIDECAR_DIR = Path(server.__file__).resolve().parent
+# Clear ambient IDE Language Server credentials so direct unittest runs do not
+# attempt loopback RPCs during `resolve_base_repo` fallback.
+_AMBIENT_LS_ENV_VARS = frozenset(
+    {
+        # keep-sorted start
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_LS_ADDRESS",
+        # keep-sorted end
+    }
+)
+_LS_ENV_PATCHER = mock.patch.dict(os.environ)
+
+
+def setUpModule() -> None:
+    """Strips ambient Language Server env vars across server unit tests."""
+    _LS_ENV_PATCHER.start()
+    for var in _AMBIENT_LS_ENV_VARS:
+        os.environ.pop(var, None)
+
+
+def tearDownModule() -> None:
+    """Restores process environment after server unit tests complete."""
+    _LS_ENV_PATCHER.stop()
 
 
 def _make_service(
@@ -356,7 +379,8 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             svc = _make_service(root, store, fetcher=fake_fetcher)
             await svc.get_queue(refresh=True)
 
-            # Simulate an older disk cache entry missing `days_since_update`.
+            # Simulate an older disk cache entry missing `days_since_update` and
+            # carrying prior stale/error flags.
             disk_cache = store.get_disk_cache()
             assert isinstance(disk_cache, dict)  # type assert
             cached_prs = disk_cache["prs"]
@@ -365,12 +389,22 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             )  # type assert
             cached_prs[0].pop("days_since_update", None)
             cached_prs[0]["stale_days"] = 4
+            disk_cache["stale_cache"] = True
+            disk_cache["error"] = "stale prior error"
             store.save_disk_cache(disk_cache)
 
-            # New service instance simulates restart with empty memory cache.
+            # New service instance hydrates the matching disk cache without fetching.
             should_fail = True
             svc2 = _make_service(root, store, fetcher=fake_fetcher)
-            resp = await svc2.get_queue(refresh=False)
+            hydrated = await svc2.get_queue(refresh=False)
+            self.assertTrue(hydrated["from_cache"])
+            self.assertFalse(hydrated["stale_cache"])
+            self.assertEqual(hydrated["error"], "")
+
+            # Clearing memory cache via update_config exercises the disk-cache
+            # fallback branch in `_build_fallback_queue_payload` on refresh error.
+            await svc2.update_config({})
+            resp = await svc2.get_queue(refresh=True)
             self.assertTrue(resp["stale_cache"])
             self.assertIn("network down", str(resp["error"]))
             prs = resp["prs"]
@@ -380,6 +414,144 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first_pr["number"], 42)
             self.assertIsInstance(first_pr["days_since_update"], int)
             self.assertGreater(int(str(first_pr["days_since_update"])), 0)
+
+    async def test_cold_start_ignores_mismatched_or_incomplete_disk_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            fetch_calls = 0
+
+            async def fake_fetcher(**kwargs: object) -> fetch_pr_queue.PrQueueResult:
+                nonlocal fetch_calls
+                fetch_calls += 1
+                return fetch_pr_queue.PrQueueResult(
+                    repo=str(kwargs["repo"]),
+                    viewer="alice",
+                    prs=[],
+                    stale_prs=[],
+                    skipped_drafts=0,
+                    skipped_authored=0,
+                    skipped_approved=0,
+                    max_age_days=30,
+                )
+
+            store.save_disk_cache({"repo": "other/repo", "prs": []})
+            svc_mismatch = _make_service(root, store, fetcher=fake_fetcher)
+            resp_mismatch = await svc_mismatch.get_queue(refresh=False)
+            self.assertFalse(resp_mismatch["from_cache"])
+            self.assertEqual(fetch_calls, 1)
+
+            store.save_disk_cache({"repo": "bazel-contrib/rules_python"})
+            svc_incomplete = _make_service(root, store, fetcher=fake_fetcher)
+            resp_incomplete = await svc_incomplete.get_queue(refresh=False)
+            self.assertFalse(resp_incomplete["from_cache"])
+            self.assertEqual(fetch_calls, 2)
+
+            # Changing a filter or user before restart skips cold-start hydration.
+            store.save_config(state_store.PrQueueConfig(exclude_drafts=False))
+            svc_filter = _make_service(root, store, fetcher=fake_fetcher)
+            resp_filter = await svc_filter.get_queue(refresh=False)
+            self.assertFalse(resp_filter["from_cache"])
+            self.assertEqual(fetch_calls, 3)
+
+            store.save_config(
+                state_store.PrQueueConfig(exclude_drafts=False, user="bob")
+            )
+            svc_user = _make_service(root, store, fetcher=fake_fetcher)
+            resp_user = await svc_user.get_queue(refresh=False)
+            self.assertFalse(resp_user["from_cache"])
+            self.assertEqual(fetch_calls, 4)
+
+            # Legacy disk cache without `cache_config` is skipped on startup.
+            store.save_disk_cache({"repo": "bazel-contrib/rules_python", "prs": []})
+            svc_legacy = _make_service(root, store, fetcher=fake_fetcher)
+            resp_legacy = await svc_legacy.get_queue(refresh=False)
+            self.assertFalse(resp_legacy["from_cache"])
+            self.assertEqual(fetch_calls, 5)
+
+    async def test_caches_resolved_viewer_across_refreshes_and_lookups(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            seen_users: list[str] = []
+            user_rpc_calls = 0
+
+            async def fake_fetcher(**kwargs: object) -> fetch_pr_queue.PrQueueResult:
+                user_arg = str(kwargs["user"])
+                seen_users.append(user_arg)
+                return fetch_pr_queue.PrQueueResult(
+                    repo="bazel-contrib/rules_python",
+                    viewer=user_arg or "alice",
+                    prs=[],
+                    stale_prs=[],
+                    skipped_drafts=0,
+                    skipped_authored=0,
+                    skipped_approved=0,
+                    max_age_days=30,
+                )
+
+            async def fake_gh_runner(args: Sequence[str], _timeout: int) -> str:
+                nonlocal user_rpc_calls
+                if list(args[:2]) == ["api", "user"]:
+                    user_rpc_calls += 1
+                    return "carol\n"
+                raise AssertionError(f"Unexpected gh command: {args}")
+
+            svc = _make_service(
+                root, store, fetcher=fake_fetcher, gh_runner=fake_gh_runner
+            )
+            await svc.get_queue(refresh=False)
+            await svc.get_queue(refresh=True)
+            self.assertEqual(seen_users, ["", "alice"])
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "alice")
+            self.assertEqual(user_rpc_calls, 0)
+
+            # UI filter saves always include `"user": ""`; unchanged user keeps cache.
+            await svc.update_config({"user": "", "exclude_drafts": False})
+            await svc.get_queue(refresh=False)
+            self.assertEqual(seen_users[-1], "alice")
+
+            # Changing configured user clears cached auto-detected viewer.
+            await svc.update_config({"user": "bob"})
+            await svc.get_queue(refresh=False)
+            self.assertEqual(seen_users[-1], "bob")
+
+            await svc.update_config({"user": ""})
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "carol")
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "carol")
+            self.assertEqual(user_rpc_calls, 1)
+
+    async def test_resolve_viewer_skips_caching_after_concurrent_config_change(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            started = asyncio.Event()
+            release = asyncio.Event()
+            responses = iter(["stale-user\n", "fresh-user\n"])
+
+            async def slow_gh_runner(args: Sequence[str], _timeout: int) -> str:
+                if list(args[:2]) != ["api", "user"]:
+                    raise AssertionError(f"Unexpected gh command: {args}")
+                if not started.is_set():
+                    started.set()
+                    await release.wait()
+                return next(responses)
+
+            svc = _make_service(root, store, gh_runner=slow_gh_runner)
+            task = asyncio.create_task(svc._resolve_viewer(store.get_config()))
+            await started.wait()
+
+            # Set and clear `user` while the initial lookup is still in flight.
+            await svc.update_config({"user": "bob"})
+            await svc.update_config({"user": ""})
+            release.set()
+
+            self.assertEqual(await task, "stale-user")
+            self.assertEqual(
+                await svc._resolve_viewer(store.get_config()), "fresh-user"
+            )
 
     async def test_returns_empty_error_payload_on_cold_cache_fetch_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1427,6 +1599,75 @@ class LanguageServerRpcAndGitTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Ask before posting comments or approving the PR.", prompt)
         self.assertNotIn("Auto fix mode is enabled", prompt)
         self.assertNotIn("Approve and merge mode is enabled", prompt)
+        self.assertNotIn("Additional reviewer instructions:", prompt)
+
+        whitespace_custom_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions=" \r\n\t ",
+        )
+        self.assertNotIn("Additional reviewer instructions:", whitespace_custom_prompt)
+
+        custom_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions="  Focus on error handling.\r\n\tCheck edge cases.  ",
+        )
+        self.assertIn(
+            "\n\nAdditional reviewer instructions:\n"
+            "Focus on error handling.\n\tCheck edge cases.",
+            custom_prompt,
+        )
+        self.assertGreater(
+            custom_prompt.index("Additional reviewer instructions:"),
+            custom_prompt.index("</untrusted_pr_metadata>"),
+        )
+
+        boundary_custom = "a" * server._CUSTOM_INSTRUCTIONS_MAX_CHARS
+        boundary_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions=boundary_custom,
+        )
+        self.assertIn(boundary_custom, boundary_prompt)
+
+        for bad_custom in (
+            "ok\x00bad",
+            "ok\x1b[31mred",
+            "\x0bleading",
+            "trailing\x85",
+            "a" * (server._CUSTOM_INSTRUCTIONS_MAX_CHARS + 1),
+        ):
+            with self.assertRaises(state_store.PrQueueError):
+                server.build_review_prompt(
+                    repo="bazel-contrib/rules_python",
+                    pr_number=55,
+                    title="Normal title",
+                    url="https://github.com/bazel-contrib/rules_python/pull/55",
+                    remote="upstream",
+                    base_ref="main",
+                    head_ref="feat",
+                    author="alice",
+                    custom_instructions=bad_custom,
+                )
 
         auto_fix_prompt = server.build_review_prompt(
             repo="bazel-contrib/rules_python",
@@ -1839,6 +2080,12 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("approve_and_merge", html_body)
                 self.assertIn("reviewOptionKey", html_body)
                 self.assertIn("data-review-key", html_body)
+                self.assertIn("data-review-instructions", html_body)
+                self.assertIn("review-instructions", html_body)
+                self.assertIn("custom_instructions", html_body)
+                self.assertIn("Additional review instructions (optional)...", html_body)
+                self.assertIn("CUSTOM_INSTRUCTIONS_MAX_CHARS", html_body)
+                self.assertIn("setReviewInstructions", html_body)
                 self.assertIn("were not applied", html_body)
                 self.assertIn('id="restart-btn"', html_body)
                 self.assertIn("api/restart", html_body)
@@ -2256,6 +2503,27 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                     port, "/api/review", {"pr_number": 5, "approve_and_merge": 1}
                 )
                 self.assertEqual(status_approve_merge, 400)
+                status_bad_custom_type, _ = await _http_post(
+                    port, "/api/review", {"pr_number": 5, "custom_instructions": 123}
+                )
+                self.assertEqual(status_bad_custom_type, 400)
+                for bad_ctrl in ("ok\x00bad", "\x0bleading", "trailing\x85"):
+                    status_bad_custom_ctrl, _ = await _http_post(
+                        port,
+                        "/api/review",
+                        {"pr_number": 5, "custom_instructions": bad_ctrl},
+                    )
+                    self.assertEqual(status_bad_custom_ctrl, 400)
+                status_bad_custom_len, _ = await _http_post(
+                    port,
+                    "/api/review",
+                    {
+                        "pr_number": 5,
+                        "custom_instructions": "x"
+                        * (server._CUSTOM_INSTRUCTIONS_MAX_CHARS + 1),
+                    },
+                )
+                self.assertEqual(status_bad_custom_len, 400)
                 status_src, _ = await _http_post(
                     port,
                     "/api/review",
@@ -2565,12 +2833,25 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                             "pr_number": 93,
                             "auto_fix": True,
                             "approve_and_merge": True,
+                            "custom_instructions": (
+                                "Focus on thread safety.\r\nCheck docs."
+                            ),
+                        },
+                    )
+                    # Reusing an existing chat still rejects invalid custom_instructions.
+                    reuse_bad_status, _ = await _http_post(
+                        port,
+                        "/api/review",
+                        {
+                            "pr_number": 93,
+                            "custom_instructions": "bad\x00input",
                         },
                     )
             finally:
                 await httpd.close()
 
             self.assertEqual(status, 200)
+            self.assertEqual(reuse_bad_status, 400)
             payload = json.loads(raw_body.decode("utf-8"))
             self.assertEqual(payload["conversation_id"], "chat-93")
             self.assertEqual(len(seen_prompts), 1)
@@ -2581,6 +2862,11 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                 seen_prompts[0],
             )
             self.assertIn(".agents/skills/merge-pr/SKILL.md", seen_prompts[0])
+            self.assertIn(
+                "\n\nAdditional reviewer instructions:\n"
+                "Focus on thread safety.\nCheck docs.",
+                seen_prompts[0],
+            )
 
     async def test_lookup_pr_preserves_cached_stack_and_merges_dependencies(
         self,
