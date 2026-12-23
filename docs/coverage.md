@@ -141,5 +141,5 @@ py_test(
 This builds the test and its dependencies in a separate configuration.
 :::
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
