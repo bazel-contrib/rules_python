@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
-load("@rules_python_internal//:rules_python_config.bzl", "config")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//python:py_library.bzl", "py_library")
 load("//python:py_test.bzl", "py_test")
@@ -136,20 +135,24 @@ sh_py_run_test(
     target_compatible_with = SUPPORTS_BOOTSTRAP_SCRIPT,
 )
 
+py_library(
+    name = "runfiles_root_importable_lib",
+    srcs = ["runfiles_root_importable_lib.py"],
+    # Non-empty imports keeps _IMPORTS_STR non-empty so site_init_template
+    # doesn't accidentally add _RUNFILES_ROOT via "".split(":"), keeping the
+    # test sensitive to _ADD_RUNFILES_ROOT_TO_SYS_PATH.
+    imports = ["unused_import_dir"],
+)
+
 py_reconfig_test(
-    name = "bazel_tools_importable_system_python_test",
-    srcs = ["bazel_tools_importable_test.py"],
+    name = "runfiles_root_importable_system_python_test",
+    srcs = ["runfiles_root_importable_test.py"],
     bootstrap_impl = "system_python",
-    # Necessary because bazel_tools doesn't have __init__.py files.
+    # Keep legacy __init__.py creation to match the legacy system_python
+    # runfiles-root import behavior.
     legacy_create_init = True,
-    main = "bazel_tools_importable_test.py",
-    # `@bazel_tools//tools/python/runfiles` was removed in Bazel 10.
-    target_compatible_with = [
-        "@platforms//:incompatible",
-    ] if config.bazel_10_or_later else [],
-    deps = [] if config.bazel_10_or_later else [
-        "@bazel_tools//tools/python/runfiles",
-    ],
+    main = "runfiles_root_importable_test.py",
+    deps = [":runfiles_root_importable_lib"],
 )
 
 py_reconfig_test(
