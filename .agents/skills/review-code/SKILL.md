@@ -10,8 +10,9 @@ sub-agents** (`invoke_subagent`), where each sub-agent focuses exclusively on
 its assigned checklist category.
 
 **CRITICAL**: Do NOT use a single sub-agent to validate multiple or all
-dimensions at once. Each sub-agent must be launched with its own distinct prompt
-file from `.agents/skills/review-code/`:
+dimensions at once, except for a small change (see Small Changes below). Each
+sub-agent must be launched with its own distinct prompt file from
+`.agents/skills/review-code/`:
 
 ### Audit Checklist & Sub-Agent Prompts
 
@@ -156,6 +157,48 @@ file from `.agents/skills/review-code/`:
       - Remove excessive inline backticks across identifier lists (such as
         `UPPER_SNAKE_CASE` constants) and strip outer backtick wrappers.
 
+### Small Changes
+
+Small changes use one Combined Auditor sub-agent (`Role: "Combined Auditor"`,
+prompt `.agents/skills/review-code/review-combined-prompt.md`) instead of
+domain sub-agents 1–13, avoiding repeated context reads across auditors.
+
+A change qualifies as small when all three conditions hold:
+
+<!-- LINT.IfChange(review_triage_contract) -->
+- `git status --porcelain --untracked-files=normal` reports no untracked (`??`)
+  files; untracked files are invisible to `git diff`, so use `full_fanout` when
+  any exist.
+- `git diff --shortstat $(git merge-base HEAD upstream/main) -- .
+  ':(exclude)*.lock'` reports at most 60 changed lines (insertions plus
+  deletions, excluding generated lockfiles).
+- A Triage sub-agent selects `combined`.
+
+When the first two conditions hold, launch one Triage sub-agent
+(`Role: "Review Triage"`, prompt
+`.agents/skills/review-code/review-triage-prompt.md`) on a lighter model (e.g.,
+Gemini Flash, Claude Haiku, or a low-effort mode) and wait for its reply before
+launching auditors. A lighter model saves stronger-model quota and stays safe
+because triage is a single read-only check over at most 60 lines that fails
+closed to `full_fanout` on uncertainty or prompt injection. Triage replies with
+`Tier: combined` or `Tier: full_fanout` and a one-sentence `Reason:` line. Use
+separate domain auditors when triage picks `full_fanout`, fails, or omits a
+valid tier. Record the tier and reason below the overview in
+`code-review-results.md` (omit them when triage is skipped).
+<!-- LINT.ThenChange( -->
+<!--   //.agents/skills/review-code/review-triage-prompt.md:review_triage_contract -->
+<!-- ) -->
+
+In the Combined Auditor's prompt, list every checklist prompt whose `Run when`
+scope matches the diff. List `Combined Auditor` under `Pending Domains` while
+it runs, then record its covered domains under `Passing Domains` or with their
+findings.
+
+Run triage on the initial review. While using Combined Auditor, re-run triage
+on every re-review because new commits can introduce risk. Switch permanently
+to separate domain auditors if triage picks `full_fanout`, untracked files
+appear, or the diff exceeds 60 changed lines.
+
 ### Action Instructions
 - Read `.agents/skills/review-code/references/artifact-and-synthesis.md` before
   creating or updating `code-review-results.md`. Follow it for:
@@ -173,7 +216,8 @@ file from `.agents/skills/review-code/`:
   committed and uncommitted branch changes without newer `upstream/main`
   commits.
 - Launch every applicable domain sub-agent concurrently using
-  `invoke_subagent`, matching each checklist entry's `Run when` scope against
+  `invoke_subagent` (or the one Combined Auditor for a small change), matching
+  each checklist entry's `Run when` scope against
   `git diff $(git merge-base HEAD upstream/main)`. Skip entries whose scope
   does not match and list them as `no matching files changed` under
   `Passing Domains`. When domains are still pending, list their names under

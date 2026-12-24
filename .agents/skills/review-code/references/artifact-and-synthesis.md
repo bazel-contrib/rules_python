@@ -16,7 +16,8 @@ When domains are still running, list their names instead of writing only
 `pending` or a bare count:
 
 - Populate `## Pending Domains` with all launched domains still running when
-  creating or updating `code-review-results.md`.
+  creating or updating `code-review-results.md` (list `Combined Auditor` during
+  a small-change review).
 - Remove each domain from `## Pending Domains` as its sub-agent finishes, and
   omit the section once all applicable domains finish.
 - Name the pending domains on any `PENDING` verdict line and in progress
@@ -28,6 +29,9 @@ Structure `code-review-results.md` as follows:
 # Code Review: [<PR #N: Title>](<PR_URL>)
 
 <Brief 2-sentence overview of what the PR does and why.>
+
+Review tier: `<combined | full_fanout>` — <one-sentence triage reason; omit
+when triage is skipped>
 
 Verdict: `<PENDING | PASS | NEEDS_FIXES | NEEDS_HUMAN_SIGN_OFF>` (<N> open, <H>
 needing human sign-off, <M> resolved; when `PENDING`, include
@@ -55,8 +59,8 @@ needing human sign-off, <M> resolved; when `PENDING`, include
   updated in working copy, or dismissed per reviewer).>
 
 ## Pending Domains
-<Comma-separated list of launched domains still running; omit this section once
-all applicable domains finish>
+<Comma-separated running domains, or `Combined Auditor` during a small-change
+review; omit once all domains finish>
 
 ## Passing Domains
 <Comma-separated list of audited domains with 0 issues, plus skipped domains
