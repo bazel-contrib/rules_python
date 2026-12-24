@@ -7,6 +7,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+import presubmit_auto_run
 import pytest
 import yaml
 from presubmit_auto_run import (
@@ -67,6 +68,102 @@ def test_trusted_author_fork_pr_gets_labeled(gha_env, mock_subprocess_run, assoc
         repo="bazel-contrib/rules_python",
         pr_number=456,
     )
+
+
+@pytest.mark.parametrize("user_login", ["Wyverald", "wyverald", "WYVERALD"])
+@pytest.mark.parametrize("association", ["CONTRIBUTOR", "NONE", "", None])
+def test_trusted_user_fork_pr_gets_labeled(
+    gha_env, mock_subprocess_run, user_login, association
+):
+    gha_env.set_event(
+        pr_number=456,
+        author_association=association,
+        user_login=user_login,
+        user_id=453203,
+    )
+
+    assert process_pull_request() == 0
+    _assert_added_presubmit_auto_run_label(
+        mock_subprocess_run,
+        repo="bazel-contrib/rules_python",
+        pr_number=456,
+    )
+
+
+def test_trusted_user_in_repo_pr_skipped(gha_env, mock_subprocess_run):
+    gha_env.set_event(
+        pr_number=456,
+        base_repo="bazel-contrib/rules_python",
+        head_repo="bazel-contrib/rules_python",
+        author_association="CONTRIBUTOR",
+        user_login="Wyverald",
+        user_id=453203,
+    )
+
+    assert process_pull_request() == 0
+    mock_subprocess_run.assert_not_called()
+
+
+def test_trusted_user_already_labeled_pr_skipped(gha_env, mock_subprocess_run):
+    gha_env.set_event(
+        pr_number=456,
+        author_association="CONTRIBUTOR",
+        user_login="Wyverald",
+        user_id=453203,
+        labels=("presubmit-auto-run",),
+    )
+
+    assert process_pull_request() == 0
+    mock_subprocess_run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "user_login",
+    [" Wyverald", "Wyverald ", "Wyverald\n", "renamed-handle", "", None, 123],
+)
+def test_mismatched_username_with_trusted_id_skipped(
+    gha_env, mock_subprocess_run, user_login
+):
+    gha_env.set_event(
+        pr_number=456,
+        author_association="CONTRIBUTOR",
+        user_login=user_login,
+        user_id=453203,
+    )
+
+    assert process_pull_request() == 0
+    mock_subprocess_run.assert_not_called()
+
+
+@pytest.mark.parametrize("user_id", [999999, True, "453203", None])
+def test_mismatched_id_with_trusted_username_skipped(
+    gha_env, mock_subprocess_run, user_id
+):
+    gha_env.set_event(
+        pr_number=456,
+        author_association="CONTRIBUTOR",
+        user_login="Wyverald",
+        user_id=user_id,
+    )
+
+    assert process_pull_request() == 0
+    mock_subprocess_run.assert_not_called()
+
+
+def test_bool_user_id_rejected_even_against_id_one(
+    gha_env, monkeypatch, mock_subprocess_run, capsys
+):
+    monkeypatch.setitem(presubmit_auto_run._TRUSTED_USERS, "id-one-user", 1)
+    gha_env.set_event(
+        pr_number=456,
+        author_association="CONTRIBUTOR",
+        user_login="id-one-user",
+        user_id=True,
+    )
+
+    assert process_pull_request() == 0
+    mock_subprocess_run.assert_not_called()
+    assert "id: None" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -332,14 +429,15 @@ class GitHubEventEnv:
         base_repo: str = "bazel-contrib/rules_python",
         head_repo: str | None = "contributor/rules_python",
         author_association: object = "COLLABORATOR",
-        user_login: str = "trusted-dev",
+        user_login: object = "trusted-dev",
+        user_id: object = 999999,
         labels: Sequence[str] = (),
     ) -> None:
         payload = {
             "pull_request": {
                 "number": pr_number,
                 "author_association": author_association,
-                "user": {"login": user_login},
+                "user": {"login": user_login, "id": user_id},
                 "labels": [{"name": label} for label in labels],
                 "base": {"repo": {"full_name": base_repo}},
                 "head": {
