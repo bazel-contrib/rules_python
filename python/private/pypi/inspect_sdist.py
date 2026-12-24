@@ -115,11 +115,14 @@ def _parse_pkg_info(text: str) -> tuple[bool, list[str], list[str]]:
     msg = email.parser.Parser().parsestr(text, headersonly=True)
     ver_parts = (msg.get("Metadata-Version") or "").strip().split(".")
     try:
-        mv = (int(ver_parts[0]), int(ver_parts[1]) if len(ver_parts) > 1 else 0)
+        major = int(ver_parts[0])
+        minor = int(ver_parts[1]) if len(ver_parts) > 1 else 0
     except ValueError:
-        mv = (0, 0)
+        major, minor = 0, 0
     dynamic = {d.strip().lower() for d in (msg.get_all("Dynamic") or ())}
-    static = mv >= (2, 2) and not ({"requires-dist", "provides-extra"} & dynamic)
+    static = (major > 2 or (major == 2 and minor >= 2)) and not (
+        {"requires-dist", "provides-extra"} & dynamic
+    )
     requires_dist = [
         r.strip() for r in (msg.get_all("Requires-Dist") or ()) if r.strip()
     ]
