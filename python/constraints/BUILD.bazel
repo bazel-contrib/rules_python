@@ -22,16 +22,15 @@ distribution_filegroup(
     name = "distribution",
 )
 
+# Defined directly rather than aliasing `@bazel_tools//tools/python` so Bazel
+# can remove these legacy targets without depending back on `@rules_python`.
+# Note that constraint_settings match by label identity, so these do not match
+# `@bazel_tools//tools/python:py{2,3}_interpreter_path`.
+
 # A constraint_setting to use for constraints related to the location of the
 # system Python 2 interpreter on a platform.
-alias(
-    name = "py2_interpreter_path",
-    actual = "@bazel_tools//tools/python:py2_interpreter_path",
-)
+constraint_setting(name = "py2_interpreter_path")
 
 # A constraint_setting to use for constraints related to the location of the
 # system Python 3 interpreter on a platform.
-alias(
-    name = "py3_interpreter_path",
-    actual = "@bazel_tools//tools/python:py3_interpreter_path",
-)
+constraint_setting(name = "py3_interpreter_path")
