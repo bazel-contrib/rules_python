@@ -37,24 +37,18 @@ def _test_python_version_flag_is_py3_impl(env, target):
 _tests.append(_test_python_version_flag_is_py3)
 
 def _test_py_version_config_setting_labels(name):
-    cases = {
-        "py2": _PY2,
-        "py3": _PY3,
-    }
-    test_names = []
-    for suffix, label in cases.items():
-        case_name = "{}_{}".format(name, suffix)
-        analysis_test(
-            name = case_name,
-            impl = _test_py_version_config_setting_labels_impl,
-            target = label,
-            attrs = {"expected": attr.string(default = label)},
-        )
-        test_names.append(case_name)
-    native.test_suite(name = name, tests = test_names)
+    analysis_test(
+        name = name,
+        impl = _test_py_version_config_setting_labels_impl,
+        targets = {
+            "py2": _PY2,
+            "py3": _PY3,
+        },
+    )
 
-def _test_py_version_config_setting_labels_impl(env, target):
-    env.expect.that_str(str(target.label)).equals(env.ctx.attr.expected)
+def _test_py_version_config_setting_labels_impl(env, targets):
+    env.expect.that_str(str(targets.py2.label)).equals(_PY2)
+    env.expect.that_str(str(targets.py3.label)).equals(_PY3)
 
 _tests.append(_test_py_version_config_setting_labels)
 
@@ -82,27 +76,24 @@ def _test_py3_config_setting_matches_impl(env, target):
 _tests.append(_test_py3_config_setting_matches)
 
 def _test_interpreter_path_constraint_settings(name):
-    cases = {
-        "py2": _PY2_INTERPRETER_PATH,
-        "py3": _PY3_INTERPRETER_PATH,
-    }
-    test_names = []
-    for suffix, label in cases.items():
-        case_name = "{}_{}".format(name, suffix)
-        analysis_test(
-            name = case_name,
-            impl = _test_interpreter_path_constraint_settings_impl,
-            target = label,
-            attrs = {"expected": attr.string(default = label)},
-        )
-        test_names.append(case_name)
-    native.test_suite(name = name, tests = test_names)
+    analysis_test(
+        name = name,
+        impl = _test_interpreter_path_constraint_settings_impl,
+        targets = {
+            "py2": _PY2_INTERPRETER_PATH,
+            "py3": _PY3_INTERPRETER_PATH,
+        },
+    )
 
-def _test_interpreter_path_constraint_settings_impl(env, target):
+def _test_interpreter_path_constraint_settings_impl(env, targets):
     env.expect.that_bool(
-        platform_common.ConstraintSettingInfo in target,
+        platform_common.ConstraintSettingInfo in targets.py2,
     ).equals(True)
-    env.expect.that_str(str(target.label)).equals(env.ctx.attr.expected)
+    env.expect.that_str(str(targets.py2.label)).equals(_PY2_INTERPRETER_PATH)
+    env.expect.that_bool(
+        platform_common.ConstraintSettingInfo in targets.py3,
+    ).equals(True)
+    env.expect.that_str(str(targets.py3.label)).equals(_PY3_INTERPRETER_PATH)
 
 _tests.append(_test_interpreter_path_constraint_settings)
 
