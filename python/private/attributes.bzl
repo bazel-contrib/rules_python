@@ -455,7 +455,7 @@ more information about risks and considerations.
 :::{versionadded} 1.7.0
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 The label values of settings are resolved relative to the package of the
 caller.
 :::
@@ -515,7 +515,10 @@ Whether to encode build information into the binary. Possible values:
 * `stamp = -1`: Embedding of build information is controlled by the
   `--[no]stamp` flag.
 
-Stamped binaries are not rebuilt unless their dependencies change.
+Stamped binaries are not rebuilt unless their dependencies change. They read
+the workspace status at runtime: changes to volatile keys don't invalidate
+anything, while changes to stable keys invalidate actions that use the
+binary's runfiles, e.g. running it as a test.
 
 Stamped build information can accessed using the `bazel_binary_info` module.
 See the [Accessing build information docs] for more information.
@@ -527,6 +530,11 @@ be avoided if possible.
 
 :::{note}
 Stamping of build data output is always disabled for the exec config.
+:::
+
+:::{versionchanged} 2.6.0
+Changes to stable workspace status keys invalidate the runfiles of stamped
+binaries.
 :::
 """,
             default = -1,

@@ -65,7 +65,7 @@ the executables (`py_binary`, `py_test`) or the Python toolchains.
 
 If this flag isn't set, then the `coverage_tool` of the Python runtime is used.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 ::::
 
@@ -339,6 +339,35 @@ Values:
 :::
 ::::
 
+::::{bzl:flag} unavailable_package_mode
+Set what happens with the targets of a PyPI package that has no wheel for a
+platform and Python version that its hub is configured for, see
+{ref}`unavailable-packages`. This applies to the `pip.parse` hubs and to the
+`multi_pip_parse` hubs in `WORKSPACE`. The values are the same as of the
+`unavailable_package_mode` flag of `rules_pycross`.
+
+Values:
+* `incompatible`: The targets are incompatible with the target platform, so
+  wildcard patterns, such as `bazel build //...` and `bazel test //...`, skip
+  the targets that depend on them and building them explicitly is an error.
+  This is the default.
+* `fail_at_execution`: The targets are analysed, so `bazel cquery` and the
+  aspects work, and building anything that needs the files of the package,
+  e.g. a binary or a test, fails with an error that explains why.
+
+A platform or a Python version that the hub is not configured for at all is
+an analysis error with both of the values.
+
+:::{caution}
+With `incompatible`, wildcard patterns silently skip building and running the
+affected tests. To catch this, use `fail_at_execution` or request the tests
+explicitly, without `--skip_incompatible_explicit_targets`.
+:::
+
+:::{versionadded} 2.6.0
+:::
+::::
+
 ::::{bzl:flag} py_freethreaded
 Set whether to use an interpreter with the experimental freethreaded option set to true.
 
@@ -412,6 +441,8 @@ Values:
 ::::
 
 ::::{bzl:flag} bootstrap_impl
+:scope: universal
+
 Determine how programs implement their startup process.
 
 Values:
@@ -436,6 +467,10 @@ instead.
 :::
 
 :::{versionadded} 0.33.0
+:::
+
+:::{versionchanged} 2.6.0
+The flag also applies to tools built in the exec configuration under Bazel 10.
 :::
 
 ::::

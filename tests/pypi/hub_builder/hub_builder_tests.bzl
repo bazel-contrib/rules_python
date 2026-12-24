@@ -16,17 +16,27 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "subjects")
-load("//python/private:repo_utils.bzl", "REPO_DEBUG_ENV_VAR", "REPO_VERBOSITY_ENV_VAR", "repo_utils")  # buildifier: disable=bzl-visibility
+load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visibility
+load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:hub_builder.bzl", _hub_builder = "hub_builder")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:parse_simpleapi_html.bzl", "parse_simpleapi_html")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:platform.bzl", _plat = "platform")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:pypi_cache.bzl", "pypi_cache")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:simpleapi_download.bzl", "simpleapi_download")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:whl_config_setting.bzl", "whl_config_setting")  # buildifier: disable=bzl-visibility
 load("//tests/pypi/extension:pip_parse.bzl", _parse = "pip_parse")
 load("//tests/support/mocks:mocks.bzl", "mocks")
 
 _tests = []
+
+_CONFLICT_CAUSE = (
+    "This usually happens with the uv `[tool.uv] conflicts` setting, which " +
+    "is not supported yet (see " +
+    "https://github.com/bazel-contrib/rules_python/issues/4644); until then " +
+    "use a separate lock file (project) and hub for each of the conflicting " +
+    "groups."
+)
 
 def _mock_mctx(os_name = "unittest", arch_name = "exotic", environ = {}, mock_files = None):
     return mocks.mctx(
@@ -44,6 +54,15 @@ simple==0.0.1 \
 def _default_whl_abi_tags(os, cpu, freethreaded):
     platform = "{}_{}{}".format(os, cpu, freethreaded)
     return default_platforms()[platform]["whl_abi_tags"]
+
+def _simpleapi_download(read_simpleapi):
+    """Return the real `simpleapi_download` with a mocked `read_simpleapi`."""
+    return lambda ctx, cache, **kwargs: simpleapi_download(
+        ctx,
+        cache = pypi_cache(),
+        read_simpleapi = read_simpleapi,
+        **kwargs
+    )
 
 def hub_builder(
         env,
@@ -95,8 +114,8 @@ def hub_builder(
         logger = repo_utils.logger(
             struct(
                 getenv = {
-                    REPO_DEBUG_ENV_VAR: "1",
-                    REPO_VERBOSITY_ENV_VAR: "TRACE" if debug else "FAIL",
+                    envvars.REPO_DEBUG: "1",
+                    envvars.REPO_DEBUG_VERBOSITY: "TRACE" if debug else "FAIL",
                 }.get,
             ),
             "unit-test",
@@ -113,6 +132,7 @@ def hub_builder(
                 whl_map = subjects.dict,
                 whl_libraries = subjects.dict,
                 extra_aliases = subjects.dict,
+                target_platforms = subjects.dict,
             ),
         ),
         pip_parse = builder.pip_parse,
@@ -155,7 +175,35 @@ def _test_simple(env):
     })
     pypi.extra_aliases().contains_exactly({})
 
+    # The hub is only configured for the host platform by default.
+    pypi.target_platforms().contains_exactly({
+        "3.15": ["osx_aarch64"],
+    })
+
 _tests.append(_test_simple)
+
+def _test_no_target_platforms(env):
+    builder = hub_builder(env)
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements.txt",
+            # No platform of the config matches.
+            target_platforms = ["linux_s390x"],
+        ),
+    )
+    pypi = builder.build()
+
+    # A Python version without platforms is omitted, because an empty list
+    # would match all of the platforms of the Python version.
+    pypi.target_platforms().contains_exactly({})
+
+_tests.append(_test_no_target_platforms)
 
 def _test_uv_lock_only(env):
     builder = hub_builder(env)
@@ -180,6 +228,192 @@ def _test_uv_lock_only(env):
     pypi.group_map().contains_exactly({})
 
 _tests.append(_test_uv_lock_only)
+
+def _conflicting_uv_lock_failures(env, packages):
+    """Run `hub_builder` on conflicting uv.lock packages and verify empty build.
+
+    Args:
+        env: {type}`struct` `rules_testing` test environment.
+        packages: {type}`list[dict]` package entries for the mock `uv.lock`.
+
+    Returns:
+        {type}`list[str]` failure messages emitted through the builder logger.
+    """
+    logs = {}
+
+    def _record_log(key, message):
+        logs.setdefault(key.strip(), []).append(message)
+
+    builder = hub_builder(
+        env,
+        log_printer = _record_log,
+    )
+    builder.pip_parse(
+        _mock_mctx(
+            os_name = "osx",
+            arch_name = "aarch64",
+            mock_files = {"uv.lock": json.encode({"package": packages})},
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = None,
+            uv_lock = "uv.lock",
+        ),
+    )
+
+    # A hub that failed does not create any repositories.
+    pypi = builder.build()
+    pypi.exposed_packages().contains_exactly([])
+    pypi.whl_map().contains_exactly({})
+    pypi.whl_libraries().contains_exactly({})
+
+    return logs.get("rules_python:unit-test FAIL:", [])
+
+def _test_uv_lock_conflicting_versions(env):
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "foo",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "0.0.1",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://files.pythonhosted.org/packages/foo-0.0.1-py3-none-any.whl",
+                }],
+            },
+            {
+                "name": "foo",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "0.0.2",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://files.pythonhosted.org/packages/foo-0.0.2-py3-none-any.whl",
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'foo' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'foo-0.0.1-py3-none-any.whl' and 'foo-0.0.2-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+
+_tests.append(_test_uv_lock_conflicting_versions)
+
+def _test_uv_lock_conflicting_sources(env):
+    # The same version from two indexes, e.g. a CPU-only build of a package.
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://files.pythonhosted.org/packages/torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl",
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://download.pytorch.org/whl/cpu/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'torch-2.10.0-cp315-cp315-macosx_11_0_arm64.whl' and " +
+        "'torch-2.10.0-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+
+_tests.append(_test_uv_lock_conflicting_sources)
+
+def _test_uv_lock_conflicting_same_filename(env):
+    # Identical wheel filenames from two indexes fall back to their URLs.
+    first_url = "https://files.pythonhosted.org/packages/torch-2.10.0-py3-none-any.whl"
+    second_url = "https://download.pytorch.org/whl/cpu/torch-2.10.0-py3-none-any.whl"
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": first_url,
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": second_url,
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): '" +
+        first_url +
+        "' and '" +
+        second_url +
+        "'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+
+_tests.append(_test_uv_lock_conflicting_same_filename)
+
+def _test_uv_lock_conflicting_same_filename_with_credentials(env):
+    # The URLs in the error must not leak the credentials.
+    failures = _conflicting_uv_lock_failures(
+        env,
+        [
+            {
+                "name": "torch",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadbeef",
+                    "url": "https://user:secret@pypi.example.org/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+            {
+                "name": "torch",
+                "source": {"registry": "https://download.pytorch.org/whl/cpu"},
+                "version": "2.10.0",
+                "wheels": [{
+                    "hash": "sha256:deadb11f",
+                    "url": "https://token@download.example.org/torch-2.10.0-py3-none-any.whl",
+                }],
+            },
+        ],
+    )
+    env.expect.that_collection(failures).contains_exactly([
+        "The lock file has more than one entry of 'torch' for Python 3.15 " +
+        "on the same platforms (cp315_osx_aarch64): " +
+        "'https://***@pypi.example.org/torch-2.10.0-py3-none-any.whl' and " +
+        "'https://***@download.example.org/torch-2.10.0-py3-none-any.whl'.\n" +
+        _CONFLICT_CAUSE,
+    ])
+    for failure in failures:
+        env.expect.that_bool("secret" in failure).equals(False)
+        env.expect.that_bool("token@" in failure).equals(False)
+
+_tests.append(_test_uv_lock_conflicting_same_filename_with_credentials)
 
 def _test_target_platforms_all(env):
     builder = hub_builder(env)
@@ -441,11 +675,7 @@ def _test_simple_extras_vs_no_extras_simpleapi(env):
 
     builder = hub_builder(
         env,
-        simpleapi_download_fn = lambda *args, **kwargs: simpleapi_download(
-            read_simpleapi = mockread_simpleapi,
-            *args,
-            **kwargs
-        ),
+        simpleapi_download_fn = _simpleapi_download(mockread_simpleapi),
     )
     builder.pip_parse(
         mocks.mctx(
@@ -533,11 +763,7 @@ def _test_simple_sha512_simpleapi(env):
 
     builder = hub_builder(
         env,
-        simpleapi_download_fn = lambda *args, **kwargs: simpleapi_download(
-            read_simpleapi = mockread_simpleapi,
-            *args,
-            **kwargs
-        ),
+        simpleapi_download_fn = _simpleapi_download(mockread_simpleapi),
     )
     builder.pip_parse(
         mocks.mctx(
@@ -751,6 +977,131 @@ simple==0.0.2 --hash=sha256:deadb00f
 
 _tests.append(_test_skip_python_version_without_host_interpreter)
 
+def _test_python_version_with_patch_version_host_interpreters(env):
+    # The toolchains can be pinned to patch versions that are not the default
+    # ones for the minor version. Then the minor version uses the interpreter
+    # of the newest of them instead of being skipped, and the markers are
+    # evaluated for its version, not for the default one.
+    builder = hub_builder(
+        env,
+        available_interpreters = {
+            # Another minor version sharing `python_3_15` without the trailing
+            # underscore is not used.
+            "python_3_150_1_host": "unit_test_interpreter_target_3_150_1",
+            # Before the newest one, so a first-match lookup does not pick it.
+            "python_3_15_0_host": "unit_test_interpreter_target_3_15_0",
+            "python_3_15_10_host": "unit_test_interpreter_target_3_15_10",
+            # After the newest one (and lexicographically greater), so neither
+            # last-match nor string comparison picks the newest patch.
+            "python_3_15_9_host": "unit_test_interpreter_target_3_15_9",
+            # A newer minor version is not used.
+            "python_3_16_1_host": "unit_test_interpreter_target_3_16_1",
+        },
+        minor_mapping = {
+            "3.15": "3.15.19",
+        },
+    )
+    builder.pip_parse(
+        mocks.mctx(
+            mock_files = {
+                "requirements_3_15.txt": """
+simple==0.0.1 ; python_full_version < "3.15.11" --hash=sha256:deadbeef
+""",
+            },
+            os_name = "linux",
+            arch_name = "amd64",
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            requirements_lock = "requirements_3_15.txt",
+        ),
+    )
+    pypi = builder.build()
+
+    pypi.whl_map().contains_exactly({
+        "simple": {
+            "pypi_315_simple": [
+                whl_config_setting(version = "3.15"),
+            ],
+        },
+    })
+    pypi.whl_libraries().contains_exactly({
+        "pypi_315_simple": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "python_interpreter_target": "unit_test_interpreter_target_3_15_10",
+            "requirement": "simple==0.0.1 --hash=sha256:deadbeef",
+        },
+    })
+
+_tests.append(_test_python_version_with_patch_version_host_interpreters)
+
+def _test_python_version_host_interpreter_lookup(env):
+    for python_version, available_interpreters, want in [
+        # The X.Y interpreter is preferred over pinned patches.
+        (
+            "3.15",
+            ["python_3_15_host", "python_3_15_10_host"],
+            "python_3_15_host",
+        ),
+        # The mapped default patch is preferred over newer pinned patches.
+        (
+            "3.15",
+            ["python_3_15_19_host", "python_3_15_20_host"],
+            "python_3_15_19_host",
+        ),
+        # Patch 0 is matched rather than skipped by the -1 initial sentinel.
+        (
+            "3.15",
+            ["python_3_15_0_host"],
+            "python_3_15_0_host",
+        ),
+        # An X.Y.Z version has no fallback to other patches.
+        (
+            "3.15.18",
+            ["python_3_15_10_host"],
+            None,
+        ),
+        # Pre-releases are not used.
+        (
+            "3.15",
+            ["python_3_15_0rc1_host"],
+            None,
+        ),
+    ]:
+        builder = hub_builder(
+            env,
+            available_interpreters = {
+                name: "target_" + name
+                for name in available_interpreters
+            },
+            minor_mapping = {"3.15": "3.15.19"},
+        )
+        builder.pip_parse(
+            mocks.mctx(
+                mock_files = {"requirements.txt": "simple==0.0.1"},
+                os_name = "linux",
+                arch_name = "amd64",
+            ),
+            _parse(
+                hub_name = "pypi",
+                python_version = python_version,
+                requirements_lock = "requirements.txt",
+            ),
+        )
+        want_libraries = {}
+        if want:
+            want_libraries["pypi_315_simple"] = {
+                "config_load": "@pypi//:config.bzl",
+                "dep_template": "@pypi//{name}:{target}",
+                "python_interpreter_target": "target_" + want,
+                "requirement": "simple==0.0.1",
+            }
+        builder.build().whl_libraries().contains_exactly(want_libraries)
+
+_tests.append(_test_python_version_host_interpreter_lookup)
+
 def _test_simple_with_markers(env):
     sub_tests = {
         ("osx", "aarch64"): "torch==2.4.1 --hash=sha256:deadbeef",
@@ -864,8 +1215,12 @@ def _test_torch_experimental_index_url(env):
                     # for intel Macs
                     ("osx", "x86_64"): ["macosx_*_x86_64"],
                     ("osx", "aarch64"): ["macosx_*_arm64"],
+                    # The Windows platforms should be ignored: the
+                    # `platform_machine` is `AMD64` or `ARM64` there, so the
+                    # requirement is `torch==2.4.1`, the same as with `pip` on
+                    # Windows, and it has no wheels for Windows.
                     ("windows", "x86_64"): ["win_amd64"],
-                    ("windows", "aarch64"): ["win_arm64"],  # this should be ignored
+                    ("windows", "aarch64"): ["win_arm64"],
                 }.items()
             },
         ),
@@ -873,11 +1228,7 @@ def _test_torch_experimental_index_url(env):
             "python_3_12_host": "unit_test_interpreter_target",
         },
         minor_mapping = {"3.12": "3.12.19"},
-        simpleapi_download_fn = lambda *args, **kwargs: simpleapi_download(
-            read_simpleapi = mockread_simpleapi,
-            *args,
-            **kwargs
-        ),
+        simpleapi_download_fn = _simpleapi_download(mockread_simpleapi),
     )
     builder.pip_parse(
         mocks.mctx(
@@ -945,12 +1296,6 @@ torch==2.4.1+cpu ; platform_machine == 'x86_64' \
                     version = "3.12",
                 ),
             ],
-            "pypi_312_torch_cp312_cp312_win_amd64_3a570e5c_windows_x86_64": [
-                whl_config_setting(
-                    target_platforms = ["cp312_windows_x86_64"],
-                    version = "3.12",
-                ),
-            ],
             "pypi_312_torch_cp312_none_macosx_11_0_arm64_72b484d5_osx_aarch64": [
                 whl_config_setting(
                     target_platforms = ["cp312_osx_aarch64"],
@@ -977,15 +1322,6 @@ torch==2.4.1+cpu ; platform_machine == 'x86_64' \
             "integrity": "sha256-NhCUMrEL1xY8mzDOiW88LMobhrl2X5VqFZTw/0MJHio=",
             "requirement": "torch==2.4.1",
             "urls": ["/whl/cpu/torch-2.4.1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"],
-        },
-        "pypi_312_torch_cp312_cp312_win_amd64_3a570e5c_windows_x86_64": {
-            "config_load": "@pypi//:config.bzl",
-            "dep_template": "@pypi//{name}:{target}",
-            "filename": "torch-2.4.1+cpu-cp312-cp312-win_amd64.whl",
-            "index_url": "https://torch.index/torch/",
-            "integrity": "sha256-OlcOXFU0Fc293+Z5IHMns6OAayHGreoU+6d2hNFhnpc=",
-            "requirement": "torch==2.4.1+cpu",
-            "urls": ["/whl/cpu/torch-2.4.1%2Bcpu-cp312-cp312-win_amd64.whl"],
         },
         "pypi_312_torch_cp312_none_macosx_11_0_arm64_72b484d5_osx_aarch64": {
             "config_load": "@pypi//:config.bzl",
@@ -1155,7 +1491,7 @@ simple==0.0.1 --hash=sha256:deadb00f
                 index_url_overrides = {},
                 netrc = None,
                 sources = {
-                    "simple": ["0.0.1"],
+                    "simple": {"0.0.1": ["sha256:deadb00f"]},
                 },
             ),
             "cache": {},
@@ -1554,10 +1890,12 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
                 index_url_overrides = {},
                 netrc = None,
                 sources = {
-                    "pip_fallback": ["0.0.1"],
-                    "plat_pkg": ["0.0.4"],
-                    "simple": ["0.0.1"],
-                    "some_other_pkg": ["0.0.1"],
+                    "pip_fallback": {"0.0.1": []},
+                    "plat_pkg": {"0.0.4": []},
+                    "simple": {
+                        "0.0.1": ["sha256:deadb00f", "sha256:deadbeef"],
+                    },
+                    "some_other_pkg": {"0.0.1": []},
                 },
             ),
             "cache": {},

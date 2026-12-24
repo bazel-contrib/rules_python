@@ -13,6 +13,7 @@ load(
     "PrecompileFlag",
     "PrecompileSourceRetentionFlag",
     "PyiDepsToRunfilesFlag",
+    "UnavailablePackageModeFlag",
     "ValidateTestMainFlag",
     "VenvsSitePackages",
     "VenvsUseDeclareSymlinkFlag",
@@ -114,6 +115,12 @@ rp_string_flag(
         ":_is_windows": BootstrapImplFlag.SYSTEM_PYTHON,
         "//conditions:default": "",
     }),
+    # Propagate the flag into exec configurations so that tools, e.g. a
+    # py_binary run by a genrule, use the same bootstrap as the target
+    # configuration. Bazel 10 resets Starlark flags in exec configurations
+    # unless they have universal scope
+    # (https://github.com/bazelbuild/bazel/issues/26909).
+    scope = "universal",
     values = sorted(BootstrapImplFlag.__members__.values()),
     # NOTE: Only public because it's an implicit dependency
     visibility = NOT_ACTUALLY_PUBLIC,
@@ -214,6 +221,22 @@ config_setting(
         ":venvs_site_packages": VenvsSitePackages.YES,
     },
     # NOTE: Only public because it is used in whl_library repos.
+    visibility = NOT_ACTUALLY_PUBLIC,
+)
+
+string_flag(
+    name = "unavailable_package_mode",
+    build_setting_default = UnavailablePackageModeFlag.INCOMPATIBLE,
+    values = UnavailablePackageModeFlag.flag_values(),
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "_is_unavailable_package_mode_fail_at_execution",
+    flag_values = {
+        ":unavailable_package_mode": UnavailablePackageModeFlag.FAIL_AT_EXECUTION,
+    },
+    # NOTE: Only public because it is used in pip hub repos.
     visibility = NOT_ACTUALLY_PUBLIC,
 )
 

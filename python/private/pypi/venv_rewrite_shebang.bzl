@@ -17,45 +17,25 @@ def _venv_rewrite_shebang_impl(ctx):
     out_file = ctx.actions.declare_file(out_name)
     in_file = ctx.file.src
 
-    action_args = ctx.actions.args()
     tool = get_shrubbery_tool(
         ctx,
         "venv_shebang_rewriter",
         ctx.attr._venv_shebang_rewriter,
     )
-    if tool.from_shrubbery_toolchain:
-        inputs = depset([in_file])
-        action_exe = tool.executable[DefaultInfo].files_to_run
-        action_toolchain = tool.toolchain
-        action_args.add_all(tool.prefix_args)
-    else:
-        rewriter_file = ctx.files._venv_shebang_rewriter[0]
-        inputs = depset([in_file, rewriter_file])
-        action_toolchain = None
-        if rewriter_file.path.endswith(".ps1"):
-            action_exe = "powershell.exe"
-            action_args.add_all([
-                "-ExecutionPolicy",
-                "Bypass",
-                "-NoProfile",
-                "-File",
-                rewriter_file,
-            ])
-        else:
-            action_exe = tool.executable[DefaultInfo].files_to_run
-
+    action_args = ctx.actions.args()
+    action_args.add_all(tool.prefix_args)
     action_args.add(in_file)
     action_args.add(out_file)
     action_args.add("windows" if is_windows else "unix")
 
     ctx.actions.run(
-        inputs = inputs,
+        inputs = [in_file],
         outputs = [out_file],
-        executable = action_exe,
+        executable = tool.executable[DefaultInfo].files_to_run,
         arguments = [action_args],
         mnemonic = "PyVenvRewriteBin",
         progress_message = "Rewriting venv bin script %{input}",
-        toolchain = action_toolchain,
+        toolchain = tool.toolchain,
     )
 
     symlink = VenvSymlinkEntry(
@@ -89,7 +69,7 @@ _builder.attrs.update({
     "version": attr.string(),
     "_venv_shebang_rewriter": attr.label(
         default = "//python/private/pypi:venv_shebang_rewriter",
-        allow_files = True,
+        executable = True,
         cfg = "exec",
     ),
 })

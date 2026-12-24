@@ -243,7 +243,7 @@ the `pyproject.toml` selects the optional dependencies of the project. The
 packages that are not part of the hub are ignored, so a single `pyproject.toml`
 can list tools that are missing from the lock file.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 
 (per-os-arch-requirements)=
@@ -318,6 +318,58 @@ calls and select which platforms they want to target via the
 )
 ```
 
+(unavailable-packages)=
+### Packages that are not available for a platform
+
+A package may have no wheel for the configuration that is being built:
+
+1. The hub is configured for the platform and Python version (see
+   {attr}`pip.parse.target_platforms`), but the package has no wheel there,
+   e.g. a Linux-only package when building for Windows. The targets of the
+   package and their dependents are then
+   [incompatible](https://bazel.build/extending/platforms#skipping-incompatible-targets):
+   wildcard patterns, such as `bazel build //...` and `bazel test //...`, skip
+   them, and an explicitly requested target fails with a dependency chain that
+   names the reason:
+
+   ```
+   ERROR: Target //foo:foo_test is incompatible and cannot be built, but was explicitly requested.
+   Dependency chain:
+       //foo:foo_test (...)
+       @@rules_python+pip+my_hub//numpy:pkg (...)
+       @@rules_python+pip+my_hub//numpy:_no_wheel_for_current_config (...)   <-- target platform (//:my_platform) didn't satisfy constraint @@rules_python+//python/private/pypi:wheel_available_for_current_config
+   ```
+2. The hub is not configured for the platform or Python version at all. This
+   is a configuration mistake and the analysis fails as before.
+
+:::{caution}
+Skipping is silent, so a missing wheel can cause tests to be skipped by
+accident. Use the `fail_at_execution` mode below to make it an error.
+:::
+
+To keep the targets of the first case analysable, e.g. for an aspect, set the
+{flag}`--unavailable_package_mode` flag to `fail_at_execution`. Then building
+the package, or a binary or a test that depends on it, fails with an error
+that lists the configurations that the package is available for.
+
+To see that list, build the error target of the package:
+
+```shell
+bazel build @my_hub//numpy:_no_wheel_for_current_config_error \
+    --platforms=//:my_platform
+```
+
+In `WORKSPACE`, only the Python versions of a `multi_pip_parse` hub that do not
+have the package make its targets incompatible, and only if the
+`default_version` is unset or does not have the package either; otherwise the
+package of the `default_version` is used. There is no per-platform handling.
+
+:::{versionchanged} 2.6.0
+The targets of a package without a wheel for a configured platform are
+incompatible instead of failing the analysis. Added the
+{flag}`--unavailable_package_mode` flag.
+:::
+
 ### Using `download_only` attribute
 
 Let's say you have two requirements files:
@@ -389,8 +441,17 @@ To customize the values used, you need to do two things:
 
 The keys and values should be compatible with the [PyPA dependency specifiers
 specification](https://packaging.python.org/en/latest/specifications/dependency-specifiers/).
-This is not strictly enforced, however, so you can return a subset of keys or
-additional keys, which become available during dependency evaluation.
+You can return a subset of the keys. The markers can only use the variables
+from the specification, so additional keys are not used.
+
+The `python_version`, `python_full_version` and `implementation_version` keys
+always come from the Python toolchain when it sets `interpreter_version_info`;
+the configured values are used only for toolchains without it.
+
+:::{versionchanged} 2.6.0
+The markers that use variables outside of the specification are now errors.
+The version keys of the Python toolchain now win over the configured ones.
+:::
 
 [metadata]: https://packaging.python.org/en/latest/specifications/core-metadata/
 
@@ -408,10 +469,16 @@ This provides the following benefits:
 * Allow using transitions and targeting free-threaded and musl platforms more easily.
 * Avoids `pip` for wheel fetching and results in much faster dependency fetching.
 
-Similar to [uv](https://docs.astral.sh/uv/configuration/indexes/), one can override the index that
-is used for a single package. By default, we first search in the indexes specified by
-`--extra-index-url`, then we fall back to the `--index-url` setting unless there are overrides
-specified via {attr}`pip.parse.experimental_index_url_overrides`.
+Similar to [uv](https://docs.astral.sh/uv/configuration/indexes/), one can
+override the index used for a single package. By default, indexes from
+`--extra-index-url` are searched in declared order before falling back to
+`--index-url`, unless overridden via
+{attr}`pip.parse.experimental_index_url_overrides`. When every requirement line
+for a package includes `--hash`, each hash is resolved from the first index
+that serves it, so an index listing the package without that file is skipped.
+For packages without hashes, lookup stops at the first index listing the
+package. Resolved locked-hash URLs and per-index package misses are cached as
+`MODULE.bazel.lock` facts so subsequent evaluations avoid index calls.
 
 When using this feature during the `pip` extension evaluation you will see the accessed indexes similar to below:
 ```console
@@ -436,6 +503,12 @@ that by parsing the `whl` filename based on [PEP600], [PEP656] standards. This
 allows the user to configure the behaviour by using the following publicly
 available flags:
 * {obj}`--@rules_python//python/config_settings:py_linux_libc` for selecting the Linux libc variant.
+
+:::{versionchanged} 2.6.0
+Packages with `--hash` on every requirement line now resolve each hash across
+configured indexes in declared order and cache locked-hash URLs in
+`MODULE.bazel.lock` facts.
+:::
 
 [bazel_downloader]: https://bazel.build/rules/lib/builtins/repository_ctx#download
 [pep600]: https://peps.python.org/pep-0600/

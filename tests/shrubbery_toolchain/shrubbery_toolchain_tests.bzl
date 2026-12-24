@@ -7,6 +7,7 @@ load("@rules_testing//lib:unit_test.bzl", "unit_test")
 load("@rules_testing//lib:util.bzl", rt_util = "util")
 load("//python:packaging.bzl", "py_wheel")
 load("//python:py_binary.bzl", "py_binary")
+load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private/toolchains:repo.bzl", "configure_tool_toolchains")  # buildifier: disable=bzl-visibility
 load("//python/private/toolchains:shrubbery_toolchain.bzl", "shrubbery_toolchain")  # buildifier: disable=bzl-visibility
 load("//python/zipapp:py_zipapp_binary.bzl", "py_zipapp_binary")
@@ -32,7 +33,6 @@ _PYTHON_EXE_ZIP_MAKER_SUFFIX = "tools/zipapp/exe_zip_maker_.py"
 _PYTHON_WHEELMAKER_SUFFIX = "tools/wheelmaker"
 _PYTHON_ZIP_MAIN_MAKER_SUFFIX = "tools/zipapp/zip_main_maker_.py"
 _PYTHON_ZIPPER_SUFFIX = "tools/zipapp/zipper_.py"
-_NEED_SHRUBBERY_FLAG = str(Label("//python/private/toolchains:need_shrubbery"))
 
 def _endswith_exe(suffix):
     return matching.custom(
@@ -71,7 +71,7 @@ def _test_py_zipapp_uses_toolchain_shrubbery(name):
         impl = _test_py_zipapp_uses_toolchain_shrubbery_impl,
         target = name + "_subject",
         config_settings = {
-            _NEED_SHRUBBERY_FLAG: "yes",
+            labels.NEED_SHRUBBERY: "yes",
         },
         attr_values = {"target_compatible_with": _ZIPAPP_COMPATIBLE_WITH},
     )
@@ -92,6 +92,25 @@ def _test_py_zipapp_uses_toolchain_shrubbery_impl(env, target):
 
 _tests.append(_test_py_zipapp_uses_toolchain_shrubbery)
 
+def _assert_exe_followed_by_subcommand(env, action, exe_suffix, subcommand):
+    argv = action.actual.argv
+    pairs = [
+        (argv[i], argv[i + 1])
+        for i in range(len(argv) - 1)
+    ]
+
+    def _matches_pair(pair):
+        exe, arg = pair
+        return (
+            exe.removesuffix(".exe").endswith(exe_suffix) and
+            arg == subcommand
+        )
+
+    desc = "<(endswith '{}[.exe]', '{}')>".format(exe_suffix, subcommand)
+    env.expect.that_collection(pairs).contains_predicate(
+        matching.custom(desc, _matches_pair),
+    )
+
 def _test_py_zipapp_flag_disabled_uses_python_fallbacks(name):
     _define_py_zipapp_subject(name)
     analysis_test(
@@ -99,23 +118,21 @@ def _test_py_zipapp_flag_disabled_uses_python_fallbacks(name):
         impl = _test_py_zipapp_flag_disabled_uses_python_fallbacks_impl,
         target = name + "_subject",
         config_settings = {
-            _NEED_SHRUBBERY_FLAG: "no",
+            labels.NEED_SHRUBBERY: "no",
         },
         attr_values = {"target_compatible_with": _ZIPAPP_COMPATIBLE_WITH},
     )
 
 def _test_py_zipapp_flag_disabled_uses_python_fallbacks_impl(env, target):
-    for mnemonic, py_suffix in [
+    for mnemonic, py_suffix, subcommand in [
         # keep-sorted start
-        ("PyZipAppCreateExecutableZip", _PYTHON_EXE_ZIP_MAKER_SUFFIX),
-        ("PyZipAppCreateMainPy", _PYTHON_ZIP_MAIN_MAKER_SUFFIX),
-        ("PyZipAppCreateZip", _PYTHON_ZIPPER_SUFFIX),
+        ("PyZipAppCreateExecutableZip", _PYTHON_EXE_ZIP_MAKER_SUFFIX, "exe_zip_maker"),
+        ("PyZipAppCreateMainPy", _PYTHON_ZIP_MAIN_MAKER_SUFFIX, "zip_main_maker"),
+        ("PyZipAppCreateZip", _PYTHON_ZIPPER_SUFFIX, "zipper"),
         # keep-sorted end
     ]:
         action = env.expect.that_target(target).action_named(mnemonic)
-        action.argv().contains_predicate(
-            matching.str_endswith(py_suffix),
-        )
+        _assert_exe_followed_by_subcommand(env, action, py_suffix, subcommand)
 
 _tests.append(_test_py_zipapp_flag_disabled_uses_python_fallbacks)
 
@@ -145,7 +162,7 @@ def _test_py_wheel_uses_toolchain_shrubbery(name):
         impl = _test_py_wheel_uses_toolchain_shrubbery_impl,
         target = name + "_subject",
         config_settings = {
-            _NEED_SHRUBBERY_FLAG: "yes",
+            labels.NEED_SHRUBBERY: "yes",
         },
         attr_values = {"target_compatible_with": SUPPORTS_BZLMOD},
     )
@@ -164,14 +181,19 @@ def _test_py_wheel_flag_disabled_uses_python_wheelmaker(name):
         impl = _test_py_wheel_flag_disabled_uses_python_wheelmaker_impl,
         target = name + "_subject",
         config_settings = {
-            _NEED_SHRUBBERY_FLAG: "no",
+            labels.NEED_SHRUBBERY: "no",
         },
         attr_values = {"target_compatible_with": SUPPORTS_BZLMOD},
     )
 
 def _test_py_wheel_flag_disabled_uses_python_wheelmaker_impl(env, target):
     action = env.expect.that_target(target).action_named("PyWheel")
-    action.argv().contains_predicate(_endswith_exe(_PYTHON_WHEELMAKER_SUFFIX))
+    _assert_exe_followed_by_subcommand(
+        env,
+        action,
+        _PYTHON_WHEELMAKER_SUFFIX,
+        "wheelmaker",
+    )
 
 _tests.append(_test_py_wheel_flag_disabled_uses_python_wheelmaker)
 

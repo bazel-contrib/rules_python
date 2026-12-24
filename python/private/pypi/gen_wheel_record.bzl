@@ -12,7 +12,6 @@ def _gen_wheel_record_impl(ctx):
         "wheel_record_rewriter",
         ctx.attr._wheel_record_rewriter,
     )
-    rewriter_file = None if tool.from_shrubbery_toolchain else ctx.files._wheel_record_rewriter[0]
     out_files = []
 
     for in_file in ctx.files.srcs:
@@ -34,26 +33,7 @@ def _gen_wheel_record_impl(ctx):
         out_files.append(out_file)
 
         action_args = ctx.actions.args()
-        if tool.from_shrubbery_toolchain:
-            inputs = depset([in_file])
-            action_exe = tool.executable[DefaultInfo].files_to_run
-            action_toolchain = tool.toolchain
-            action_args.add_all(tool.prefix_args)
-        else:
-            inputs = depset([in_file, rewriter_file])
-            action_toolchain = None
-            if rewriter_file.path.endswith(".ps1"):
-                action_exe = "powershell.exe"
-                action_args.add_all([
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-NoProfile",
-                    "-File",
-                    rewriter_file,
-                ])
-            else:
-                action_exe = tool.executable[DefaultInfo].files_to_run
-
+        action_args.add_all(tool.prefix_args)
         action_args.add(in_file)
         action_args.add(out_file)
         action_args.add("windows" if is_windows else "unix")
@@ -61,13 +41,13 @@ def _gen_wheel_record_impl(ctx):
         action_args.add_all(ctx.attr.rewritten_scripts)
 
         ctx.actions.run(
-            inputs = inputs,
+            inputs = [in_file],
             outputs = [out_file],
-            executable = action_exe,
+            executable = tool.executable[DefaultInfo].files_to_run,
             arguments = [action_args],
             mnemonic = "PyRewriteWheelRecord",
             progress_message = "Rewriting wheel RECORD %{output}",
-            toolchain = action_toolchain,
+            toolchain = tool.toolchain,
         )
 
     return [
@@ -88,7 +68,7 @@ gen_wheel_record = rule(
         ),
         "_wheel_record_rewriter": attr.label(
             default = "//python/private/pypi:wheel_record_rewriter",
-            allow_files = True,
+            executable = True,
             cfg = "exec",
         ),
     },

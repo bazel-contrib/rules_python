@@ -163,6 +163,11 @@ string_flag = rule(
     build_setting = config.string(flag = True),
     attrs = {
         "override": attr.string(),
+        # Read by Bazel, not the implementation, to decide whether the flag
+        # propagates into exec configurations. No default because Bazel only
+        # honors an explicitly set value
+        # (https://github.com/bazelbuild/bazel/issues/31806).
+        "scope": attr.string(),
         "values": attr.string_list(),
     },
 )
@@ -274,6 +279,18 @@ FreeThreadedFlag = enum(
     YES = "yes",
     # Do not use freethreaded python toolchain and wheels.
     NO = "no",
+)
+
+# Determines what happens with the targets of a PyPI package that has no wheel
+# for a configuration that its hub is configured for. The values are the same
+# as in rules_pycross.
+#
+# buildifier: disable=name-conventions
+UnavailablePackageModeFlag = FlagEnum(
+    # The targets are incompatible with the target platform.
+    INCOMPATIBLE = "incompatible",
+    # The targets are analysed, but building them fails.
+    FAIL_AT_EXECUTION = "fail_at_execution",
 )
 
 def _libc_flag_get_value(ctx):

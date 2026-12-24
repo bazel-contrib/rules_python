@@ -89,7 +89,9 @@ workflow `run:` blocks.
 ### PR Updates
 
 Once a PR is created, create new commits and merges. Don't use rebase or amend
-because it interferes with code review comments.
+because it interferes with code review comments. Commit message checks
+(Conventional Commits formatting and avoiding issue numbers in commits) apply
+only pre-PR; ignore branch commit history once a PR exists.
 
 ### PR descriptions
 
@@ -101,7 +103,8 @@ execution logs, or check checklists in the PR description.
 ### GitHub PR interaction and AI disclosure
 
 * **Run local checks before pushing:** Run `bazel test --config=fast-tests`
-  and `buildifier` locally before opening or updating a PR.
+  and `pre-commit` hooks (see `.agents/rules/testing.md`) locally before
+  opening or updating a PR.
 * **Post AI disclosure when creating a PR or posting comments:**
   * When initially creating a new PR, post a single comment right after
     creation so maintainers understand who/what they are interacting with:

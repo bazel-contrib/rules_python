@@ -1,18 +1,39 @@
 #!/usr/bin/env python3
 
 import argparse
+import http.client
 import os
+import pathlib
 import re
 import subprocess
 import sys
-import urllib.parse
 import urllib.request
+
+# Skill scripts run directly from the source tree, not through Bazel, so put
+# the shared `.agents/scripts` on the import path.
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[3] / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.append(_SCRIPTS_DIR)
+import agent_notify  # noqa: E402
+import buildkite_web  # noqa: E402
 
 _ANSI_ESCAPE = re.compile(
     r"\x1B(?:[_\]][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])"
 )
 _BUILDKITE_TIMESTAMP = re.compile(r"^_?bk;t=\d+\s*")
 _HTTP_5XX_DOWNLOAD_ERROR = re.compile(r"get returned 5\d\d\b", re.IGNORECASE)
+_JVM_CRASH_LOG = re.compile(r"\bhs_err_pid\d+\.log\b", re.IGNORECASE)
+# A shell that cannot run a command, e.g.
+# `/bin/bash: line 2: .buildkite/pipeline.py: No such file or directory`.
+_SHELL_MISSING_FILE = re.compile(
+    r"^(?:\S*/)?(?:ba|da|z)?sh: (?:line \d+: )?\S.*: No such file or directory$"
+)
+
+_BAZEL_SERVER_CRASH_ERRORS = (
+    # keep-sorted start
+    "server terminated abruptly",
+    # keep-sorted end
+)
 
 _HTTP_GATEWAY_ERRORS = (
     # keep-sorted start
@@ -37,7 +58,8 @@ _MODEXTWD_CLEANUP_ERRORS = (
 )
 
 _ERROR_KEYWORDS = (
-    _HTTP_GATEWAY_ERRORS
+    _BAZEL_SERVER_CRASH_ERRORS
+    + _HTTP_GATEWAY_ERRORS
     + _DNS_OR_GIT_MIRROR_ERRORS
     + _MODEXTWD_CLEANUP_ERRORS
     + (
@@ -74,6 +96,31 @@ _ERROR_KEYWORDS = (
 )
 
 
+def resolve_buildkite_job(build_id, job_id):
+    """Returns the Buildkite build and job UUID named by the arguments.
+
+    Args:
+        build_id: Buildkite build URL, `<org>/<pipeline>/<n>`, or a build
+            number of `buildkite_web.DEFAULT_PIPELINE`.
+        job_id: Job UUID, or a Buildkite job or job log URL.
+
+    Returns:
+        `(build, job_uuid)`, or None if the arguments name no Buildkite job.
+    """
+    parsed_job = buildkite_web.parse_url(job_id)
+    if parsed_job and parsed_job[1]:
+        return parsed_job
+    if buildkite_web.is_job_id(job_id):
+        try:
+            return buildkite_web.parse_spec(build_id), job_id
+        except ValueError:
+            return None
+    parsed_build = buildkite_web.parse_url(build_id)
+    if parsed_build and parsed_build[1]:
+        return parsed_build
+    return None
+
+
 def fetch_log(job_name, build_id, job_id, output_path):
     if (
         "readthedocs" in job_name.lower()
@@ -97,12 +144,24 @@ def fetch_log(job_name, build_id, job_id, output_path):
                     f"⚠️ Failed to download RTD log from {rtd_url}: {e}", file=sys.stderr
                 )
 
+    buildkite_job = resolve_buildkite_job(build_id, job_id)
+    if buildkite_job:
+        build, bk_job_id = buildkite_job
+        print(f"📥 Downloading the log of job {bk_job_id} of {build.web_url}...")
+        try:
+            buildkite_web.download_job_log(build, bk_job_id, output_path)
+            return True
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            print(f"⚠️ Failed to download the Buildkite log: {e}", file=sys.stderr)
+            with open(output_path, "w") as f:
+                f.write(f"Failed to download the log of job {bk_job_id}: {e}\n")
+            return False
+
+    log_url = ""
     if build_id.startswith("http"):
         log_url = build_id
     elif job_id.startswith("http"):
         log_url = job_id
-    else:
-        log_url = f"https://buildkite.com/organizations/bazel/pipelines/rules-python-python/builds/{build_id}/jobs/{job_id}/download.txt"
 
     # Check if this is a GitHub Actions job
     gh_repo_match = re.search(
@@ -157,12 +216,11 @@ def fetch_log(job_name, build_id, job_id, output_path):
                 file=sys.stderr,
             )
 
-    parsed_url = urllib.parse.urlsplit(log_url)
-    if not log_url.endswith("/download.txt") and parsed_url.netloc in (
-        "buildkite.com",
-        "www.buildkite.com",
-    ):
-        log_url = re.sub(r"/log$", "/download.txt", log_url)
+    if not log_url:
+        print(f"⚠️ No log URL for '{job_name}'.", file=sys.stderr)
+        with open(output_path, "w") as f:
+            f.write(f"No log URL for build '{build_id}' and job '{job_id}'.\n")
+        return False
 
     print(f"📥 Downloading CI failure log from {log_url}...")
     req = urllib.request.Request(log_url, headers={"User-Agent": "ci-analyzer"})
@@ -212,6 +270,35 @@ def _is_repo_download_flake(errors):
     return False
 
 
+def _is_bazel_server_crash_line(line):
+    """Returns whether a single log line indicates a Bazel server or JVM crash.
+
+    Args:
+        line: Single cleaned CI log line.
+
+    Returns:
+        True if the line reports abrupt server termination or a HotSpot
+        `hs_err_pid<pid>.log` crash artifact.
+    """
+    lower_line = line.lower()
+    if any(sub in lower_line for sub in _BAZEL_SERVER_CRASH_ERRORS):
+        return True
+    return bool(_JVM_CRASH_LOG.search(line))
+
+
+def _is_bazel_server_crash(errors):
+    """Returns whether error lines indicate an abrupt Bazel server or JVM crash.
+
+    Args:
+        errors: Sequence of extracted error log lines.
+
+    Returns:
+        True if any line reports an abrupt server termination or HotSpot
+        `hs_err_pid<pid>.log` crash artifact.
+    """
+    return any(_is_bazel_server_crash_line(err) for err in errors)
+
+
 def parse_log(log_path):
     if not os.path.exists(log_path):
         return [f"Log file not found at {log_path}"]
@@ -225,10 +312,19 @@ def parse_log(log_path):
         # Strip pre-stripped `_bk;t=` / `bk;t=` prefixes in addition to APC sequences.
         clean_line = _BUILDKITE_TIMESTAMP.sub("", clean_line)
         lower_line = clean_line.lower()
-        if clean_line and any(kw in lower_line for kw in _ERROR_KEYWORDS):
+        if not clean_line:
+            continue
+        matches_keyword = any(kw in lower_line for kw in _ERROR_KEYWORDS)
+        if (
+            matches_keyword
+            or _JVM_CRASH_LOG.search(clean_line)
+            or _SHELL_MISSING_FILE.match(clean_line)
+        ):
             errors.append(clean_line)
 
-    return errors[:30]
+    head = errors[:30]
+    tail_crashes = [e for e in errors[30:] if _is_bazel_server_crash_line(e)]
+    return head + tail_crashes
 
 
 def create_plan(job_name, log_path, errors):
@@ -307,6 +403,13 @@ def create_plan(job_name, log_path, errors):
             "`modextwd` module extension directory (`Permission denied`). "
             "This is an infrastructure flake, not a codebase bug."
         )
+    elif _is_bazel_server_crash(errors):
+        is_flake = True
+        flake_reason = (
+            "Transient Bazel server or JVM crash (`Server terminated abruptly` / "
+            "`hs_err_pid<pid>.log`). Check uploaded `jvm.out` and "
+            "`hs_err_pid*.log` server log artifacts if it recurs."
+        )
 
     classification = (
         "⚡ **Classification**: **Infrastructure / Flake Issue** (Not a codebase bug)"
@@ -346,7 +449,14 @@ def main():
     parser.add_argument("job_name", help="Name of the failed job")
     parser.add_argument("build_id", help="Buildkite Build ID, Build number, or Log URL")
     parser.add_argument("job_id", help="Buildkite Job ID or link")
-    parser.add_argument("conv_id", help="Conversation ID to report back to")
+    parser.add_argument(
+        "conv_id",
+        nargs="?",
+        help=(
+            "Antigravity conversation ID to notify via agentapi. Without it, "
+            "notifications go to stdout, one line each."
+        ),
+    )
     args = parser.parse_args()
 
     skill_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -367,9 +477,7 @@ def main():
     with open(plan_file, "w") as f:
         f.write(plan)
 
-    print(
-        f"📄 Plan generated at '{plan_file}'. Dispatching notification to conversation {args.conv_id}..."
-    )
+    print(f"📄 Plan generated at '{plan_file}'. Dispatching notification...")
 
     msg = (
         f"⚠️ Remote CI Job '{args.job_name}' Analysis Complete!\n\n"
@@ -377,17 +485,8 @@ def main():
         f"Raw CI Log Path: `{log_path}`"
     )
 
-    res = subprocess.run(
-        [
-            "agentapi",
-            "send-message",
-            "--title=CI Failure Analysis Plan",
-            args.conv_id,
-            msg,
-        ]
-    )
-    if res.returncode != 0:
-        print(f"❌ Failed to send agentapi message. Printing plan directly:\n{plan}")
+    if not agent_notify.send_message("CI Failure Analysis Plan", msg, args.conv_id):
+        print(f"ℹ️ Plan not sent via agentapi:\n{plan}")
 
 
 if __name__ == "__main__":

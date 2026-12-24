@@ -301,6 +301,19 @@
       border-color: rgba(88, 166, 255, 0.3);
     }
 
+    .banner-warn {
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      border-color: rgba(210, 153, 34, 0.35);
+    }
+
+    .banner-content {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
     .summary-strip {
       display: flex;
       flex-direction: column;
@@ -418,12 +431,57 @@
       font-size: 11px;
     }
 
+    .pr-actions-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 2px;
+    }
+
     .pr-actions {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      padding-top: 2px;
+    }
+
+    .review-instructions {
+      width: 100%;
+      min-width: 0;
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--surface-fg);
+      font: inherit;
+      font-size: 11.5px;
+      line-height: 1.35;
+      resize: vertical;
+      min-height: 36px;
+    }
+
+    .review-instructions:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: -1px;
+    }
+
+    .review-instructions:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .review-option-checkbox {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--fg-muted);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .review-option-checkbox input {
+      margin: 0;
     }
 
     .worktree-note {
@@ -462,7 +520,7 @@
       margin-bottom: 8px;
     }
 
-    .lookup-rerun-btn {
+    .lookup-actions {
       margin-top: 8px;
     }
 
@@ -543,6 +601,14 @@
       <div class="toolbar-actions">
         <span id="cache-note" class="cache-note"></span>
         <button id="filters-btn" type="button" class="subtle">Filters</button>
+        <button
+          id="restart-btn"
+          type="button"
+          class="subtle"
+          title="Terminate the server so the supervisor restarts it"
+        >
+          Restart
+        </button>
         <button id="refresh-btn" type="button" class="primary">↻ Refresh</button>
       </div>
     </header>
@@ -620,6 +686,18 @@
       </form>
       <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/state_store.py:pr_queue_config_fields) -->
     </section>
+
+    <div
+      id="refresh-status-banner"
+      class="banner banner-warn hidden"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="banner-content">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="refresh-status-text"></span>
+      </div>
+    </div>
 
     <div id="error-banner" class="banner banner-error hidden" role="alert">
       <span id="error-text"></span>
@@ -744,17 +822,61 @@
     }
   </script>
   <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/server.py:uptime_format) -->
+  <!-- LINT.IfChange(queue_retry_budget) -->
+  <script>
+    "use strict";
+
+    // Covers a single worst-case backend refresh (15s..45s escalated timeouts =
+    // 150s + 30s jittered backoff = 180s) plus 20s headroom. Note: concurrent
+    // refreshes from other clients serialize on `_refresh_lock`, and any
+    // shorter host-side `window.sidecar.fetch` timeout applies.
+    const QUEUE_FETCH_TIMEOUT_MS = 200000;
+  </script>
+  <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/fetch_pr_queue.py:queue_retry_budget) -->
+  <!-- LINT.IfChange(refresh_status_phases) -->
+  <script>
+    "use strict";
+
+    const REFRESH_PHASE_WAITING = "waiting";
+    const REFRESH_PHASE_RETRYING = "retrying";
+  </script>
+  <!-- LINT.ThenChange(//.agents/plugins/pr-queue/sidecars/pr_queue/server.py:refresh_status_phases) -->
+  <!-- LINT.IfChange(custom_instructions_max_chars) -->
+  <script>
+    "use strict";
+
+    // Cap reviewer-entered instructions at 4,000 characters to bound spawned
+    // review prompts and match server-side validation.
+    const CUSTOM_INSTRUCTIONS_MAX_CHARS = 4000;
+  </script>
+  <!-- LINT.ThenChange( -->
+  <!--   //.agents/plugins/pr-queue/sidecars/pr_queue/server.py:custom_instructions_max_chars -->
+  <!-- ) -->
 
   <script>
     (function () {
       "use strict";
 
+      // Poll every 750ms only while a queue request is in flight so fast cache
+      // hits and normal refreshes (<750ms) issue zero extra status calls while
+      // multi-second retries update within a second.
+      const REFRESH_STATUS_POLL_MS = 750;
+      // Tick the local countdown at 250ms (4 Hz) so `Retrying in Ns...` stays
+      // crisp without drifting near whole-second boundaries.
+      const REFRESH_COUNTDOWN_TICK_MS = 250;
+      // Bound each lightweight loopback status poll to 5s so a stalled probe
+      // never blocks subsequent status updates or outlives a retry wait.
+      const REFRESH_STATUS_TIMEOUT_MS = 5000;
+
       const state = {
         config: null,
         queue: null,
         loading: false,
+        restarting: false,
         launchingPr: null,
+        reviewOptions: {},
         lookupSeq: 0,
+        refreshRetryState: null,
         serverPid: 0,
         serverUptimeBaseSec: null,
         serverUptimeSyncedMs: 0,
@@ -767,6 +889,7 @@
         serverPill: document.getElementById("server-pill"),
         cacheNote: document.getElementById("cache-note"),
         filtersBtn: document.getElementById("filters-btn"),
+        restartBtn: document.getElementById("restart-btn"),
         refreshBtn: document.getElementById("refresh-btn"),
         lookupInput: document.getElementById("lookup-input"),
         lookupBtn: document.getElementById("lookup-btn"),
@@ -783,6 +906,8 @@
         cfgExclApproved: document.getElementById("cfg-excl-approved"),
         cfgExclAuthored: document.getElementById("cfg-excl-authored"),
         cfgExclDrafts: document.getElementById("cfg-excl-drafts"),
+        refreshStatusBanner: document.getElementById("refresh-status-banner"),
+        refreshStatusText: document.getElementById("refresh-status-text"),
         errorBanner: document.getElementById("error-banner"),
         errorText: document.getElementById("error-text"),
         errorDismissBtn: document.getElementById("error-dismiss-btn"),
@@ -800,7 +925,7 @@
 
       async function apiFetch(relPath, options = {}) {
         const cleanPath = relPath.replace(/^\//, "");
-        // Exceeds backend 3x30s gh retry budget plus jittered backoff (~92s).
+        // Exceeds default 15s/30s/45s gh retry budget plus jittered backoff (~92s).
         const timeoutMs = options.timeoutMs ?? 100000;
         const { timeoutMs: _ignored, ...fetchOpts } = options;
         const runner =
@@ -962,18 +1087,157 @@
         return `${datePart}, ${timePart}`;
       }
 
+      function reviewOptionKey(prNum, repo) {
+        const cleanRepo = String(
+          repo || state.queue?.repo || state.config?.repo || ""
+        )
+          .trim()
+          .toLowerCase();
+        return cleanRepo ? `${cleanRepo}#${prNum}` : `#${prNum}`;
+      }
+
+      function getReviewOptions(prNum, repo) {
+        return state.reviewOptions[reviewOptionKey(prNum, repo)] || {
+          autoFix: false,
+          approveAndMerge: false,
+          customInstructions: "",
+        };
+      }
+
+      function setReviewOption(prNum, key, checked, repo) {
+        if (!Number.isInteger(prNum) || prNum <= 0) return;
+        const optKey = reviewOptionKey(prNum, repo);
+        const value = Boolean(checked);
+        state.reviewOptions[optKey] = {
+          ...getReviewOptions(prNum, repo),
+          [key]: value,
+        };
+        const boxes = document.querySelectorAll(
+          "input[type='checkbox'][data-review-key][data-review-option]"
+        );
+        for (const box of boxes) {
+          if (
+            box.dataset.reviewKey === optKey &&
+            box.dataset.reviewOption === key &&
+            box.checked !== value
+          ) {
+            box.checked = value;
+          }
+        }
+      }
+
+      function setReviewInstructions(prNum, text, repo) {
+        if (!Number.isInteger(prNum) || prNum <= 0) return;
+        const optKey = reviewOptionKey(prNum, repo);
+        const value = String(text || "");
+        state.reviewOptions[optKey] = {
+          ...getReviewOptions(prNum, repo),
+          customInstructions: value,
+        };
+        const boxes = document.querySelectorAll(
+          "textarea[data-review-key][data-review-instructions]"
+        );
+        for (const box of boxes) {
+          if (box.dataset.reviewKey === optKey && box.value !== value) {
+            box.value = value;
+          }
+        }
+      }
+
+      function formatReviewModeSuffix(opts) {
+        const modes = [];
+        if (opts.autoFix) modes.push("auto fix");
+        if (opts.approveAndMerge) modes.push("approve and merge");
+        if (opts.customInstructions && opts.customInstructions.trim()) {
+          modes.push("custom instructions");
+        }
+        return modes.length ? ` (${modes.join(", ")})` : "";
+      }
+
+      function makeReviewInstructionsBox(prNum, disabled, repo) {
+        const textarea = document.createElement("textarea");
+        textarea.className = "review-instructions";
+        textarea.rows = 2;
+        textarea.maxLength = CUSTOM_INSTRUCTIONS_MAX_CHARS;
+        textarea.placeholder = "Additional review instructions (optional)...";
+        textarea.setAttribute(
+          "aria-label",
+          `Additional review instructions for PR #${prNum}`
+        );
+        textarea.dataset.reviewKey = reviewOptionKey(prNum, repo);
+        textarea.dataset.reviewInstructions = "1";
+        textarea.value = String(getReviewOptions(prNum, repo).customInstructions || "");
+        textarea.disabled = disabled;
+        textarea.addEventListener("input", () => {
+          setReviewInstructions(prNum, textarea.value, repo);
+        });
+        return textarea;
+      }
+
+      function makeReviewOptionCheckbox(prNum, key, labelText, disabled, repo) {
+        const label = document.createElement("label");
+        label.className = "review-option-checkbox";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.dataset.reviewKey = reviewOptionKey(prNum, repo);
+        input.dataset.reviewOption = key;
+        input.checked = Boolean(getReviewOptions(prNum, repo)[key]);
+        input.disabled = disabled;
+        input.addEventListener("change", () => {
+          setReviewOption(prNum, key, input.checked, repo);
+        });
+        const text = document.createElement("span");
+        text.textContent = labelText;
+        label.appendChild(input);
+        label.appendChild(text);
+        return label;
+      }
+
+      function appendReviewOptionCheckboxes(containerEl, prNum, disabled, repo) {
+        containerEl.appendChild(
+          makeReviewOptionCheckbox(prNum, "autoFix", "Auto fix", disabled, repo)
+        );
+        containerEl.appendChild(
+          makeReviewOptionCheckbox(
+            prNum,
+            "approveAndMerge",
+            "Approve and merge",
+            disabled,
+            repo
+          )
+        );
+      }
+
+      function makeReviewActionsGroup(
+        actionsRow,
+        prNum,
+        disabled,
+        repo,
+        extraClass = ""
+      ) {
+        const group = document.createElement("div");
+        group.className = extraClass
+          ? `pr-actions-group ${extraClass}`
+          : "pr-actions-group";
+        group.appendChild(actionsRow);
+        group.appendChild(makeReviewInstructionsBox(prNum, disabled, repo));
+        return group;
+      }
+
       function renderCardActions(pr, isStaleCard) {
         const actions = document.createElement("div");
         actions.className = "pr-actions";
         const prNum = asSafeInt(pr.number);
+        const repo = state.queue?.repo || state.config?.repo || "";
         const busy = state.launchingPr === prNum;
+        const controlsDisabled = busy || prNum <= 0;
         const chat = pr.triggered_chat;
 
         if (!(chat && chat.conversation_id)) {
           const reviewBtn = document.createElement("button");
           reviewBtn.type = "button";
           reviewBtn.className = isStaleCard ? "" : "primary";
-          reviewBtn.disabled = busy || prNum <= 0;
+          reviewBtn.disabled = controlsDisabled;
           let buttonText = "Review in Worktree ↗";
           if (busy) {
             buttonText = "Preparing Worktree...";
@@ -981,40 +1245,43 @@
             buttonText = "Review anyway ↗";
           }
           reviewBtn.textContent = buttonText;
-          reviewBtn.addEventListener("click", () => launchReview(prNum, false));
+          reviewBtn.addEventListener("click", () => launchReview(prNum, false, repo));
           actions.appendChild(reviewBtn);
-          return actions;
+          appendReviewOptionCheckboxes(actions, prNum, controlsDisabled, repo);
+        } else {
+          const openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "primary";
+          openBtn.textContent = "Open Review Chat ↗";
+          openBtn.addEventListener("click", () =>
+            openConversation(chat.conversation_id)
+          );
+          actions.appendChild(openBtn);
+
+          const rerunBtn = document.createElement("button");
+          rerunBtn.type = "button";
+          rerunBtn.disabled = controlsDisabled;
+          rerunBtn.textContent = busy ? "Launching..." : "Re-run";
+          rerunBtn.addEventListener("click", () => launchReview(prNum, true, repo));
+          actions.appendChild(rerunBtn);
+          appendReviewOptionCheckboxes(actions, prNum, controlsDisabled, repo);
+
+          if (chat.stale_commit) {
+            const staleTag = document.createElement("span");
+            staleTag.className = "pill pill-warn";
+            staleTag.textContent = "New commits since review";
+            actions.appendChild(staleTag);
+          }
+
+          if (chat.worktree_path) {
+            const wt = document.createElement("span");
+            wt.className = "worktree-note mono";
+            wt.textContent = chat.worktree_path;
+            wt.title = chat.worktree_path;
+            actions.appendChild(wt);
+          }
         }
-
-        const openBtn = document.createElement("button");
-        openBtn.type = "button";
-        openBtn.className = "primary";
-        openBtn.textContent = "Open Review Chat ↗";
-        openBtn.addEventListener("click", () => openConversation(chat.conversation_id));
-        actions.appendChild(openBtn);
-
-        const rerunBtn = document.createElement("button");
-        rerunBtn.type = "button";
-        rerunBtn.disabled = busy || prNum <= 0;
-        rerunBtn.textContent = busy ? "Launching..." : "Re-run";
-        rerunBtn.addEventListener("click", () => launchReview(prNum, true));
-        actions.appendChild(rerunBtn);
-
-        if (chat.stale_commit) {
-          const staleTag = document.createElement("span");
-          staleTag.className = "pill pill-warn";
-          staleTag.textContent = "New commits since review";
-          actions.appendChild(staleTag);
-        }
-
-        if (chat.worktree_path) {
-          const wt = document.createElement("span");
-          wt.className = "worktree-note mono";
-          wt.textContent = chat.worktree_path;
-          wt.title = chat.worktree_path;
-          actions.appendChild(wt);
-        }
-        return actions;
+        return makeReviewActionsGroup(actions, prNum, controlsDisabled, repo);
       }
 
       function prStateOrActionBadge(pr) {
@@ -1365,23 +1632,203 @@
         }
       }
 
+      function renderRefreshRetryStatus(refresh) {
+        const info = state.refreshRetryState;
+        const active =
+          state.loading &&
+          info &&
+          (info.phase === REFRESH_PHASE_WAITING ||
+            info.phase === REFRESH_PHASE_RETRYING);
+        if (!active) {
+          el.refreshStatusBanner.classList.add("hidden");
+          el.refreshStatusText.textContent = "";
+          if (state.loading) {
+            el.refreshBtn.textContent = refresh ? "Refreshing..." : "Loading...";
+          }
+          return;
+        }
+        const target = info.target || "PR queue";
+        const hasCounts = info.maxAttempts > 0 && info.attempt > 0;
+        let btnText = "Retrying...";
+        let bannerText = `Retrying ${target}...`;
+        if (info.phase === REFRESH_PHASE_WAITING) {
+          const remainingSec = Math.max(
+            0,
+            Math.ceil((info.retryUntilMs - Date.now()) / 1000)
+          );
+          const nextAttempt = hasCounts
+            ? Math.min(info.maxAttempts, info.attempt + 1)
+            : 0;
+          const nextLabel = hasCounts ? ` ${nextAttempt}/${info.maxAttempts}` : "";
+          const attemptLabel = hasCounts
+            ? `attempt ${info.attempt}/${info.maxAttempts}`
+            : "retry";
+          const detail = info.error ? `: ${info.error}` : "";
+          if (remainingSec > 0) {
+            btnText = `Retry${nextLabel} (${remainingSec}s)...`;
+            bannerText =
+              `Fetching ${target} failed (${attemptLabel}${detail}). ` +
+              `Retrying in ${remainingSec}s...`;
+          } else {
+            btnText = `Retrying${nextLabel}...`;
+            bannerText = hasCounts
+              ? `Retrying ${target} (attempt ${nextAttempt}/${info.maxAttempts})...`
+              : `Retrying ${target}...`;
+          }
+        } else if (hasCounts) {
+          btnText = `Retrying ${info.attempt}/${info.maxAttempts}...`;
+          bannerText =
+            `Retrying ${target} (attempt ${info.attempt}/${info.maxAttempts})...`;
+        }
+        el.refreshBtn.textContent = btnText;
+        el.refreshStatusText.textContent = bannerText;
+        el.refreshStatusBanner.classList.remove("hidden");
+      }
+
+      function startRefreshStatusPolling(refresh) {
+        let stopped = false;
+        let pollTimer = null;
+        let tickTimer = null;
+
+        const syncCountdownTimer = () => {
+          const info = state.refreshRetryState;
+          const shouldTick =
+            !stopped &&
+            info &&
+            info.phase === REFRESH_PHASE_WAITING &&
+            info.retryUntilMs > Date.now();
+          if (shouldTick && tickTimer === null) {
+            tickTimer = setTimeout(() => {
+              tickTimer = null;
+              if (stopped) return;
+              renderRefreshRetryStatus(refresh);
+              syncCountdownTimer();
+            }, REFRESH_COUNTDOWN_TICK_MS);
+          } else if (!shouldTick && tickTimer !== null) {
+            clearTimeout(tickTimer);
+            tickTimer = null;
+          }
+        };
+
+        const scheduleNext = () => {
+          if (stopped) return;
+          pollTimer = setTimeout(pollOnce, REFRESH_STATUS_POLL_MS);
+        };
+
+        const pollOnce = async () => {
+          pollTimer = null;
+          if (stopped) return;
+          let status = null;
+          try {
+            status = await apiFetch("api/queue/status", {
+              timeoutMs: REFRESH_STATUS_TIMEOUT_MS,
+            });
+          } catch (err) {
+            // Keep polling; the main queue request surfaces fatal failures.
+            console.debug("Refresh status poll failed:", err);
+            scheduleNext();
+            return;
+          }
+          if (stopped) return;
+          if (
+            status.in_progress &&
+            (status.phase === REFRESH_PHASE_WAITING ||
+              status.phase === REFRESH_PHASE_RETRYING)
+          ) {
+            const retryInSec =
+              typeof status.retry_in_seconds === "number" &&
+              status.retry_in_seconds > 0
+                ? status.retry_in_seconds
+                : 0;
+            state.refreshRetryState = {
+              phase: status.phase,
+              attempt: asSafeInt(status.attempt),
+              maxAttempts: asSafeInt(status.max_attempts),
+              target: typeof status.target === "string" ? status.target : "",
+              error: typeof status.error === "string" ? status.error : "",
+              retryUntilMs: Date.now() + retryInSec * 1000,
+            };
+          } else {
+            state.refreshRetryState = null;
+          }
+          renderRefreshRetryStatus(refresh);
+          syncCountdownTimer();
+          scheduleNext();
+        };
+
+        // Delay the first poll so fast cache hits and quick refreshes send zero extra calls.
+        scheduleNext();
+        return () => {
+          stopped = true;
+          if (pollTimer !== null) {
+            clearTimeout(pollTimer);
+            pollTimer = null;
+          }
+          if (tickTimer !== null) {
+            clearTimeout(tickTimer);
+            tickTimer = null;
+          }
+        };
+      }
+
       async function loadQueue(refresh) {
         if (state.loading) return;
         state.loading = true;
+        state.refreshRetryState = null;
         el.refreshBtn.disabled = true;
-        el.refreshBtn.textContent = refresh ? "Refreshing..." : "Loading...";
+        renderRefreshRetryStatus(refresh);
         if (refresh) {
           showError("");
         }
+        const stopPolling = startRefreshStatusPolling(refresh);
         try {
-          const data = await apiFetch(`api/queue?refresh=${refresh ? "1" : "0"}`);
+          const data = await apiFetch(`api/queue?refresh=${refresh ? "1" : "0"}`, {
+            timeoutMs: QUEUE_FETCH_TIMEOUT_MS,
+          });
           renderQueue(data);
         } catch (err) {
           showError(err.message);
         } finally {
+          stopPolling();
           state.loading = false;
-          el.refreshBtn.disabled = false;
+          state.refreshRetryState = null;
+          renderRefreshRetryStatus(refresh);
+          el.refreshBtn.disabled = state.restarting;
           el.refreshBtn.textContent = "↻ Refresh";
+        }
+      }
+
+      async function restartServer() {
+        if (state.restarting) return;
+        const previousPid = state.serverPid;
+        state.restarting = true;
+        el.restartBtn.disabled = true;
+        el.restartBtn.textContent = "Restarting...";
+        el.refreshBtn.disabled = true;
+        showError("");
+        showStatus("Stopping server for restart...");
+        try {
+          const res = await apiFetch("api/restart", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+            // Restart only returns a short loopback JSON ack before exiting.
+            timeoutMs: 10000,
+          });
+          const pid = asSafeInt(res.server_pid) || previousPid;
+          showStatus(
+            pid > 0
+              ? `Server (PID ${pid}) is terminating for restart. Click Refresh once it is back.`
+              : "Server is terminating for restart. Click Refresh once it is back."
+          );
+        } catch (err) {
+          showStatus("");
+          showError(`Failed to restart server: ${err.message}`);
+        } finally {
+          state.restarting = false;
+          el.restartBtn.disabled = false;
+          el.restartBtn.textContent = "Restart";
+          el.refreshBtn.disabled = state.loading;
         }
       }
 
@@ -1410,15 +1857,34 @@
           btn.dataset.hasExisting = "1";
           btn.textContent = `Re-run Review PR #${prNum} in Worktree ↗`;
         }
-        btn.disabled = state.launchingPr !== null;
+        const disabled = state.launchingPr !== null;
+        btn.disabled = disabled;
+        const controls = el.lookupPanel.querySelectorAll(
+          ".lookup-actions input[type='checkbox'], " +
+            ".lookup-actions textarea.review-instructions"
+        );
+        for (const control of controls) {
+          control.disabled = disabled;
+        }
       }
 
-      async function launchReview(prNumber, force) {
+      async function launchReview(prNumber, force, repo) {
         if (!Number.isInteger(prNumber) || prNumber <= 0) return;
         if (state.launchingPr !== null) return;
+        const opts = getReviewOptions(prNumber, repo);
+        const autoFix = Boolean(opts.autoFix);
+        const approveAndMerge = Boolean(opts.approveAndMerge);
+        const customInstructions = String(opts.customInstructions || "").trim();
+        const modeSuffix = formatReviewModeSuffix({
+          autoFix,
+          approveAndMerge,
+          customInstructions,
+        });
         state.launchingPr = prNumber;
         showError("");
-        showStatus(`Creating worktree & launching /review-code for PR #${prNumber}...`);
+        showStatus(
+          `Creating worktree & launching /review-code for PR #${prNumber}${modeSuffix}...`
+        );
         if (state.queue) renderQueue(state.queue);
         syncLookupLaunchButton();
         try {
@@ -1429,17 +1895,26 @@
             body: JSON.stringify({
               pr_number: prNumber,
               force: Boolean(force),
+              auto_fix: autoFix,
+              approve_and_merge: approveAndMerge,
+              custom_instructions: customInstructions,
               source_conversation_id: sourceConversationId,
             }),
             // Covers worst-case sequential retries: two 3x60s git fetches (~364s),
             // uncached gh user+view lookups (~94s), local git (30s), and LS RPCs (~65s).
             timeoutMs: 560000,
           });
-          showStatus(
-            res.reused
-              ? `Opened existing review chat for PR #${prNumber}.`
-              : `Started review chat for PR #${prNumber} in ${res.worktree_path}`
-          );
+          let statusMsg =
+            `Started review chat for PR #${prNumber}${modeSuffix} ` +
+            `in ${res.worktree_path}`;
+          if (res.reused && modeSuffix) {
+            statusMsg =
+              `Opened existing review chat for PR #${prNumber}; review options` +
+              `${modeSuffix} were not applied (use Re-run for a fresh chat).`;
+          } else if (res.reused) {
+            statusMsg = `Opened existing review chat for PR #${prNumber}.`;
+          }
+          showStatus(statusMsg);
           if (state.queue) {
             state.queue = {
               ...state.queue,
@@ -1649,19 +2124,37 @@
 
           const hasExisting =
             convs.length > 0 || Boolean(res.pr?.triggered_chat?.conversation_id);
+          const controlsDisabled = state.launchingPr !== null;
           const newBtn = document.createElement("button");
           newBtn.type = "button";
           newBtn.className = "lookup-rerun-btn";
           newBtn.dataset.prNumber = String(prNum);
           newBtn.dataset.hasExisting = hasExisting ? "1" : "0";
-          newBtn.disabled = state.launchingPr !== null;
+          newBtn.disabled = controlsDisabled;
           newBtn.textContent = hasExisting
             ? `Re-run Review PR #${prNum} in Worktree ↗`
             : `Review PR #${prNum} in Worktree ↗`;
           newBtn.addEventListener("click", () =>
-            launchReview(prNum, newBtn.dataset.hasExisting === "1")
+            launchReview(prNum, newBtn.dataset.hasExisting === "1", repoLabel)
           );
-          el.lookupPanel.appendChild(newBtn);
+          const actionsRow = document.createElement("div");
+          actionsRow.className = "pr-actions";
+          actionsRow.appendChild(newBtn);
+          appendReviewOptionCheckboxes(
+            actionsRow,
+            prNum,
+            controlsDisabled,
+            repoLabel
+          );
+          el.lookupPanel.appendChild(
+            makeReviewActionsGroup(
+              actionsRow,
+              prNum,
+              controlsDisabled,
+              repoLabel,
+              "lookup-actions"
+            )
+          );
         } catch (err) {
           if (seq !== state.lookupSeq) return;
           el.lookupPanel.classList.add("hidden");
@@ -1709,6 +2202,7 @@
         }
       });
 
+      el.restartBtn.addEventListener("click", restartServer);
       el.refreshBtn.addEventListener("click", () => loadQueue(true));
       el.lookupBtn.addEventListener("click", runLookup);
       el.lookupInput.addEventListener("keydown", (evt) => {

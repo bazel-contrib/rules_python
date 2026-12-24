@@ -942,7 +942,7 @@ py_test(
 (directive-python-resolve-pytest-plugins)=
 ## `python_resolve_pytest_plugins`
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 {gh-pr}`4207`
 :::
 

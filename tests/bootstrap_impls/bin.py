@@ -16,18 +16,23 @@ import os
 import signal
 import sys
 
+# LINT.IfChange(wait_for_signal)
 if sys.argv[1:] in (["handled"], ["unhandled"]):
-    if sys.argv[1:] == ["handled"]:
-
-        def handle(signum, _frame):
-            print(f"received:{signum}", flush=True)
-
-        signal.signal(signal.SIGTERM, handle)
+    handle_signal = sys.argv[1:] == ["handled"]
+    if handle_signal:
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 
     print(f"file: {__file__}", flush=True)
     print(f"ready:{os.getpid()}", flush=True)
-    signal.pause()
+    if handle_signal:
+        # Receive SIGTERM synchronously so it cannot interrupt print()
+        # re-entrantly or arrive before signal.pause() blocks.
+        signum = signal.sigwait({signal.SIGTERM})
+        print(f"received:{signum}", flush=True)
+    else:
+        signal.pause()
     raise SystemExit(0)
+# LINT.ThenChange(//tests/py_zipapp/main.py:wait_for_signal)
 
 print("Hello")
 print(

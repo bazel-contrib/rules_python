@@ -328,7 +328,7 @@ The exact variable names expanded is an unstable API and is subject to change.
 The API will become more stable when the Python rules are moved out of Bazel
 itself.
 
-See @bazel_tools//tools/python:python_bootstrap_template.txt for more variables.
+See {obj}`PyRuntimeInfo.bootstrap_template` for more variables.
 """,
             ),
             "coverage_tool": attr.label(
@@ -373,16 +373,17 @@ can be either of:
   interpreters are either self-contained single-file executables or any
   supporting files are specified in `files`.
 * An executable target. The target's executable will be the interpreter binary.
-  Any other default outputs (`target.files`) and plain files runfiles
-  (`runfiles.files`) will be automatically included as if specified in the
-  `files` attribute.
-
-  NOTE: the runfiles of the target may not yet be properly respected/propagated
-  to consumers of the toolchain/interpreter, see
-  bazel-contrib/rules_python/issues/1612
+  Its default outputs are included as if specified in the `files` attribute.
+  Its default runfiles are merged into the runfiles of Python binaries and
+  tests that use this runtime.
 
 For a platform runtime (i.e. `interpreter_path` being set) this attribute must
 not be set.
+
+:::{versionchanged} 2.6.0
+The Bazel runfiles of Python binaries and tests now preserve the interpreter
+target's symlinks.
+:::
 """,
             ),
             "interpreter_path": attr.string(doc = """

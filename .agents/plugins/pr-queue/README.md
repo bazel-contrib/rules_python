@@ -1,7 +1,8 @@
 # PR Queue Plugin
 
-Side panel UI (`sidecar://pr-queue/pr_queue/`) showing pending GitHub pull
-requests with buttons to launch manual code reviews in isolated Git worktrees.
+Plugin UI (accessible from the left sidebar or the auxiliary side pane via
+`sidecar://pr-queue/pr_queue/`) showing pending GitHub pull requests with
+buttons to launch manual code reviews in isolated Git worktrees.
 
 ## Behavior
 
@@ -12,12 +13,21 @@ requests with buttons to launch manual code reviews in isolated Git worktrees.
   (using GitHub PR stack metadata, base/head branch chains, and dependency
   references in PR descriptions), sorting each box by the most recently modified
   PR within it.
-- Fetches on demand without automatic reviews or background polling.
+- Fetches on demand without automatic reviews or background polling. Transient
+  queue fetch timeouts and network errors retry with jittered exponential
+  backoff, surfacing live retry attempt status in the panel while refreshing.
+- Clicking `Restart` in the header terminates the server cleanly so the IDE
+  supervisor restarts it; click `Refresh` once it is back.
 - Looking up a number shows live PR details (or detects asynchronously if a
   missing number is an issue), matching review chats, and launch actions.
 - Clicking a PR review button creates or updates a dedicated Git worktree at the
   PR head commit and starts a new conversation running
-  `.agents/skills/review-code/SKILL.md`.
+  `.agents/skills/review-code/SKILL.md`. Optional unchecked-by-default
+  checkboxes next to the button enable auto-fix mode (fixing and pushing found
+  issues) and approve-and-merge mode (approving the PR and running
+  `.agents/skills/merge-pr/SKILL.md` once no open issues remain), and an
+  optional text box below the button appends custom review instructions to the
+  launched prompt.
 
 ## Requirements
 

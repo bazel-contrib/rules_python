@@ -23,12 +23,11 @@ load("//python/private:common_labels.bzl", "labels")
 load(":env_marker_info.bzl", "EnvMarkerInfo")
 load(
     ":pep508_env.bzl",
-    "create_env",
-    "os_name_select_map",
+    "os_select_map",
+    "platform_env",
     "platform_machine_select_map",
-    "platform_system_select_map",
-    "sys_platform_select_map",
 )
+load(":prepared_env_marker.bzl", "prepared_env_marker")
 
 def define_pypi_internal_flags(name):
     """define internal PyPI flags used in PyPI hub repository by pkg_aliases.
@@ -39,13 +38,16 @@ def define_pypi_internal_flags(name):
     _default_env_marker_config(
         name = "_pip_env_marker_default_config",
     )
+    prepared_env_marker(
+        name = "_pip_env_marker_prepared",
+        tags = ["manual"],
+    )
 
 def _default_env_marker_config(**kwargs):
     _env_marker_config(
-        os_name = select(os_name_select_map),
-        sys_platform = select(sys_platform_select_map),
-        platform_machine = select(platform_machine_select_map),
-        platform_system = select(platform_system_select_map),
+        os = select(os_select_map),
+        # The values are the names of the CPUs.
+        cpu = select(platform_machine_select_map),
         platform_release = select({
             "@platforms//os:osx": "USE_OSX_VERSION_FLAG",
             "//conditions:default": "",
@@ -54,10 +56,9 @@ def _default_env_marker_config(**kwargs):
     )
 
 def _env_marker_config_impl(ctx):
-    env = create_env()
-    env["os_name"] = ctx.attr.os_name
-    env["sys_platform"] = ctx.attr.sys_platform
-    env["platform_machine"] = ctx.attr.platform_machine
+    # NOTE: `platform_machine` depends on both the OS and the CPU, e.g. it is
+    # `AMD64` on Windows and `x86_64` on Linux for the same CPU.
+    env = platform_env(os = ctx.attr.os, cpu = ctx.attr.cpu)
 
     # NOTE: Platform release for Android will be Android version:
     # https://peps.python.org/pep-0738/#platform
@@ -67,20 +68,17 @@ def _env_marker_config_impl(ctx):
     if platform_release == "USE_OSX_VERSION_FLAG":
         platform_release = _get_flag(ctx.attr._pip_whl_osx_version_flag)
     env["platform_release"] = platform_release
-    env["platform_system"] = ctx.attr.platform_system
 
     # NOTE: We intentionally do not call set_missing_env_defaults() here because
-    # `env_marker_setting()` computes missing values using the toolchain.
+    # `prepared_env_marker()` computes missing values using the toolchain.
     return [EnvMarkerInfo(env = env)]
 
 _env_marker_config = rule(
     implementation = _env_marker_config_impl,
     attrs = {
-        "os_name": attr.string(),
-        "platform_machine": attr.string(),
+        "cpu": attr.string(doc = "The `@platforms//cpu` name."),
+        "os": attr.string(doc = "The `@platforms//os` name."),
         "platform_release": attr.string(),
-        "platform_system": attr.string(),
-        "sys_platform": attr.string(),
         "_pip_whl_osx_version_flag": attr.label(
             default = labels.PIP_WHL_OSX_VERSION,
             providers = [[BuildSettingInfo], [config_common.FeatureFlagInfo]],

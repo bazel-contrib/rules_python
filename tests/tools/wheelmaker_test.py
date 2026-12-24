@@ -1,6 +1,8 @@
 import io
+import tempfile
 import unittest
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import tools.wheelmaker as wheelmaker
 
@@ -201,6 +203,74 @@ class GetNewRequirementLineTest(unittest.TestCase):
             result,
             "Requires-Dist: somepkg @ https://example.com/somepkg-1.0-py3-none-any.whl ; (sys_platform == \"linux\") and extra == 'cuda'",
         )
+
+
+class StampedVersionTest(unittest.TestCase):
+    def test_version_is_normalized_after_stamping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            volatile = Path(tmp) / "volatile-status.txt"
+            volatile.write_text("BUILD_TIMESTAMP 123456\n")
+            stable = Path(tmp) / "stable-status.txt"
+            stable.write_text("BUILD_USER Alice\n")
+
+            version = wheelmaker.resolve_argument_stamp(
+                "v01.0-DEV_{BUILD_TIMESTAMP}+Ubuntu_{BUILD_USER}",
+                volatile,
+                stable,
+            )
+
+        maker = wheelmaker.WheelMaker(
+            name="mydist",
+            version=version,
+            build_tag=None,
+            python_tag="py3",
+            abi="none",
+            platform="any",
+            compress=True,
+        )
+
+        self.assertEqual(
+            maker.wheelname(),
+            "mydist-1.0.dev123456+ubuntu.alice-py3-none-any.whl",
+        )
+
+
+class SubcommandValidationTest(unittest.TestCase):
+    def test_subcommand_validation(self) -> None:
+        with self.assertRaises(SystemExit) as cm:
+            wheelmaker.main([])
+        self.assertEqual(cm.exception.code, 1)
+
+        with self.assertRaises(SystemExit) as cm:
+            wheelmaker.main(["wrong_subcommand"])
+        self.assertEqual(cm.exception.code, 1)
+
+        for help_arg in ("-h", "--help", "help"):
+            with self.assertRaises(SystemExit) as cm:
+                wheelmaker.main([help_arg])
+            self.assertEqual(cm.exception.code, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            metadata = tmp_dir / "METADATA"
+            metadata.write_text("Metadata-Version: 2.1\nName: mydist\nVersion: 1.0.0\n")
+            input_list = tmp_dir / "inputs.txt"
+            input_list.write_text("")
+            name_file = tmp_dir / "name.txt"
+            out_whl = tmp_dir / "out.whl"
+            wheelmaker.main(
+                [
+                    "wheelmaker",
+                    "--name=mydist",
+                    "--version=1.0.0",
+                    f"--out={out_whl}",
+                    f"--name_file={name_file}",
+                    f"--metadata_file={metadata}",
+                    f"--input_file_list={input_list}",
+                ]
+            )
+            self.assertTrue(out_whl.is_file())
+            self.assertEqual(name_file.read_text(), "mydist-1.0.0-py3-none-any.whl")
 
 
 if __name__ == "__main__":

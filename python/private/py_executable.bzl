@@ -20,6 +20,12 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("//python/private/toolchains:shrubbery_toolchain.bzl", "get_shrubbery_tool")
+load(
+    "//python/private/zipapp:zipper_manifest.bzl",
+    "map_zip_empty_filenames",
+    "map_zip_runfiles",
+    "zipper_is_symlink",
+)
 load(":attr_builders.bzl", "attrb")
 load(
     ":attributes.bzl",
@@ -71,8 +77,12 @@ load(":reexports.bzl", "BuiltinPyInfo", "BuiltinPyRuntimeInfo")
 load(":rule_builders.bzl", "ruleb")
 load(":sentinel_impl.bzl", "SentinelInfo")
 load(
+    ":stamp_impl.bzl",
+    "StampSettingInfo",
+    _is_stamping_enabled_for_attr = "is_stamping_enabled",
+)
+load(
     ":toolchain_types.bzl",
-    "CC_TOOLCHAIN_TYPE",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
     "LAUNCHER_MAKER_TOOLCHAIN_TYPE",
     "SHRUBBERY_TOOLCHAIN_TYPE",
@@ -93,21 +103,6 @@ _LABEL_SETTINGS = [
     labels.DEBUGGER,
     # keep-sorted end
 ]
-
-def _build_data_stamp_transition_impl(settings, attr):
-    # stamp = 1 reads the real version file even in --nostamp builds. stamp = 0
-    # never reads it, and stamp = -1 follows --stamp, so both keep the config.
-    if attr.stamp == 1:
-        return {"//command_line_option:stamp": True}
-    return {"//command_line_option:stamp": settings["//command_line_option:stamp"]}
-
-# Applies the `stamp` attribute to the build data inputs only. Transitioning
-# the whole executable would rebuild its deps in a separate configuration.
-_build_data_stamp_transition = transition(
-    implementation = _build_data_stamp_transition_impl,
-    inputs = ["//command_line_option:stamp"],
-    outputs = ["//command_line_option:stamp"],
-)
 
 # Non-Google-specific attributes for executables
 # These attributes are for rules that accept Python sources.
@@ -244,11 +239,6 @@ accepting arbitrary Python versions.
             default = labels.BOOTSTRAP_IMPL,
             providers = [BuildSettingInfo],
         ),
-        "_build_data_writer": lambda: attrb.Label(
-            default = "//python/private:build_data_writer",
-            allow_files = True,
-            cfg = "exec",
-        ),
         "_coverage_flag": lambda: attrb.Label(
             default = "//python/private:coverage_if_target_config",
             providers = [PyInfo],
@@ -271,14 +261,17 @@ accepting arbitrary Python versions.
         "_python_version_flag": lambda: attrb.Label(
             default = labels.PYTHON_VERSION,
         ),
-        "_uncachable_version_file": lambda: attrb.Label(
-            default = "//python/private:uncachable_version_file",
-            allow_files = True,
-            cfg = _build_data_stamp_transition,
+        "_stamp_flag": lambda: attrb.Label(
+            default = "//python/private:stamp",
+            providers = [StampSettingInfo],
         ),
         "_venvs_use_declare_symlink_flag": lambda: attrb.Label(
             default = labels.VENVS_USE_DECLARE_SYMLINK,
             providers = [BuildSettingInfo],
+        ),
+        "_zipapp_zipper": lambda: attrb.Label(
+            cfg = "exec",
+            default = "//tools/zipapp:zipper",
         ),
         "_zipper": lambda: attrb.Label(
             cfg = "exec",
@@ -397,7 +390,7 @@ def _create_executable(
             imports = imports,
             runtime_details = runtime_details,
             venv = venv,
-            build_data_file = runfiles_details.build_data_file,
+            build_data = runfiles_details.build_data,
         )
         venv_runfiles = ctx.runfiles(venv.files_without_interpreter).merge(venv.lib_runfiles)
         extra_runfiles = ctx.runfiles([stage2_bootstrap]).merge(venv_runfiles)
@@ -415,6 +408,7 @@ def _create_executable(
         _create_stage1_bootstrap(
             ctx,
             output = zip_main,
+            coverage = coverage,
             main_py = main_py,
             imports = imports,
             is_for_zip = True,
@@ -497,6 +491,7 @@ WARNING: Target: {}
         _create_executable_zip_file(
             ctx,
             output = executable,
+            coverage = coverage,
             zip_file = zip_file,
             stage2_bootstrap = stage2_bootstrap,
             runtime_details = runtime_details,
@@ -506,6 +501,7 @@ WARNING: Target: {}
         _create_stage1_bootstrap(
             ctx,
             output = bootstrap_output,
+            coverage = coverage,
             stage2_bootstrap = stage2_bootstrap,
             runtime_details = runtime_details,
             is_for_zip = False,
@@ -998,7 +994,7 @@ def _create_stage2_bootstrap(
         main_py,
         imports,
         runtime_details,
-        build_data_file,
+        build_data,
         venv):
     output = ctx.actions.declare_file(
         # Prepend with underscore to prevent pytest from trying to
@@ -1025,11 +1021,24 @@ def _create_stage2_bootstrap(
         map_each = _map_coverage_rcfile,
     )
 
+    build_data_path = runfiles_root_path(
+        ctx,
+        build_data.build_data_file.short_path,
+    )
+    stable_status_path = _status_file_runfiles_path(
+        ctx,
+        build_data.stable_status_file,
+    )
+    volatile_status_path = _status_file_runfiles_path(
+        ctx,
+        build_data.volatile_status_file,
+    )
+
     ctx.actions.expand_template(
         template = template,
         output = output,
         substitutions = {
-            "%build_data_file%": runfiles_root_path(ctx, build_data_file.short_path),
+            "%build_data_file%": build_data_path,
             "%coverage_instrumented%": str(int(ctx.configuration.coverage_enabled and ctx.coverage_instrumented())),
             "%coverage_tool%": _get_coverage_tool_runfiles_path(
                 ctx,
@@ -1040,9 +1049,11 @@ def _create_stage2_bootstrap(
             "%imports%": ":".join(imports.to_list()),
             "%main%": main_py_path,
             "%main_module%": ctx.attr.main_module,
+            "%stable_status_file%": stable_status_path,
             "%target%": str(ctx.label),
             "%venv_rel_site_packages%": venv.venv_site_packages,
             "%venv_root%": venv.venv_root,
+            "%volatile_status_file%": volatile_status_path,
             "%workspace_name%": ctx.workspace_name,
         },
         computed_substitutions = computed_subs,
@@ -1054,6 +1065,7 @@ def _create_stage1_bootstrap(
         ctx,
         *,
         output,
+        coverage,
         main_py = None,
         stage2_bootstrap = None,
         imports = None,
@@ -1111,9 +1123,21 @@ def _create_stage1_bootstrap(
     elif not ctx.files.srcs:
         fail("mandatory 'srcs' files have not been provided")
     else:
+        # Legacy runtimes use Bazel's bootstrap template, which can only run
+        # the runtime's coverage_tool and can't load coverage from a dep.
+        if coverage.dep:
+            fail((
+                "{}: the --coverage flag ({}) isn't supported with legacy " +
+                "Python runtimes that lack stage2_bootstrap_template. Use a " +
+                "rules_python toolchain, or unset the flag."
+            ).format(ctx.label, labels.COVERAGE))
         subs["%shebang%"] = runtime.stub_shebang
         template = runtime.bootstrap_template
-        subs["%coverage_tool%"] = _get_coverage_tool_runfiles_path(ctx, runtime)
+        subs["%coverage_tool%"] = _get_coverage_tool_runfiles_path(
+            ctx,
+            runtime,
+            coverage = coverage,
+        )
         subs["%import_all%"] = ("True" if read_possibly_native_flag(ctx, "python_import_all_repositories") else "False")
         subs["%imports%"] = ":".join(imports.to_list())
         subs["%main%"] = runfiles_root_path(ctx, main_py.short_path)
@@ -1131,6 +1155,78 @@ def _map_runtime_venv_symlink(entry):
 
 def _create_zip_file(ctx, *, output, zip_main, runfiles):
     """Create a Python zipapp (zip with __main__.py entry point)."""
+    zipper = get_shrubbery_tool(ctx, "zipper", ctx.attr._zipapp_zipper)
+    if not zipper.from_shrubbery_toolchain:
+        exec_tools_toolchain = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN_TYPE]
+        if exec_tools_toolchain == None or exec_tools_toolchain.exec_tools.exec_runtime == None:
+            # Bazel's zipper doesn't need an exec runtime, but fails on
+            # declared symlinks in the runfiles, such as the venv interpreter
+            # of a py_binary.
+            _create_zip_file_with_bazel_zipper(
+                ctx,
+                output = output,
+                zip_main = zip_main,
+                runfiles = runfiles,
+            )
+            return
+
+    manifest = ctx.actions.args()
+    manifest.use_param_file("%s", use_always = True)
+    manifest.set_param_file_format("multiline")
+
+    manifest.add(zip_main.path, format = "regular|0|__main__.py|%s")
+
+    # The zipper stores declared symlinks, such as the venv interpreter of a
+    # py_binary, as symlinks. It keeps the first entry for a path, so files
+    # come before the empty files that they may replace.
+    manifest.add_all(runfiles.files, map_each = map_zip_runfiles)
+    manifest.add_all(
+        # NOTE: Accessing runfiles.empty_filenames implicitly flattens the runfiles.
+        # Smuggle a lambda in via a list to defer that flattening.
+        [lambda: runfiles.empty_filenames],
+        map_each = map_zip_empty_filenames,
+        allow_closure = True,
+    )
+    manifest.add("rf-empty|" + _INIT_PY)
+
+    inputs = [zip_main]
+    zip_repo_mapping_manifest = maybe_create_repo_mapping(
+        ctx = ctx,
+        runfiles = runfiles,
+    )
+    if zip_repo_mapping_manifest:
+        manifest.add(
+            zip_repo_mapping_manifest.path,
+            format = "rf-root-symlink|0|_repo_mapping|%s",
+        )
+        inputs.append(zip_repo_mapping_manifest)
+
+    zipper_args = ctx.actions.args()
+    zipper_args.add(output)
+    zipper_args.add(ctx.workspace_name, format = "--workspace-name=%s")
+    zipper_args.add(
+        str(int(_py_builtins.get_legacy_external_runfiles(ctx))),
+        format = "--legacy-external-runfiles=%s",
+    )
+    zipper_args.add("--compression=6")
+    zipper_args.add("--runfiles-dir=" + _ZIP_RUNFILES_DIRECTORY_NAME)
+    zipper_args.add(
+        "\\" if is_windows_platform(ctx) else "/",
+        format = "--target-platform-pathsep=%s",
+    )
+
+    actions_run(
+        ctx,
+        executable = zipper.executable,
+        toolchain = zipper.toolchain,
+        arguments = zipper.prefix_args + [manifest, zipper_args],
+        inputs = depset(inputs, transitive = [runfiles.files]),
+        outputs = [output],
+        mnemonic = "PythonZipper",
+        progress_message = "Building Python zip: %{label}",
+    )
+
+def _create_zip_file_with_bazel_zipper(ctx, *, output, zip_main, runfiles):
     workspace_name = ctx.workspace_name
     legacy_external_runfiles = _py_builtins.get_legacy_external_runfiles(ctx)
 
@@ -1160,7 +1256,23 @@ def _create_zip_file(ctx, *, output, zip_main, runfiles):
         allow_closure = True,
     )
 
+    label = ctx.label
+
     def map_zip_runfiles(file):
+        # Bazel's zipper reads through symlinks, so it can't store declared
+        # (relative) symlinks such as the venv interpreter of a py_binary in
+        # the runfiles. Fail with a clear message instead of a missing file
+        # error. This runs when the zip is built, not during analysis, so
+        # targets that don't build their zip are unaffected.
+        if zipper_is_symlink(file) == "1":
+            fail((
+                "Building the Python zip of {label} requires the exec tools " +
+                "toolchain with an exec runtime, because the runfiles " +
+                "contain the symlink {path}, which Bazel's zipper can't " +
+                "store. Register a `py_exec_tools_toolchain` (rules_python " +
+                "registers one with its toolchains unless " +
+                "--@rules_python//python/config_settings:exec_tools_toolchain=disabled)."
+            ).format(label = label, path = file.short_path))
         return (
             # NOTE: Use "+" for performance
             _get_zip_runfiles_path_legacy(file.short_path, workspace_name, legacy_external_runfiles) +
@@ -1222,6 +1334,7 @@ def _create_executable_zip_file(
         ctx,
         *,
         output,
+        coverage,
         zip_file,
         stage2_bootstrap,
         runtime_details,
@@ -1234,6 +1347,7 @@ def _create_executable_zip_file(
         _create_stage1_bootstrap(
             ctx,
             output = prelude,
+            coverage = coverage,
             stage2_bootstrap = stage2_bootstrap,
             runtime_details = runtime_details,
             is_for_zip = True,
@@ -1269,7 +1383,6 @@ def _get_cc_details_for_binary(ctx, extra_deps):
         cc_info_for_self_link = cc_info,
         cc_info_with_extra_link_time_libraries = None,
         extra_runfiles = ctx.runfiles(),
-        # Though the rules require the CcToolchain, it isn't actually used.
         cc_toolchain = None,
         feature_config = None,
     )
@@ -1443,7 +1556,7 @@ def py_executable_base_impl(ctx, *, semantics, is_test, inherited_environment = 
     _add_provider_py_executable_info(
         providers,
         app_runfiles = exec_result.app_runfiles,
-        build_data_file = runfiles_details.build_data_file,
+        build_data_file = runfiles_details.build_data.build_data_file,
         interpreter_args = ctx.attr.interpreter_args,
         interpreter_path = runtime_details.executable_interpreter_path,
         main_py = main_py,
@@ -1539,7 +1652,10 @@ def _maybe_add_test_main_validation(ctx, main_py, output_groups):
         output_groups["_validation"] = depset([validation_output])
 
 def _get_build_info(ctx, cc_toolchain):
-    build_info_files = py_internal.cc_toolchain_build_info_files(cc_toolchain)
+    if hasattr(py_internal, "cc_toolchain_build_info_files"):
+        build_info_files = py_internal.cc_toolchain_build_info_files(cc_toolchain)
+    else:
+        build_info_files = cc_toolchain._build_info_files
     if cc_helper.is_stamping_enabled(ctx):
         # Makes the target depend on BUILD_INFO_KEY, which helps to discover stamped targets
         # See b/326620485 for more details.
@@ -1589,12 +1705,23 @@ def _get_runtime_details(ctx, *, include_coverage_tool = True):
     if not flag_interpreter_path.startswith("python") and not paths.is_absolute(flag_interpreter_path):
         fail("'python_path' must be an absolute path or a name to be resolved from the system PATH (e.g., 'python', 'python3').")
 
-    effective_runtime = _maybe_get_runtime_from_ctx(ctx)
+    toolchain = ctx.toolchains[TOOLCHAIN_TYPE]
+    effective_runtime = _get_runtime_from_toolchain(toolchain)
     runtime_files = get_runtime_files(
         ctx,
         effective_runtime,
         include_coverage_tool = include_coverage_tool,
     )
+    runtime_runfiles = ctx.runfiles(transitive_files = runtime_files)
+
+    # Toolchains built without py_runtime_pair may omit this private field.
+    if (
+        hasattr(toolchain, "_py3_runtime_runfiles") and
+        toolchain._py3_runtime_runfiles != None
+    ):
+        runtime_runfiles = runtime_runfiles.merge(
+            toolchain._py3_runtime_runfiles,
+        )
 
     executable_interpreter_path = _get_interpreter_path(
         ctx,
@@ -1611,9 +1738,9 @@ def _get_runtime_details(ctx, *, include_coverage_tool = True):
         # means the interpreter should be within `runtime_files`)
         executable_interpreter_path = executable_interpreter_path,
         # runfiles: Additional runfiles specific to the runtime that should
-        # be included. For in-build runtimes, this shold include the interpreter
+        # be included. For in-build runtimes, this should include the interpreter
         # and any supporting files.
-        runfiles = ctx.runfiles(transitive_files = runtime_files),
+        runfiles = runtime_runfiles,
     )
 
 def get_runtime_files(ctx, runtime, *, include_coverage_tool = True):
@@ -1642,13 +1769,8 @@ def get_runtime_files(ctx, runtime, *, include_coverage_tool = True):
             transitive.append(runtime.coverage_files)
     return depset(direct = direct, transitive = transitive)
 
-def _maybe_get_runtime_from_ctx(ctx):
-    """Finds the PyRuntimeInfo from the toolchain or attribute, if available.
-
-    Returns:
-        A PyRuntimeInfo provider.
-    """
-    toolchain = ctx.toolchains[TOOLCHAIN_TYPE]
+def _get_runtime_from_toolchain(toolchain):
+    """Returns the validated Python 3 runtime from the selected toolchain."""
 
     if not hasattr(toolchain, "py3_runtime"):
         fail("Python toolchain field 'py3_runtime' is missing")
@@ -1702,8 +1824,7 @@ def _get_base_runfiles_for_binary(
         * data_runfiles: The data runfiles
         * runfiles_without_exe: The default runfiles, but without the executable
           or files specific to the original program/executable.
-        * build_data_file: A file with build stamp information if stamping is
-          enabled, otherwise None.
+        * build_data: struct returned by `_write_build_data`.
         * app_runfiles: Runfiles for user-space dependencies (doesn't
           include the runtime or build data files)
     """
@@ -1765,8 +1886,8 @@ WARNING: Target {} is using implicit __init__.py creation.
     runfiles_without_exe = builders.RunfilesBuilder()
     runfiles_without_exe.add(app_runfiles)
     runfiles_without_exe.add(runtime_runfiles)
-    build_data_file = _write_build_data(ctx)
-    runfiles_without_exe.add(build_data_file)
+    build_data = _write_build_data(ctx)
+    runfiles_without_exe.add(build_data.files)
 
     runfiles_without_exe = runfiles_without_exe.build(ctx)
 
@@ -1779,118 +1900,66 @@ WARNING: Target {} is using implicit __init__.py creation.
     # 3. binary (default/data runfiles): (2) + main executable
     return struct(
         app_runfiles = app_runfiles,
-        build_data_file = build_data_file,
+        build_data = build_data,
         data_runfiles = runfiles_with_exe,
         default_runfiles = runfiles_with_exe,
         runfiles_without_exe = runfiles_without_exe,
     )
 
 def _write_build_data(ctx):
-    build_data_name = ctx.label.name + ".build_data.txt"
+    """Writes the build data file and collects the workspace status files.
 
-    if not is_stamping_enabled(ctx):
-        # Without stamping there are no volatile inputs, so the content is known
-        # at analysis time. Write it directly. This skips a spawn per executable.
-        # It also skips the constant metadata output below, which never reports
-        # as up to date.
-        build_data = ctx.actions.declare_file(build_data_name)
+    Args:
+        ctx: The rule ctx.
 
-        ctx.actions.write(
-            output = build_data,
-            content = ctx.actions.args()
-                .set_param_file_format("multiline")
-                .add(str(ctx.label), format = "TARGET %s")
-                .add("STAMPED FALSE"),
-        )
+    Returns:
+        struct with attributes:
+        * build_data_file: File; the `TARGET` and `STAMPED` lines of the build
+          data.
+        * volatile_status_file: File | None; `ctx.version_file` if stamping is
+          enabled, otherwise None.
+        * stable_status_file: File | None; `ctx.info_file` if stamping is
+          enabled, otherwise None.
+        * files: list[File]; the files above that exist, to add to the
+          runfiles.
+    """
+    stamped = is_stamping_enabled(ctx)
+    build_data_file = ctx.actions.declare_file(ctx.label.name + ".build_data.txt")
+    ctx.actions.write(
+        output = build_data_file,
+        content = ctx.actions.args()
+            .set_param_file_format("multiline")
+            .add(str(ctx.label), format = "TARGET %s")
+            .add("STAMPED TRUE" if stamped else "STAMPED FALSE"),
+    )
+    volatile_status_file = None
+    stable_status_file = None
+    files = [build_data_file]
+    if stamped:
+        # The workspace status files are read at runtime, so the executable
+        # always sees the values of the latest build. Bazel ignores changes to
+        # `ctx.version_file` when checking whether actions are up to date, so
+        # volatile keys never invalidate the executable or its consumers.
+        # Changes to `ctx.info_file` invalidate them like any other runfile.
+        volatile_status_file = ctx.version_file
+        stable_status_file = ctx.info_file
+        files = [build_data_file, volatile_status_file, stable_status_file]
 
-        return build_data
-
-    info_file = ctx.info_file
-    version_file = ctx.files._uncachable_version_file[0]
-
-    inputs = builders.DepsetBuilder()
-    inputs.add(info_file)
-    inputs.add(version_file)
-
-    # A "constant metadata" file is basically a special file that doesn't
-    # support change detection logic and reports that it is unchanged. i.e., it
-    # behaves like ctx.version_file and is ignored when computing "what inputs
-    # changed" (see https://bazel.build/docs/user-manual#workspace-status).
-    #
-    # We do this so that consumers of the final build data file don't have
-    # to transitively rebuild everything -- the `uncachable_version_file` file
-    # isn't cachable, which causes the build data action to always re-run.
-    #
-    # While this technically means a binary could have stale build info,
-    # it ends up not mattering in practice because the volatile information
-    # doesn't meaningfully effect other outputs.
-    #
-    # This is also done for performance and Make It work reasons:
-    #   * Passing the transitive dependencies into the action requires passing
-    #     the runfiles, but actions don't directly accept runfiles. While
-    #     flattening the depsets can be deferred, accessing the
-    #     `runfiles.empty_filenames` attribute will will invoke the empty
-    #     file supplier a second time, which is too much of a memory and CPU
-    #     performance hit.
-    #   * Some targets specify a directory in `data`, which is unsound, but
-    #     mostly works. Google's RBE, unfortunately, rejects it.
-    #   * A binary's transitive closure may be so large that it exceeds
-    #     Google RBE limits for action inputs.
-    #
-    # The cost is that this action never reports as up to date. Constant
-    # metadata cannot be restored from the action cache, so ActionCacheChecker
-    # stats the output instead. That stat fails when outputs are not downloaded,
-    # and the action re-runs. The trade is worth it here, because the inputs do
-    # really change every build.
-    build_data = _py_builtins.declare_constant_metadata_file(
-        ctx = ctx,
-        name = build_data_name,
-        root = ctx.bin_dir,
+    return struct(
+        # File: the `TARGET` and `STAMPED` lines of the build data.
+        build_data_file = build_data_file,
+        # File | None: `ctx.version_file` if stamping is enabled.
+        volatile_status_file = volatile_status_file,
+        # File | None: `ctx.info_file` if stamping is enabled.
+        stable_status_file = stable_status_file,
+        # list[File]: the files above that exist, to add to the runfiles.
+        files = files,
     )
 
-    action_args = ctx.actions.args()
-    writer = get_shrubbery_tool(
-        ctx,
-        "build_data_writer",
-        ctx.attr._build_data_writer,
-    )
-    action_exe = writer.executable[DefaultInfo].files_to_run
-    action_args.add_all(writer.prefix_args)
-    if not writer.from_shrubbery_toolchain:
-        writer_file = ctx.files._build_data_writer[0]
-        if writer_file.path.endswith(".ps1"):
-            # powershell.exe is used for broader compatibility
-            # It is installed by default on most Windows versions
-            action_exe = "powershell.exe"
-            action_args.add_all([
-                # Bypass execution policy is needed because,
-                # by default, Windows blocks ps1 scripts.
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                writer_file,
-            ])
-            inputs.add(writer_file)
-
-    ctx.actions.run(
-        executable = action_exe,
-        arguments = [action_args],
-        env = {
-            "INFO_FILE": info_file.path,
-            "OUTPUT": build_data.path,
-            # Include this so it's explicit, otherwise, one has to detect
-            # this by looking for the absense of info_file keys.
-            "STAMPED": "TRUE",
-            "TARGET": str(ctx.label),
-            "VERSION_FILE": version_file.path,
-        },
-        inputs = inputs.build(),
-        outputs = [build_data],
-        mnemonic = "PyWriteBuildData",
-        progress_message = "Reticulating %{label} build data",
-        toolchain = writer.toolchain,
-    )
-    return build_data
+def _status_file_runfiles_path(ctx, status_file):
+    if not status_file:
+        return ""
+    return runfiles_root_path(ctx, status_file.short_path)
 
 def _get_native_deps_details(ctx, *, semantics, cc_details, is_test):
     if not semantics.should_build_native_deps_dso(ctx):
@@ -1923,7 +1992,7 @@ def _get_native_deps_details(ctx, *, semantics, cc_details, is_test):
 
     # The regular cc_common.link API can't be used because several
     # args are private-use only; see # private comments
-    py_internal.link(
+    getattr(py_internal, "link", cc_common.link)(
         name = ctx.label.name,
         actions = ctx.actions,
         linking_contexts = [cc_info.linking_context],
@@ -1942,6 +2011,11 @@ def _get_native_deps_details(ctx, *, semantics, cc_details, is_test):
         runfiles = ctx.runfiles(files = [dso]),
     )
 
+def _linkstamp_file(linkstamp):
+    if hasattr(py_internal, "linkstamp_file"):
+        return py_internal.linkstamp_file(linkstamp)
+    return linkstamp.file()
+
 def _create_shared_native_deps_dso(
         ctx,
         *,
@@ -1951,7 +2025,7 @@ def _create_shared_native_deps_dso(
         requested_features,
         cc_toolchain):
     linkstamps = [
-        py_internal.linkstamp_file(linkstamp)
+        _linkstamp_file(linkstamp)
         for linker_input in cc_info.linking_context.linker_inputs.to_list()
         for linkstamp in linker_input.linkstamps
     ]
@@ -2089,17 +2163,7 @@ def is_stamping_enabled(ctx):
     if _is_tool_config(ctx):
         return False
 
-    stamp = ctx.attr.stamp
-    if stamp == 1:
-        return True
-    elif stamp == 0:
-        return False
-    elif stamp == -1:
-        # NOTE: ctx.configuration.stamp_binaries() exposes this, but that's
-        # a private API. To workaround, it'd been eposed via py_internal.
-        return py_internal.stamp_binaries(ctx)
-    else:
-        fail("Unsupported `stamp` value: {}".format(stamp))
+    return _is_stamping_enabled_for_attr(ctx.attr)
 
 def _is_tool_config(ctx):
     # NOTE: The is_tool_configuration() function is only usable by builtins.
@@ -2416,7 +2480,6 @@ def create_executable_rule_builder(implementation, **kwargs):
         toolchains = [
             ruleb.ToolchainType(TOOLCHAIN_TYPE),
             ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = False),
-            ruleb.ToolchainType(CC_TOOLCHAIN_TYPE, mandatory = False),
             ruleb.ToolchainType(SHRUBBERY_TOOLCHAIN_TYPE, mandatory = False),
         ] + ([ruleb.ToolchainType(LAUNCHER_MAKER_TOOLCHAIN_TYPE)] if rp_config.bazel_9_or_later else []),
         cfg = dict(

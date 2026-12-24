@@ -45,16 +45,53 @@ _PR_LIST_JSON_FIELDS = (
 )
 PR_JSON_FIELDS = f"{_PR_LIST_JSON_FIELDS},statusCheckRollup"
 
-# Allow enough time for large PR lists over slower networks.
+# LINT.IfChange(queue_retry_budget)
+# Base timeout for PR lists; retries escalate linearly from 0.5x to 1.5x
+# (e.g. 15s, 22s, 30s, 38s, 45s across 5 attempts = 150s total).
 _GH_LIST_TIMEOUT_SECONDS = 30
 # Identity lookups are tiny single-endpoint API calls.
 _GH_USER_TIMEOUT_SECONDS = 15
-# Cap at 3 attempts so transient GitHub 5xx blips recover within UI budgets.
+# Scale per-attempt `gh` timeouts linearly from 0.5x to 1.5x around the base
+# timeout so hung calls fail fast while slow links get headroom within the same
+# total timeout sum (`max_attempts * base`).
+_RETRY_TIMEOUT_MIN_SCALE = 0.5
+_RETRY_TIMEOUT_MAX_SCALE = 1.5
+# Queue list and viewer fetches retry transient errors with 5 attempts and
+# capped exponential backoff (2s, 4s, 8s, 16s with equal jitter; 15-30s total
+# backoff, up to 150s escalated timeouts + 30s = 180s). The prior 3-attempt /
+# 0.5-1.0s budget exhausted too quickly during brief GitHub stalls; viewer
+# resolution shares this budget inside `fetch_pr_queue_async` so it does not
+# abort a refresh while `gh pr list` is still retrying (standalone
+# `get_current_gh_user_async` stays on the 3-attempt default).
+GH_LIST_RETRY_MAX_ATTEMPTS = 5
+_GH_LIST_RETRY_BASE_DELAY_SECONDS = 2.0
+_GH_LIST_RETRY_MAX_DELAY_SECONDS = 16.0
+# LINT.ThenChange(
+#     //.agents/plugins/pr-queue/sidecars/pr_queue/index.html:queue_retry_budget
+# )
+# Cap default retries at 3 attempts for git fetches, LS RPCs, and single lookups.
 _RETRY_MAX_ATTEMPTS = 3
 # Start at 0.5s to give remote gateways brief recovery room before retry 2.
 _RETRY_BASE_DELAY_SECONDS = 0.5
 # Cap backoff at 1.0s (reached on attempt 2) to avoid multi-second UI stalls.
 _RETRY_MAX_DELAY_SECONDS = 1.0
+_PR_LIST_LABEL_FLAG_PREFIXES = (
+    # keep-sorted start
+    "--limit=",
+    "--repo=",
+    "--state=",
+    # keep-sorted end
+)
+# Shared fence prefix for `format_subprocess_error` output blocks.
+SUBPROCESS_ERROR_BANNER = "===================="
+# LINT.IfChange(retry_event_phases)
+RETRY_PHASE_WAITING = "waiting"
+RETRY_PHASE_RETRYING = "retrying"
+RETRY_PHASE_SUCCEEDED = "succeeded"
+RETRY_PHASE_FAILED = "failed"
+# LINT.ThenChange(
+#     //.agents/plugins/pr-queue/sidecars/pr_queue/server.py:retry_event_phases
+# )
 _SECONDS_PER_DAY = 86400
 # Place unrecognized action buckets after all explicit queue priority buckets.
 _DEFAULT_ACTION_PRIORITY = 99
@@ -215,12 +252,15 @@ _TRANSIENT_ERROR_MARKERS = (
     "503",
     "504",
     "bad gateway",
+    "client.timeout",
     "connection refused",
     "connection reset",
     "connection timed out",
+    "context deadline exceeded",
     "early eof",
     "eof",
     "gateway timeout",
+    "i/o timeout",
     "internal server error",
     "rpc failed",
     "service unavailable",
@@ -475,17 +515,17 @@ def format_subprocess_error(
     if clean_out:
         lines.extend(
             [
-                "==================== STDOUT BEGIN ====================",
+                f"{SUBPROCESS_ERROR_BANNER} STDOUT BEGIN {SUBPROCESS_ERROR_BANNER}",
                 clean_out,
-                "==================== STDOUT END ====================",
+                f"{SUBPROCESS_ERROR_BANNER} STDOUT END {SUBPROCESS_ERROR_BANNER}",
             ]
         )
     if clean_err:
         lines.extend(
             [
-                "==================== STDERR BEGIN ====================",
+                f"{SUBPROCESS_ERROR_BANNER} STDERR BEGIN {SUBPROCESS_ERROR_BANNER}",
                 clean_err,
-                "==================== STDERR END ====================",
+                f"{SUBPROCESS_ERROR_BANNER} STDERR END {SUBPROCESS_ERROR_BANNER}",
             ]
         )
     return "\n".join(lines)
@@ -544,13 +584,56 @@ def is_transient_error(detail: str) -> bool:
     return any(marker in lowered for marker in _TRANSIENT_ERROR_MARKERS)
 
 
-def _retry_delay_seconds(attempt_index: int) -> float:
-    base = min(
-        _RETRY_MAX_DELAY_SECONDS,
-        _RETRY_BASE_DELAY_SECONDS * (2**attempt_index),
-    )
-    # Add ±15% symmetric jitter to avoid synchronized retry bursts.
-    return base * random.uniform(0.85, 1.15)
+def _emit_retry_event(
+    on_event: Callable[[RetryEvent], None] | None,
+    event: RetryEvent,
+) -> None:
+    if on_event is not None:
+        on_event(event)
+
+
+def compute_retry_delay_seconds(
+    attempt_index: int,
+    *,
+    base_delay_seconds: float = _RETRY_BASE_DELAY_SECONDS,
+    max_delay_seconds: float = _RETRY_MAX_DELAY_SECONDS,
+) -> float:
+    """Computes capped exponential backoff with equal jitter.
+
+    Equal jitter (`[0.5 * capped, capped]`) keeps delays strictly within
+    `max_delay_seconds` while backing off meaningfully and avoiding synchronized
+    retry bursts.
+
+    Args:
+      attempt_index: Zero-based index of the retry interval (must be >= 0).
+      base_delay_seconds: Initial delay before jitter on `attempt_index == 0`.
+      max_delay_seconds: Upper bound on the delay before jitter.
+
+    Returns:
+      Jittered sleep duration in seconds.
+    """
+    if attempt_index < 0:
+        raise ValueError("`attempt_index` must be non-negative.")
+    if base_delay_seconds < 0:
+        raise ValueError("`base_delay_seconds` must be non-negative.")
+    if max_delay_seconds < 0:
+        raise ValueError("`max_delay_seconds` must be non-negative.")
+    capped = min(max_delay_seconds, base_delay_seconds * (2**attempt_index))
+    return capped * random.uniform(0.5, 1.0)
+
+
+def _format_exhausted_gh_error(exc: Exception, attempts: int) -> FetchError:
+    """Inserts the attempt count into the headline line of a `FetchError`.
+
+    Re-wraps `str(exc)` rather than calling `exc.add_note()` because callers
+    serialize `str(exc)` into JSON responses and CLI stderr without `__notes__`.
+    """
+    headline, sep, rest = str(exc).partition("\n")
+    if headline.endswith("."):
+        updated = f"{headline[:-1]}; gave up after {attempts} attempts."
+    else:
+        updated = f"{headline}; gave up after {attempts} attempts"
+    return FetchError(f"{updated}{sep}{rest}")
 
 
 async def retry_async(
@@ -558,25 +641,102 @@ async def retry_async(
     *,
     is_retryable: Callable[[Exception], bool],
     label: str,
+    max_attempts: int = _RETRY_MAX_ATTEMPTS,
+    base_delay_seconds: float = _RETRY_BASE_DELAY_SECONDS,
+    max_delay_seconds: float = _RETRY_MAX_DELAY_SECONDS,
+    on_event: Callable[[RetryEvent], None] | None = None,
+    format_exhausted: Callable[[Exception, int], Exception] | None = None,
 ) -> _T:
-    """Retries an async operation on transient errors with exponential backoff."""
-    for attempt in range(_RETRY_MAX_ATTEMPTS - 1):
-        try:
-            return await operation()
-        except Exception as exc:
-            if not is_retryable(exc):
-                raise
-            delay = _retry_delay_seconds(attempt)
-            _LOGGER.warning(
-                "%s attempt %d/%d failed (%s); retrying in %.2fs",
-                sanitize_log_text(label),
-                attempt + 1,
-                _RETRY_MAX_ATTEMPTS,
-                sanitize_log_text(exc),
-                delay,
+    """Retries an async operation on transient errors with jittered backoff.
+
+    Args:
+      operation: Zero-argument coroutine factory invoked on each attempt.
+      is_retryable: Predicate returning True when a raised exception may retry.
+      label: Human-readable command label for logs and `RetryEvent` emissions.
+      max_attempts: Total attempts including the initial try (must be >= 1).
+      base_delay_seconds: Initial exponential backoff delay in seconds.
+      max_delay_seconds: Maximum exponential backoff delay in seconds.
+      on_event: Optional synchronous callback receiving `RetryEvent` snapshots
+        once a retry is scheduled (no events fire on a first-try success or
+        first-try non-retryable failure).
+      format_exhausted: Optional formatter turning `(last_exc, attempts)` into
+        the raised exception after exhausting retries on a retryable error.
+
+    Returns:
+      The awaited return value of `operation` on its first successful attempt.
+    """
+    if max_attempts < 1:
+        raise ValueError("`max_attempts` must be at least 1.")
+    for attempt in range(1, max_attempts + 1):
+        if attempt > 1:
+            _emit_retry_event(
+                on_event,
+                RetryEvent(
+                    label=label,
+                    attempt=attempt,
+                    max_attempts=max_attempts,
+                    phase=RETRY_PHASE_RETRYING,
+                ),
             )
-            await asyncio.sleep(delay)
-    return await operation()
+        try:
+            result = await operation()
+        except Exception as exc:
+            error_text = sanitize_log_text(exc)
+            exhausted = attempt >= max_attempts
+            retryable = is_retryable(exc)
+            if not exhausted and retryable:
+                delay = compute_retry_delay_seconds(
+                    attempt - 1,
+                    base_delay_seconds=base_delay_seconds,
+                    max_delay_seconds=max_delay_seconds,
+                )
+                _LOGGER.warning(
+                    "%s attempt %d/%d failed (%s); retrying in %.2fs",
+                    sanitize_log_text(label),
+                    attempt,
+                    max_attempts,
+                    error_text,
+                    delay,
+                )
+                _emit_retry_event(
+                    on_event,
+                    RetryEvent(
+                        label=label,
+                        attempt=attempt,
+                        max_attempts=max_attempts,
+                        phase=RETRY_PHASE_WAITING,
+                        delay_seconds=delay,
+                        error=error_text,
+                    ),
+                )
+                await asyncio.sleep(delay)
+                continue
+            if attempt > 1:
+                _emit_retry_event(
+                    on_event,
+                    RetryEvent(
+                        label=label,
+                        attempt=attempt,
+                        max_attempts=max_attempts,
+                        phase=RETRY_PHASE_FAILED,
+                        error=error_text,
+                    ),
+                )
+            if attempt > 1 and exhausted and retryable and format_exhausted is not None:
+                raise format_exhausted(exc, attempt) from exc
+            raise
+        if attempt > 1:
+            _emit_retry_event(
+                on_event,
+                RetryEvent(
+                    label=label,
+                    attempt=attempt,
+                    max_attempts=max_attempts,
+                    phase=RETRY_PHASE_SUCCEEDED,
+                ),
+            )
+        return result
+    raise AssertionError("unreachable")
 
 
 def _build_gh_error(
@@ -612,8 +772,21 @@ def compute_age_days(timestamp: str, now: datetime.datetime) -> int:
     return int(delta_seconds // _SECONDS_PER_DAY)
 
 
+def _format_gh_command_label(args: Sequence[str]) -> str:
+    """Builds a concise `gh` label for logs/errors without dumping large payloads."""
+    if len(args) < 2 or args[0] != "pr" or args[1] != "list":
+        return f"gh {' '.join(args[:3])}"
+    parts = ["gh", "pr", "list"]
+    for arg in args[2:]:
+        if arg.startswith(_PR_LIST_LABEL_FLAG_PREFIXES):
+            parts.append(arg)
+        elif arg.startswith("--search="):
+            parts.append("--search=...")
+    return " ".join(parts)
+
+
 async def _run_gh_once_async(args: Sequence[str], timeout_seconds: int) -> str:
-    label = f"gh {' '.join(args[:3])}"
+    label = _format_gh_command_label(args)
     returncode, stdout, stderr = await run_subprocess_async(
         ["gh", *args],
         label=label,
@@ -628,15 +801,69 @@ async def _run_gh_once_async(args: Sequence[str], timeout_seconds: int) -> str:
     return stdout
 
 
-async def run_gh_command_async(args: Sequence[str], timeout_seconds: int) -> str:
-    """Runs a `gh` subprocess under asyncio with bounded transient retries."""
-    label = f"gh {' '.join(args[:3])}"
+def _attempt_timeout_seconds(
+    base_timeout_seconds: int, attempt_index: int, max_attempts: int
+) -> int:
+    if max_attempts <= 1:
+        return max(1, base_timeout_seconds)
+    clamped_index = min(max(attempt_index, 0), max_attempts - 1)
+    fraction = clamped_index / (max_attempts - 1)
+    multiplier = (
+        _RETRY_TIMEOUT_MIN_SCALE
+        + (_RETRY_TIMEOUT_MAX_SCALE - _RETRY_TIMEOUT_MIN_SCALE) * fraction
+    )
+    return max(1, round(base_timeout_seconds * multiplier))
+
+
+async def run_gh_command_async(
+    args: Sequence[str],
+    timeout_seconds: int,
+    *,
+    max_attempts: int = _RETRY_MAX_ATTEMPTS,
+    base_delay_seconds: float = _RETRY_BASE_DELAY_SECONDS,
+    max_delay_seconds: float = _RETRY_MAX_DELAY_SECONDS,
+    on_event: Callable[[RetryEvent], None] | None = None,
+) -> str:
+    """Runs a `gh` subprocess under asyncio with bounded transient retries.
+
+    Per-attempt timeouts escalate linearly from 0.5x to 1.5x around
+    `timeout_seconds` across `max_attempts` (e.g. 15s, 30s, 45s for 3 attempts
+    or 15s, 22s, 30s, 38s, 45s for 5 attempts with a 30s base) so hung calls
+    fail fast while slow links get headroom within the same total budget.
+
+    Args:
+      args: Argument vector passed after `gh`.
+      timeout_seconds: Base subprocess timeout in seconds.
+      max_attempts: Total attempts including the initial try (must be >= 1).
+      base_delay_seconds: Initial exponential backoff delay in seconds.
+      max_delay_seconds: Maximum exponential backoff delay in seconds.
+      on_event: Optional synchronous callback receiving `RetryEvent` updates.
+
+    Returns:
+      Decoded UTF-8 stdout from the successful `gh` invocation.
+    """
+    label = _format_gh_command_label(args)
+    attempt = 0
+
+    async def _attempt() -> str:
+        nonlocal attempt
+        per_attempt_timeout = _attempt_timeout_seconds(
+            timeout_seconds, attempt, max_attempts
+        )
+        attempt += 1
+        return await _run_gh_once_async(args, per_attempt_timeout)
+
     return await retry_async(
-        lambda: _run_gh_once_async(args, timeout_seconds),
+        _attempt,
         is_retryable=lambda exc: (
             isinstance(exc, FetchError) and is_transient_error(str(exc))
         ),
         label=label,
+        max_attempts=max_attempts,
+        base_delay_seconds=base_delay_seconds,
+        max_delay_seconds=max_delay_seconds,
+        on_event=on_event,
+        format_exhausted=_format_exhausted_gh_error,
     )
 
 
@@ -1463,10 +1690,8 @@ def _build_pr_list_args(repo: str, clean_query: str, limit: int) -> list[str]:
         "pr",
         "list",
         f"--repo={repo}",
-        "--state",
-        "open",
-        "--limit",
-        str(max(1, limit)),
+        "--state=open",
+        f"--limit={max(1, limit)}",
         "--json",
         _PR_LIST_JSON_FIELDS,
     ]
@@ -1760,7 +1985,8 @@ async def fetch_pr_queue_async(
     exclude_drafts: bool = True,
     custom_query: str = "",
     limit: int = _DEFAULT_PR_LIMIT,
-    runner: Callable[[Sequence[str], int], Awaitable[str]] = _default_gh_runner,
+    runner: Callable[[Sequence[str], int], Awaitable[str]] | None = None,
+    on_retry_event: Callable[[RetryEvent], None] | None = None,
     now: datetime.datetime | None = None,
 ) -> PrQueueResult:
     """Queries GitHub open PRs with asyncio and applies queue filters.
@@ -1775,7 +2001,13 @@ async def fetch_pr_queue_async(
       exclude_drafts: Omit draft PRs.
       custom_query: Optional GitHub search filter string.
       limit: Maximum number of open PRs to fetch.
-      runner: Async `gh` command runner callable.
+      runner: Optional custom async `gh` runner `(args, timeout_seconds) -> str`.
+        When omitted (`None`), uses `run_gh_command_async` with the wider
+        `GH_LIST_RETRY_MAX_ATTEMPTS` backoff for PR list and viewer calls and the
+        default 3-attempt budget for advisory GraphQL metadata. Custom runners
+        control their own retries and do not receive `on_retry_event`.
+      on_retry_event: Optional synchronous callback receiving `RetryEvent`
+        updates emitted by the default runner during retries.
       now: Reference UTC timestamp for deterministic age calculation.
 
     Returns:
@@ -1788,14 +2020,45 @@ async def fetch_pr_queue_async(
     args = _build_pr_list_args(clean_repo, clean_query, limit)
     gql_args = _build_graphql_metadata_args(clean_repo, clean_query, limit)
 
-    list_coro = runner(args, _GH_LIST_TIMEOUT_SECONDS)
+    if runner is None:
+
+        async def _primary_runner(cmd_args: Sequence[str], timeout_seconds: int) -> str:
+            return await run_gh_command_async(
+                cmd_args,
+                timeout_seconds,
+                max_attempts=GH_LIST_RETRY_MAX_ATTEMPTS,
+                base_delay_seconds=_GH_LIST_RETRY_BASE_DELAY_SECONDS,
+                max_delay_seconds=_GH_LIST_RETRY_MAX_DELAY_SECONDS,
+                on_event=on_retry_event,
+            )
+
+        async def _metadata_runner(
+            cmd_args: Sequence[str], timeout_seconds: int
+        ) -> str:
+            return await run_gh_command_async(
+                cmd_args, timeout_seconds, on_event=on_retry_event
+            )
+
+        primary_runner: Callable[[Sequence[str], int], Awaitable[str]] = _primary_runner
+        metadata_runner: Callable[[Sequence[str], int], Awaitable[str]] = (
+            _metadata_runner
+        )
+    else:
+        primary_runner = runner
+        metadata_runner = runner
+
+    list_coro = primary_runner(args, _GH_LIST_TIMEOUT_SECONDS)
+    # Keep advisory GraphQL metadata on the shorter default retry budget so a
+    # metadata outage does not stall refreshes once `gh pr list` succeeds.
     gql_coro = (
-        runner(gql_args, _GH_LIST_TIMEOUT_SECONDS)
+        metadata_runner(gql_args, _GH_LIST_TIMEOUT_SECONDS)
         if gql_args is not None
         else _ready_value("{}")
     )
     user_coro = (
-        get_current_gh_user_async(runner=runner) if not viewer else _ready_value(viewer)
+        get_current_gh_user_async(runner=primary_runner)
+        if not viewer
+        else _ready_value(viewer)
     )
 
     raw_output, gql_res, viewer_res = await asyncio.gather(
@@ -1899,6 +2162,24 @@ def format_markdown(result: PrQueueResult) -> str:
 
 class FetchError(Exception):
     """Raised when querying GitHub pull requests fails."""
+
+
+@dataclasses.dataclass(frozen=True)
+class RetryEvent:
+    """Snapshot emitted while a retryable async operation retries or settles."""
+
+    # Human-readable command label for the operation being retried.
+    label: str
+    # 1-based attempt number currently running or just completed/failed.
+    attempt: int
+    # Maximum total attempts configured for this operation.
+    max_attempts: int
+    # Lifecycle phase: "waiting", "retrying", "succeeded", or "failed".
+    phase: str
+    # Scheduled backoff delay in seconds when phase is "waiting", else 0.0.
+    delay_seconds: float = 0.0
+    # Sanitized single-line error detail from the failed attempt, if any.
+    error: str = ""
 
 
 @dataclasses.dataclass(frozen=True)

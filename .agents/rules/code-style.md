@@ -65,7 +65,7 @@ Order definitions within a file as:
   error messages for CLI flags that bypass safety checks.
 
 ## Timeouts, Retries & Resource Caps
-* Commented operational timeouts, retry budgets, and size/UI caps do not
+* Commented operational timeouts, retry budgets, and resource/UI caps do not
   require human sign-off when they fail closed and stay within conservative
   bounds:
   * Finite loopback RPC timeouts `<= 15s` and CLI/network subprocess timeouts
@@ -76,10 +76,15 @@ Order definitions within a file as:
     `<= 1 MiB` local POST bodies, `<= 100` HTTP headers, documented upstream API
     page limits like `100` GraphQL items, and UI snippet/badge caps), with any
     outer caller timeout exceeding the sum of inner retry budgets.
+  * OS command-line (`argv`) batch caps on chunk-independent commands that split
+    without truncating arguments: `<= 24,576` characters for direct execution
+    (`CreateProcessW` limit is 32,767) and `<= 6,144` characters for `cmd.exe`
+    shell commands (limit is 8,191).
 * Flag for human sign-off when bounds are unusually large (e.g., timeouts
-  `> 60s`, retries `> 3`, payloads `> 10 MiB`), unbounded, applied to
-  non-idempotent mutations, or shorter than inner retry budgets
-  (`caller < sum`).
+  `> 60s`, retries `> 3`, payloads `> 10 MiB`, direct `argv` batches `> 24,576`
+  chars, `cmd.exe` batches `> 6,144` chars), unbounded, applied to
+  non-idempotent or non-chunk-independent operations, or shorter than inner
+  retry budgets (`caller < sum`).
 
 ## Sorting
 * Add `keep-sorted` `start` and `end` markers on list and dict config or
@@ -89,6 +94,9 @@ Order definitions within a file as:
 * Use `LINT.IfChange(<name>)` and `LINT.ThenChange(<target>)` directives instead
   of plain `# Keep in sync` or `"Mirrors <file>"` prose comments when two
   implementations or config sections must stay synchronized.
+* Wrap long `LINT.ThenChange(...)` directives across consecutive comment lines
+  when targets fit within 80 columns; allow `LINT.IfChange(...)` and long
+  individual `//path:label` target tokens to exceed 80 columns.
 
 ## Bulk Logging
 * In bulk operations, log a single summary line on success; on failure, list

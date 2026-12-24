@@ -14,11 +14,12 @@
 
 "pip module extension for use with bzlmod"
 
-load("@pythons_hub//:interpreters.bzl", "INTERPRETER_LABELS")
+load("@pythons_hub//:interpreters.bzl", "INTERPRETER_LABELS", "INTERPRETER_PLATFORMS")
 load("@pythons_hub//:versions.bzl", "MINOR_MAPPING")
 load("@rules_python_internal//:rules_python_config.bzl", rp_config = "config")
 load("@toml.bzl", "toml")
 load("//python/private:auth.bzl", "AUTH_ATTRS")
+load("//python/private:envvars.bzl", "envvars")
 load("//python/private:normalize_name.bzl", "normalize_name")
 load("//python/private:pyproject_utils.bzl", "read_pyproject", "version_from_requires_python")
 load("//python/private:repo_utils.bzl", "repo_utils")
@@ -173,6 +174,31 @@ def build_config(
         unified_hub_requirements_bzl = unified_hub_requirements_bzl,
     )
 
+def host_interpreters(module_ctx, labels, platforms):
+    """Returns the interpreters that have a runtime for the host.
+
+    The `python` extension lists every toolchain's interpreter, whether or
+    not it can run on the host, so that its result is the same on every host.
+
+    Args:
+        module_ctx: {type}`module_ctx` module context.
+        labels: {type}`dict[str, Label]` the interpreter labels by name.
+        platforms: {type}`dict[str, list[str]]` the `{os}_{arch}` platforms
+            of each interpreter, by name.
+
+    Returns:
+        {type}`dict[str, Label]` the entries of `labels` that run on the host.
+    """
+    host = repo_utils.platform_key(
+        repo_utils.get_platforms_os_name(module_ctx),
+        repo_utils.get_platforms_cpu_name(module_ctx),
+    )
+    return {
+        name: label
+        for name, label in labels.items()
+        if host in platforms[name]
+    }
+
 def parse_modules(
         module_ctx,
         _fail = fail,
@@ -269,8 +295,16 @@ You cannot use both the additive_build_content and additive_build_content_file a
     pip_hub_map = {}
     hub_pyproject = {}
     simpleapi_cache = pypi_cache(mctx = module_ctx)
+    available_interpreters = host_interpreters(
+        module_ctx,
+        kwargs.get("available_interpreters", INTERPRETER_LABELS),
+        kwargs.get("interpreter_platforms", INTERPRETER_PLATFORMS),
+    )
 
-    is_pypi_hub_reserved = module_ctx.getenv("RULES_PYTHON_PYPI_HUB_RESERVED", "0") == "1"
+    is_pypi_hub_reserved = module_ctx.getenv(
+        envvars.PYPI_HUB_RESERVED,
+        "0",
+    ) == "1"
     renamed_default_hub = None
 
     for mod in module_ctx.modules:
@@ -323,7 +357,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
                     simpleapi_cache = simpleapi_cache,
                     # TODO @aignas 2025-09-06: do not use kwargs
                     minor_mapping = kwargs.get("minor_mapping", MINOR_MAPPING),
-                    available_interpreters = kwargs.get("available_interpreters", INTERPRETER_LABELS),
+                    available_interpreters = available_interpreters,
                     logger = repo_utils.logger(module_ctx, "pypi:hub:" + hub_name, mod = mod),
                 )
                 pip_hub_map[hub_name] = builder
@@ -368,6 +402,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
     # Where hub, whl, and pip are the repo names
     hub_whl_map = {}
     hub_group_map = {}
+    hub_target_platforms = {}
     exposed_packages = {}
     extra_aliases = {}
     whl_libraries = {}
@@ -385,6 +420,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
         extra_aliases[hub.name] = out.extra_aliases
         hub_group_map[hub.name] = out.group_map
         hub_whl_map[hub.name] = out.whl_map
+        hub_target_platforms[hub.name] = out.target_platforms
         hubs[hub.name] = struct(
             # str: module that created the hub.
             module_name = hub.module_name,
@@ -425,6 +461,9 @@ You cannot use both the additive_build_content and additive_build_content_file a
         facts = simpleapi_cache.get_facts(),
         hub_group_map = hub_group_map,
         hub_whl_map = hub_whl_map,
+        # dict[str hub, dict[str python_version, list[str]]]: the platforms
+        # that the hubs are configured for.
+        hub_target_platforms = hub_target_platforms,
         unified_hub_requirements_bzl = config.unified_hub_requirements_bzl,
         whl_libraries = whl_libraries,
         whl_mods = whl_mods,
@@ -576,6 +615,7 @@ def _pip_impl(module_ctx):
             packages = mods.exposed_packages.get(hub_name, []),
             platform_config_settings = mods.platform_config_settings.get(hub_name, {}),
             groups = mods.hub_group_map.get(hub_name),
+            target_platforms = mods.hub_target_platforms.get(hub_name, {}),
             # The hubs configured with `pip.configure` hide the other packages.
             hide_unexposed_packages = hub_name in mods.configured_hubs,
             public_packages = mods.configured_hubs.get(hub_name, []),
@@ -626,11 +666,21 @@ available toolchain information.
 Supported keys:
 * `implementation_name`, defaults to `cpython`.
 * `os_name`, defaults to a value inferred from the {attr}`os_name`.
-* `platform_machine`, defaults to a value inferred from the {attr}`arch_name`.
+* `platform_machine`, defaults to what Python reports for the
+  {attr}`arch_name` on the {attr}`os_name`, e.g. `aarch64` on Linux, `arm64` on
+  macOS and `ARM64` on Windows.
 * `platform_release`, defaults to an empty value.
 * `platform_system`, defaults to a value inferred from the {attr}`os_name`.
 * `platform_version`, defaults to `0`.
 * `sys_platform`, defaults to a value inferred from the {attr}`os_name`.
+
+The values are compared with the markers as they are.
+
+:::{versionchanged} 2.6.0
+The default of `platform_machine` depends on the {attr}`os_name` and its other
+spellings are no longer equal to it, e.g. `platform_machine == "aarch64"` is
+false on macOS, the same as in Python.
+:::
 """,
     ),
     "envsubst": attr.string_list(
@@ -722,7 +772,7 @@ This is designed to work with dependency management tools like Renovate.
 :::{versionadded} 2.3.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 Also used by {obj}`pip.configure` for the hubs of the root module.
 :::
 """,
@@ -774,7 +824,7 @@ We select a single wheel and the last match will take precedence.
 See official [docs](https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/#abi-tag) for more information.
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 The default free-threaded platforms select the `abi3t` wheels.
 :::
 """,
@@ -945,7 +995,7 @@ The version must be specified as `==X.Y.Z` (exact version with full semver).
 :::{versionadded} 2.3.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 Also used by {obj}`pip.configure` to select the packages that the hub exposes.
 :::
 """,
@@ -958,7 +1008,10 @@ The Python version the dependencies are targetting, in Major.Minor format
 
 If an interpreter isn't explicitly provided (using `python_interpreter` or
 `python_interpreter_target`), then the version specified here must have
-a corresponding `python.toolchain()` configured.
+a corresponding `python.toolchain()` configured. For a Major.Minor version,
+a matching Major.Minor or default-patch toolchain running on the host is used
+first; otherwise, the newest non-prerelease pinned patch toolchain running on
+the host is used, and requirement markers are evaluated for its version.
 
 :::{seealso}
 The {obj}`pyproject_toml` attribute for getting the version from a project file.
@@ -967,6 +1020,12 @@ The {obj}`pyproject_toml` attribute for getting the version from a project file.
 :::{versionchanged} 2.3.0
 No longer mandatory if the {obj}`pyproject_toml` attribute or
 {obj}`pip.default.pyproject_toml` is specified.
+:::
+
+:::{versionchanged} 2.6.0
+When no matching Major.Minor or default-patch toolchain runs on the host, a
+Major.Minor version uses the newest non-prerelease pinned patch toolchain
+running on the host and evaluates requirement markers for its version.
 :::
 """,
         ),
@@ -984,7 +1043,7 @@ EXPERIMENTAL: this may be removed without notice.
 :::{versionadded} 1.4.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 Added the support for `["*"]`.
 :::
 """,
@@ -1011,8 +1070,11 @@ any custom platforms configured with {obj}`pip.default`.
 :::{versionadded} 1.8.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
-Added support for `"*"` to select all of the configured platforms.
+:::{versionchanged} 2.6.0
+* Added support for `"*"` to select all of the configured platforms.
+* The targets of the packages that have no wheel for a platform that is listed
+  here are incompatible with it instead of failing the analysis, see
+  {ref}`unavailable-packages`.
 :::
 """,
         ),
@@ -1029,6 +1091,11 @@ Package platforms follow dependency markers from virtual and editable workspace
 roots, including development dependency groups. All recorded optional extras
 remain enabled, and their dependency markers are respected. Locks without
 workspace roots use package-level resolution markers.
+:::
+
+:::{versionchanged} 2.6.0
+Direct URL source distributions are supported, and files of `path` sources
+without a URL are ignored with a warning.
 :::
 """,
         ),
@@ -1178,7 +1245,7 @@ Each item is one of:
 
 See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
         ),
@@ -1187,7 +1254,7 @@ See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
             doc = """
 The name of the hub to configure.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
         ),
@@ -1201,7 +1268,7 @@ the same module and hub, then to the {attr}`pip.parse.pyproject_toml` of the
 hub, then to {attr}`pip.default.pyproject_toml` if the hub is defined by the
 root module. It is only needed when {attr}`dependency_groups` is set.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
         ),
@@ -1226,13 +1293,13 @@ both do, the root module wins.
 
 See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
 )
 
 pypi = module_extension(
-    environ = ["RULES_PYTHON_PYPI_HUB_RESERVED"],
+    environ = [envvars.PYPI_HUB_RESERVED],
     doc = """\
 This extension is used to make dependencies from pip available.
 

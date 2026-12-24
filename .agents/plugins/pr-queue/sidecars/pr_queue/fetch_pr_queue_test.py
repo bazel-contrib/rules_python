@@ -300,7 +300,9 @@ class FetchPrQueueTest(unittest.IsolatedAsyncioTestCase):
         raw_prs = [_make_raw_pr(99, title="CLI PR")]
         stdout = io.StringIO()
 
-        async def ok_runner(args: Sequence[str], _timeout: int) -> str:
+        async def ok_runner(
+            args: Sequence[str], _timeout: int, **_kwargs: object
+        ) -> str:
             if list(args[:2]) == ["api", "graphql"]:
                 return "{}"
             return json.dumps(raw_prs)
@@ -310,7 +312,11 @@ class FetchPrQueueTest(unittest.IsolatedAsyncioTestCase):
             "run_gh_command_async",
             side_effect=ok_runner,
         ), mock.patch("sys.stdout", stdout):
-            rc = fetch_pr_queue.main(["--user", "alice", "--json"])
+            # main() uses the real clock, so disable the stale cutoff to keep
+            # the fixed fixture dates from aging out of the active list.
+            rc = fetch_pr_queue.main(
+                ["--user", "alice", "--json", "--max-age-days", "0"]
+            )
         self.assertEqual(rc, 0)
         payload = json.loads(stdout.getvalue())
         self.assertEqual(payload["count"], 1)
@@ -434,9 +440,249 @@ class FetchPrQueueAsyncTest(unittest.IsolatedAsyncioTestCase):
             fetch_pr_queue, "_run_gh_once_async", side_effect=auth_fail
         ), mock.patch.object(
             fetch_pr_queue.asyncio, "sleep", return_value=None
-        ), self.assertRaises(fetch_pr_queue.FetchError):
+        ), self.assertRaises(fetch_pr_queue.FetchError) as auth_ctx:
             await fetch_pr_queue.run_gh_command_async(["api", "user"], 10)
         self.assertEqual(auth_calls, 1)
+        self.assertNotIn("gave up after", str(auth_ctx.exception))
+
+    def test_compute_retry_delay_uses_capped_exponential_equal_jitter(self) -> None:
+        with mock.patch.object(
+            fetch_pr_queue.random, "uniform", return_value=0.5
+        ) as low_mock:
+            low = [
+                fetch_pr_queue.compute_retry_delay_seconds(
+                    idx, base_delay_seconds=2.0, max_delay_seconds=16.0
+                )
+                for idx in range(5)
+            ]
+        self.assertEqual(low, [1.0, 2.0, 4.0, 8.0, 8.0])
+        low_mock.assert_called_with(0.5, 1.0)
+
+        with mock.patch.object(fetch_pr_queue.random, "uniform", return_value=1.0):
+            high = [
+                fetch_pr_queue.compute_retry_delay_seconds(
+                    idx, base_delay_seconds=2.0, max_delay_seconds=16.0
+                )
+                for idx in range(5)
+            ]
+        self.assertEqual(high, [2.0, 4.0, 8.0, 16.0, 16.0])
+
+        with self.assertRaises(ValueError):
+            fetch_pr_queue.compute_retry_delay_seconds(-1)
+        with self.assertRaises(ValueError):
+            fetch_pr_queue.compute_retry_delay_seconds(0, base_delay_seconds=-0.1)
+        with self.assertRaises(ValueError):
+            fetch_pr_queue.compute_retry_delay_seconds(0, max_delay_seconds=-0.1)
+
+        for marker in (
+            "Post https://api.github.com/graphql: context deadline exceeded",
+            "read tcp 10.0.0.1: i/o timeout",
+            "Client.Timeout exceeded while awaiting headers",
+        ):
+            self.assertTrue(fetch_pr_queue.is_transient_error(marker))
+
+    def test_format_exhausted_gh_error_preserves_demarcated_stderr_fence(self) -> None:
+        raw = fetch_pr_queue.format_subprocess_error("gh pr list", 1, "", "HTTP 504")
+        formatted = str(fetch_pr_queue._format_exhausted_gh_error(Exception(raw), 5))
+        lines = formatted.splitlines()
+        self.assertEqual(
+            lines[0], "`gh pr list` failed (exit 1); gave up after 5 attempts."
+        )
+        self.assertEqual(
+            lines[-1], "==================== STDERR END ===================="
+        )
+
+    async def test_queue_fetch_retries_timeout_with_exponential_backoff_and_events(
+        self,
+    ) -> None:
+        list_calls = 0
+        user_calls = 0
+        sleeps: list[float] = []
+        events: list[fetch_pr_queue.RetryEvent] = []
+        raw_prs = [_make_raw_pr(777, title="Recovered PR")]
+
+        async def fake_gh_once(args: Sequence[str], _timeout: int) -> str:
+            nonlocal list_calls, user_calls
+            if list(args[:2]) == ["api", "graphql"]:
+                return "{}"
+            if list(args[:2]) == ["api", "user"]:
+                user_calls += 1
+                if user_calls < fetch_pr_queue.GH_LIST_RETRY_MAX_ATTEMPTS:
+                    raise fetch_pr_queue.FetchError("`gh api user` timed out after 15s")
+                return "alice\n"
+            list_calls += 1
+            if list_calls < fetch_pr_queue.GH_LIST_RETRY_MAX_ATTEMPTS:
+                raise fetch_pr_queue.FetchError(
+                    "`gh pr list --repo=bazel-contrib/rules_python` timed out after 30s"
+                )
+            return json.dumps(raw_prs)
+
+        async def fake_sleep(delay: float) -> None:
+            sleeps.append(delay)
+
+        with mock.patch.object(
+            fetch_pr_queue, "_run_gh_once_async", side_effect=fake_gh_once
+        ), mock.patch.object(
+            fetch_pr_queue.random, "uniform", return_value=0.75
+        ), mock.patch.object(fetch_pr_queue.asyncio, "sleep", side_effect=fake_sleep):
+            result = await fetch_pr_queue.fetch_pr_queue_async(
+                repo="bazel-contrib/rules_python",
+                user="",
+                on_retry_event=events.append,
+                now=datetime.datetime(2026, 11, 12, 12, 0, 0, tzinfo=datetime.UTC),
+            )
+
+        self.assertEqual(result.viewer, "alice")
+        self.assertEqual([pr.number for pr in result.prs], [777])
+        self.assertEqual(list_calls, 5)
+        self.assertEqual(user_calls, 5)
+        self.assertEqual(sorted(sleeps), [1.5, 1.5, 3.0, 3.0, 6.0, 6.0, 12.0, 12.0])
+        list_events = [
+            (ev.phase, ev.attempt, ev.max_attempts)
+            for ev in events
+            if ev.label.startswith("gh pr list")
+        ]
+        self.assertEqual(
+            list_events,
+            [
+                ("waiting", 1, 5),
+                ("retrying", 2, 5),
+                ("waiting", 2, 5),
+                ("retrying", 3, 5),
+                ("waiting", 3, 5),
+                ("retrying", 4, 5),
+                ("waiting", 4, 5),
+                ("retrying", 5, 5),
+                ("succeeded", 5, 5),
+            ],
+        )
+
+    async def test_queue_fetch_exhausted_retries_gql_budget_and_terminal_events(
+        self,
+    ) -> None:
+        list_calls = 0
+        gql_calls = 0
+        events: list[fetch_pr_queue.RetryEvent] = []
+
+        async def always_timeout(args: Sequence[str], _timeout: int) -> str:
+            nonlocal list_calls, gql_calls
+            if list(args[:2]) == ["api", "graphql"]:
+                gql_calls += 1
+                raise fetch_pr_queue.FetchError("`gh api graphql` timed out after 30s")
+            list_calls += 1
+            raise fetch_pr_queue.FetchError(
+                "`gh pr list --repo=bazel-contrib/rules_python` timed out after 30s"
+            )
+
+        with mock.patch.object(
+            fetch_pr_queue, "_run_gh_once_async", side_effect=always_timeout
+        ), mock.patch.object(
+            fetch_pr_queue.asyncio, "sleep", return_value=None
+        ), self.assertRaises(fetch_pr_queue.FetchError) as exc_ctx:
+            await fetch_pr_queue.fetch_pr_queue_async(
+                repo="bazel-contrib/rules_python",
+                user="alice",
+                on_retry_event=events.append,
+                now=datetime.datetime(2026, 11, 12, 12, 0, 0, tzinfo=datetime.UTC),
+            )
+
+        self.assertEqual(list_calls, 5)
+        self.assertEqual(gql_calls, 3)
+        self.assertIn("timed out after 30s", str(exc_ctx.exception))
+        self.assertIn("gave up after 5 attempts", str(exc_ctx.exception))
+        self.assertIn(
+            (
+                "gh pr list --repo=bazel-contrib/rules_python --state=open --limit=100",
+                "failed",
+                5,
+                5,
+            ),
+            [(ev.label, ev.phase, ev.attempt, ev.max_attempts) for ev in events],
+        )
+        self.assertIn(
+            ("gh api graphql --raw-field", "failed", 3, 3),
+            [(ev.label, ev.phase, ev.attempt, ev.max_attempts) for ev in events],
+        )
+
+        # A non-retryable error after a retry emits `failed` without exhaustion suffix.
+        seq_calls = 0
+        seq_events: list[fetch_pr_queue.RetryEvent] = []
+
+        async def transient_then_auth(_args: Sequence[str], _timeout: int) -> str:
+            nonlocal seq_calls
+            seq_calls += 1
+            if seq_calls == 1:
+                raise fetch_pr_queue.FetchError("HTTP 502: Bad Gateway")
+            raise fetch_pr_queue.FetchError("HTTP 401: Bad credentials")
+
+        with mock.patch.object(
+            fetch_pr_queue, "_run_gh_once_async", side_effect=transient_then_auth
+        ), mock.patch.object(
+            fetch_pr_queue.asyncio, "sleep", return_value=None
+        ), self.assertRaises(fetch_pr_queue.FetchError) as auth_ctx:
+            await fetch_pr_queue.run_gh_command_async(
+                ["api", "user"], 10, on_event=seq_events.append
+            )
+        self.assertEqual(seq_calls, 2)
+        self.assertNotIn("gave up after", str(auth_ctx.exception))
+        self.assertEqual(
+            [(ev.phase, ev.attempt, ev.max_attempts) for ev in seq_events],
+            [("waiting", 1, 3), ("retrying", 2, 3), ("failed", 2, 3)],
+        )
+
+        with self.assertRaises(ValueError):
+            await fetch_pr_queue.run_gh_command_async(
+                ["api", "user"], 10, max_attempts=0
+            )
+
+    async def test_run_gh_command_escalates_timeouts_across_retries(self) -> None:
+        cases = (
+            (30, 3, [15, 30, 45]),
+            (15, 3, [8, 15, 22]),
+            (1, 3, [1, 1, 2]),
+            (30, 5, [15, 22, 30, 38, 45]),
+            (15, 5, [8, 11, 15, 19, 22]),
+            (30, 1, [30]),
+        )
+        for base_timeout, max_attempts, expected in cases:
+            seen_timeouts: list[int] = []
+
+            async def always_times_out(_args: object, timeout: int) -> str:
+                seen_timeouts.append(timeout)
+                raise fetch_pr_queue.FetchError(
+                    f"`gh pr list` timed out after {timeout}s"
+                )
+
+            with self.subTest(base_timeout=base_timeout, max_attempts=max_attempts):
+                with mock.patch.object(
+                    fetch_pr_queue, "_run_gh_once_async", side_effect=always_times_out
+                ), mock.patch.object(
+                    fetch_pr_queue.asyncio, "sleep", return_value=None
+                ), self.assertRaises(fetch_pr_queue.FetchError):
+                    await fetch_pr_queue.run_gh_command_async(
+                        ["pr", "list"], base_timeout, max_attempts=max_attempts
+                    )
+                self.assertEqual(seen_timeouts, expected)
+
+    def test_format_gh_command_label_includes_pr_list_bounds(self) -> None:
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(
+                fetch_pr_queue._build_pr_list_args(
+                    "bazel-contrib/rules_python", "", 100
+                )
+            ),
+            "gh pr list --repo=bazel-contrib/rules_python --state=open --limit=100",
+        )
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(
+                fetch_pr_queue._build_pr_list_args("owner/repo", "label:docs", 25)
+            ),
+            "gh pr list --repo=owner/repo --state=open --limit=25 --search=...",
+        )
+        self.assertEqual(
+            fetch_pr_queue._format_gh_command_label(["api", "user", "--jq", ".login"]),
+            "gh api user --jq",
+        )
 
     def test_subprocess_error_uses_demarcated_blocks(self) -> None:
         msg = fetch_pr_queue.format_subprocess_error("gh pr list", 2, "out", "err")

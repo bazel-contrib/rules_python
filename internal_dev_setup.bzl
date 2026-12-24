@@ -43,7 +43,7 @@ def rules_python_internal_setup():
         toolchain_platform_keys = {},
         toolchain_python_versions = {},
         toolchain_set_python_version_constraints = {},
-        host_compatible_repo_names = [],
+        host_compatible_repo_platforms = {},
     )
 
     runtime_env_repo(name = "rules_python_runtime_env_tc_info")
@@ -61,7 +61,7 @@ def rules_python_internal_setup():
     # this is only needed for loading their BUILD files. Bazel 9 and later
     # ignore the WORKSPACE files.
     # LINT.IfChange(workspace_bazel_binaries)
-    bazel_binaries(versions = ["7.7.0", "8.5.1"])
+    bazel_binaries(versions = ["7.7.3", "8.9.0"])
 
     # LINT.ThenChange(//MODULE.bazel:bazel_binaries)
     bazel_features_deps()
