@@ -351,7 +351,7 @@ py_reconfig_test(
 py_test(
     name = "inspect_sdist_test",
     srcs = ["inspect_sdist_test.py"],
-    data = [":gen_demo_sdist"],
+    data = ["//tests/pypi/py_sdist_wheel:gen_demo_sdist"],
     deps = [
         "//python/private/pypi:wheel_installer_lib",
         "//python/runfiles",

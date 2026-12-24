@@ -520,7 +520,6 @@ def _test_action_sdist(env):
     env.expect.that_str(sdist_wheel_files_bzl).contains("cannot be used with an action-built sdist")
 
     want = """\
-load("@package_metadata//rules:package_metadata.bzl", "package_metadata")
 load("@pypi//:config.bzl", "packages")
 load("@rules_python//python/private/pypi:whl_library_targets.bzl", "whl_library_targets")
 

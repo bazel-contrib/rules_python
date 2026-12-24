@@ -29,7 +29,7 @@ class InspectSdistTest(unittest.TestCase):
         rf = runfiles.Create()
         assert rf is not None
         sdist_rloc = rf.Rlocation(
-            "rules_python/tests/pypi/py_wheel_library/sdist_demo-main.tar.gz"
+            "rules_python/tests/pypi/py_sdist_wheel/sdist_demo-0.5.0.tar.gz"
         )
         assert sdist_rloc is not None
         info = inspect_sdist.inspect_sdist(pathlib.Path(sdist_rloc))
