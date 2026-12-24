@@ -11,6 +11,18 @@ local_path_override(
 
 bazel_dep(name = "rules_python", version = "2.3.4")
 
+python = use_extension(
+    "@rules_python//python/extensions:python.bzl",
+    "python",
+    dev_dependency = True,
+)
+python.defaults(
+    python_version = "3.11",
+)
+python.toolchain(
+    python_version = "3.11",
+)
+
 dev_pip = use_extension(
     "@rules_python//python/extensions:pip.bzl",
     "pip",

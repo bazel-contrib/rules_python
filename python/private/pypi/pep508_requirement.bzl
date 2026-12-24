@@ -17,36 +17,6 @@
 
 load("@pypackaging.bzl", "pypackaging")
 
-# The marker variables of PEP 508 and their aliases that `pypackaging` accepts.
-_MARKER_VARIABLES = [
-    # keep-sorted start
-    "dependency_groups",
-    "extra",
-    "extras",
-    "implementation_name",
-    "implementation_version",
-    "os.name",
-    "os_name",
-    "platform.machine",
-    "platform.python_implementation",
-    "platform.version",
-    "platform_machine",
-    "platform_python_implementation",
-    "platform_release",
-    "platform_system",
-    "platform_version",
-    "python_full_version",
-    "python_implementation",
-    "python_version",
-    "sys.platform",
-    "sys_platform",
-    # keep-sorted end
-]
-
-# The longer operators are first, so that they are matched before their
-# prefixes.
-_MARKER_OPERATORS = ["===", "==", "!=", "<=", ">=", "~=", "<", ">"]
-
 _NAME_START_CHARS = (
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 )
@@ -213,113 +183,18 @@ def _scan_direct_url(url):
     )
 
 def _is_marker(text):
-    """Check if the text has the syntax of a complete PEP 508 marker.
-
-    The marker parser of `pypackaging` fails on an invalid marker and the
-    failure cannot be handled in Starlark, so this validates the marker token
-    structure to find the start of the marker without failing. String-literal
-    escape and control-character validation is deferred to
-    `pypackaging.requirements.parse`.
+    """Check if the text is a complete PEP 508 marker.
 
     Args:
         text: {type}`str` the text after a `;` of a direct URL.
 
     Returns:
-        {type}`bool` whether the text is a marker.
+        {type}`bool` whether the text is a marker. The empty text is not.
     """
-    tokens = _marker_tokens(text)
-    if not tokens:
-        return False
 
-    # The expected next token: a value or `(` on the left side, an operator,
-    # a value on the right side, or `and`, `or` or `)` after a comparison.
-    expect = "lhs"
-    depth = 0
-    for kind in tokens:
-        if expect == "lhs" and kind == "(":
-            depth += 1
-        elif expect == "lhs" and kind == "value":
-            expect = "op"
-        elif expect == "op" and kind in ("op", "in"):
-            expect = "rhs"
-        elif expect == "op" and kind == "not":
-            expect = "in"
-        elif expect == "in" and kind == "in":
-            expect = "rhs"
-        elif expect == "rhs" and kind == "value":
-            expect = "bool"
-        elif expect == "bool" and kind == "bool":
-            expect = "lhs"
-        elif expect == "bool" and kind == ")" and depth > 0:
-            depth -= 1
-        else:
-            return False
-
-    return expect == "bool" and depth == 0
-
-def _marker_tokens(text):
-    """Split the text into PEP 508 marker token kinds.
-
-    Args:
-        text: {type}`str` the text to split.
-
-    Returns:
-        {type}`list[str]` token kinds, or an empty list if the text has
-        something that a marker cannot have.
-    """
-    tokens = []
-    n = len(text)
-    pos = 0
-    for _ in range(n):
-        if pos >= n:
-            break
-        c = text[pos]
-        if c in (" ", "\t"):
-            pos += 1
-            continue
-
-        if c in ("(", ")"):
-            tokens.append(c)
-            pos += 1
-            continue
-
-        if c in ("\"", "'"):
-            end = text.find(c, pos + 1)
-            if end < 0:
-                return []
-            tokens.append("value")
-            pos = end + 1
-            continue
-
-        op = None
-        for candidate in _MARKER_OPERATORS:
-            if text.startswith(candidate, pos):
-                op = candidate
-                break
-        if op:
-            tokens.append("op")
-            pos += len(op)
-            continue
-
-        end = pos
-        for i in range(pos, n):
-            if not (text[i].isalnum() or text[i] in ("_", ".")):
-                break
-            end = i + 1
-        word = text[pos:end]
-        if word in ("and", "or"):
-            tokens.append("bool")
-        elif word == "in":
-            tokens.append("in")
-        elif word == "not":
-            tokens.append("not")
-        elif word in _MARKER_VARIABLES:
-            tokens.append("value")
-        else:
-            return []
-        pos = end
-
-    return tokens
+    # `try_parse` returns `[]` for an empty or a whitespace-only text and
+    # `None` for an invalid marker.
+    return bool(pypackaging.markers.try_parse(text))
 
 def split_options(line):
     """Split the `requirements.txt` options, which are not a part of PEP 508.

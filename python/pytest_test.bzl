@@ -7,7 +7,7 @@ instead of declaring a `main` entrypoint for {obj}`py_test` rules. See
 :::{versionadded} 2.5.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 `pytest-randomly` and `pytest-shard` are no longer required by default;
 sharding requires `pytest-bazel >= 0.3.0`.
 :::
