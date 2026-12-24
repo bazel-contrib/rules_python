@@ -1095,6 +1095,11 @@ bzl_library(
 )
 
 bzl_library(
+    name = "python_version_flag",
+    srcs = ["python_version_flag.bzl"],
+)
+
+bzl_library(
     name = "runtimes_manifest",
     srcs = ["runtimes_manifest.bzl"],
 )

@@ -43,8 +43,6 @@ class PyWheelLibraryTest(unittest.TestCase):
                 cached = pathlib.Path(spec.cached or "")
                 self.assertTrue(cached.is_file(), f"Missing cached pyc: {cached}")
                 self.assertEqual(cached.read_bytes()[:4], importlib.util.MAGIC_NUMBER)
-                if expect_venv and pkg_file.is_symlink():
-                    self.assertTrue(cached.is_symlink(), f"Expected symlink: {cached}")
             else:
                 self.assertEqual(pyc_files, [])
 

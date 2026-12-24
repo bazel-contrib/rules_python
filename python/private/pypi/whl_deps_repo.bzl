@@ -32,7 +32,7 @@ For example if your whl depends on `numpy` and your Python package repo is named
 Python requirement string describing the package, e.g. `foo[bar]==1.0`. Only
 the extras are used and it is not needed if no extras are requested.
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 This attribute is now optional when no extras are requested.
 :::
 """,

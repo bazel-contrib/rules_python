@@ -1,0 +1,18 @@
+load("//python:py_library.bzl", "py_library")
+load("//python:pytest_test.bzl", "pytest_test")
+
+package(default_visibility = ["//visibility:private"])
+
+py_library(
+    name = "retry_ci_jobs",
+    testonly = True,
+    srcs = ["retry_ci_jobs.py"],
+    imports = ["."],
+)
+
+pytest_test(
+    name = "retry_ci_jobs_test",
+    size = "small",
+    srcs = ["retry_ci_jobs_test.py"],
+    deps = [":retry_ci_jobs"],
+)

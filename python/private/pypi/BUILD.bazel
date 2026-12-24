@@ -193,21 +193,9 @@ bzl_library(
     name = "env_marker_setting",
     srcs = ["env_marker_setting.bzl"],
     deps = [
-        ":env_marker_info",
-        ":pep508_env",
         ":pep508_evaluate",
+        ":prepared_env_marker_info",
         "//python/private:common_labels",
-        "//python/private:toolchain_types",
-        "@bazel_skylib//rules:common_settings",
-    ],
-)
-
-bzl_library(
-    name = "evaluate_markers",
-    srcs = ["evaluate_markers.bzl"],
-    deps = [
-        ":pep508_evaluate",
-        ":pep508_requirement",
     ],
 )
 
@@ -246,6 +234,7 @@ bzl_library(
     deps = [
         ":env_marker_info",
         ":pep508_env",
+        ":prepared_env_marker",
         "//python/private:common_labels",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -892,6 +881,20 @@ bzl_library(
 )
 
 bzl_library(
+    name = "prepared_env_marker",
+    srcs = ["prepared_env_marker.bzl"],
+    deps = [
+        ":env_marker_info",
+        ":pep508_env",
+        ":pep508_evaluate",
+        ":prepared_env_marker_info",
+        "//python/private:common_labels",
+        "//python/private:toolchain_types",
+        "@pypackaging.bzl//:pypackaging",
+    ],
+)
+
+bzl_library(
     name = "argparse",
     srcs = ["argparse.bzl"],
 )
@@ -929,6 +932,11 @@ bzl_library(
 bzl_library(
     name = "platform",
     srcs = ["platform.bzl"],
+)
+
+bzl_library(
+    name = "prepared_env_marker_info",
+    srcs = ["prepared_env_marker_info.bzl"],
 )
 
 bzl_library(

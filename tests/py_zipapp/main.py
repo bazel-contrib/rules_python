@@ -6,18 +6,24 @@ import stat
 import sys
 
 
+# LINT.IfChange(wait_for_signal)
 def wait_for_signal(handle_signal):
     if handle_signal:
-
-        def handle(signum, _frame):
-            print(f"received:{signum}", flush=True)
-
-        signal.signal(signal.SIGTERM, handle)
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 
     print(f"file:{__file__}", flush=True)
     print(f"ready:{os.getpid()}", flush=True)
-    signal.pause()
+    if handle_signal:
+        # Receive SIGTERM synchronously so it cannot interrupt print()
+        # re-entrantly or arrive before signal.pause() blocks.
+        signum = signal.sigwait({signal.SIGTERM})
+        print(f"received:{signum}", flush=True)
+    else:
+        signal.pause()
     return 0
+
+
+# LINT.ThenChange(//tests/bootstrap_impls/bin.py:wait_for_signal)
 
 
 def main():

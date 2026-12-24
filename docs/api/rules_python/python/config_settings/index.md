@@ -65,7 +65,7 @@ the executables (`py_binary`, `py_test`) or the Python toolchains.
 
 If this flag isn't set, then the `coverage_tool` of the Python runtime is used.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 ::::
 
@@ -364,7 +364,7 @@ affected tests. To catch this, use `fail_at_execution` or request the tests
 explicitly, without `--skip_incompatible_explicit_targets`.
 :::
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 ::::
 
@@ -469,7 +469,7 @@ instead.
 :::{versionadded} 0.33.0
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 The flag also applies to tools built in the exec configuration under Bazel 10.
 :::
 

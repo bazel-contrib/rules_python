@@ -679,7 +679,7 @@ Supported keys:
 
 The values are compared with the markers as they are.
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 The default of `platform_machine` depends on the {attr}`os_name` and its other
 spellings are no longer equal to it, e.g. `platform_machine == "aarch64"` is
 false on macOS, the same as in Python.
@@ -775,7 +775,7 @@ This is designed to work with dependency management tools like Renovate.
 :::{versionadded} 2.3.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 Also used by {obj}`pip.configure` for the hubs of the root module.
 :::
 """,
@@ -827,7 +827,7 @@ We select a single wheel and the last match will take precedence.
 See official [docs](https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/#abi-tag) for more information.
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 The default free-threaded platforms select the `abi3t` wheels.
 :::
 """,
@@ -998,7 +998,7 @@ The version must be specified as `==X.Y.Z` (exact version with full semver).
 :::{versionadded} 2.3.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 Also used by {obj}`pip.configure` to select the packages that the hub exposes.
 :::
 """,
@@ -1025,7 +1025,7 @@ No longer mandatory if the {obj}`pyproject_toml` attribute or
 {obj}`pip.default.pyproject_toml` is specified.
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 When no matching Major.Minor or default-patch toolchain runs on the host, a
 Major.Minor version uses the newest non-prerelease pinned patch toolchain
 running on the host and evaluates requirement markers for its version.
@@ -1046,7 +1046,7 @@ EXPERIMENTAL: this may be removed without notice.
 :::{versionadded} 1.4.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 Added the support for `["*"]`.
 :::
 """,
@@ -1073,7 +1073,7 @@ any custom platforms configured with {obj}`pip.default`.
 :::{versionadded} 1.8.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 * Added support for `"*"` to select all of the configured platforms.
 * The targets of the packages that have no wheel for a platform that is listed
   here are incompatible with it instead of failing the analysis, see
@@ -1096,7 +1096,7 @@ remain enabled, and their dependency markers are respected. Locks without
 workspace roots use package-level resolution markers.
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 Direct URL source distributions are supported, and files of `path` sources
 without a URL are ignored with a warning.
 :::
@@ -1257,7 +1257,7 @@ Each item is one of:
 
 See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
         ),
@@ -1266,7 +1266,7 @@ See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
             doc = """
 The name of the hub to configure.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
         ),
@@ -1280,7 +1280,7 @@ the same module and hub, then to the {attr}`pip.parse.pyproject_toml` of the
 hub, then to {attr}`pip.default.pyproject_toml` if the hub is defined by the
 root module. It is only needed when {attr}`dependency_groups` is set.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
         ),
@@ -1305,7 +1305,7 @@ both do, the root module wins.
 
 See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
 )
