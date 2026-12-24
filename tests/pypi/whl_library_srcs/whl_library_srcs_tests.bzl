@@ -860,6 +860,105 @@ def _test_action_sdist(env):
 
 _tests.append(_test_action_sdist)
 
+def _test_action_sdist_overrides(env):
+    # 1. Custom sdist builder override: forwards `builder` to py_sdist_wheel and
+    # does not fail when a build backend (e.g. meson-python) is not in the pip hub.
+    py_sdist_wheel_calls = []
+    py_wheel_library_calls = []
+    filegroup_calls = []
+    whl_library_targets(
+        name = "foo-1.0.sdist_build.whl",
+        action_install = True,
+        sdist_filename = "foo-1.0.tar.gz",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        include = ["foo"],
+        sdist = {
+            "build_requires": ["meson-python>=0.15"],
+            "builder": "@@//tools:meson_builder",
+            "site_paths": ["foo"],
+        },
+        tags = ["pypi_name=foo", "pypi_version=1.0"],
+        native = struct(
+            alias = lambda **_: None,
+            filegroup = lambda **kwargs: filegroup_calls.append(kwargs),
+            glob = lambda *args, **kwargs: env.fail("glob should not be called in action mode"),
+        ),
+        rules = struct(
+            env_marker_setting = lambda **_: None,
+            py_sdist_wheel = lambda **kwargs: py_sdist_wheel_calls.append(kwargs),
+            py_wheel_library = lambda **kwargs: py_wheel_library_calls.append(kwargs),
+        ),
+    )
+    env.expect.that_int(len(py_sdist_wheel_calls)).equals(1)
+    env.expect.that_str(py_sdist_wheel_calls[0]["builder"]).equals("@@//tools:meson_builder")
+    env.expect.that_int(len(py_wheel_library_calls)).equals(1)
+    env.expect.that_str(py_wheel_library_calls[0]["wheel"]).equals("foo-1.0.sdist_build.whl")
+
+    # 2. Custom sdist wheel override: skips py_sdist_wheel and wires the custom
+    # wheel target directly into py_wheel_library, :whl_file, and :whldir.
+    override_sdist_calls = []
+    override_wheel_calls = []
+    override_fg_calls = []
+    whl_library_targets(
+        name = "foo-1.0.sdist_build.whl",
+        action_install = True,
+        sdist_filename = "foo-1.0.tar.gz",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        include = ["foo"],
+        sdist = {
+            "build_requires": ["meson-python>=0.15"],
+            "site_paths": ["foo"],
+            "wheel": "@@//third_party/foo:custom_wheel",
+        },
+        tags = ["pypi_name=foo", "pypi_version=1.0"],
+        native = struct(
+            alias = lambda **_: None,
+            filegroup = lambda **kwargs: override_fg_calls.append(kwargs),
+            glob = lambda *args, **kwargs: env.fail("glob should not be called in action mode"),
+        ),
+        rules = struct(
+            env_marker_setting = lambda **_: None,
+            py_sdist_wheel = lambda **kwargs: override_sdist_calls.append(kwargs),
+            py_wheel_library = lambda **kwargs: override_wheel_calls.append(kwargs),
+        ),
+    )
+    env.expect.that_int(len(override_sdist_calls)).equals(0)
+    env.expect.that_int(len(override_wheel_calls)).equals(1)
+    env.expect.that_str(override_wheel_calls[0]["wheel"]).equals("@@//third_party/foo:custom_wheel")
+    env.expect.that_collection(override_wheel_calls[0]["site_paths"]).contains_exactly(["foo"])
+    env.expect.that_collection(override_fg_calls).contains_at_least([
+        {
+            "name": "whl_file",
+            "srcs": ["@@//third_party/foo:custom_wheel"],
+            "visibility": ["//visibility:public"],
+        },
+        {
+            "name": "whldir",
+            "output_group": "whldir",
+            "srcs": ["@@//third_party/foo:custom_wheel"],
+            "visibility": ["//visibility:public"],
+        },
+    ])
+
+    # 3. Setting both builder and wheel fails.
+    conflict_errors = []
+    whl_library_srcs(
+        name = "foo-1.0.sdist_build.whl",
+        action_install = True,
+        sdist_filename = "foo-1.0.tar.gz",
+        sdist = {
+            "builder": "@@//tools:meson_builder",
+            "wheel": "@@//third_party/foo:custom_wheel",
+        },
+        _fail = conflict_errors.append,
+    )
+    env.expect.that_int(len(conflict_errors)).equals(1)
+    env.expect.that_str(conflict_errors[0]).contains("cannot set both 'builder' and 'wheel'")
+
+_tests.append(_test_action_sdist_overrides)
+
 def whl_library_srcs_test_suite(name):
     """create the test suite.
 

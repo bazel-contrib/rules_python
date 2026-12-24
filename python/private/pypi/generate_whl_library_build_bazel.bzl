@@ -254,14 +254,22 @@ def generate_whl_library_build_bazel(
         if annotation:
             if hasattr(annotation, "sdist_build_deps") and annotation.sdist_build_deps:
                 sdist["build_deps"] = annotation.sdist_build_deps
+            if hasattr(annotation, "sdist_builder") and annotation.sdist_builder:
+                sdist["builder"] = annotation.sdist_builder
             if hasattr(annotation, "sdist_config_settings") and annotation.sdist_config_settings:
                 sdist["config_settings"] = dict(sdist.get("config_settings", {})) | dict(annotation.sdist_config_settings)
+            if hasattr(annotation, "sdist_wheel") and annotation.sdist_wheel:
+                sdist["wheel"] = annotation.sdist_wheel
             if hasattr(annotation, "site_paths") and annotation.site_paths:
                 sdist["site_paths"] = annotation.site_paths
+        if sdist.get("builder") and sdist.get("wheel"):
+            fail("Cannot set both 'sdist_builder' and 'sdist_wheel' for '{}'".format(
+                kwargs.get("name", kwargs.get("metadata_name", "")),
+            ))
         split_sdist_config_settings(sdist)
         kwargs["sdist"] = {k: sdist[k] for k in sorted(sdist)}
 
-    if not requires_dist and not (sdist and sdist.get("build_requires")):
+    if not requires_dist and not (sdist and sdist.get("build_requires") and not sdist.get("wheel")):
         # no deps, we can leave the extra loads out
         pass
     elif config_load:

@@ -588,6 +588,59 @@ whl_library_targets(
 
 _tests.append(_test_action_sdist)
 
+def _test_action_sdist_overrides(env):
+    builder_actual = generate_whl_library_build_bazel(
+        metadata_version = "1.0",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        name = "foo-1.0.sdist_build.whl",
+        sdist_filename = "foo-1.0.tar.gz",
+        config_load = "@pypi//:config.bzl",
+        action_install = True,
+        annotation = struct(
+            copy_files = {},
+            copy_executables = {},
+            data = [],
+            data_exclude_glob = [],
+            sdist_builder = "@@//tools:meson_builder",
+            srcs_exclude_glob = [],
+            additive_build_content = None,
+        ),
+        sdist = {
+            "build_requires": ["meson-python"],
+            "site_paths": ["foo"],
+        },
+    )
+    env.expect.that_str(builder_actual).contains('"builder": "@@//tools:meson_builder"')
+    env.expect.that_str(builder_actual).contains('load("@pypi//:config.bzl", "packages")')
+
+    wheel_actual = generate_whl_library_build_bazel(
+        metadata_version = "1.0",
+        metadata_name = "foo",
+        dep_template = "@pypi//{name}:{target}",
+        name = "foo-1.0.sdist_build.whl",
+        sdist_filename = "foo-1.0.tar.gz",
+        config_load = "@pypi//:config.bzl",
+        action_install = True,
+        annotation = struct(
+            copy_files = {},
+            copy_executables = {},
+            data = [],
+            data_exclude_glob = [],
+            sdist_wheel = "@@//third_party/foo:custom_wheel",
+            srcs_exclude_glob = [],
+            additive_build_content = None,
+        ),
+        sdist = {
+            "build_requires": ["meson-python"],
+            "site_paths": ["foo"],
+        },
+    )
+    env.expect.that_str(wheel_actual).contains('"wheel": "@@//third_party/foo:custom_wheel"')
+    env.expect.that_bool('load("@pypi//:config.bzl", "packages")' in wheel_actual).equals(False)
+
+_tests.append(_test_action_sdist_overrides)
+
 def generate_whl_library_build_bazel_test_suite(name):
     """Create the test suite.
 

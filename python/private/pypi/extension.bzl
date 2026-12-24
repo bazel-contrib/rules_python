@@ -53,8 +53,12 @@ def _whl_mods_impl(whl_mods_dict):
                 optional_fields["filegroups"] = mods.filegroups
             if hasattr(mods, "sdist_build_deps") and mods.sdist_build_deps:
                 optional_fields["sdist_build_deps"] = mods.sdist_build_deps
+            if hasattr(mods, "sdist_builder") and mods.sdist_builder:
+                optional_fields["sdist_builder"] = mods.sdist_builder
             if hasattr(mods, "sdist_config_settings") and mods.sdist_config_settings:
                 optional_fields["sdist_config_settings"] = mods.sdist_config_settings
+            if hasattr(mods, "sdist_wheel") and mods.sdist_wheel:
+                optional_fields["sdist_wheel"] = mods.sdist_wheel
             if hasattr(mods, "site_paths") and mods.site_paths:
                 optional_fields["site_paths"] = mods.site_paths
             whl_mods[whl_name] = json.encode(struct(
@@ -251,6 +255,16 @@ You cannot use both the additive_build_content and additive_build_content_file a
             elif whl_mod.additive_build_content_file != None:
                 build_content = module_ctx.read(whl_mod.additive_build_content_file)
 
+            sdist_builder = getattr(whl_mod, "sdist_builder", None)
+            sdist_wheel = getattr(whl_mod, "sdist_wheel", None)
+            if sdist_builder != None and sdist_wheel != None:
+                _fail(
+                    "In whl_mods for '{}', you cannot set both 'sdist_builder' and 'sdist_wheel'.".format(
+                        whl_mod.whl_name,
+                    ),
+                )
+                return None
+
             whl_mods.setdefault(whl_mod.hub_name, {})[whl_mod.whl_name] = struct(
                 build_content = build_content,
                 copy_files = whl_mod.copy_files,
@@ -259,7 +273,9 @@ You cannot use both the additive_build_content and additive_build_content_file a
                 data_exclude_glob = whl_mod.data_exclude_glob,
                 filegroups = whl_mod.filegroups,
                 sdist_build_deps = [str(d) for d in whl_mod.sdist_build_deps],
+                sdist_builder = str(sdist_builder) if sdist_builder != None else "",
                 sdist_config_settings = whl_mod.sdist_config_settings,
+                sdist_wheel = str(sdist_wheel) if sdist_wheel != None else "",
                 site_paths = whl_mod.site_paths,
                 srcs_exclude_glob = whl_mod.srcs_exclude_glob,
             )
@@ -1188,10 +1204,32 @@ building an sdist in an action.
 :::
 """,
         ),
+        "sdist_builder": attr.label(
+            doc = """
+(label, optional): Custom executable builder target passed as `builder` to
+`py_sdist_wheel` when building this distribution's sdist in an action.
+Overrides any registered `sdist_builder_toolchain_type` and the default
+builder. Cannot be combined with `sdist_wheel`.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+""",
+        ),
         "sdist_config_settings": attr.string_dict(
             doc = """
 (dict, optional): PEP 517 `--config-settings` key/value pairs for
 `py_sdist_wheel` when building an sdist in an action.
+
+:::{versionadded} VERSION_NEXT_FEATURE
+:::
+""",
+        ),
+        "sdist_wheel": attr.label(
+            doc = """
+(label, optional): Custom target providing `PyBuiltWheelInfo` or a `.whl`
+file to use instead of generating a `py_sdist_wheel` target when building
+this distribution's sdist in an action. Cannot be combined with
+`sdist_builder`.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::

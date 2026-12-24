@@ -330,18 +330,29 @@ def whl_library_srcs(
             _fail = _fail,
         )
 
+        sdist_wheel_override = None
         if sdist != None:
             sdist_kwargs = dict(sdist)
             site_paths = sdist_kwargs.pop("site_paths", [])
-            split_sdist_config_settings(sdist_kwargs)
-            rules.py_sdist_wheel(
-                name = name,
-                sdist = sdist_filename,
-                visibility = visibility,
-                **sdist_kwargs
-            )
+            sdist_wheel_override = sdist_kwargs.pop("wheel", None)
+            if sdist_wheel_override:
+                if sdist_kwargs.get("builder"):
+                    _fail(
+                        "In '{}', cannot set both 'builder' and 'wheel' in 'sdist'.".format(name),
+                    )
+                    return
+            else:
+                split_sdist_config_settings(sdist_kwargs)
+                rules.py_sdist_wheel(
+                    name = name,
+                    sdist = sdist_filename,
+                    visibility = visibility,
+                    **sdist_kwargs
+                )
         else:
             site_paths = []
+
+        sdist_wheel_target = sdist_wheel_override or name
 
         if hasattr(native, "filegroup"):
             # Note: For action-built sdists (`sdist != None`), `:whl_file` / `:whl`
@@ -349,13 +360,13 @@ def whl_library_srcs(
             # the filename is not a valid wheel filename — use `:whldir` for the real one.
             native.filegroup(
                 name = WHEEL_FILE,
-                srcs = [whl_file or name],
+                srcs = [whl_file or sdist_wheel_target],
                 visibility = visibility,
             )
             if sdist != None:
                 native.filegroup(
                     name = WHEEL_DIR_PUBLIC_LABEL,
-                    srcs = [name],
+                    srcs = [sdist_wheel_target],
                     output_group = "whldir",
                     visibility = visibility,
                 )
@@ -435,7 +446,7 @@ def whl_library_srcs(
             else:
                 rules.py_wheel_library(
                     name = PY_SRCS_LABEL,
-                    wheel = name,
+                    wheel = sdist_wheel_target,
                     data = data,
                     visibility = visibility,
                     **common_wheel_kwargs
