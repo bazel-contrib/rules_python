@@ -475,16 +475,31 @@ tasks:
     name: "Default: macOS, Bazel 7.x"
     platform: macos_arm64
     bazel: 7.x
+    # Temporary workaround while waiting for larger macOS runners: macos_arm64
+    # VMs have 32 GiB RAM, so the JVM's default 25% heap cap (8 GiB) causes
+    # Bazel 7.x OOMs (exit 33) and heavy GC thrashing on 8.x/9.x (~6.5M
+    # configured targets). bazelci.py has no startup_flags key and Bazel
+    # 7.x-8.x reject startup:macos, so raise max heap to 16 GiB (50% of RAM)
+    # via gitignored user.bazelrc (which .bazelrc try-imports), gated on
+    # BUILDKITE so local ./replicate_ci runs don't mutate a symlinked
+    # user.bazelrc.
+    shell_commands: &macos_jvm_heap_workaround
+      - >-
+        if [ -n "${BUILDKITE:-}" ]; then
+        printf '\nstartup --host_jvm_args=-Xmx16g\n' >> user.bazelrc;
+        fi
   macos_arm64_bazel_8:
     <<: *reusable_config
     name: "Default: macOS, Bazel 8.x"
     platform: macos_arm64
     bazel: 8.x
+    shell_commands: *macos_jvm_heap_workaround
   macos_arm64_bazel_9:
     <<: *reusable_config
     name: "Default: macOS, Bazel 9.x"
     platform: macos_arm64
     bazel: 9.x
+    shell_commands: *macos_jvm_heap_workaround
 
   ubuntu_bazel_7:
     <<: *reusable_config
