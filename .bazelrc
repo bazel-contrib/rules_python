@@ -123,4 +123,4 @@ build:windows --extra_execution_platforms=
 import %workspace%/specialized_configs.bazelrc
 import %workspace%/buildbuddy.bazelrc
 
-try-import user.bazelrc
+try-import %workspace%/user.bazelrc
