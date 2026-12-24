@@ -748,6 +748,7 @@ bzl_library(
     name = "py_wheel_transform",
     srcs = ["py_wheel_transform.bzl"],
     deps = [
+        ":py_built_wheel_info",
         "//python/private:attr_builders",
         "//python/private:common",
         "//python/private:py_internal",
@@ -760,6 +761,8 @@ bzl_library(
     name = "py_wheel_library",
     srcs = ["py_wheel_library.bzl"],
     deps = [
+        ":parse_whl_name",
+        ":py_built_wheel_info",
         ":py_installed_wheel_info",
         "//python/private:attr_builders",
         "//python/private:attributes",

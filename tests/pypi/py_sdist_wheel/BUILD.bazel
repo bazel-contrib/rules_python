@@ -5,6 +5,8 @@ load("//python:pytest_test.bzl", "pytest_test")
 load("//python/private/pypi:py_sdist_wheel.bzl", "py_sdist_wheel")  # buildifier: disable=bzl-visibility
 load(":py_sdist_wheel_bzl_tests.bzl", "py_sdist_wheel_bzl_test_suite")
 
+package(default_visibility = ["//tests/pypi:__subpackages__"])
+
 py_sdist_wheel_bzl_test_suite(
     name = "py_sdist_wheel_bzl_tests",
 )

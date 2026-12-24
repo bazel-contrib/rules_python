@@ -186,6 +186,26 @@ cc_test(
     ],
 )
 
+py_wheel_transform(
+    name = "transformed_sdist_demo_whl",
+    env = {"EXPECTED_SH_ENV": "from_transform"},
+    transform = ":sh_transform",
+    wheel = "//tests/pypi/py_sdist_wheel:sdist_demo-0.5.0.whldir",
+)
+
+py_wheel_library(
+    name = "sdist_demo_wheel_lib",
+    site_paths = ["sdist_demo"],
+    wheel = ":transformed_sdist_demo_whl",
+)
+
+py_wheel_library(
+    name = "sdist_demo_wheel_lib_venv",
+    experimental_venvs_site_packages = "//python/config_settings:venvs_site_packages",
+    site_paths = ["sdist_demo"],
+    wheel = "//tests/pypi/py_sdist_wheel:sdist_demo-0.5.0.whldir",
+)
+
 py_test(
     name = "py_wheel_library_test",
     srcs = ["py_wheel_library_test.py"],
@@ -201,6 +221,7 @@ py_test(
     },
     deps = [
         ":demo_wheel_lib",
+        ":sdist_demo_wheel_lib",
     ],
 )
 
@@ -223,6 +244,7 @@ py_reconfig_test(
     venvs_site_packages = "yes",
     deps = [
         ":demo_wheel_lib_venv",
+        ":sdist_demo_wheel_lib_venv",
     ],
 )
 
@@ -243,6 +265,7 @@ py_reconfig_test(
     precompile_flag = "enabled",
     deps = [
         ":demo_wheel_lib",
+        ":sdist_demo_wheel_lib",
     ],
 )
 
@@ -266,6 +289,7 @@ py_reconfig_test(
     venvs_site_packages = "yes",
     deps = [
         ":demo_wheel_lib_venv",
+        ":sdist_demo_wheel_lib_venv",
     ],
 )
 
@@ -320,5 +344,6 @@ py_reconfig_test(
     venvs_site_packages = "yes",
     deps = [
         ":demo_wheel_lib_reuse_omit",
+        ":sdist_demo_wheel_lib_venv",
     ],
 )
