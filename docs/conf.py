@@ -34,9 +34,11 @@ extensions = [
 ]
 
 autodoc2_packages = [
-    "sphinx_bzl",
+    # keep-sorted start
     "bazel_runfiles",
     "runfiles",
+    "sphinx_bzl",
+    # keep-sorted end
 ]
 
 autodoc2_output_dir = "api/py"

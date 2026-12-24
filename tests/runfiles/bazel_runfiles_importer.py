@@ -11,7 +11,7 @@ import sys
 def _wheel_shadowed() -> None:
     import runfiles
 
-    assert getattr(runfiles, "SHADOW", False), runfiles
+    assert hasattr(runfiles, "SHADOW") and runfiles.SHADOW, runfiles
 
     from bazel_runfiles import Runfiles
     from bazel_runfiles.runfiles import _RepositoryMapping  # noqa: F401
@@ -43,9 +43,11 @@ def _rules_python_prefix() -> None:
 
 
 _CHECKS = {
+    # keep-sorted start
     "rules_python_prefix": _rules_python_prefix,
     "wheel_plain": _wheel_plain,
     "wheel_shadowed": _wheel_shadowed,
+    # keep-sorted end
 }
 
 if __name__ == "__main__":

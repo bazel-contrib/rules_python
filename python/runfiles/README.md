@@ -9,6 +9,9 @@ or watch [Fabian's BazelCon talk](https://www.youtube.com/watch?v=5NbgUMH1OGo).
 
 The Runfiles API is available from two sources, a direct Bazel target, and a [pypi](https://pypi.org/) package.
 
+If both the PyPI package and the Bazel target are available, it is undefined
+which copy `import bazel_runfiles` will resolve to.
+
 ## Pure Bazel imports
 
 1. Depend on this runfiles library from your build rule, like you would other third-party libraries:

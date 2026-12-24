@@ -40,11 +40,13 @@ py_library(
         "private/bazel_runfiles/__init__.py",
         "private/bazel_runfiles/runfiles.py",
     ],
+    data = ["private/bazel_runfiles/py.typed"],
     imports = [
         # This directory holds only the `bazel_runfiles` package, so adding it
         # makes `import bazel_runfiles` work without exposing other packages.
         "private",
     ],
+    pyi_srcs = ["private/bazel_runfiles/py.typed"],
 )
 
 py_library(
@@ -53,13 +55,13 @@ py_library(
         "__init__.py",
         "runfiles.py",
     ],
-    data = [":py_typed"],
+    data = ["py.typed"],
     imports = [
         # Add the repo root so `import python.runfiles.runfiles` works. This makes it agnostic
         # to the --experimental_python_import_all_repositories setting.
         "../..",
     ],
-    pyi_srcs = [":py_typed"],
+    pyi_srcs = ["py.typed"],
     visibility = ["//visibility:public"],
     deps = [":bazel_runfiles"],
 )

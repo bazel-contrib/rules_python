@@ -16,9 +16,28 @@ import bazel_runfiles.runfiles as bazel_runfiles_impl
 from python import runfiles
 from python.runfiles import runfiles as runfiles_alias
 
+_IMPORTER = pathlib.Path(__file__).resolve().parent / "bazel_runfiles_importer.py"
+
+
+def _run_check(check: str, *paths: pathlib.Path) -> subprocess.CompletedProcess[str]:
+    """Runs a check of `bazel_runfiles_importer.py` with `paths` on sys.path."""
+    return subprocess.run(
+        [
+            sys.executable,
+            # Isolate Python so PYTHONPATH and user site-packages do not leak.
+            "-I",
+            _IMPORTER,
+            check,
+            *paths,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
 
 class BazelTargetTest(unittest.TestCase):
-    def test_bazel_runfiles_target_imports_like_the_wheel(self) -> None:
+    def test_imports_like_the_wheel(self) -> None:
         # `@rules_python//python/runfiles` also gives the same import name
         # as the `bazel-runfiles` wheel.
         self.assertEqual(bazel_runfiles.Runfiles.__module__, "bazel_runfiles.runfiles")
@@ -46,43 +65,23 @@ class BazelTargetTest(unittest.TestCase):
                 )
 
 
-_IMPORTER = str(pathlib.Path(__file__).resolve().parent / "bazel_runfiles_importer.py")
-
-
-def _run_check(check: str, *paths: object) -> subprocess.CompletedProcess[str]:
-    """Runs a check of `bazel_runfiles_importer.py` with `paths` on sys.path."""
-    return subprocess.run(
-        [sys.executable, "-I", _IMPORTER, check, *map(str, paths)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
 class SourceLayoutTest(unittest.TestCase):
     """Imports copies of the sources, laid out as other import paths see them."""
 
-    def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp = pathlib.Path(tmp.name)
-        # The `python` directory, which holds `runfiles/`.
-        self.src = pathlib.Path(runfiles.__file__).resolve().parents[1]
-
-    def _copy(self, package: str, dest: pathlib.Path) -> None:
-        shutil.copytree(
-            self.src / package,
-            dest / package,
-            ignore=shutil.ignore_patterns("__pycache__"),
-        )
-
     def test_legacy_rules_python_prefix_still_imports(self) -> None:
-        python_dir = self.tmp / "rules_python" / "python"
-        self._copy("runfiles", python_dir)
-        # `//python/runfiles` also adds `runfiles/private` to sys.path.
-        result = _run_check(
-            "rules_python_prefix", self.tmp, python_dir / "runfiles" / "private"
-        )
+        runfiles_src = pathlib.Path(runfiles.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            runfiles_dest = tmp_path / "rules_python" / "python" / "runfiles"
+            shutil.copytree(
+                runfiles_src,
+                runfiles_dest,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
+            # `//python/runfiles` also adds `runfiles/private` to sys.path.
+            result = _run_check(
+                "rules_python_prefix", tmp_path, runfiles_dest / "private"
+            )
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
@@ -94,16 +93,17 @@ class WheelTest(unittest.TestCase):
         # `$(rootpath)` shell-quotes, so find it by glob instead.
         wheels = list(pathlib.Path("python/runfiles").glob("bazel_runfiles-*.whl"))
         self.assertEqual(len(wheels), 1, wheels)
-        self.wheel = str(wheels[0].resolve())
+        self.wheel = wheels[0].resolve()
 
     def _check_wheel(self, check: str, *, shadow: bool) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            paths = []
+            paths: list[pathlib.Path] = []
             if shadow:
                 # Like PyCharm's console, put an unrelated `runfiles` module
                 # ahead of the wheel on sys.path.
-                pathlib.Path(tmp, "runfiles.py").write_text("SHADOW = True\n")
-                paths.append(tmp)
+                tmp_path = pathlib.Path(tmp)
+                (tmp_path / "runfiles.py").write_text("SHADOW = True\n")
+                paths.append(tmp_path)
             paths.append(self.wheel)
             result = _run_check(check, *paths)
         self.assertEqual(result.returncode, 0, result.stderr)
