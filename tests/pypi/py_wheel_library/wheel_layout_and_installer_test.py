@@ -795,7 +795,9 @@ class WheelLayoutAndInstallerTest(unittest.TestCase):
                 executable=True,
             )
             self.assertEqual(out_data.read_text(encoding="utf-8"), "hello\n")
-            self.assertTrue(out_cli.stat().st_mode & 0o111)
+            self.assertTrue(out_cli.is_file())
+            if sys.platform != "win32":
+                self.assertTrue(out_cli.stat().st_mode & 0o111)
 
             # Windows shebang script fallback (bin/fg_cli -> bin/fg_cli.bat)
             installed_win = root / "installed_win"
