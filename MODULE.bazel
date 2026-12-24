@@ -101,7 +101,7 @@ use_repo(pip, "pypi", "rules_python_publish_deps")
 # LINT.IfChange(rules_rust_version)
 bazel_dep(
     name = "rules_rust",
-    version = "0.73.0",
+    version = "0.75.0",
     dev_dependency = TOOL_DEPS_DEV_ONLY,
 )
 # LINT.ThenChange(:rust_release_linux_sha256s)
@@ -117,7 +117,10 @@ rust_crates = use_extension(
 # and OS, e.g. i686-unknown-linux-gnu also matches the i686-unknown-linux-musl
 # platform. Direct dependencies live in //crates:Cargo.toml so Dependabot can
 # track Cargo updates and security alerts.
+# Use an explicit hub name rather than the default "crates" so other non-dev
+# modules (such as protobuf) that also use crate_universe do not collide.
 rust_crates.from_cargo(
+    name = "rules_python_crates",
     cargo_lockfile = "//crates:Cargo.lock",
     lockfile = "//crates:Cargo.Bazel.lock",
     manifests = ["//crates:Cargo.toml"],
@@ -142,7 +145,7 @@ rust_crates.from_cargo(
 rust_crates.render_config(
     generate_target_compatible_with = False,
 )
-use_repo(rust_crates, "crates")
+use_repo(rust_crates, crates = "rules_python_crates")
 
 # ===== DEV ONLY DEPS AND SETUP BELOW HERE =====
 bazel_dep(name = "sphinxdocs", version = "0.0.0", dev_dependency = True)
@@ -196,8 +199,8 @@ rust.repository_set(
     # LINT.IfChange(rust_release_linux_sha256s)
     sha256s = {
         # keep-sorted start
-        "rust-std-1.97.1-powerpc64le-unknown-linux-musl.tar.xz": "0085770b6613425845ff5bec59d27d38d5cb0c677447936cac8d85872c6c9e59",
-        "rust-std-1.97.1-riscv64gc-unknown-linux-musl.tar.xz": "3d4b7ca701a24e092f9256c9d68e117d9a7563dbb49013946763077f4f49d66b",
+        "rust-std-1.99.1-powerpc64le-unknown-linux-musl.tar.xz": "6db9c7e403354b0f52321d286a032565a84aa925624daed33a87c02f956e302f",
+        "rust-std-1.99.1-riscv64gc-unknown-linux-musl.tar.xz": "59797f5c7c87ef38c1d202576cb6fb9c6423730d8efcaf2fab7c367d2d878a39",
         # keep-sorted end
     },
     # LINT.ThenChange(:rust_release_linux_version)
@@ -207,11 +210,11 @@ rust.repository_set(
         "//dev/platforms:musl",
     ],
     target_triple = "aarch64-unknown-linux-musl",
-    # rules_rust 0.73.0's default version; update it with rules_rust. The
+    # rules_rust 0.75.0's default version; update it with rules_rust. The
     # default toolchain builds proc-macros, which rustc only loads if they were
     # built by the same version.
     # LINT.IfChange(rust_release_linux_version)
-    versions = ["1.97.1"],
+    versions = ["1.99.1"],
     # LINT.ThenChange(:rust_release_windows_version)
 )
 
@@ -263,24 +266,27 @@ rust.repository_set(
 )
 use_repo(
     rust,
-    "rust_release_linux__aarch64-unknown-linux-musl__stable",
-    "rust_release_linux__armv7-unknown-linux-musleabihf__stable",
-    "rust_release_linux__i686-unknown-linux-musl__stable",
-    "rust_release_linux__powerpc64le-unknown-linux-musl__stable",
-    "rust_release_linux__riscv64gc-unknown-linux-musl__stable",
-    "rust_release_linux__x86_64-unknown-linux-musl__stable",
+    "rust_toolchains",
 )
 
-# Registered here so that they take precedence over rules_rust's default
-# toolchains, e.g. its Linux x86_64 to aarch64 one also matches the aarch64
-# musl platform.
+# Registered here (along with their Cargo companion toolchains) so that they
+# take precedence over rules_rust's default toolchains, e.g. its Linux x86_64
+# to aarch64 one also matches the aarch64 musl platform.
 register_toolchains(
-    "@rust_release_linux__aarch64-unknown-linux-musl__stable//:toolchain",
-    "@rust_release_linux__armv7-unknown-linux-musleabihf__stable//:toolchain",
-    "@rust_release_linux__i686-unknown-linux-musl__stable//:toolchain",
-    "@rust_release_linux__powerpc64le-unknown-linux-musl__stable//:toolchain",
-    "@rust_release_linux__riscv64gc-unknown-linux-musl__stable//:toolchain",
-    "@rust_release_linux__x86_64-unknown-linux-musl__stable//:toolchain",
+    # keep-sorted start
+    "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__aarch64-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__armv7-unknown-linux-musleabihf__stable",
+    "@rust_toolchains//:rust_release_linux__armv7-unknown-linux-musleabihf__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__i686-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__i686-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__powerpc64le-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__powerpc64le-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__riscv64gc-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__riscv64gc-unknown-linux-musl__stable__cargo",
+    "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable",
+    "@rust_toolchains//:rust_release_linux__x86_64-unknown-linux-musl__stable__cargo",
+    # keep-sorted end
     dev_dependency = True,
 )
 
@@ -303,7 +309,7 @@ rust.repository_set(
     target_triple = "i686-pc-windows-msvc",
     # See above.
     # LINT.IfChange(rust_release_windows_version)
-    versions = ["1.97.1"],
+    versions = ["1.99.1"],
     # LINT.ThenChange(:rules_rust_version)
 )
 
