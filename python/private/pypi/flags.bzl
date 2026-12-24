@@ -27,6 +27,7 @@ load(
     "platform_env",
     "platform_machine_select_map",
 )
+load(":prepared_env_marker.bzl", "prepared_env_marker")
 
 def define_pypi_internal_flags(name):
     """define internal PyPI flags used in PyPI hub repository by pkg_aliases.
@@ -36,6 +37,10 @@ def define_pypi_internal_flags(name):
     """
     _default_env_marker_config(
         name = "_pip_env_marker_default_config",
+    )
+    prepared_env_marker(
+        name = "_pip_env_marker_prepared",
+        tags = ["manual"],
     )
 
 def _default_env_marker_config(**kwargs):
@@ -65,7 +70,7 @@ def _env_marker_config_impl(ctx):
     env["platform_release"] = platform_release
 
     # NOTE: We intentionally do not call set_missing_env_defaults() here because
-    # `env_marker_setting()` computes missing values using the toolchain.
+    # `prepared_env_marker()` computes missing values using the toolchain.
     return [EnvMarkerInfo(env = env)]
 
 _env_marker_config = rule(

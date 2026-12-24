@@ -15,7 +15,12 @@
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:pep508_env.bzl", pep508_env = "env")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:pep508_evaluate.bzl", "evaluate")  # buildifier: disable=bzl-visibility
+load(
+    "//python/private/pypi:pep508_evaluate.bzl",
+    "evaluate",
+    "evaluate_prepared",
+    "prepare",
+)  # buildifier: disable=bzl-visibility
 
 _tests = []
 
@@ -28,6 +33,25 @@ def _check_evaluate(env, expr, expected, values, strict = True):
         expression = expr,
         values = values,
     ).that_bool(evaluate(expr, env = values, strict = strict)).equals(expected)
+    if not strict:
+        return
+
+    # The prepared env and the parsed markers from the cache give the same
+    # result when reused.
+    prepared = prepare(values)
+    parsed_markers = {}
+    for _ in range(2):
+        env.expect.where(
+            expression = expr,
+            values = values,
+            prepared = True,
+        ).that_bool(
+            evaluate_prepared(
+                expr,
+                prepared = prepared,
+                cache = parsed_markers,
+            ),
+        ).equals(expected)
 
 def _evaluate_non_version_env_tests(env):
     for var_name in [
@@ -225,7 +249,9 @@ def _evaluate_partial_can_be_evaluated_again(env):
         "extra == 'foo' and '\\\\' not in os_name": "\"\\\\\" not in os_name",
         "extra == 'foo' and '\\d' not in os_name": "\"\\\\d\" not in os_name",
         "extra == 'foo' and '\\n' not in os_name": "\"\\n\" not in os_name",
-        "extra == 'foo' and '\\x27\"' not in os_name": "'\\x27\"' not in os_name",
+        "extra == 'foo' and '\\x27\"' not in os_name": (
+            "\"'\\x22\" not in os_name"
+        ),
     }.items():
         got = evaluate(input, env = {"extra": "foo"}, strict = False)
         env.expect.that_str(got).equals(want)
@@ -366,6 +392,37 @@ def _misc_expressions(env):
         _check_evaluate(env, case.expr, case.want, case.env)
 
 _tests.append(_misc_expressions)
+
+def _evaluate_set_values(env):
+    # The `extras` and `dependency_groups` variables of the lock files
+    # (PEP 751) hold lists of names.
+    marker_env = {"dependency_groups": ["dev"], "extras": []}
+
+    for input, want in {
+        "'dev' in dependency_groups": True,
+        "'dev' not in dependency_groups": False,
+        "'foo' in extras": False,
+        "'foo' not in extras": True,
+        "'test' in dependency_groups": False,
+        "'test' not in dependency_groups": True,
+    }.items():
+        _check_evaluate(env, input, want, marker_env)
+        _check_evaluate(env, input, want, marker_env, strict = False)
+
+_tests.append(_evaluate_set_values)
+
+def _evaluate_partial_set_values(env):
+    # A missing value is not evaluated in non-strict mode, so the callers
+    # need to set the values to an empty list if there are none.
+    _check_evaluate(
+        env,
+        "'dev' in dependency_groups",
+        '"dev" in dependency_groups',
+        {},
+        strict = False,
+    )
+
+_tests.append(_evaluate_partial_set_values)
 
 def evaluate_test_suite(name):  # buildifier: disable=function-docstring
     test_suite(

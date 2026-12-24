@@ -10,6 +10,18 @@ bazel_dep(name = "platforms", version = "0.0.11")
 bazel_dep(name = "protobuf", version = "29.0-rc2", repo_name = "com_google_protobuf")
 bazel_dep(name = "rules_python", version = "2.3.4")
 
+python = use_extension(
+    "@rules_python//python/extensions:python.bzl",
+    "python",
+    dev_dependency = True,
+)
+python.defaults(
+    python_version = "3.11",
+)
+python.toolchain(
+    python_version = "3.11",
+)
+
 dev_pip = use_extension(
     "@rules_python//python/extensions:pip.bzl",
     "pip",

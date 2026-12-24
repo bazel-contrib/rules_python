@@ -10,16 +10,28 @@ Synthesis & Anti-Noise Gate (below), including a clickable link to the PR (or
 branch name for local unpushed changes) and a brief 2-sentence overview of what
 the PR does, and omitting all passing-check prose. Do not use bold for the
 introduction or lead-in of a bulleted list or bullet item; use **bold** for any
-questions the user needs to answer. Structure `code-review-results.md` as
-follows:
+questions the user needs to answer.
+
+When domains are still running, list their names instead of writing only
+`pending` or a bare count:
+
+- Populate `## Pending Domains` with all launched domains still running when
+  creating or updating `code-review-results.md`.
+- Remove each domain from `## Pending Domains` as its sub-agent finishes, and
+  omit the section once all applicable domains finish.
+- Name the pending domains on any `PENDING` verdict line and in progress
+  updates to the user.
+
+Structure `code-review-results.md` as follows:
 
 ````markdown
 # Code Review: [<PR #N: Title>](<PR_URL>)
 
 <Brief 2-sentence overview of what the PR does and why.>
 
-Verdict: `<PASS | NEEDS_FIXES | NEEDS_HUMAN_SIGN_OFF>` (<N> open, <H>
-needing human sign-off, <M> resolved)
+Verdict: `<PENDING | PASS | NEEDS_FIXES | NEEDS_HUMAN_SIGN_OFF>` (<N> open, <H>
+needing human sign-off, <M> resolved; when `PENDING`, include
+`pending: <domains>`)
 
 ## Open Issues
 
@@ -41,6 +53,10 @@ needing human sign-off, <M> resolved)
 * ~~<ID>. [<SEVERITY>] <Short title> ([<file>:<line>](file:///...))~~ —
   Resolved: <How it was fixed or resolved (e.g., fixed in commit N,
   updated in working copy, or dismissed per reviewer).>
+
+## Pending Domains
+<Comma-separated list of launched domains still running; omit this section once
+all applicable domains finish>
 
 ## Passing Domains
 <Comma-separated list of audited domains with 0 issues, plus skipped domains

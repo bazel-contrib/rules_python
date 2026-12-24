@@ -493,6 +493,34 @@ def test_self_extras_implied_conditions_are_dropped(env):
 
 _tests.append(test_self_extras_implied_conditions_are_dropped)
 
+def test_self_extras_with_escaped_strings(env):
+    """The markers with the escape sequences are simplified like the others.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'a' and python_version >= '3.10' and platform_release != 'a\\\\b'",
+            "foo[b]; extra == 'a' and python_version >= '3.12' and platform_release != 'a\\\\b' and os_name == 'nt'",
+            "b_dep; extra == 'b'",
+            "c_dep; extra == 'a' and python_version >= '3.9' and platform_release != 'a\\nb'",
+        ],
+        extras = ["a"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        # The implied alternative is dropped
+        "b_dep": (
+            "python_version >= \"3.10\" and platform_release != \"a\\\\b\""
+        ),
+        "c_dep": "python_version >= \"3.9\" and platform_release != \"a\\nb\"",
+    })
+
+_tests.append(test_self_extras_with_escaped_strings)
+
 def test_self_extras_with_mixed_markers(env):
     got = deps(
         "foo",
@@ -569,7 +597,7 @@ def test_self_extras_marker_with_both_quotes(env):
 
     env.expect.that_collection(got.deps).contains_exactly([])
     env.expect.that_dict(got.deps_select).contains_exactly({
-        "b_dep": "platform_release == '\\x27\"'",
+        "b_dep": "platform_release == \"'\\x22\"",
     })
     for platform_release, want in {
         "'\"": True,
@@ -926,6 +954,42 @@ def test_self_extras_merge_semantic_interval_equality(env):
     })
 
 _tests.append(test_self_extras_merge_semantic_interval_equality)
+
+def test_self_extras_version_with_a_line_break_is_merged(env):
+    """A version with a line break is stripped and merged cleanly.
+
+    Storing `version.version_str` drops surrounding whitespace (including
+    line breaks), so the merged marker renders without raw line breaks and
+    parses again.
+
+    Args:
+        env: the test environment.
+    """
+    got = deps(
+        "foo",
+        requires_dist = [
+            "foo[b]; extra == 'all' and python_version >= '3.10\\n' and python_version < '3.12'",
+            "foo[b]; extra == 'all' and python_version >= '3.12'",
+            "b_dep; extra == 'b'",
+        ],
+        extras = ["all"],
+    )
+
+    env.expect.that_collection(got.deps).contains_exactly([])
+    env.expect.that_dict(got.deps_select).contains_exactly({
+        "b_dep": "python_version >= \"3.10\"",
+    })
+    for python_version, want in {
+        "3.11": True,
+        "3.12": True,
+        "3.9": False,
+    }.items():
+        env.expect.where(python_version = python_version).that_bool(evaluate(
+            got.deps_select["b_dep"],
+            env = {"python_version": python_version},
+        )).equals(want)
+
+_tests.append(test_self_extras_version_with_a_line_break_is_merged)
 
 def _test_can_get_deps_based_on_specific_python_version(env):
     requires_dist = [

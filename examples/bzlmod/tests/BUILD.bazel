@@ -10,13 +10,6 @@ py_binary(
 )
 
 py_binary(
-    name = "version_3_10",
-    srcs = ["version.py"],
-    main = "version.py",
-    python_version = "3.10",
-)
-
-py_binary(
     name = "version_3_13",
     srcs = ["version.py"],
     main = "version.py",
@@ -31,10 +24,17 @@ py_binary(
 )
 
 py_binary(
-    name = "version_3_10_versioned",
+    name = "version_3_15",
     srcs = ["version.py"],
     main = "version.py",
-    python_version = "3.10",
+    python_version = "3.15",
+)
+
+py_binary(
+    name = "version_3_13_versioned",
+    srcs = ["version.py"],
+    main = "version.py",
+    python_version = "3.13",
 )
 
 # This is a work in progress and the commented
@@ -45,14 +45,6 @@ py_test(
     name = "my_lib_default_test",
     srcs = ["my_lib_test.py"],
     main = "my_lib_test.py",
-    deps = ["//libs/my_lib"],
-)
-
-py_test(
-    name = "my_lib_3_10_test",
-    srcs = ["my_lib_test.py"],
-    main = "my_lib_test.py",
-    python_version = "3.10",
     deps = ["//libs/my_lib"],
 )
 
@@ -73,23 +65,31 @@ py_test(
 )
 
 py_test(
+    name = "my_lib_3_15_test",
+    srcs = ["my_lib_test.py"],
+    main = "my_lib_test.py",
+    python_version = "3.15",
+    deps = ["//libs/my_lib"],
+)
+
+py_test(
     name = "my_lib_versioned_test",
     srcs = ["my_lib_test.py"],
     main = "my_lib_test.py",
-    python_version = "3.10",
+    python_version = "3.13",
     deps = select(
         {
-            "@rules_python//python/config_settings:is_python_" + MINOR_MAPPING["3.10"]: ["//libs/my_lib"],
+            "@rules_python//python/config_settings:is_python_" + MINOR_MAPPING["3.13"]: ["//libs/my_lib"],
         },
         no_match_error = """\
 This test is failing to find dependencies and it seems that the is_python_{version}
-does not match the transitioned configuration of python-version 3.10. Please
+does not match the transitioned configuration of python-version 3.13. Please
 look at the
 
     @rules_python//python/config_settings:config_settings.bzl
 
 to fix any bugs.""".format(
-            version = MINOR_MAPPING["3.10"],
+            version = MINOR_MAPPING["3.13"],
         ),
     ),
 )
@@ -97,28 +97,20 @@ to fix any bugs.""".format(
 py_test(
     name = "version_default_test",
     srcs = ["version_test.py"],
-    env = {"VERSION_CHECK": "3.12"},  # The default defined in the MODULE.bazel.
+    env = {"VERSION_CHECK": "3.14"},  # The default defined in the MODULE.bazel.
     main = "version_test.py",
-)
-
-py_test(
-    name = "version_3_10_test",
-    srcs = ["version_test.py"],
-    env = {"VERSION_CHECK": "3.10"},
-    main = "version_test.py",
-    python_version = "3.10",
-)
-
-py_test(
-    name = "version_versioned_test",
-    srcs = ["version_test.py"],
-    env = {"VERSION_CHECK": "3.10"},
-    main = "version_test.py",
-    python_version = "3.10",
 )
 
 py_test(
     name = "version_3_13_test",
+    srcs = ["version_test.py"],
+    env = {"VERSION_CHECK": "3.13"},
+    main = "version_test.py",
+    python_version = "3.13",
+)
+
+py_test(
+    name = "version_versioned_test",
     srcs = ["version_test.py"],
     env = {"VERSION_CHECK": "3.13"},
     main = "version_test.py",
@@ -134,41 +126,49 @@ py_test(
 )
 
 py_test(
-    name = "version_default_takes_3_14_subprocess_test",
+    name = "version_3_15_test",
+    srcs = ["version_test.py"],
+    env = {"VERSION_CHECK": "3.15"},
+    main = "version_test.py",
+    python_version = "3.15",
+)
+
+py_test(
+    name = "version_default_takes_3_15_subprocess_test",
     srcs = ["cross_version_test.py"],
-    data = [":version_3_14"],
+    data = [":version_3_15"],
     env = {
-        "SUBPROCESS_VERSION_CHECK": "3.14",
-        "SUBPROCESS_VERSION_PY_BINARY": "$(rootpath :version_3_14)",
-        "VERSION_CHECK": "3.12",
+        "SUBPROCESS_VERSION_CHECK": "3.15",
+        "SUBPROCESS_VERSION_PY_BINARY": "$(rootpath :version_3_15)",
+        "VERSION_CHECK": "3.14",
     },
     main = "cross_version_test.py",
 )
 
 py_test(
-    name = "version_3_10_takes_3_14_subprocess_test",
+    name = "version_3_13_takes_3_15_subprocess_test",
     srcs = ["cross_version_test.py"],
-    data = [":version_3_14"],
+    data = [":version_3_15"],
     env = {
-        "SUBPROCESS_VERSION_CHECK": "3.14",
-        "SUBPROCESS_VERSION_PY_BINARY": "$(rootpath :version_3_14)",
-        "VERSION_CHECK": "3.10",
+        "SUBPROCESS_VERSION_CHECK": "3.15",
+        "SUBPROCESS_VERSION_PY_BINARY": "$(rootpath :version_3_15)",
+        "VERSION_CHECK": "3.13",
     },
     main = "cross_version_test.py",
-    python_version = "3.10",
+    python_version = "3.13",
 )
 
 py_test(
-    name = "version_3_10_takes_3_14_subprocess_test_2",
+    name = "version_3_13_takes_3_15_subprocess_test_2",
     srcs = ["cross_version_test.py"],
-    data = [":version_3_14"],
+    data = [":version_3_15"],
     env = {
-        "SUBPROCESS_VERSION_CHECK": "3.14",
-        "SUBPROCESS_VERSION_PY_BINARY": "$(rootpath :version_3_14)",
-        "VERSION_CHECK": "3.10",
+        "SUBPROCESS_VERSION_CHECK": "3.15",
+        "SUBPROCESS_VERSION_PY_BINARY": "$(rootpath :version_3_15)",
+        "VERSION_CHECK": "3.13",
     },
     main = "cross_version_test.py",
-    python_version = "3.10",
+    python_version = "3.13",
 )
 
 sh_test(
@@ -176,7 +176,7 @@ sh_test(
     srcs = ["version_test.sh"],
     data = [":version_default"],
     env = {
-        "VERSION_CHECK": "3.12",  # The default defined in the MODULE.bazel.
+        "VERSION_CHECK": "3.14",  # The default defined in the MODULE.bazel.
         "VERSION_PY_BINARY": "$(rootpaths :version_default)",
     },
 )
@@ -202,11 +202,11 @@ sh_test(
 )
 
 sh_test(
-    name = "version_test_binary_3_10",
+    name = "version_test_binary_3_15",
     srcs = ["version_test.sh"],
-    data = [":version_3_10"],
+    data = [":version_3_15"],
     env = {
-        "VERSION_CHECK": "3.10",
-        "VERSION_PY_BINARY": "$(rootpaths :version_3_10)",
+        "VERSION_CHECK": "3.15",
+        "VERSION_PY_BINARY": "$(rootpaths :version_3_15)",
     },
 )
