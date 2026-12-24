@@ -4,7 +4,7 @@
 Reads the GitHub Actions pull_request_target JSON event payload from
 GITHUB_EVENT_PATH (expecting repository.full_name and pull_request metadata)
 and adds the `presubmit-auto-run` label via `gh api` when the PR comes from
-a fork authored by an OWNER, MEMBER, or COLLABORATOR.
+a fork authored by an OWNER, MEMBER, COLLABORATOR, or explicitly allowed user.
 
 Usage:
   GH_TOKEN=<token> GITHUB_EVENT_PATH=<event.json> \
@@ -29,6 +29,17 @@ _TRUSTED_AUTHOR_ASSOCIATIONS = frozenset(
         # keep-sorted end
     }
 )
+# Additional GitHub accounts allowed to skip manual Buildkite approval, mapped
+# from login to immutable numeric GitHub user ID. Both login (case-insensitive)
+# and user ID must match so a renamed or re-registered handle fails closed.
+_TRUSTED_USERS: dict[str, int] = {
+    login.lower(): user_id
+    for login, user_id in {
+        # keep-sorted start case=no
+        "Wyverald": 453203,
+        # keep-sorted end
+    }.items()
+}
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*\Z")
 _CONTROL_CHARS_RE = re.compile(r"(?:\x1b\[[0-9;?]*[ -/]*[@-~]|[\x00-\x1f\x7f-\x9f])")
@@ -121,12 +132,40 @@ def _has_presubmit_auto_run_label(pr_data: dict[str, object]) -> bool:
     )
 
 
+def _get_user_login(pr_data: dict[str, object]) -> str | None:
+    """Extracts the PR author's GitHub login, or None if missing/non-string."""
+    user_data = pr_data.get("user")
+    if not isinstance(user_data, dict):
+        return None
+    raw_login = user_data.get("login")
+    return raw_login if isinstance(raw_login, str) else None
+
+
+def _get_user_id(pr_data: dict[str, object]) -> int | None:
+    """Extracts the PR author's GitHub user ID, or None if missing/non-int."""
+    user_data = pr_data.get("user")
+    if not isinstance(user_data, dict):
+        return None
+    raw_id = user_data.get("id")
+    # bool subclasses int in Python (True == 1), so reject it explicitly.
+    if isinstance(raw_id, bool) or not isinstance(raw_id, int):
+        return None
+    return raw_id
+
+
 def _is_trusted_author(pr_data: dict[str, object]) -> bool:
-    """Returns whether the pull request author has a trusted association."""
+    """Returns whether the PR author is trusted by association or allowlist."""
     raw_assoc = pr_data.get("author_association")
-    if not isinstance(raw_assoc, str):
+    if (
+        isinstance(raw_assoc, str)
+        and raw_assoc.strip().upper() in _TRUSTED_AUTHOR_ASSOCIATIONS
+    ):
+        return True
+    user_login = _get_user_login(pr_data)
+    user_id = _get_user_id(pr_data)
+    if user_login is None or user_id is None:
         return False
-    return raw_assoc.strip().upper() in _TRUSTED_AUTHOR_ASSOCIATIONS
+    return _TRUSTED_USERS.get(user_login.lower()) == user_id
 
 
 def _add_presubmit_auto_run_label(repo: str, pr_number: int) -> None:
@@ -197,22 +236,22 @@ def process_pull_request() -> int:
         )
         return 0
 
-    user_data = pr_data.get("user")
-    raw_login = user_data.get("login") if isinstance(user_data, dict) else ""
-    safe_login = _sanitize_log_value(raw_login)
+    safe_login = _sanitize_log_value(_get_user_login(pr_data))
+    user_id = _get_user_id(pr_data)
     safe_assoc = _sanitize_log_value(pr_data.get("author_association"))
 
     if not _is_trusted_author(pr_data):
         print(
             f"Skipping PR #{pr_number}: author '{safe_login}'"
-            f" (association: '{safe_assoc}') is not trusted."
+            f" (id: {user_id}, association: '{safe_assoc}') is not trusted."
         )
         return 0
 
     _add_presubmit_auto_run_label(repo=repo, pr_number=pr_number)
     print(
         f"Added '{_PRESUBMIT_AUTO_RUN_LABEL}' label to PR #{pr_number}"
-        f" for trusted author '{safe_login}' (association: '{safe_assoc}')."
+        f" for trusted author '{safe_login}'"
+        f" (id: {user_id}, association: '{safe_assoc}')."
     )
     return 0
 
