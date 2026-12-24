@@ -4,7 +4,7 @@ PyBuiltWheelInfo = provider(
     doc = """
 Information about a wheel built in a build action.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
     fields = {

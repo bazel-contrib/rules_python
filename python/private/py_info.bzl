@@ -128,7 +128,7 @@ exclusive with `link_to_file`: `link_to_file` is only used when an entry
 doesn't conflict, whereas `link_to_subpaths` is only used during conflict
 merging.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
         "package": """
@@ -150,7 +150,7 @@ Represents the PyPI package version that the code originates from. It is the
 version as it is spelled in the name of the `.dist-info` directory, which the
 installers normalize according to the PEP440 standard.
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 The version is no longer normalized by `rules_python`.
 :::
 """,
@@ -169,7 +169,7 @@ def _VenvSymlinkEntryBuilder_typedef():
     ::::{field} link_to_subpaths
     :type: DepsetBuilder[str]
 
-    :::{versionadded} VERSION_NEXT_FEATURE
+    :::{versionadded} 2.6.0
     :::
     ::::
 

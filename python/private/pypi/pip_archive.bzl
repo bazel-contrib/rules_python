@@ -414,7 +414,7 @@ The whl-only pure Starlark operations have been refactored into {obj}`whl_archiv
 previously named {obj}`whl_library` repository became renamed to `pip_archive`.
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 Direct URL source distributions are built from the Bazel-downloaded archive so
 downloader configuration and credential helpers apply.
 :::

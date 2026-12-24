@@ -353,7 +353,7 @@ A label pointing to the `uv.lock` file. If provided, the `uv.lock` file will be
 used as the primary source for package metadata and the distributions will be
 downloaded using the URLs from the `uv.lock` file.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 """,
         ),
