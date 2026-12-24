@@ -40,6 +40,8 @@ def _resolve_sdist_build_deps(
         kwargs):
     sdist = dict(sdist)
     build_requires = sdist.pop("build_requires", [])
+    if sdist.get("wheel"):
+        return sdist
     build_deps = list(sdist.get("build_deps", []))
     if not (build_requires and dep_template):
         if build_deps:
@@ -56,7 +58,7 @@ def _resolve_sdist_build_deps(
             user_dep_names.append(normalize_name(target_part))
     excludes = group_deps + BOOTSTRAP_BUILD_PACKAGES.keys() + user_dep_names
 
-    if include and not build_deps:
+    if include and not build_deps and not sdist.get("builder"):
         all_build_reqs = _pep508_deps(
             name = metadata_name,
             requires_dist = build_requires,

@@ -28,5 +28,6 @@ use
 
 circular-dependencies
 patch
+sdist
 ../howto/multi-platform-pypi-deps
 ```
