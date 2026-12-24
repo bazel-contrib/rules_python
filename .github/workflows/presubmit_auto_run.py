@@ -36,6 +36,7 @@ _TRUSTED_USERS: dict[str, int] = {
     login.lower(): user_id
     for login, user_id in {
         # keep-sorted start case=no
+        "fweikert": 12609729,
         "Wyverald": 453203,
         # keep-sorted end
     }.items()
