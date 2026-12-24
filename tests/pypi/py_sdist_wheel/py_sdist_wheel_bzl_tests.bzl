@@ -19,11 +19,14 @@ load(
 load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("@rules_testing//lib:truth.bzl", "matching")
+load("//python:py_built_wheel_info.bzl", "PyBuiltWheelInfo")
 load("//python:py_runtime.bzl", "py_runtime")
 load("//python:py_runtime_pair.bzl", "py_runtime_pair")
+load("//python:py_sdist_builder_toolchain.bzl", "py_sdist_builder_toolchain")
 load(
     "//python/private:toolchain_types.bzl",
     "CC_TOOLCHAIN_TYPE",
+    "SDIST_BUILDER_TOOLCHAIN_TYPE",
     "TARGET_TOOLCHAIN_TYPE",
 )  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:py_sdist_wheel.bzl", "py_sdist_wheel")  # buildifier: disable=bzl-visibility
@@ -96,6 +99,16 @@ def _fake_sdist_cc_config_impl(ctx):
 _fake_sdist_cc_config = rule(
     implementation = _fake_sdist_cc_config_impl,
     provides = [CcToolchainConfigInfo],
+)
+
+def _fake_builder_exe_impl(ctx):
+    exe = ctx.actions.declare_file(ctx.attr.name)
+    ctx.actions.write(output = exe, content = "", is_executable = True)
+    return [DefaultInfo(executable = exe)]
+
+_fake_builder_exe = rule(
+    implementation = _fake_builder_exe_impl,
+    executable = True,
 )
 
 def _test_unrecognized_target_cpu_fails(name):
@@ -251,6 +264,135 @@ def _test_cc_and_py_cc_toolchain_wiring_impl(env, target):
     })
 
 _tests.append(_test_cc_and_py_cc_toolchain_wiring)
+
+def _test_sdist_builder_toolchain_selection(name):
+    _fake_builder_exe(
+        name = name + "_tc_builder",
+        tags = ["manual"],
+    )
+    py_sdist_builder_toolchain(
+        name = name + "_sdist_builder_impl",
+        builder = name + "_tc_builder",
+        tags = ["manual"],
+    )
+    native.toolchain(
+        name = name + "_sdist_builder_toolchain",
+        toolchain = name + "_sdist_builder_impl",
+        toolchain_type = SDIST_BUILDER_TOOLCHAIN_TYPE,
+        tags = ["manual"],
+    )
+    py_sdist_wheel(
+        name = name + "_subject",
+        sdist = ":gen_demo_sdist",
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        config_settings = {
+            "//command_line_option:extra_toolchains": [
+                str(
+                    native.package_relative_label(
+                        name + "_sdist_builder_toolchain",
+                    ),
+                ),
+                CC_TOOLCHAIN,
+            ],
+        },
+        impl = _test_sdist_builder_toolchain_selection_impl,
+        target = name + "_subject",
+    )
+
+def _test_sdist_builder_toolchain_selection_impl(env, target):
+    action = env.expect.that_target(target).action_named("PySdistWheelBuild")
+    action.argv().contains_predicate(matching.str_endswith("_tc_builder"))
+    action.env().keys().not_contains("PYTHONPATH")
+
+    info = target[PyBuiltWheelInfo]
+    env.expect.that_str(info.distribution).equals("sdist_demo")
+    env.expect.that_str(info.version).equals("0.5.0")
+    env.expect.that_bool(info.directory.is_directory).equals(True)
+
+_tests.append(_test_sdist_builder_toolchain_selection)
+
+def _test_sdist_builder_explicit_attr_overrides_toolchain(name):
+    _fake_builder_exe(
+        name = name + "_tc_builder",
+        tags = ["manual"],
+    )
+    _fake_builder_exe(
+        name = name + "_explicit_builder",
+        tags = ["manual"],
+    )
+    py_sdist_builder_toolchain(
+        name = name + "_sdist_builder_impl",
+        builder = name + "_tc_builder",
+        tags = ["manual"],
+    )
+    native.toolchain(
+        name = name + "_sdist_builder_toolchain",
+        toolchain = name + "_sdist_builder_impl",
+        toolchain_type = SDIST_BUILDER_TOOLCHAIN_TYPE,
+        tags = ["manual"],
+    )
+    py_sdist_wheel(
+        name = name + "_subject",
+        builder = name + "_explicit_builder",
+        sdist = ":gen_demo_sdist",
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        config_settings = {
+            "//command_line_option:extra_toolchains": [
+                str(
+                    native.package_relative_label(
+                        name + "_sdist_builder_toolchain",
+                    ),
+                ),
+                CC_TOOLCHAIN,
+            ],
+        },
+        impl = _test_sdist_builder_explicit_attr_overrides_toolchain_impl,
+        target = name + "_subject",
+    )
+
+def _test_sdist_builder_explicit_attr_overrides_toolchain_impl(env, target):
+    action = env.expect.that_target(target).action_named("PySdistWheelBuild")
+    action.argv().contains_predicate(
+        matching.str_endswith("_explicit_builder"),
+    )
+    action.argv().not_contains_predicate(
+        matching.str_endswith("_tc_builder"),
+    )
+
+_tests.append(_test_sdist_builder_explicit_attr_overrides_toolchain)
+
+def _test_sdist_builder_toolchain_rejects_non_executable(name):
+    native.filegroup(
+        name = name + "_non_exe",
+        srcs = [],
+        tags = ["manual"],
+    )
+    py_sdist_builder_toolchain(
+        name = name + "_subject",
+        builder = name + "_non_exe",
+        tags = ["manual"],
+    )
+    analysis_test(
+        name = name,
+        expect_failure = True,
+        impl = _test_sdist_builder_toolchain_rejects_non_executable_impl,
+        target = name + "_subject",
+    )
+
+def _test_sdist_builder_toolchain_rejects_non_executable_impl(env, target):
+    env.expect.that_target(target).failures().contains_predicate(
+        matching.contains(
+            "py_sdist_builder_toolchain.builder must be an executable target",
+        ),
+    )
+
+_tests.append(_test_sdist_builder_toolchain_rejects_non_executable)
 
 def py_sdist_wheel_bzl_test_suite(name):
     test_suite(
