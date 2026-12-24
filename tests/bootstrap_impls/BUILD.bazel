@@ -148,9 +148,6 @@ py_reconfig_test(
     name = "runfiles_root_importable_system_python_test",
     srcs = ["runfiles_root_importable_test.py"],
     bootstrap_impl = "system_python",
-    # Keep legacy __init__.py creation to match the legacy system_python
-    # runfiles-root import behavior.
-    legacy_create_init = True,
     main = "runfiles_root_importable_test.py",
     deps = [":runfiles_root_importable_lib"],
 )
