@@ -674,7 +674,7 @@ bzl_library(
         "//python/private:is_standalone_interpreter",
         "//python/private:normalize_name",
         "//python/private:repo_utils",
-        "//python/private:version",
+        "@pypackaging.bzl//:pypackaging",
     ],
 )
 
