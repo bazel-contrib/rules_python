@@ -15,6 +15,7 @@ Name bzl:type 1 concepts/labels#target-names -
 RBE bzl:obj 1 remote/rbe -
 RunEnvironmentInfo bzl:type 1 rules/lib/providers/RunEnvironmentInfo -
 Target bzl:type 1 rules/lib/builtins/Target -
+TemplateVariableInfo bzl:type 1 rules/lib/providers/TemplateVariableInfo -
 ToolchainInfo bzl:type 1 rules/lib/providers/ToolchainInfo.html -
 alias bzl:rule 1 reference/be/general#alias -
 attr.bool bzl:type 1 rules/lib/toplevel/attr#bool -
