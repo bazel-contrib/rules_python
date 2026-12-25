@@ -257,7 +257,7 @@ def _VenvSymlinkEntryBuilder_get_venv_path(self):
         self: implicitly added.
 
     Returns:
-        {type}`string`
+        {type}`str`
     """
     return self._state["venv_path"]
 
