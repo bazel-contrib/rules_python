@@ -768,7 +768,7 @@ longer share the same venv output directory.
 * Added {bzl:obj}`features.loadable_symbols` to allow detecting public symbols
 exported by bzl files.
 * Exposed {bzl:obj}`VenvSymlinkEntry` and {bzl:obj}`VenvSymlinkKind` in
-{bzl:target}`//python:py_info.bzl`.
+{bzl:obj}`//python:py_info.bzl`.
 * (pypi) Added `@pypi` repo: a unified hub of `pip.parse` hubs.
 * (pypi) Added a `dep` tag class to the `pip` bzlmod extension. This allows
   modules to declare abstract PyPI dependencies, ensuring target structures
