@@ -268,7 +268,7 @@ def _VenvSymlinkEntryBuilder_get_version(self):
         self: implicitly added.
 
     Returns:
-        {type}`string | None`
+        {type}`str | None`
     """
     return self._state["version"]
 
