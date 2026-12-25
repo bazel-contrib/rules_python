@@ -235,7 +235,7 @@ def _VenvSymlinkEntryBuilder_get_link_to_path(self):
         self: implicitly added.
 
     Returns:
-        {type}`string | None`
+        {type}`str | None`
     """
     return self._state["link_to_path"]
 
