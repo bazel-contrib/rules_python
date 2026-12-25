@@ -2,6 +2,7 @@
 # Project: Bazel
 # Version: 7.3.0
 # The remainder of this file is compressed using zlib
+@rules_cc//cc/private:cc_info.bzl%CcInfo bzl:provider 1 rules/lib/providers/CcInfo -
 Action bzl:type 1 rules/lib/Action -
 Attribute bzl:type 1 rules/lib/builtins/Attribute -
 CcInfo bzl:provider 1 rules/lib/providers/CcInfo -
