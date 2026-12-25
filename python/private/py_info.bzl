@@ -306,7 +306,7 @@ def _VenvSymlinkEntryBuilder_set_link_to_path(self, link_to_path):
 
     Args:
         self: implicitly added.
-        link_to_path: {type}`string | None`
+        link_to_path: {type}`str | None`
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.
