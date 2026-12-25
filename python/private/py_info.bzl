@@ -213,7 +213,7 @@ def _VenvSymlinkEntryBuilder_get_kind(self):
         self: implicitly added.
 
     Returns:
-        {type}`string` One of the {obj}`VenvSymlinkKind` values.
+        {type}`str` One of the {obj}`VenvSymlinkKind` values.
     """
     return self._state["kind"]
 
