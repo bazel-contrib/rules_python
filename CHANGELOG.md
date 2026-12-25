@@ -512,7 +512,7 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
 {#v2-4-0-changed}
 ### Changed
-* (bootstrap) {obj}`sys.path` adds the Python runtime in runfiles instead
+* (bootstrap) {py:data}`sys.path` adds the Python runtime in runfiles instead
   of the underlying Bazel repository cache directory
   ([#4104](https://github.com/bazel-contrib/rules_python/pull/4104)).
 * (gazelle) Deprecate the `requirements` argument of `gazelle_python_manifest`
