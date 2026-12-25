@@ -9,6 +9,7 @@ CcInfo.linking_context bzl:provider-field 1 rules/lib/providers/CcInfo#linking_c
 DefaultInfo bzl:type 1 rules/lib/providers/DefaultInfo -
 ExecutionInfo bzl:type 1 rules/lib/providers/ExecutionInfo -
 File bzl:type 1 rules/lib/File -
+FilesToRunProvider bzl:type 1 rules/lib/providers/FilesToRunProvider -
 Label bzl:type 1 rules/lib/Label -
 Name bzl:type 1 concepts/labels#target-names -
 RBE bzl:obj 1 remote/rbe -
