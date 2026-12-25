@@ -1333,7 +1333,8 @@ Other changes:
   add a comment to
   [#2949](https://github.com/bazel-contrib/rules_python/issues/2949) if you run into any
   problems.
-  With this release we are deprecating {obj}`pip.parse.experimental_target_platforms` and
+  With this release we are deprecating
+  `pip.parse.experimental_target_platforms` and
   `pip_repository.experimental_target_platforms`. For users using `WORKSPACE` and
   vendoring the `requirements.bzl` file, please re-vendor so that downstream is unaffected
   when the APIs get removed. If you need to customize the way the dependencies get
