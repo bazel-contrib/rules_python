@@ -47,7 +47,7 @@ native_test(
 )
 ```
 
-### `[tool.uv]` settings support
+## `[tool.uv]` settings support
 
 When a `pyproject.toml` file is included in {arg}`lock.srcs`, the
 `--project` flag is automatically passed to `uv` using the
