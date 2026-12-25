@@ -18,9 +18,14 @@ load("//python/cc:py_extension.bzl", "py_extension")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load("//tests/support:py_reconfig.bzl", "py_reconfig_test")
 load(":defs.bzl", "define_toolchain_tests")
+load(":toolchain_aliases_tests.bzl", "toolchain_aliases_test_suite")
 
 define_toolchain_tests(
     name = "toolchain_tests",
+)
+
+toolchain_aliases_test_suite(
+    name = "toolchain_aliases_tests",
 )
 
 py_reconfig_test(

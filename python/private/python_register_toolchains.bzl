@@ -222,11 +222,24 @@ def python_register_toolchains(
                 platform = platform,
             ))
 
+    custom_platforms = {
+        platform: platforms[platform]
+        for platform in loaded_platforms
+        if platform not in PLATFORMS
+    }
     toolchain_aliases(
         name = name,
         python_version = python_version,
         user_repository_name = name,
         platforms = loaded_platforms,
+        custom_compatible_with = {
+            platform: info.compatible_with
+            for platform, info in custom_platforms.items()
+        },
+        custom_target_settings = {
+            platform: info.target_settings
+            for platform, info in custom_platforms.items()
+        },
     )
 
     # in bzlmod we write out our own toolchain repos and host repos
