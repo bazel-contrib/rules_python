@@ -107,7 +107,7 @@ pip.default(default_hub = "pypi_b")
 use_repo(pip, "pypi")
 ```
 
-#### Dynamic Routing at Build Time
+### Dynamic Routing at Build Time
 
 By default, the unified `@pypi` repository will resolve packages from the
 designated `default_hub`. You can dynamically switch the active hub for a build
