@@ -277,7 +277,7 @@ def _VenvSymlinkEntryBuilder_set_kind(self, kind):
 
     Args:
         self: implicitly added.
-        kind: {type}`string` One of the {obj}`VenvSymlinkKind` values.
+        kind: {type}`str` One of the {obj}`VenvSymlinkKind` values.
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.
