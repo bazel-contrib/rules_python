@@ -858,7 +858,7 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
 * (toolchains) Support dynamically fetching and registering Python runtimes
   from a python-build-standalone manifest file using
   `python.override(add_runtime_manifest_urls = ..., runtime_manifest_sha = ...)`.
-* (toolchain) Added {obj}`python.override.toolchain_target_settings` to allow
+* (toolchain) Added {obj}`python.override.add_target_settings` to allow
   adding `config_setting` labels to all registered toolchains.
 * (windows) Full venv support for Windows is available. Set
   {obj}`--venvs_site_packages=yes` to enable.
