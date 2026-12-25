@@ -864,7 +864,8 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
   {obj}`--venvs_site_packages=yes` to enable.
 * (test/binaries) When {obj}`--venvs_site_packages=yes` is enabled,
   wheel `data`, `bin`, and `include` files are populated into the venv.
-* (runfiles) Added a pathlib-compatible API: {obj}`Runfiles.root()`
+* (runfiles) Added a pathlib-compatible API:
+  {py:meth}`Runfiles.root() <bazel_runfiles.runfiles.Runfiles.root>`
   Fixes [#3296](https://github.com/bazel-contrib/rules_python/issues/3296).
 * (gazelle) Support alias_kind directive.
   Fixes [#3183](https://github.com/bazel-contrib/rules_python/issues/3183).
