@@ -17,7 +17,7 @@
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_python//python:py_binary.bzl", "py_binary")
-load("//sphinxdocs/private:util.bzl", "add_tag", "copy_propagating_kwargs")  # buildifier: disable=bzl-visibility
+load("//sphinxdocs/private:util.bzl", "add_tag", "copy_propagating_kwargs", "repo_relative_path")  # buildifier: disable=bzl-visibility
 load(":sphinx_docs_library_info.bzl", "SphinxDocsLibraryInfo")
 
 _SPHINX_BUILD_MAIN_SRC = Label("//sphinxdocs/private:sphinx_build.py")
@@ -356,7 +356,7 @@ def _sphinx_source_tree_impl(ctx):
         if not dest_path:
             # Strip leading slash if strip_prefix lacks a trailing slash,
             # preventing paths.join from treating it as an absolute root.
-            dest_path = source_file.short_path.removeprefix(ctx.attr.strip_prefix).lstrip("/")
+            dest_path = repo_relative_path(source_file).removeprefix(ctx.attr.strip_prefix).lstrip("/")
 
         dest_path = paths.join(source_prefix, dest_path)
         if source_file.is_directory:
@@ -409,7 +409,7 @@ def _sphinx_source_tree_impl(ctx):
         info = t[SphinxDocsLibraryInfo]
         for entry in info.transitive.to_list():
             for original in entry.files:
-                new_path = entry.prefix + original.short_path.removeprefix(entry.strip_prefix)
+                new_path = entry.prefix + repo_relative_path(original).removeprefix(entry.strip_prefix)
                 _relocate(original, new_path)
 
     return [
