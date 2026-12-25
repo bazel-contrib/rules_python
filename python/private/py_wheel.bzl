@@ -378,7 +378,7 @@ def _escape_filename_distribution_name(name):
 def _escape_filename_segment(segment):
     """Escape a segment of the wheel filename.
 
-    See {pep}`PEP 427`
+    See {pep}`427`
     """
 
     # TODO: this is wrong, isalnum replaces non-ascii letters, while we should
