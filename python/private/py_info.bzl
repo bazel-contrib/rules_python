@@ -246,7 +246,7 @@ def _VenvSymlinkEntryBuilder_get_package(self):
         self: implicitly added.
 
     Returns:
-        {type}`string | None`
+        {type}`str | None`
     """
     return self._state["package"]
 
