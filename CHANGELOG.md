@@ -556,8 +556,9 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
   wheel scripts and RECORD files
   ([#4125](https://github.com/bazel-contrib/rules_python/pull/4125)).
 * (rules) Fixed loading Python extension modules from paths longer than `MAX_PATH` on Windows.
-* (runfiles) Updated {obj}`runfiles.Path` method signatures for Python 3.14
-  typeshed compatibility and fixed {obj}`runfiles.Path.match` on Python 3.12+.
+* (runfiles) Updated {py:class}`runfiles.Path <bazel_runfiles.runfiles.Path>`
+  method signatures for Python 3.14 typeshed compatibility and fixed
+  {obj}`runfiles.Path.match` on Python 3.12+.
   ([#4023](https://github.com/bazel-contrib/rules_python/issues/4023))
 * (stamping) The build data spawn action is now skipped when `--stamp=false` and,
   instead the metadata file is written at analysis time via `ctx.actions.write()`.
