@@ -1018,7 +1018,7 @@ Other changes:
 * (wheel) Specifying a path ending in `/` as a destination in `data_files`
   will now install file(s) to a folder, preserving their basename.
 * Various attributes and fields added to support venvs on Windows:
-  * {obj}`py_runtime.venv_bin_files` and {obj}`PyRuntime.venv_binfiles`
+  * {obj}`py_runtime.venv_bin_files` and {obj}`PyRuntimeInfo.venv_bin_files`
     field added to specify additional Python runtime files Windows needs for
     venvs.
   * {obj}`PyExecutableInfo.venv_interpreter_runfiles`, and
