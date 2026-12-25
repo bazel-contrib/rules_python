@@ -321,7 +321,7 @@ def _VenvSymlinkEntryBuilder_set_package(self, package):
 
     Args:
         self: implicitly added.
-        package: {type}`string | None`
+        package: {type}`str | None`
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.
