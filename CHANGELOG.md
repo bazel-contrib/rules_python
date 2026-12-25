@@ -549,7 +549,7 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 * (pypi) Fixed wheel RECORD file generation on Windows so that rewritten shebang
   scripts correctly include the `.bat` extension
   ([#4114](https://github.com/bazel-contrib/rules_python/pull/4114)).
-* (pypi) Fixed {obj}`RECORD` file paths for extracted `.data` directory contents
+* (pypi) Fixed `RECORD` file paths for extracted `.data` directory contents
   so that {obj}`importlib.metadata.files()` correctly locates installed
   distribution files ([#4025](https://github.com/bazel-contrib/rules_python/pull/4025)).
 * (pypi) Venv mode now works on NixOS and no longer requires coreutils to process
