@@ -350,7 +350,7 @@ def _VenvSymlinkEntryBuilder_set_version(self, version):
 
     Args:
         self: implicitly added.
-        version: {type}`string | None`
+        version: {type}`str | None`
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.
