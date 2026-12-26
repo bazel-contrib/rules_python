@@ -1,14 +1,17 @@
 ---
 trigger: glob
 description: Documentation formatting, Sphinx MyST style rules, and documentation build correctness
-globs: "docs/**,RELEASING.md,sphinxdocs/docs/**,gazelle/docs/**,*.bzl,CHANGELOG.md,news/*.md"
+globs: "docs/**,RELEASING.md,sphinxdocs/docs/**,gazelle/docs/**,*.bzl,\
+  CHANGELOG.md,news/*.md"
 ---
 
 # Documentation Rules
 
 * Act as an expert in tech writing, Sphinx, MyST, and markdown.
 * Wrap lines at 80 columns.
-* Use hyphens (`-`) in file names instead of underscores (`_`).
+* Use hyphens (`-`) instead of underscores (`_`) in Markdown doc file names
+  under `docs/`, `sphinxdocs/docs/`, and `gazelle/docs/` (not `.bzl`, `news/`,
+  or top-level files like `RELEASING.md` / `CHANGELOG.md`).
 * Document user-visible behavior, not internal workarounds or implementation
   details.
 * **API Docstrings vs. Narrative Docs**: Keep `.bzl` docstrings brief (purpose
