@@ -751,7 +751,7 @@ func generateProtoLibraries(args language.GenerateArgs, cfg *pythonconfig.Config
 		pyProtoLibrary := newTargetBuilder(pyProtoLibraryKind, pyProtoLibraryName, pythonProjectRoot, args.Rel, &emptySiblings, false).
 			addVisibility(visibility).
 			addResolvedDependency(":" + protoRuleName).
-			generateImportsAttribute().build()
+			build() // py_proto_library has no imports attribute.
 
 		res.Gen = append(res.Gen, pyProtoLibrary)
 		res.Imports = append(res.Imports, pyProtoLibrary.PrivateAttr(config.GazelleImportsKey))
