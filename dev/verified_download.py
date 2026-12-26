@@ -18,6 +18,8 @@ import argparse
 import asyncio
 import hashlib
 import io
+import os
+import platform
 import stat
 import sys
 import tarfile
@@ -72,6 +74,36 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         help="Set user/group/other executable permission bits (+x) on output.",
     )
     return parser.parse_args(argv)
+
+
+def detect_os() -> str:
+    """Returns the normalized host OS name (`linux`, `darwin`, or `windows`)."""
+    raw = platform.system().lower()
+    if raw.startswith("linux"):
+        return "linux"
+    if raw == "macos" or raw.startswith("darwin"):
+        return "darwin"
+    if raw.startswith(("windows", "mingw", "msys", "cygwin")):
+        return "windows"
+    raise RuntimeError(f"Unsupported operating system: {raw}")
+
+
+def detect_arch() -> str:
+    """Returns the normalized host CPU architecture (`amd64` or `arm64`)."""
+    raw = platform.machine().lower()
+    if raw in ("x64", "x86_64", "amd64"):
+        return "amd64"
+    if raw in ("arm64", "aarch64"):
+        return "arm64"
+    raise RuntimeError(f"Unsupported architecture: {raw}")
+
+
+def prepend_to_path(bin_dir: Path) -> None:
+    """Prepends `bin_dir` to `os.environ["PATH"]`."""
+    current_path = os.environ.get("PATH", "")
+    os.environ["PATH"] = (
+        f"{bin_dir}{os.pathsep}{current_path}" if current_path else str(bin_dir)
+    )
 
 
 def parse_url_list(raw_urls: str) -> list[str]:

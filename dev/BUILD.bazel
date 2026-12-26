@@ -4,12 +4,28 @@ load("//python/uv:lock.bzl", "lock")  # buildifier: disable=bzl-visibility
 
 licenses(["notice"])
 
-exports_files(
-    [
+filegroup(
+    name = "bazel_setup_scripts",
+    srcs = [
         "download_bazel.py",
         "verified_download.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+py_library(
+    name = "verified_download",
+    srcs = ["verified_download.py"],
+    imports = ["."],
+    visibility = ["//:__subpackages__"],
+)
+
+py_library(
+    name = "download_bazel",
+    srcs = ["download_bazel.py"],
+    imports = ["."],
+    visibility = ["//:__subpackages__"],
+    deps = [":verified_download"],
 )
 
 py_library(

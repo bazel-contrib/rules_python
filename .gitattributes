@@ -3,3 +3,5 @@ tests/uv/lock/testdata/requirements.txt text eol=lf
 python/private/runtimes_manifest.bzl text eol=lf
 
 *.bat text eol=crlf
+*.py text eol=lf
+*.sh text eol=lf
