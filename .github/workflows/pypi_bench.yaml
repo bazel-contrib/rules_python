@@ -1,0 +1,127 @@
+name: PyPI hub benchmarks
+
+# Measures the uv.lock hub benchmarks of the light fixtures, see
+# tests/pypi/graph_harness/bench/README.md. On main, the metrics of each
+# commit are the baseline artifact of the pull requests based on it. The
+# paths cover the files of the cache key of the metrics, see
+# //tests/workflows:pypi_bench_paths_test.
+on:
+  push:
+    branches:
+      - main
+    # LINT.IfChange(push_paths)
+    paths:
+      # keep-sorted start
+      - ".bazelversion"
+      - ".github/workflows/pypi_bench.yaml"
+      - ".github/workflows/pypi_bench_report.py"
+      - "BUILD.bazel"
+      - "LICENSE"
+      - "MODULE.bazel"
+      - "REPO.bazel"
+      - "WORKSPACE"
+      - "WORKSPACE.bzlmod"
+      - "command_line_option/**"
+      - "crates/**"
+      - "dev/uv.lock"
+      - "downloader_cfg.bazelrc"
+      - "downloader_config.cfg"
+      - "examples/bzlmod/uv.lock"
+      - "internal_dev_deps.bzl"
+      - "internal_dev_setup.bzl"
+      - "python/**"
+      - "sphinxdocs/dev/uv.lock"
+      - "tests/pypi/graph_harness/**"
+      - "tools/**"
+      # keep-sorted end
+    # LINT.ThenChange(:pr_paths)
+  pull_request:
+    # LINT.IfChange(pr_paths)
+    paths:
+      # keep-sorted start
+      - ".bazelversion"
+      - ".github/workflows/pypi_bench.yaml"
+      - ".github/workflows/pypi_bench_report.py"
+      - "BUILD.bazel"
+      - "LICENSE"
+      - "MODULE.bazel"
+      - "REPO.bazel"
+      - "WORKSPACE"
+      - "WORKSPACE.bzlmod"
+      - "command_line_option/**"
+      - "crates/**"
+      - "dev/uv.lock"
+      - "downloader_cfg.bazelrc"
+      - "downloader_config.cfg"
+      - "examples/bzlmod/uv.lock"
+      - "internal_dev_deps.bzl"
+      - "internal_dev_setup.bzl"
+      - "python/**"
+      - "sphinxdocs/dev/uv.lock"
+      - "tests/pypi/graph_harness/**"
+      - "tools/**"
+      # keep-sorted end
+    # LINT.ThenChange(:push_paths)
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  metrics:
+    runs-on: ubuntu-latest
+    steps:
+      # The head of a pull request instead of its merge commit, so that the
+      # baseline is its merge base. All history, for the merge base.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # Empty on `push`, which checks out the pushed commit.
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Setup Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Build the metrics
+        run: bazel build //tests/pypi/graph_harness/bench:metrics_ci
+
+      - name: Copy the metrics
+        run: install -D --mode=0644 bazel-bin/tests/pypi/graph_harness/bench/metrics_ci.json bench-out/metrics.json
+
+      - name: Upload the baseline
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pypi-bench-metrics-${{ github.sha }}
+          path: bench-out/metrics.json
+          retention-days: 90
+
+      - name: Write the report
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # For the exact metrics of tests/pypi/graph_harness/bench/report.py.
+          PYTHONPATH: ${{ github.workspace }}
+        run: ./.github/workflows/pypi_bench_report.py --head=bench-out/metrics.json --out-dir=bench-report
+
+      # pypi_bench_comment.yaml posts it, so that it works for forks.
+      - name: Upload the report
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pypi-bench-report
+          # baseline.txt is missing without a baseline.
+          path: |
+            bench-report/baseline.txt
+            bench-report/pr_number.txt
+            bench-report/report.md
+            bench-report/status.txt
+          retention-days: 7

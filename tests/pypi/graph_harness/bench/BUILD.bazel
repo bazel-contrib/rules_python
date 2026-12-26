@@ -1,0 +1,106 @@
+# The benchmarks of the uv.lock hub graph, see README.md.
+
+load("//python:py_binary.bzl", "py_binary")
+load("//python:py_library.bzl", "py_library")
+load("//python:pytest_test.bzl", "pytest_test")
+load("//tests/support:support.bzl", "NOT_WINDOWS")
+load(":bench.bzl", "bench_metrics_targets")
+load(":bench_tests.bzl", "bench_test_suite")
+
+# The files of rules_python that the nested workspace of `bench_metrics`
+# copies, see bench.bzl. The paths of .github/workflows/pypi_bench.yaml must
+# cover them, see //tests/workflows:pypi_bench_paths_test.
+filegroup(
+    name = "bench_srcs",
+    srcs = [
+        "//:distribution",
+        "//tests/pypi/graph_harness:extension.bzl",
+    ],
+    visibility = ["//tests/workflows:__pkg__"],
+)
+
+py_binary(
+    name = "gen_synth_lock",
+    srcs = ["gen_synth_lock.py"],
+)
+
+py_library(
+    name = "gen_synth_lock_lib",
+    srcs = ["gen_synth_lock.py"],
+)
+
+py_binary(
+    name = "gen_wheels",
+    srcs = ["gen_wheels.py"],
+)
+
+py_library(
+    name = "gen_wheels_lib",
+    srcs = ["gen_wheels.py"],
+)
+
+py_library(
+    name = "collect_lib",
+    srcs = ["collect.py"],
+    # collect.py imports `pwd`, which Windows does not have.
+    target_compatible_with = NOT_WINDOWS,
+)
+
+py_binary(
+    name = "collect",
+    srcs = ["collect.py"],
+    # collect.py imports `pwd`, which Windows does not have.
+    target_compatible_with = NOT_WINDOWS,
+)
+
+py_library(
+    name = "report_lib",
+    srcs = ["report.py"],
+    # pypi_bench_report.py compares the exact metrics.
+    visibility = ["//tests/workflows:__pkg__"],
+)
+
+py_binary(
+    name = "report",
+    srcs = ["report.py"],
+)
+
+# The `metrics_<fixture>` targets of each fixture and their merge.
+bench_metrics_targets(name = "metrics")
+
+pytest_test(
+    name = "collect_test",
+    size = "small",
+    srcs = ["collect_test.py"],
+    # collect.py imports `pwd`, which Windows does not have.
+    target_compatible_with = NOT_WINDOWS,
+    deps = [":collect_lib"],
+)
+
+pytest_test(
+    name = "gen_synth_lock_test",
+    size = "small",
+    srcs = ["gen_synth_lock_test.py"],
+    deps = [":gen_synth_lock_lib"],
+)
+
+pytest_test(
+    name = "gen_wheels_test",
+    size = "small",
+    srcs = ["gen_wheels_test.py"],
+    data = ["@bazel_tools//tools/zip:zipper"],
+    env = {"ZIPPER": "$(rlocationpath @bazel_tools//tools/zip:zipper)"},
+    deps = [
+        ":gen_wheels_lib",
+        "//python/runfiles",
+    ],
+)
+
+pytest_test(
+    name = "report_test",
+    size = "small",
+    srcs = ["report_test.py"],
+    deps = [":report_lib"],
+)
+
+bench_test_suite(name = "bench_tests")

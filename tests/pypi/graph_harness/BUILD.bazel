@@ -1,0 +1,6 @@
+# The nested workspace of the benchmarks uses the extension, see
+# bench/README.md.
+exports_files(
+    ["extension.bzl"],
+    visibility = ["//tests/pypi/graph_harness/bench:__pkg__"],
+)

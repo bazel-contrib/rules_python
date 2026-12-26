@@ -476,6 +476,37 @@ You cannot use both the additive_build_content and additive_build_content_file a
         },
     )
 
+def hub_repository_args(mods, hub_name):
+    """Return the args of the hub repository of a hub.
+
+    Args:
+        mods: {type}`struct` the value returned by {obj}`parse_modules`.
+        hub_name: {type}`str` the name of the hub.
+
+    Returns:
+        {type}`dict[str, object]` the keyword arguments of
+        {obj}`hub_repository`, keyed by the attribute name.
+    """
+    return dict(
+        name = hub_name,
+        repo_name = hub_name,
+        extra_hub_aliases = mods.extra_aliases.get(hub_name, {}),
+        whl_map = {
+            key: whl_config_settings_to_json(values)
+            for key, values in mods.hub_whl_map[hub_name].items()
+        },
+        packages = mods.exposed_packages.get(hub_name, []),
+        platform_config_settings = mods.platform_config_settings.get(
+            hub_name,
+            {},
+        ),
+        groups = mods.hub_group_map.get(hub_name),
+        target_platforms = mods.hub_target_platforms.get(hub_name, {}),
+        # The hubs configured with `pip.configure` hide the other packages.
+        hide_unexposed_packages = hub_name in mods.configured_hubs,
+        public_packages = mods.configured_hubs.get(hub_name, []),
+    )
+
 def _create_unified_hub_repo(mods):
     if "pypi" in mods.hub_whl_map:
         return
@@ -603,23 +634,8 @@ def _pip_impl(module_ctx):
     for name, args in mods.whl_libraries.items():
         whl_library(name = name, **args)
 
-    for hub_name, whl_map in mods.hub_whl_map.items():
-        hub_repository(
-            name = hub_name,
-            repo_name = hub_name,
-            extra_hub_aliases = mods.extra_aliases.get(hub_name, {}),
-            whl_map = {
-                key: whl_config_settings_to_json(values)
-                for key, values in whl_map.items()
-            },
-            packages = mods.exposed_packages.get(hub_name, []),
-            platform_config_settings = mods.platform_config_settings.get(hub_name, {}),
-            groups = mods.hub_group_map.get(hub_name),
-            target_platforms = mods.hub_target_platforms.get(hub_name, {}),
-            # The hubs configured with `pip.configure` hide the other packages.
-            hide_unexposed_packages = hub_name in mods.configured_hubs,
-            public_packages = mods.configured_hubs.get(hub_name, []),
-        )
+    for hub_name in mods.hub_whl_map:
+        hub_repository(**hub_repository_args(mods, hub_name))
 
     _create_unified_hub_repo(mods)
 
@@ -1298,6 +1314,61 @@ See {ref}`Configuring the Exposed Packages <pip-configure>` for examples.
 """,
 )
 
+# The tag classes of the `pip` extension. The tests use them to create the
+# hubs with the same code path, but without the whl repositories.
+PIP_TAG_CLASSES = {
+    # keep-sorted start block=yes
+    "configure": _configure_tag,
+    "default": tag_class(
+        attrs = _default_attrs,
+        doc = """\
+This tag class allows for more customization of how the configuration for the
+hub repositories is built.
+
+It can also be used to designate the default hub for the automatically
+generated [Unified @pypi Hub](unified-pypi-hub) using the `default_hub`
+attribute.
+
+
+:::{seealso}
+The [environment markers][environment_markers] specification for the
+explanation of the terms used in this extension.
+
+[environment_markers]: https://packaging.python.org/en/latest/specifications/dependency-specifiers/#environment-markers
+:::
+
+:::{versionadded} 1.6.0
+:::
+""",
+    ),
+    "dep": _dep_tag,
+    "override": _override_tag,
+    "parse": tag_class(
+        attrs = _pip_parse_ext_attrs(),
+        doc = """\
+This tag class is used to create a pip hub and all of the spokes that are part
+of that hub. This tag class reuses most of the attributes found in
+{bzl:obj}`pip_parse`.
+The exception is it does not use the arg 'repo_prefix'.  We set the repository
+prefix for the user and the alias arg is always True in bzlmod.
+
+You can use the automatically generated [Unified @pypi Hub](unified-pypi-hub)
+repository to route package dependencies dynamically at build time.
+""",
+    ),
+    "whl_mods": tag_class(
+        attrs = _whl_mod_attrs(),
+        doc = """\
+This tag class is used to create JSON file that are used when calling
+wheel_builder.py.  These JSON files contain instructions on how to modify a
+wheel's project.  Each of the attributes create different modifications based
+on the type of attribute. Previously to bzlmod these JSON files where referred
+to as annotations, and were renamed to whl_modifications in this extension.
+""",
+    ),
+    # keep-sorted end
+}
+
 pypi = module_extension(
     environ = [envvars.PYPI_HUB_RESERVED],
     doc = """\
@@ -1330,54 +1401,7 @@ This tag class is used to help create JSON files to describe modifications to
 the BUILD files for wheels.
 """,
     implementation = _pip_impl,
-    tag_classes = {
-        "configure": _configure_tag,
-        "default": tag_class(
-            attrs = _default_attrs,
-            doc = """\
-This tag class allows for more customization of how the configuration for the hub repositories is built.
-
-It can also be used to designate the default hub for the automatically
-generated [Unified @pypi Hub](unified-pypi-hub) using the `default_hub`
-attribute.
-
-
-:::{seealso}
-The [environment markers][environment_markers] specification for the explanation of the
-terms used in this extension.
-
-[environment_markers]: https://packaging.python.org/en/latest/specifications/dependency-specifiers/#environment-markers
-:::
-
-:::{versionadded} 1.6.0
-:::
-""",
-        ),
-        "dep": _dep_tag,
-        "override": _override_tag,
-        "parse": tag_class(
-            attrs = _pip_parse_ext_attrs(),
-            doc = """\
-This tag class is used to create a pip hub and all of the spokes that are part of that hub.
-This tag class reuses most of the attributes found in {bzl:obj}`pip_parse`.
-The exception is it does not use the arg 'repo_prefix'.  We set the repository
-prefix for the user and the alias arg is always True in bzlmod.
-
-You can use the automatically generated [Unified @pypi Hub](unified-pypi-hub)
-repository to route package dependencies dynamically at build time.
-""",
-        ),
-        "whl_mods": tag_class(
-            attrs = _whl_mod_attrs(),
-            doc = """\
-This tag class is used to create JSON file that are used when calling wheel_builder.py.  These
-JSON files contain instructions on how to modify a wheel's project.  Each of the attributes
-create different modifications based on the type of attribute. Previously to bzlmod these
-JSON files where referred to as annotations, and were renamed to whl_modifications in this
-extension.
-""",
-        ),
-    },
+    tag_classes = PIP_TAG_CLASSES,
 )
 
 def _whl_mods_repo_impl(rctx):

@@ -19,6 +19,12 @@ py_library(
     visibility = ["//:__subpackages__"],
 )
 
+# The fixture of the benchmarks of the uv.lock hub graph.
+exports_files(
+    ["uv.lock"],
+    visibility = ["//tests/pypi/graph_harness/bench:__pkg__"],
+)
+
 # Run bazel run //dev:uv_lock.update
 lock(
     name = "uv_lock",
