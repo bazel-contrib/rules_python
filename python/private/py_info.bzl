@@ -213,7 +213,7 @@ def _VenvSymlinkEntryBuilder_get_kind(self):
         self: implicitly added.
 
     Returns:
-        {type}`string` One of the {obj}`VenvSymlinkKind` values.
+        {type}`str` One of the {obj}`VenvSymlinkKind` values.
     """
     return self._state["kind"]
 
@@ -235,7 +235,7 @@ def _VenvSymlinkEntryBuilder_get_link_to_path(self):
         self: implicitly added.
 
     Returns:
-        {type}`string | None`
+        {type}`str | None`
     """
     return self._state["link_to_path"]
 
@@ -246,7 +246,7 @@ def _VenvSymlinkEntryBuilder_get_package(self):
         self: implicitly added.
 
     Returns:
-        {type}`string | None`
+        {type}`str | None`
     """
     return self._state["package"]
 
@@ -257,7 +257,7 @@ def _VenvSymlinkEntryBuilder_get_venv_path(self):
         self: implicitly added.
 
     Returns:
-        {type}`string`
+        {type}`str`
     """
     return self._state["venv_path"]
 
@@ -268,7 +268,7 @@ def _VenvSymlinkEntryBuilder_get_version(self):
         self: implicitly added.
 
     Returns:
-        {type}`string | None`
+        {type}`str | None`
     """
     return self._state["version"]
 
@@ -277,7 +277,7 @@ def _VenvSymlinkEntryBuilder_set_kind(self, kind):
 
     Args:
         self: implicitly added.
-        kind: {type}`string` One of the {obj}`VenvSymlinkKind` values.
+        kind: {type}`str` One of the {obj}`VenvSymlinkKind` values.
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.
@@ -306,7 +306,7 @@ def _VenvSymlinkEntryBuilder_set_link_to_path(self, link_to_path):
 
     Args:
         self: implicitly added.
-        link_to_path: {type}`string | None`
+        link_to_path: {type}`str | None`
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.
@@ -321,7 +321,7 @@ def _VenvSymlinkEntryBuilder_set_package(self, package):
 
     Args:
         self: implicitly added.
-        package: {type}`string | None`
+        package: {type}`str | None`
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.
@@ -336,7 +336,7 @@ def _VenvSymlinkEntryBuilder_set_venv_path(self, venv_path):
 
     Args:
         self: implicitly added.
-        venv_path: {type}`string`
+        venv_path: {type}`str`
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.
@@ -350,7 +350,7 @@ def _VenvSymlinkEntryBuilder_set_version(self, version):
 
     Args:
         self: implicitly added.
-        version: {type}`string | None`
+        version: {type}`str | None`
 
     Returns:
         {type}`VenvSymlinkEntryBuilder` self.

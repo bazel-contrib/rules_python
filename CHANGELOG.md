@@ -512,7 +512,7 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
 {#v2-4-0-changed}
 ### Changed
-* (bootstrap) {obj}`sys.path` adds the Python runtime in runfiles instead
+* (bootstrap) {py:data}`sys.path` adds the Python runtime in runfiles instead
   of the underlying Bazel repository cache directory
   ([#4104](https://github.com/bazel-contrib/rules_python/pull/4104)).
 * (gazelle) Deprecate the `requirements` argument of `gazelle_python_manifest`
@@ -549,15 +549,17 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 * (pypi) Fixed wheel RECORD file generation on Windows so that rewritten shebang
   scripts correctly include the `.bat` extension
   ([#4114](https://github.com/bazel-contrib/rules_python/pull/4114)).
-* (pypi) Fixed {obj}`RECORD` file paths for extracted `.data` directory contents
-  so that {obj}`importlib.metadata.files()` correctly locates installed
+* (pypi) Fixed `RECORD` file paths for extracted `.data` directory contents
+  so that {py:func}`importlib.metadata.files()` correctly locates installed
   distribution files ([#4025](https://github.com/bazel-contrib/rules_python/pull/4025)).
 * (pypi) Venv mode now works on NixOS and no longer requires coreutils to process
   wheel scripts and RECORD files
   ([#4125](https://github.com/bazel-contrib/rules_python/pull/4125)).
 * (rules) Fixed loading Python extension modules from paths longer than `MAX_PATH` on Windows.
-* (runfiles) Updated {obj}`runfiles.Path` method signatures for Python 3.14
-  typeshed compatibility and fixed {obj}`runfiles.Path.match` on Python 3.12+.
+* (runfiles) Updated {py:class}`runfiles.Path <bazel_runfiles.runfiles.Path>`
+  method signatures for Python 3.14 typeshed compatibility and fixed
+  {py:meth}`runfiles.Path.match <bazel_runfiles.runfiles.Path.match>` on
+  Python 3.12+.
   ([#4023](https://github.com/bazel-contrib/rules_python/issues/4023))
 * (stamping) The build data spawn action is now skipped when `--stamp=false` and,
   instead the metadata file is written at analysis time via `ctx.actions.write()`.
@@ -578,8 +580,9 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 * (pypi) `py.typed` files from wheels are now included in the `pyi_srcs` of the
   wheel's `py_library`, alongside `.pyi` files. The `py.typed` file of
   `//python/runfiles` is now included in its `pyi_srcs` as well.
-* (runfiles) Added {obj}`Runfiles.CreateOrRaise` to return a `Runfiles` instance
-  or raise an error if runfiles cannot be found.
+* (runfiles) Added {py:meth}`Runfiles.CreateOrRaise
+  <bazel_runfiles.runfiles.Runfiles.CreateOrRaise>` to return a `Runfiles`
+  instance or raise an error if runfiles cannot be found.
 * (uv) Added {obj}`directory` attribute to {obj}`lock` to support running `uv`
   commands within subdirectories when generating lock files. Defaults to the
   package directory, set it to `None` or `""` to set it to the root of the repo
@@ -765,7 +768,7 @@ longer share the same venv output directory.
 * Added {bzl:obj}`features.loadable_symbols` to allow detecting public symbols
 exported by bzl files.
 * Exposed {bzl:obj}`VenvSymlinkEntry` and {bzl:obj}`VenvSymlinkKind` in
-{bzl:target}`//python:py_info.bzl`.
+{bzl:obj}`//python:py_info.bzl`.
 * (pypi) Added `@pypi` repo: a unified hub of `pip.parse` hubs.
 * (pypi) Added a `dep` tag class to the `pip` bzlmod extension. This allows
   modules to declare abstract PyPI dependencies, ensuring target structures
@@ -855,13 +858,14 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
 * (toolchains) Support dynamically fetching and registering Python runtimes
   from a python-build-standalone manifest file using
   `python.override(add_runtime_manifest_urls = ..., runtime_manifest_sha = ...)`.
-* (toolchain) Added {obj}`python.override.toolchain_target_settings` to allow
+* (toolchain) Added {obj}`python.override.add_target_settings` to allow
   adding `config_setting` labels to all registered toolchains.
 * (windows) Full venv support for Windows is available. Set
   {obj}`--venvs_site_packages=yes` to enable.
-* (test/binaries) When {obj}`--venv_site_packages=yes` is enabled,
+* (test/binaries) When {flag}`--venvs_site_packages=yes` is enabled,
   wheel `data`, `bin`, and `include` files are populated into the venv.
-* (runfiles) Added a pathlib-compatible API: {obj}`Runfiles.root()`
+* (runfiles) Added a pathlib-compatible API:
+  {py:meth}`Runfiles.root() <bazel_runfiles.runfiles.Runfiles.root>`
   Fixes [#3296](https://github.com/bazel-contrib/rules_python/issues/3296).
 * (gazelle) Support alias_kind directive.
   Fixes [#3183](https://github.com/bazel-contrib/rules_python/issues/3183).
@@ -1014,7 +1018,7 @@ Other changes:
 * (wheel) Specifying a path ending in `/` as a destination in `data_files`
   will now install file(s) to a folder, preserving their basename.
 * Various attributes and fields added to support venvs on Windows:
-  * {obj}`py_runtime.venv_bin_files` and {obj}`PyRuntime.venv_binfiles`
+  * {obj}`py_runtime.venv_bin_files` and {obj}`PyRuntimeInfo.venv_bin_files`
     field added to specify additional Python runtime files Windows needs for
     venvs.
   * {obj}`PyExecutableInfo.venv_interpreter_runfiles`, and
@@ -1329,7 +1333,8 @@ Other changes:
   add a comment to
   [#2949](https://github.com/bazel-contrib/rules_python/issues/2949) if you run into any
   problems.
-  With this release we are deprecating {obj}`pip.parse.experimental_target_platforms` and
+  With this release we are deprecating
+  `pip.parse.experimental_target_platforms` and
   `pip_repository.experimental_target_platforms`. For users using `WORKSPACE` and
   vendoring the `requirements.bzl` file, please re-vendor so that downstream is unaffected
   when the APIs get removed. If you need to customize the way the dependencies get

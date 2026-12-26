@@ -42,7 +42,7 @@ sphinx_docs_library(
         ["api/**/*.md"],
     ),
     prefix = "api/sphinxdocs/",
-    strip_prefix = "sphinxdocs/docs/api/",
+    strip_prefix = "docs/api/",
 )
 
 sphinx_stardocs(
