@@ -27,11 +27,11 @@ which copy `import bazel_runfiles` will resolve to.
 2. Import the runfiles library:
 
     ```python
-        from python.runfiles import Runfiles
+    from bazel_runfiles import Runfiles
     ```
 
-    The same target also supports the PyPI package's import,
-    `from bazel_runfiles import Runfiles`. Both imports give the same objects.
+    `from python.runfiles import Runfiles` keeps working as an alias and gives
+    the same objects.
 
 ## Pypi imports
 
@@ -96,7 +96,7 @@ If you want to start subprocesses that access runfiles, you have to set the righ
 
 ```python
 import subprocess
-from python.runfiles import Runfiles
+from bazel_runfiles import Runfiles
 
 r = Runfiles.Create()
 env = {}

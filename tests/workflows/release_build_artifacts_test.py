@@ -8,13 +8,12 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+import bazel_runfiles
 import yaml
-
-from python.runfiles import runfiles
 
 
 def _load_workflow(filename: str = "release_build_artifacts.yaml") -> dict:
-    root = runfiles.CreateOrRaise().root() / "rules_python"
+    root = bazel_runfiles.CreateOrRaise().root() / "rules_python"
     workflow_path = root / ".github/workflows" / filename
     return yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
 
@@ -25,7 +24,7 @@ def test_matrix_matches_dev_platforms():
     Otherwise, a platform isn't built or is built twice, or a job fails because
     its platform is missing.
     """
-    root = runfiles.CreateOrRaise().root() / "rules_python"
+    root = bazel_runfiles.CreateOrRaise().root() / "rules_python"
     workflow = _load_workflow()
     triples = [
         entry["triple"]
@@ -149,7 +148,7 @@ def test_artifacts_manifest_json_built_and_published():
 def test_create_archive_and_notes_fetches_and_expands_tag(tmp_path: Path):
     """Verifies create_archive_and_notes.sh fetches missing tags and expands export-subst."""
     script = (
-        runfiles.CreateOrRaise().root()
+        bazel_runfiles.CreateOrRaise().root()
         / "rules_python/.github/workflows/create_archive_and_notes.sh"
     )
     origin = tmp_path / "origin"

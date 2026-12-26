@@ -16,7 +16,7 @@
 
 import pathlib
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 def path_from_runfiles(input: str) -> pathlib.Path:
@@ -28,7 +28,7 @@ def path_from_runfiles(input: str) -> pathlib.Path:
     Returns:
         the pathlib.Path path to a file which is verified to exist.
     """
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     rlocation_path = rf.Rlocation(input)
     assert rlocation_path is not None  # type assert
     path = pathlib.Path(rlocation_path)

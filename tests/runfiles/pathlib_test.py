@@ -5,7 +5,7 @@ import pathlib
 import tempfile
 import unittest
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class PathlibTest(unittest.TestCase):
@@ -25,10 +25,8 @@ class PathlibTest(unittest.TestCase):
         self.sub_dir.mkdir()
         (self.sub_dir / "other.txt").write_text("other content", encoding="utf-8")
 
-    def _create_runfiles(self) -> runfiles.Runfiles:
-        r = runfiles.Create({"RUNFILES_DIR": self.root_dir})
-        assert r is not None  # type assert
-        return r
+    def _create_runfiles(self) -> bazel_runfiles.Runfiles:
+        return bazel_runfiles.CreateOrRaise({"RUNFILES_DIR": self.root_dir})
 
     def tearDown(self) -> None:
         self.tmpdir.cleanup()
@@ -138,9 +136,9 @@ class PathlibTest(unittest.TestCase):
         self.assertTrue(p.is_dir())
         contents = {c.name for c in p.iterdir()}
         self.assertEqual(contents, {"data.txt", "subdir"})
-        # Ensure they are still runfiles.Path
+        # Ensure they are still bazel_runfiles.Path
         for c in p.iterdir():
-            self.assertIsInstance(c, runfiles.Path)
+            self.assertIsInstance(c, bazel_runfiles.Path)
 
     def test_glob(self) -> None:
         r = self._create_runfiles()
@@ -160,7 +158,7 @@ class PathlibTest(unittest.TestCase):
         self.assertEqual(rglob_results, {"data.txt", "subdir/other.txt"})
 
         for c in p.rglob("*.txt"):
-            self.assertIsInstance(c, runfiles.Path)
+            self.assertIsInstance(c, bazel_runfiles.Path)
 
     def test_resolve_and_absolute(self) -> None:
         r = self._create_runfiles()
@@ -168,12 +166,12 @@ class PathlibTest(unittest.TestCase):
         p = root / "my_repo/data.txt"
 
         resolved = p.resolve()
-        self.assertIsInstance(resolved, runfiles.Path)
+        self.assertIsInstance(resolved, bazel_runfiles.Path)
         self.assertTrue(resolved.exists())
         self.assertEqual(resolved.read_text(encoding="utf-8"), "hello runfiles")
 
         absoluted = p.absolute()
-        self.assertIsInstance(absoluted, runfiles.Path)
+        self.assertIsInstance(absoluted, bazel_runfiles.Path)
         self.assertTrue(absoluted.exists())
         self.assertEqual(absoluted.read_text(encoding="utf-8"), "hello runfiles")
 

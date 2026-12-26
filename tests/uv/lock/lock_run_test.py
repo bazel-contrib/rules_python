@@ -4,10 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from python import runfiles
+import bazel_runfiles
 
-rfiles = runfiles.Create()
-assert rfiles is not None, "Failed to create runfiles"
+rfiles = bazel_runfiles.CreateOrRaise()
 
 # The runfiles directory of the main repository: `_main` under bzlmod, the
 # `workspace(name = ...)` value under WORKSPACE. Always set by `bazel test`.

@@ -6,9 +6,9 @@ import unittest
 from collections.abc import Iterable
 from pathlib import Path
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
-rfiles = runfiles.CreateOrRaise()
+rfiles = bazel_runfiles.CreateOrRaise()
 
 # Signals the tests below whether we should be expecting the import of
 # helpers/test_module.py on the REPL to work or not.

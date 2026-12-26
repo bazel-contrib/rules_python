@@ -4,10 +4,10 @@ import shutil
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import bazel_runfiles
 import pytest
 
 from dev.release.mock_gh import MockGitHub
-from python.runfiles import runfiles
 
 
 @dataclasses.dataclass
@@ -75,7 +75,7 @@ class GitHubActionsHelper:
 
 
 def _find_real_template_path() -> Path:
-    r = runfiles.CreateOrRaise()
+    r = bazel_runfiles.CreateOrRaise()
     path = r.Rlocation(
         "rules_python/.github/ISSUE_TEMPLATE/release_tracking_template.md"
     )

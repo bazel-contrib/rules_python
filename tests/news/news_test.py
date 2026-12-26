@@ -1,12 +1,11 @@
 import pathlib
 import unittest
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 def _get_news_dir():
-    rf = runfiles.Create()
-    assert rf is not None  # type assert
+    rf = bazel_runfiles.CreateOrRaise()
     path = rf.Rlocation("rules_python/news")
     if path:
         return pathlib.Path(path)
