@@ -70,7 +70,7 @@ runfiles.add([link, target])
 """,
     fields = {
         "files": "depset[File] of files that should be included if this symlink is used",
-        "link_to_path": "Path the symlink should point to",
+        "link_to_path": "Runfiles-root-relative path the symlink should point to",
         "runfiles_path": "runfiles-root-relative path for the symlink",
         "venv_path": "venv-root-relative path for the symlink",
     },

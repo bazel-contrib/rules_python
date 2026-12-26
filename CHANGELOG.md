@@ -862,7 +862,7 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
   adding `config_setting` labels to all registered toolchains.
 * (windows) Full venv support for Windows is available. Set
   {obj}`--venvs_site_packages=yes` to enable.
-* (test/binaries) When {obj}`--venvs_site_packages=yes` is enabled,
+* (test/binaries) When {flag}`--venvs_site_packages=yes` is enabled,
   wheel `data`, `bin`, and `include` files are populated into the venv.
 * (runfiles) Added a pathlib-compatible API:
   {py:meth}`Runfiles.root() <bazel_runfiles.runfiles.Runfiles.root>`

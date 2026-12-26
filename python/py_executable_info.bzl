@@ -23,7 +23,7 @@ Files that should be included if this symlink is used.
 :::{bzl:field} link_to_path
 :type: str
 
-Path the symlink should point to.
+Runfiles-root-relative path the symlink should point to.
 :::
 
 :::{bzl:field} runfiles_path
