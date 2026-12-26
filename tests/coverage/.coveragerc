@@ -3,6 +3,12 @@
 omit =
     */tests/coverage/not_imported.py
 
+# The path aliases are ignored. They would rename the instrumented files.
+[paths]
+source =
+    tests/coverage
+    */tests/coverage
+
 [report]
 precision = 0
 exclude_also =

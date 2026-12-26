@@ -125,6 +125,7 @@ class CoverageCollectionTest(unittest.TestCase):
     def test_only_instrumented_files_are_reported(self):
         # coverage.py also measures the other files in the directories of the
         # instrumented files (e.g. this test file). They must not be reported.
+        # The coveragerc omits one of the instrumented files.
         expected = [_LIB, _MAIN]
         if os.environ.get("EXPECT_COVERAGERC", "0") == "0":
             expected.append(_NOT_IMPORTED)
@@ -138,12 +139,6 @@ class CoverageCollectionTest(unittest.TestCase):
         lines = self.lcov[_NOT_IMPORTED]["lines"]
         self.assertNotEqual(lines, {})
         self.assertEqual([n for n, hits in lines.items() if hits], [])
-
-    def test_coveragerc_omit(self):
-        # An instrumented file that the coveragerc omits is not reported.
-        if os.environ.get("EXPECT_COVERAGERC", "0") == "0":
-            self.skipTest("no coveragerc")
-        self.assertNotIn(_NOT_IMPORTED, self.lcov)
 
     def test_executed_lines_are_covered(self):
         for content in [

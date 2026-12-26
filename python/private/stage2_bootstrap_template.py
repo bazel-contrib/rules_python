@@ -492,6 +492,9 @@ def _write_coverage_rc(rcfile_name, *, runfiles_root, source):
     config.set("run", "source", "\n" + "\n".join(sorted(source)))
     config.remove_option("run", "source_dirs")
     config.remove_option("run", "source_pkgs")
+    # The path aliases are for `coverage combine`. Here, they rename the
+    # measured files, which are then no longer found by their real paths.
+    config.remove_section("paths")
     add_to_list(
         "omit",
         [
@@ -535,15 +538,16 @@ def _measured_instrumented_files(cov, instrumented_files, relative_dir):
             relative paths.
 
     Returns:
-        The list of the real paths.
+        The list of the real paths, without duplicates.
     """
-    measured_files = {
-        os.path.normcase(os.path.realpath(os.path.join(relative_dir, path)))
-        for path in cov.get_data().measured_files()
-    }
-    return [
-        path for path in instrumented_files if os.path.normcase(path) in measured_files
-    ]
+    measured_files = set()
+    for path in cov.get_data().measured_files():
+        real_path = os.path.realpath(os.path.join(relative_dir, path))
+        measured_files.add(os.path.normcase(real_path))
+
+    # Two manifest entries can be the same file, e.g. a symlink and its target.
+    unique_files = dict.fromkeys(instrumented_files)
+    return [path for path in unique_files if os.path.normcase(path) in measured_files]
 
 
 @contextlib.contextmanager
@@ -587,7 +591,8 @@ def _maybe_collect_coverage(enable, runfiles_root):
             try:
                 cov.lcov_report(
                     # If no instrumented file was measured, the list is empty
-                    # and coverage.py reports all of the measured files.
+                    # and coverage.py reports all of the measured files, as it
+                    # did before this argument was set.
                     morfs=_measured_instrumented_files(
                         cov, instrumented_files, relative_dir
                     ),
