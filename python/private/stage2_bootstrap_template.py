@@ -492,6 +492,9 @@ def _write_coverage_rc(rcfile_name, *, runfiles_root, source):
     config.set("run", "source", "\n" + "\n".join(sorted(source)))
     config.remove_option("run", "source_dirs")
     config.remove_option("run", "source_pkgs")
+    # The path aliases are for `coverage combine`. Here, they rename the
+    # measured files, which are then no longer found by their real paths.
+    config.remove_section("paths")
     add_to_list(
         "omit",
         [
@@ -514,6 +517,37 @@ def _write_coverage_rc(rcfile_name, *, runfiles_root, source):
     print_verbose_coverage("coveragerc file:", rcfile_name)
     with open(rcfile_name, "w", encoding="utf-8") as rcfile:
         config.write(rcfile)
+
+
+def _measured_instrumented_files(cov, instrumented_files, relative_dir):
+    """Return the instrumented files that `coverage.py` measured.
+
+    `coverage.py` measures all of the files in the directories of the
+    instrumented files and, by default, the report analyzes each of them. Bazel
+    only keeps the records of the instrumented files, so the analysis of the
+    other files is wasted time.
+
+    The files that a `.coveragerc` file omits are not measured, so they are not
+    returned.
+
+    Args:
+        cov: the `coverage.Coverage` object, after the collection was stopped.
+        instrumented_files: the real paths of the instrumented files.
+        relative_dir: the working directory when the collection was started.
+            `coverage.py` stores the paths of the measured files in it as
+            relative paths.
+
+    Returns:
+        The list of the real paths, without duplicates.
+    """
+    measured_files = set()
+    for path in cov.get_data().measured_files():
+        real_path = os.path.realpath(os.path.join(relative_dir, path))
+        measured_files.add(os.path.normcase(real_path))
+
+    # Two manifest entries can be the same file, e.g. a symlink and its target.
+    unique_files = dict.fromkeys(instrumented_files)
+    return [path for path in unique_files if os.path.normcase(path) in measured_files]
 
 
 @contextlib.contextmanager
@@ -546,6 +580,7 @@ def _maybe_collect_coverage(enable, runfiles_root):
             # output is only useful for debugging coverage support.
             messages=is_verbose_coverage(),
         )
+        relative_dir = os.getcwd()
         cov.start()
         try:
             yield
@@ -555,6 +590,12 @@ def _maybe_collect_coverage(enable, runfiles_root):
             print_verbose_coverage("generating lcov from:", lcov_path)
             try:
                 cov.lcov_report(
+                    # If no instrumented file was measured, the list is empty
+                    # and coverage.py reports all of the measured files, as it
+                    # did before this argument was set.
+                    morfs=_measured_instrumented_files(
+                        cov, instrumented_files, relative_dir
+                    ),
                     outfile=lcov_path,
                     # Ignore errors because sometimes instrumented files aren't
                     # readable afterwards. e.g. if they come from /dev/fd or if
