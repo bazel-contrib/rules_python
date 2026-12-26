@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 def GetRunfilePathWithCurrentRepository():
-    r = runfiles.Create()
+    r = bazel_runfiles.Create()
     own_repo = r.CurrentRepository()
     # For a non-main repository, the name of the runfiles directory is equal to
     # the canonical repository name.
@@ -24,4 +24,6 @@ def GetRunfilePathWithCurrentRepository():
 
 
 def GetRunfilePathWithRepoMapping():
-    return runfiles.Create().Rlocation("other_module/other_module/pkg/data/data.txt")
+    return bazel_runfiles.Create().Rlocation(
+        "other_module/other_module/pkg/data/data.txt"
+    )

@@ -21,15 +21,15 @@ import tempfile
 import unittest
 from typing import Any
 
-from python.runfiles import runfiles
-from python.runfiles.runfiles import _RepositoryMapping
+import bazel_runfiles
+from bazel_runfiles.runfiles import _RepositoryMapping
 
 
 class RunfilesTest(unittest.TestCase):
-    """Unit tests for `rules_python.python.runfiles.Runfiles`."""
+    """Unit tests for `bazel_runfiles.Runfiles`."""
 
     def testRlocationArgumentValidation(self) -> None:
-        r = runfiles.Create({"RUNFILES_DIR": "whatever"})
+        r = bazel_runfiles.Create({"RUNFILES_DIR": "whatever"})
         assert r is not None  # type assert
         self.assertRaises(ValueError, lambda: r.Rlocation(None))  # pyrefly: ignore[bad-argument-type]
         self.assertRaises(ValueError, lambda: r.Rlocation(""))
@@ -68,7 +68,7 @@ class RunfilesTest(unittest.TestCase):
         )
 
     def testRlocationWithData(self) -> None:
-        r = runfiles.Create()
+        r = bazel_runfiles.Create()
         assert r is not None  # type assert
         settings_path = r.Rlocation(
             "rules_python/tests/support/current_build_settings.json"
@@ -79,7 +79,7 @@ class RunfilesTest(unittest.TestCase):
 
     def testCreatesManifestBasedRunfiles(self) -> None:
         with _MockFile(contents=["a/b c/d"]) as mf:
-            r = runfiles.Create(
+            r = bazel_runfiles.Create(
                 {
                     "RUNFILES_MANIFEST_FILE": mf.Path(),
                     "RUNFILES_DIR": "ignored when RUNFILES_MANIFEST_FILE has a value",
@@ -92,7 +92,7 @@ class RunfilesTest(unittest.TestCase):
 
     def testManifestBasedRunfilesEnvVars(self) -> None:
         with _MockFile(name="MANIFEST") as mf:
-            r = runfiles.Create(
+            r = bazel_runfiles.Create(
                 {
                     "RUNFILES_MANIFEST_FILE": mf.Path(),
                     "TEST_SRCDIR": "always ignored",
@@ -109,7 +109,7 @@ class RunfilesTest(unittest.TestCase):
             )
 
         with _MockFile(name="foo.runfiles_manifest") as mf:
-            r = runfiles.Create(
+            r = bazel_runfiles.Create(
                 {
                     "RUNFILES_MANIFEST_FILE": mf.Path(),
                     "TEST_SRCDIR": "always ignored",
@@ -130,7 +130,7 @@ class RunfilesTest(unittest.TestCase):
             )
 
         with _MockFile(name="x_manifest") as mf:
-            r = runfiles.Create(
+            r = bazel_runfiles.Create(
                 {
                     "RUNFILES_MANIFEST_FILE": mf.Path(),
                     "TEST_SRCDIR": "always ignored",
@@ -147,7 +147,7 @@ class RunfilesTest(unittest.TestCase):
             )
 
     def testCreatesDirectoryBasedRunfiles(self) -> None:
-        r = runfiles.Create(
+        r = bazel_runfiles.Create(
             {
                 "RUNFILES_DIR": "runfiles/dir",
                 "TEST_SRCDIR": "always ignored",
@@ -158,7 +158,7 @@ class RunfilesTest(unittest.TestCase):
         self.assertEqual(r.Rlocation("foo"), "runfiles/dir/foo")
 
     def testDirectoryBasedRunfilesEnvVars(self) -> None:
-        r = runfiles.Create(
+        r = bazel_runfiles.Create(
             {
                 "RUNFILES_DIR": "runfiles/dir",
                 "TEST_SRCDIR": "always ignored",
@@ -175,31 +175,31 @@ class RunfilesTest(unittest.TestCase):
 
     def testFailsToCreateManifestBasedBecauseManifestDoesNotExist(self) -> None:
         def _Run():
-            runfiles.Create({"RUNFILES_MANIFEST_FILE": "non-existing path"})
+            bazel_runfiles.Create({"RUNFILES_MANIFEST_FILE": "non-existing path"})
 
         self.assertRaisesRegex(IOError, "non-existing path", _Run)
 
     def testFailsToCreateAnyRunfilesBecauseEnvvarsAreNotDefined(self) -> None:
         with _MockFile(contents=["a b"]) as mf:
-            runfiles.Create(
+            bazel_runfiles.Create(
                 {
                     "RUNFILES_MANIFEST_FILE": mf.Path(),
                     "RUNFILES_DIR": "whatever",
                     "TEST_SRCDIR": "always ignored",
                 }
             )
-        runfiles.Create(
+        bazel_runfiles.Create(
             {
                 "RUNFILES_DIR": "whatever",
                 "TEST_SRCDIR": "always ignored",
             }
         )
-        self.assertIsNone(runfiles.Create({"TEST_SRCDIR": "always ignored"}))
-        self.assertIsNone(runfiles.Create({"FOO": "bar"}))
+        self.assertIsNone(bazel_runfiles.Create({"TEST_SRCDIR": "always ignored"}))
+        self.assertIsNone(bazel_runfiles.Create({"FOO": "bar"}))
 
     def testCreatesManifestBasedRunfilesWithCreateOrRaise(self) -> None:
         with _MockFile(contents=["a/b c/d"]) as mf:
-            r = runfiles.CreateOrRaise(
+            r = bazel_runfiles.CreateOrRaise(
                 {
                     "RUNFILES_MANIFEST_FILE": mf.Path(),
                     "RUNFILES_DIR": "ignored when RUNFILES_MANIFEST_FILE has a value",
@@ -209,7 +209,7 @@ class RunfilesTest(unittest.TestCase):
             self.assertEqual(r.Rlocation("a/b"), "c/d")
             self.assertIsNone(r.Rlocation("foo"))
 
-            r_class = runfiles.Runfiles.CreateOrRaise(
+            r_class = bazel_runfiles.Runfiles.CreateOrRaise(
                 {
                     "RUNFILES_MANIFEST_FILE": mf.Path(),
                 }
@@ -217,7 +217,7 @@ class RunfilesTest(unittest.TestCase):
             self.assertEqual(r_class.Rlocation("a/b"), "c/d")
 
     def testCreatesDirectoryBasedRunfilesWithCreateOrRaise(self) -> None:
-        r = runfiles.CreateOrRaise(
+        r = bazel_runfiles.CreateOrRaise(
             {
                 "RUNFILES_DIR": "runfiles/dir",
                 "TEST_SRCDIR": "always ignored",
@@ -226,7 +226,7 @@ class RunfilesTest(unittest.TestCase):
         self.assertEqual(r.Rlocation("a/b"), "runfiles/dir/a/b")
         self.assertEqual(r.Rlocation("foo"), "runfiles/dir/foo")
 
-        r_class = runfiles.Runfiles.CreateOrRaise(
+        r_class = bazel_runfiles.Runfiles.CreateOrRaise(
             {
                 "RUNFILES_DIR": "runfiles/dir",
             }
@@ -237,21 +237,23 @@ class RunfilesTest(unittest.TestCase):
         self,
     ) -> None:
         def _Run():
-            runfiles.CreateOrRaise({"RUNFILES_MANIFEST_FILE": "non-existing path"})
+            bazel_runfiles.CreateOrRaise(
+                {"RUNFILES_MANIFEST_FILE": "non-existing path"}
+            )
 
         self.assertRaisesRegex(IOError, "non-existing path", _Run)
 
     def testFailsToCreateAnyRunfilesWithCreateOrRaise(self) -> None:
         with self.assertRaises(RuntimeError):
-            runfiles.CreateOrRaise({"TEST_SRCDIR": "always ignored"})
+            bazel_runfiles.CreateOrRaise({"TEST_SRCDIR": "always ignored"})
         with self.assertRaises(RuntimeError):
-            runfiles.CreateOrRaise({"FOO": "bar"})
+            bazel_runfiles.CreateOrRaise({"FOO": "bar"})
         with self.assertRaises(RuntimeError):
-            runfiles.CreateOrRaise({})
+            bazel_runfiles.CreateOrRaise({})
         with self.assertRaises(RuntimeError):
-            runfiles.Runfiles.CreateOrRaise({"TEST_SRCDIR": "always ignored"})
+            bazel_runfiles.Runfiles.CreateOrRaise({"TEST_SRCDIR": "always ignored"})
         with self.assertRaises(RuntimeError):
-            runfiles.Runfiles.CreateOrRaise({})
+            bazel_runfiles.Runfiles.CreateOrRaise({})
 
     def testManifestBasedRlocation(self) -> None:
         with _MockFile(
@@ -263,7 +265,7 @@ class RunfilesTest(unittest.TestCase):
                 " Foo\\sBar\\bDir\\nNewline/runfile5 F:\\bActual Path\\bwith\\nnewline/runfile5",
             ]
         ) as mf:
-            r = runfiles.CreateManifestBased(mf.Path())
+            r = bazel_runfiles.CreateManifestBased(mf.Path())
             self.assertEqual(r.Rlocation("Foo/runfile1"), "Foo/runfile1")
             self.assertEqual(r.Rlocation("Foo/runfile2"), "C:/Actual Path\\runfile2")
             self.assertEqual(
@@ -307,7 +309,7 @@ class RunfilesTest(unittest.TestCase):
                 "protobuf~3.19.2/bar/dir E:\\Actual Path\\Directory",
             ],
         ) as mf:
-            r = runfiles.CreateManifestBased(mf.Path())
+            r = bazel_runfiles.CreateManifestBased(mf.Path())
 
             self.assertEqual(
                 r.Rlocation("my_module/bar/runfile", ""),
@@ -382,7 +384,7 @@ class RunfilesTest(unittest.TestCase):
                 "protobuf~3.19.2/bar/dir E:\\Actual Path\\Directory",
             ],
         ) as mf:
-            r = runfiles.CreateManifestBased(mf.Path())
+            r = bazel_runfiles.CreateManifestBased(mf.Path())
 
             self.assertEqual(
                 r.Rlocation("protobuf/foo/runfile", "protobuf~3.19.2"),
@@ -449,7 +451,7 @@ class RunfilesTest(unittest.TestCase):
         # The _DirectoryBased strategy simply joins the runfiles directory and the
         # runfile's path on a "/". This strategy does not perform any normalization,
         # nor does it check that the path exists.
-        r = runfiles.CreateDirectoryBased("foo/bar baz//qux/")
+        r = bazel_runfiles.CreateDirectoryBased("foo/bar baz//qux/")
         self.assertEqual(r.Rlocation("arg"), "foo/bar baz//qux/arg")
         if RunfilesTest.IsWindows():
             self.assertEqual(r.Rlocation("c:/foo"), "c:/foo")
@@ -470,7 +472,7 @@ class RunfilesTest(unittest.TestCase):
             ],
         ) as rm:
             dir = os.path.dirname(rm.Path())
-            r = runfiles.CreateDirectoryBased(dir)
+            r = bazel_runfiles.CreateDirectoryBased(dir)
 
             self.assertEqual(
                 r.Rlocation("my_module/bar/runfile", ""), dir + "/_main/bar/runfile"
@@ -537,7 +539,7 @@ class RunfilesTest(unittest.TestCase):
             ],
         ) as rm:
             dir = os.path.dirname(rm.Path())
-            r = runfiles.CreateDirectoryBased(dir)
+            r = bazel_runfiles.CreateDirectoryBased(dir)
 
             self.assertEqual(
                 r.Rlocation("protobuf/foo/runfile", "protobuf~3.19.2"),
@@ -611,7 +613,7 @@ class RunfilesTest(unittest.TestCase):
             ],
         ) as rm:
             dir = os.path.dirname(rm.Path())
-            r = runfiles.CreateDirectoryBased(dir)
+            r = bazel_runfiles.CreateDirectoryBased(dir)
 
             # Test exact mappings still work
             self.assertEqual(
@@ -661,7 +663,7 @@ class RunfilesTest(unittest.TestCase):
             ],
         ) as rm:
             dir = os.path.dirname(rm.Path())
-            r = runfiles.CreateDirectoryBased(dir)
+            r = bazel_runfiles.CreateDirectoryBased(dir)
 
             # Exact mapping should take precedence over prefix
             self.assertEqual(
@@ -693,7 +695,7 @@ class RunfilesTest(unittest.TestCase):
             ],
         ) as rm:
             dir = os.path.dirname(rm.Path())
-            r = runfiles.CreateDirectoryBased(dir)
+            r = bazel_runfiles.CreateDirectoryBased(dir)
 
             # Should match the more specific prefix first
             self.assertEqual(
@@ -762,7 +764,7 @@ class RunfilesTest(unittest.TestCase):
             expected = ""
         else:
             expected = "rules_python"
-        r = runfiles.Create()
+        r = bazel_runfiles.Create()
         assert r is not None  # type assert
         self.assertEqual(r.CurrentRepository(), expected)
 

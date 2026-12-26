@@ -21,4 +21,5 @@ SCRIPTPATH="$( cd -- "$(dirname "$0")" >/dev/null 2>&1 ; pwd -P )"
 
 bazel 2>/dev/null build --stamp --embed_label=1.2.3 //python/runfiles:wheel
 wheelpath=$SCRIPTPATH/../../$(bazel 2>/dev/null cquery --output=files //python/runfiles:wheel)
-PYTHONPATH=$wheelpath python3 -c 'import importlib;print(importlib.import_module("runfiles"))'
+# `-c` has no long form; executes the given Python command string.
+PYTHONPATH=$wheelpath python3 -c 'import importlib;print(importlib.import_module("bazel_runfiles"))'

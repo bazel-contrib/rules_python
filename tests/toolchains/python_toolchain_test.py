@@ -5,15 +5,14 @@ import pprint
 import sys
 import unittest
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class PythonToolchainTest(unittest.TestCase):
     def test_expected_toolchain_matches(self):
         expect_version = os.environ["EXPECT_PYTHON_VERSION"]
 
-        rf = runfiles.Create()
-        assert rf is not None  # type assert
+        rf = bazel_runfiles.CreateOrRaise()
         settings_path = rf.Rlocation(
             "rules_python/tests/support/current_build_settings.json"
         )

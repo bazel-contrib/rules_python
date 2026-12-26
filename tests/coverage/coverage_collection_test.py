@@ -10,7 +10,7 @@ import pathlib
 import subprocess
 import unittest
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 _LIB = "tests/coverage/lib.py"
 _MAIN = "tests/coverage/instrumented.py"
@@ -48,7 +48,7 @@ def _parse_lcov(path):
 class CoverageCollectionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        rf = runfiles.CreateOrRaise()
+        rf = bazel_runfiles.CreateOrRaise()
         root = rf.root()
         program = root / os.environ["INSTRUMENTED"]
         assert program.exists(), program

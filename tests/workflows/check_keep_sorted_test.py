@@ -11,15 +11,14 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import bazel_runfiles
 import check_keep_sorted
 import pytest
 import yaml
 
-from python.runfiles import runfiles
-
 
 def _repo_file(rel_path: str) -> Path:
-    return runfiles.CreateOrRaise().root() / f"rules_python/{rel_path}"
+    return bazel_runfiles.CreateOrRaise().root() / f"rules_python/{rel_path}"
 
 
 @contextlib.contextmanager

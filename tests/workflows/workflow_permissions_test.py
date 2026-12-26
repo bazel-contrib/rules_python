@@ -5,13 +5,12 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
+import bazel_runfiles
 import yaml
-
-from python.runfiles import runfiles
 
 
 def test_py_files_with_shebangs_are_executable():
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     workflows_dir = rf.root() / "rules_python/.github/workflows"
     py_files = list(workflows_dir.glob("*.py"))
 
@@ -45,7 +44,7 @@ def _parse_permissions(perms: object) -> dict[str, str] | None:
 
 def test_reusable_workflow_permissions_hierarchy():
     """Validates that calling workflows grant sufficient permissions."""
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     workflows_dir = rf.root() / "rules_python/.github/workflows"
     workflow_files = list(workflows_dir.glob("*.yaml")) + list(
         workflows_dir.glob("*.yml")
@@ -134,7 +133,7 @@ def test_reusable_workflow_permissions_hierarchy():
 
 def test_on_comment_report_failure_needs_all_jobs():
     """Validates that report_failure in on_comment.yaml depends on all action jobs."""
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     on_comment_path = rf.root() / "rules_python/.github/workflows/on_comment.yaml"
     content = yaml.safe_load(on_comment_path.read_text(encoding="utf-8"))
     jobs = content["jobs"]
@@ -147,7 +146,7 @@ def test_on_comment_report_failure_needs_all_jobs():
 
 def test_publish_bcr_splits_module_prs():
     """Validates that publish.yml publishes each module root in a separate job."""
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     publish_path = rf.root() / "rules_python/.github/workflows/publish.yml"
     bcr_config_path = rf.root() / "rules_python/.bcr/config.yml"
 
@@ -175,7 +174,7 @@ def test_publish_bcr_splits_module_prs():
 
 def test_release_workflows_dispatch_on_target_ref():
     """Validates that post-branch release steps in on_comment.yaml use workflow_dispatch."""
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     workflows_dir = rf.root() / "rules_python/.github/workflows"
 
     on_comment = yaml.safe_load(
@@ -212,7 +211,7 @@ def test_release_workflows_dispatch_on_target_ref():
 
 def test_bcr_author_forwarded_across_release_workflows():
     """Validates that the triggering actor's name and email reach publish.yml."""
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     workflows_dir = rf.root() / "rules_python/.github/workflows"
 
     on_comment = yaml.safe_load(
@@ -299,7 +298,7 @@ def _assert_no_cancel_in_progress(concurrency: object, scope: str) -> None:
 
 def test_pr_check_workflows_cancel_superseded_runs():
     """Validates concurrency settings on presubmit check vs mutating workflows."""
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     workflows_dir = rf.root() / "rules_python/.github/workflows"
     workflow_files = sorted(
         [*workflows_dir.glob("*.yaml"), *workflows_dir.glob("*.yml")]
