@@ -1,7 +1,7 @@
 ---
 trigger: glob
 description: Documentation formatting, Sphinx MyST style rules, and documentation build correctness
-globs: "docs/**,RELEASING.md"
+globs: "docs/**,RELEASING.md,sphinxdocs/docs/**,gazelle/docs/**,*.bzl,CHANGELOG.md,news/*.md"
 ---
 
 # Documentation Rules
@@ -44,10 +44,13 @@ globs: "docs/**,RELEASING.md"
   perform a release; do not document presubmit CI behavior in it.
 * **Starlark Docstring Types & Roles**:
   * Use `` {type}`str` `` (not `` {type}`string` ``) in Starlark
-    `Args:`/`Returns:` docstrings, and define `::::{bzl:typedef}` for custom
-    provider/struct types referenced in public docstrings.
-  * Use Sphinx's built-in `` {pep}`<num>` `` / `` :pep:`<num>` `` role with
-    bare PEP numbers rather than `PEP <num>` or custom role overrides.
+    `Args:`/`Returns:` docstrings.
+  * Add manual `::::{bzl:typedef}` directives only for unexported providers or
+    ad-hoc structs referenced in public docstrings that `sphinx_stardoc` does
+    not document automatically (exported `provider()` symbols and structs with
+    a `TYPEDEF` field are documented automatically and fail on duplicate IDs).
+  * Use MyST `` {pep}`<num>` `` with bare PEP numbers rather than `PEP <num>`,
+    RST `` :pep:`<num>` ``, or custom role overrides.
   * Use explicit Python domain roles (`{py:class}`, `{py:func}`, `{py:meth}`,
     `{py:data}`) for Python stdlib or `runfiles` symbols on `bzl`-domain pages
     (such as `CHANGELOG.md`).
