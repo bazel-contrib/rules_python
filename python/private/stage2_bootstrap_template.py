@@ -156,11 +156,12 @@ class BazelBinaryInfoModule(types.ModuleType):
         binary is stamped.
         """
         try:
-            # Prefer dep via pypi
-            import runfiles
+            import bazel_runfiles
         except ImportError:
-            from python.runfiles import runfiles
-        rf = runfiles.Create()
+            # Fallback for older PyPI `bazel-runfiles` wheels that only provide
+            # `runfiles`.
+            import runfiles as bazel_runfiles
+        rf = bazel_runfiles.Create()
         parts = []
 
         # The status file paths are module globals on purpose: only
