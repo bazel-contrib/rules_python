@@ -1,6 +1,6 @@
 import unittest
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class BuildDataTest(unittest.TestCase):
@@ -18,8 +18,7 @@ class BuildDataTest(unittest.TestCase):
         self.assertIn("STAMPED TRUE", build_data)
 
     def test_tool_build_data(self):
-        rf = runfiles.Create()
-        assert rf is not None  # type assert
+        rf = bazel_runfiles.CreateOrRaise()
         path = rf.Rlocation("rules_python/tests/build_data/tool_build_data.txt")
         assert path is not None  # type assert
         with open(path) as fp:

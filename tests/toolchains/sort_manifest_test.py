@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import bazel_runfiles
+
 from python.private.tools.sort_manifest import sort_manifest
-from python.runfiles import runfiles
 
 
 def test_sort_bzl_manifest(tmp_path: Path):
@@ -34,7 +35,7 @@ def test_sort_bzl_manifest(tmp_path: Path):
 
 def test_runtimes_manifest_bzl_is_sorted(tmp_path: Path):
     src_manifest = (
-        runfiles.CreateOrRaise().root()
+        bazel_runfiles.CreateOrRaise().root()
         / "rules_python/python/private/runtimes_manifest.bzl"
     )
     manifest_copy = tmp_path / "runtimes_manifest.bzl"

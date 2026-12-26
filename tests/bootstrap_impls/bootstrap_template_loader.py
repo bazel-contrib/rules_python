@@ -8,11 +8,11 @@ import os
 import pathlib
 import sys
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 def _template_path(rel_path: str) -> pathlib.Path:
-    r = runfiles.Create()
+    r = bazel_runfiles.Create()
     if r:
         path = r.Rlocation("rules_python/" + rel_path)
         assert path is not None

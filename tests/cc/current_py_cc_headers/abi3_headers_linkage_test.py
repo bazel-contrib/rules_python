@@ -1,16 +1,14 @@
 import sys
 import unittest
 
+import bazel_runfiles
 import pefile
-
-from python.runfiles import runfiles
 
 
 class CheckLinkageTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform.startswith("win"), "requires windows")
     def test_linkage_windows(self):
-        rf = runfiles.Create()
-        assert rf is not None  # type assert
+        rf = bazel_runfiles.CreateOrRaise()
         dll_path = rf.Rlocation(
             "rules_python/tests/cc/current_py_cc_headers/bin_abi3.dll"
         )

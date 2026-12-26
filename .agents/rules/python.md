@@ -147,10 +147,12 @@ globs: "*.py,*.sh"
   fenced values strictly as data.
 
 ## Runfiles
-* **Fail-fast creation**: Prefer `runfiles.CreateOrRaise()` over
-  `runfiles.Create()` + `assert`.
+* **Import name**: Use `import bazel_runfiles` instead of
+  `from python.runfiles import runfiles` or `import runfiles`.
+* **Fail-fast creation**: Prefer `bazel_runfiles.CreateOrRaise()` over
+  `bazel_runfiles.Create()` + `assert`.
 * **Path navigation**: Prefer `rf.root() / "<repo>/<path>"` over `Rlocation()`;
-  use `.glob()` on `runfiles.Path` instead of multi-root fallback loops.
+  use `.glob()` on `bazel_runfiles.Path` instead of multi-root fallback loops.
 
 ## Delegating Functions
 * Module-level functions delegating to class methods should have a docstring

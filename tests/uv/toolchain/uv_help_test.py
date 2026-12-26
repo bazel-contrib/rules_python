@@ -5,13 +5,12 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class TestUV(unittest.TestCase):
     def test_uv_help(self):
-        rfiles = runfiles.Create()
-        assert rfiles is not None, "rfiles creation failed"
+        rfiles = bazel_runfiles.CreateOrRaise()
 
         data_rpath = os.environ["DATA"]
         uv_help_path = rfiles.Rlocation(data_rpath)
@@ -24,7 +23,7 @@ class TestUV(unittest.TestCase):
         self.assertRegex(uv_help, r"Usage: uv(\.exe)? \[OPTIONS\] <COMMAND>")
 
     def test_uv_bin(self):
-        root = runfiles.CreateOrRaise().root()
+        root = bazel_runfiles.CreateOrRaise().root()
 
         for env_var in (
             "UV_BIN",
