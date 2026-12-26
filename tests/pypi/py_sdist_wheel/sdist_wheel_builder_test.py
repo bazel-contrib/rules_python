@@ -75,30 +75,92 @@ class SdistWheelBuilderTest(unittest.TestCase):
             assert bare_rloc is not None
             self.assertTrue(pathlib.Path(bare_rloc).is_file())
 
-    def test_cross_platform_target_fails_before_build(self):
+    def test_cross_platform_pure_python_sdist_builds(self):
+        rf = runfiles.Create()
+        assert rf is not None
+        native_whldir_rloc = rf.Rlocation(
+            "rules_python/tests/pypi/py_sdist_wheel/sdist_demo-0.5.0.whldir"
+        )
+        assert native_whldir_rloc is not None
+        native_whls = list(pathlib.Path(native_whldir_rloc).glob("*.whl"))
+        self.assertEqual(len(native_whls), 1)
+
+        cross_whldir_rel = os.environ["CROSS_WHLDIR"]
+        cross_whldir_rloc = rf.Rlocation(f"rules_python/{cross_whldir_rel}")
+        assert cross_whldir_rloc is not None
+        cross_whls = list(pathlib.Path(cross_whldir_rloc).glob("*.whl"))
+        self.assertEqual(len(cross_whls), 1)
+        self.assertTrue(cross_whls[0].name.endswith("-none-any.whl"))
+        self.assertEqual(cross_whls[0].name, native_whls[0].name)
+        self.assertEqual(cross_whls[0].read_bytes(), native_whls[0].read_bytes())
+
+    def test_is_pure_python_wheel(self):
+        for name in (
+            "foo-1.0-py3-none-any.whl",
+            "foo-1.0-py2.py3-none-any.whl",
+            "foo-1.0-1-py3-none-any.whl",
+            "foo-1.0-cp313-none-any.whl",
+        ):
+            self.assertTrue(
+                sdist_wheel_builder._is_pure_python_wheel(pathlib.Path(name)),
+                msg=f"Expected pure-Python wheel for {name}",
+            )
+        for name in (
+            "foo-1.0-cp313-cp313-manylinux_2_17_x86_64.whl",
+            "foo-1.0-cp313-abi3-linux_x86_64.whl",
+            "foo-1.0-py3-none-linux_x86_64.whl",
+            "foo-1.0-cp313-cp313-win_amd64.whl",
+            "foo-1.0-py3-none-any.tar.gz",
+            "invalid.whl",
+        ):
+            self.assertFalse(
+                sdist_wheel_builder._is_pure_python_wheel(pathlib.Path(name)),
+                msg=f"Expected non-pure-Python wheel for {name}",
+            )
+
+    def test_cross_platform_non_pure_wheel_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(pathlib.Path(sdist_wheel_builder.__file__).resolve()),
-                    "--sdist",
-                    str(tmp_path / "unused.tar.gz"),
-                    "--wheel-dir",
-                    str(tmp_path / "out.whldir"),
-                    "--target-os",
-                    "nonexistent_os",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                env=_builder_env(),
-            )
-            self.assertNotEqual(proc.returncode, 0)
-            self.assertIn(
-                "the default sdist builder only builds for the host",
-                proc.stderr,
-            )
+            sdist_path = tmp_path / "cext-1.0.tar.gz"
+            write_sdist_tar(sdist_path, {"cext-1.0/pyproject.toml": ""})
+            wheel_dir = tmp_path / "out.whldir"
+
+            def fake_pip_run(cmd, **_kwargs):
+                out_dir = pathlib.Path(cmd[cmd.index("--wheel-dir") + 1])
+                (out_dir / "cext-1.0-cp313-cp313-linux_x86_64.whl").write_bytes(b"fake")
+                return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+            argv = [
+                "sdist_wheel_builder.py",
+                "--sdist",
+                str(sdist_path),
+                "--wheel-dir",
+                str(wheel_dir),
+                "--target-os",
+                "macos",
+                "--target-cpu",
+                "aarch64",
+            ]
+            with unittest.mock.patch.object(sdist_wheel_builder.sys, "argv", argv):
+                with unittest.mock.patch.object(
+                    sdist_wheel_builder, "_detect_host_os", return_value="linux"
+                ):
+                    with unittest.mock.patch.object(
+                        sdist_wheel_builder,
+                        "_detect_host_cpu",
+                        return_value="x86_64",
+                    ):
+                        with unittest.mock.patch.object(
+                            sdist_wheel_builder.subprocess,
+                            "run",
+                            side_effect=fake_pip_run,
+                        ):
+                            with self.assertRaisesRegex(
+                                RuntimeError,
+                                r"only supports cross-platform builds for "
+                                r"pure-Python \(\*-none-any\.whl\) wheels",
+                            ):
+                                sdist_wheel_builder.main()
 
     def test_mismatched_target_python_version_fails_before_build(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -431,6 +493,7 @@ class SdistWheelBuilderTest(unittest.TestCase):
             ("win-arm64", "aarch64"),
             ("win32", "x86_32"),
             ("linux-x86_64", "x86_64"),
+            ("linux-ppc64le", "ppc"),
             ("macosx-14.0-arm64", "aarch64"),
         )
         for sysconfig_plat, expected_cpu in cases:
