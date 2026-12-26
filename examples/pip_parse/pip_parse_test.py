@@ -34,7 +34,7 @@ class PipInstallTest(unittest.TestCase):
         entry_point_path = os.environ.get("YAMLLINT_ENTRY_POINT")
         self.assertIsNotNone(entry_point_path)
 
-        r = bazel_runfiles.Create()
+        r = bazel_runfiles.CreateOrRaise()
 
         entry_point = Path(r.Rlocation(entry_point_path))
         self.assertTrue(entry_point.exists())

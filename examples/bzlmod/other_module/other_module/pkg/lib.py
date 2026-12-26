@@ -16,7 +16,7 @@ import bazel_runfiles
 
 
 def GetRunfilePathWithCurrentRepository():
-    r = bazel_runfiles.Create()
+    r = bazel_runfiles.CreateOrRaise()
     own_repo = r.CurrentRepository()
     # For a non-main repository, the name of the runfiles directory is equal to
     # the canonical repository name.
@@ -24,6 +24,6 @@ def GetRunfilePathWithCurrentRepository():
 
 
 def GetRunfilePathWithRepoMapping():
-    return bazel_runfiles.Create().Rlocation(
+    return bazel_runfiles.CreateOrRaise().Rlocation(
         "other_module/other_module/pkg/data/data.txt"
     )

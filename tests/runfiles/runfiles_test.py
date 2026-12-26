@@ -29,8 +29,7 @@ class RunfilesTest(unittest.TestCase):
     """Unit tests for `bazel_runfiles.Runfiles`."""
 
     def testRlocationArgumentValidation(self) -> None:
-        r = bazel_runfiles.Create({"RUNFILES_DIR": "whatever"})
-        assert r is not None  # type assert
+        r = bazel_runfiles.CreateOrRaise({"RUNFILES_DIR": "whatever"})
         self.assertRaises(ValueError, lambda: r.Rlocation(None))  # pyrefly: ignore[bad-argument-type]
         self.assertRaises(ValueError, lambda: r.Rlocation(""))
         self.assertRaises(TypeError, lambda: r.Rlocation(1))  # pyrefly: ignore[bad-argument-type]
