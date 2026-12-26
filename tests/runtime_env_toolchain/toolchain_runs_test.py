@@ -3,12 +3,12 @@ import platform
 import sys
 import unittest
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class RunTest(unittest.TestCase):
     def test_ran(self):
-        rf = runfiles.CreateOrRaise()
+        rf = bazel_runfiles.CreateOrRaise()
         settings_path = (
             rf.root() / "rules_python/tests/support/current_build_settings.json"
         )

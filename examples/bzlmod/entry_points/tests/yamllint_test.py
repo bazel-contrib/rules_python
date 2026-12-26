@@ -13,11 +13,10 @@
 # limitations under the License.
 
 import os
-import pathlib
 import subprocess
 import unittest
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class ExampleTest(unittest.TestCase):
@@ -32,7 +31,7 @@ class ExampleTest(unittest.TestCase):
             "expected 'ENTRY_POINT' env variable to be set to rlocation of the tool"
         )
 
-        entry_point = pathlib.Path(runfiles.Create().Rlocation(rlocation_path))
+        entry_point = bazel_runfiles.CreateOrRaise().root() / rlocation_path
         self.assertTrue(entry_point.exists(), f"'{entry_point}' does not exist")
 
         # Let's run the entrypoint and check the tool version.

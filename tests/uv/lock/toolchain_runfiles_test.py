@@ -5,14 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from python import runfiles
+import bazel_runfiles
 
 LAUNCHER = sys.argv.pop(1)
 
 
 class ToolchainRunfilesTest(unittest.TestCase):
     def test_lock_with_toolchain_runfiles(self):
-        files = runfiles.CreateOrRaise()
+        files = bazel_runfiles.CreateOrRaise()
         launcher = files.root() / LAUNCHER
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory, "tests/uv/lock/toolchain_requirements.txt")

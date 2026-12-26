@@ -19,7 +19,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class PipInstallTest(unittest.TestCase):
@@ -34,7 +34,7 @@ class PipInstallTest(unittest.TestCase):
         entry_point_path = os.environ.get("YAMLLINT_ENTRY_POINT")
         self.assertIsNotNone(entry_point_path)
 
-        r = runfiles.Create()
+        r = bazel_runfiles.CreateOrRaise()
 
         entry_point = Path(r.Rlocation(entry_point_path))
         self.assertTrue(entry_point.exists())
