@@ -42,3 +42,18 @@ globs: "docs/**,RELEASING.md"
 * **Documentation Build Correctness**: Ensure new `.bzl` files or user-facing APIs are properly registered in documentation build targets (e.g. `//docs:docs` or relevant Starlark API reference generation configs).
 * **`RELEASING.md` Scope**: Keep `RELEASING.md` focused strictly on how to
   perform a release; do not document presubmit CI behavior in it.
+* **Starlark Docstring Types & Roles**:
+  * Use `` {type}`str` `` (not `` {type}`string` ``) in Starlark
+    `Args:`/`Returns:` docstrings, and define `::::{bzl:typedef}` for custom
+    provider/struct types referenced in public docstrings.
+  * Use Sphinx's built-in `` {pep}`<num>` `` / `` :pep:`<num>` `` role with
+    bare PEP numbers rather than `PEP <num>` or custom role overrides.
+  * Use explicit Python domain roles (`{py:class}`, `{py:func}`, `{py:meth}`,
+    `{py:data}`) for Python stdlib or `runfiles` symbols on `bzl`-domain pages
+    (such as `CHANGELOG.md`).
+* **Consecutive Headings**: Keep Markdown and `.bzl` module docstring heading
+  levels consecutive (do not skip levels such as `##` to `####`).
+* **Redirects vs. Rendered Pages (`docs/conf.py`)**: When adding, relocating,
+  or fixing `strip_prefix` for pages in `sphinx_docs` or `sphinx_docs_library`,
+  check `redirects` in `docs/conf.py` so `sphinx_reredirects` does not silently
+  overwrite a newly rendered HTML page.

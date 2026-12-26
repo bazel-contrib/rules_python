@@ -19,6 +19,7 @@ Adhere to `CONTRIBUTING.md` and the rules below when drafting or reviewing
   * Internal refactoring
   * Test-only changes
   * CI or agent configuration changes
+  * Changes under `sphinxdocs/` (`@sphinxdocs`)
   * Fixes or follow-ups to unreleased code introduced since the last release
 * Never edit `CHANGELOG.md` directly for unreleased changes.
 
