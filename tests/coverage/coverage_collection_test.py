@@ -14,6 +14,7 @@ from python.runfiles import runfiles
 
 _LIB = "tests/coverage/lib.py"
 _MAIN = "tests/coverage/instrumented.py"
+_NOT_IMPORTED = "tests/coverage/not_imported.py"
 
 
 def _parse_lcov(path):
@@ -59,7 +60,7 @@ class CoverageCollectionTest(unittest.TestCase):
         coverage_dir.mkdir()
         manifest = tmp / "coverage_manifest.txt"
         # Like `bazel coverage`, list all of the instrumented files.
-        manifest.write_text("\n".join([_LIB, _MAIN]) + "\n")
+        manifest.write_text("\n".join([_LIB, _MAIN, _NOT_IMPORTED]) + "\n")
 
         # Do not leak the coverage settings of this test (e.g. when running
         # `bazel coverage`) into the instrumented program.
@@ -113,8 +114,6 @@ class CoverageCollectionTest(unittest.TestCase):
         )
 
     def test_instrumented_files_use_relative_paths(self):
-        # NOTE: coverage.py also reports the files from the source directories
-        # that were not imported, so only check the instrumented files.
         for path in [_LIB, _MAIN]:
             with self.subTest(path=path):
                 self.assertIn(path, self.lcov, f"lcov files: {sorted(self.lcov)}")
@@ -122,6 +121,29 @@ class CoverageCollectionTest(unittest.TestCase):
                     [f for f in self.lcov if f != path and f.endswith("/" + path)],
                     [],
                 )
+
+    def test_only_instrumented_files_are_reported(self):
+        # coverage.py also measures the other files in the directories of the
+        # instrumented files (e.g. this test file). They must not be reported.
+        expected = [_LIB, _MAIN]
+        if os.environ.get("EXPECT_COVERAGERC", "0") == "0":
+            expected.append(_NOT_IMPORTED)
+        self.assertEqual(sorted(self.lcov), sorted(expected))
+
+    def test_not_imported_file_is_not_covered(self):
+        # An instrumented file that was not imported is reported with no hits.
+        if os.environ.get("EXPECT_COVERAGERC", "0") == "1":
+            self.skipTest("the file is omitted by the coveragerc")
+        self.assertIn(_NOT_IMPORTED, self.lcov, f"lcov files: {sorted(self.lcov)}")
+        lines = self.lcov[_NOT_IMPORTED]["lines"]
+        self.assertNotEqual(lines, {})
+        self.assertEqual([n for n, hits in lines.items() if hits], [])
+
+    def test_coveragerc_omit(self):
+        # An instrumented file that the coveragerc omits is not reported.
+        if os.environ.get("EXPECT_COVERAGERC", "0") == "0":
+            self.skipTest("no coveragerc")
+        self.assertNotIn(_NOT_IMPORTED, self.lcov)
 
     def test_executed_lines_are_covered(self):
         for content in [

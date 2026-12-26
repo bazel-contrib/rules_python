@@ -1,4 +1,8 @@
 # Used by //tests/coverage:coverage_from_pypi_coveragerc_test
+[run]
+omit =
+    */tests/coverage/not_imported.py
+
 [report]
 precision = 0
 exclude_also =

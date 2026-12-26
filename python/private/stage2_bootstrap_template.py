@@ -516,6 +516,36 @@ def _write_coverage_rc(rcfile_name, *, runfiles_root, source):
         config.write(rcfile)
 
 
+def _measured_instrumented_files(cov, instrumented_files, relative_dir):
+    """Return the instrumented files that `coverage.py` measured.
+
+    `coverage.py` measures all of the files in the directories of the
+    instrumented files and, by default, the report analyzes each of them. Bazel
+    only keeps the records of the instrumented files, so the analysis of the
+    other files is wasted time.
+
+    The files that a `.coveragerc` file omits are not measured, so they are not
+    returned.
+
+    Args:
+        cov: the `coverage.Coverage` object, after the collection was stopped.
+        instrumented_files: the real paths of the instrumented files.
+        relative_dir: the working directory when the collection was started.
+            `coverage.py` stores the paths of the measured files in it as
+            relative paths.
+
+    Returns:
+        The list of the real paths.
+    """
+    measured_files = {
+        os.path.normcase(os.path.realpath(os.path.join(relative_dir, path)))
+        for path in cov.get_data().measured_files()
+    }
+    return [
+        path for path in instrumented_files if os.path.normcase(path) in measured_files
+    ]
+
+
 @contextlib.contextmanager
 def _maybe_collect_coverage(enable, runfiles_root):
     print_verbose_coverage("enabled:", enable)
@@ -546,6 +576,7 @@ def _maybe_collect_coverage(enable, runfiles_root):
             # output is only useful for debugging coverage support.
             messages=is_verbose_coverage(),
         )
+        relative_dir = os.getcwd()
         cov.start()
         try:
             yield
@@ -555,6 +586,11 @@ def _maybe_collect_coverage(enable, runfiles_root):
             print_verbose_coverage("generating lcov from:", lcov_path)
             try:
                 cov.lcov_report(
+                    # If no instrumented file was measured, the list is empty
+                    # and coverage.py reports all of the measured files.
+                    morfs=_measured_instrumented_files(
+                        cov, instrumented_files, relative_dir
+                    ),
                     outfile=lcov_path,
                     # Ignore errors because sometimes instrumented files aren't
                     # readable afterwards. e.g. if they come from /dev/fd or if
