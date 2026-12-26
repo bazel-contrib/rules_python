@@ -355,6 +355,377 @@ def _test_custom_make_variables_impl(env, target):
 
 _tests.append(_test_custom_make_variables)
 
+def _test_license_expression(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        license_expression = "Apache-2.0 AND MIT",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_license_expression_impl,
+        target = name + "_subject",
+    )
+
+def _test_license_expression_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+    action.content().split("\n").contains_at_least([
+        "Metadata-Version: 2.4",
+        "License-Expression: Apache-2.0 AND MIT",
+    ])
+
+_tests.append(_test_license_expression)
+
+def _test_license_expression_mutual_exclusion(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        license = "Apache-2.0",
+        license_expression = "Apache-2.0",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_license_expression_mutual_exclusion_impl,
+        target = name + "_subject",
+        expect_failure = True,
+    )
+
+def _test_license_expression_mutual_exclusion_impl(env, target):
+    env.expect.that_target(target).failures().contains_predicate(
+        matching.str_matches(
+            "`license` and `license_expression` are mutually exclusive",
+        ),
+    )
+
+_tests.append(_test_license_expression_mutual_exclusion)
+
+def _test_metadata_fields(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        summary = "old summary",
+        metadata_fields = {
+            "Dynamic": ["classifiers"],
+            "Keywords": ["bazel", "wheel"],
+            "License-File": ["LICENSE", "NOTICE"],
+            "Summary": ["new summary"],
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_metadata_fields_impl,
+        target = name + "_subject",
+    )
+
+def _test_metadata_fields_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+    action.content().split("\n").contains_at_least([
+        "Metadata-Version: 2.4",
+        "Summary: new summary",
+        "Keywords: bazel, wheel",
+        "License-File: LICENSE",
+        "License-File: NOTICE",
+        "Dynamic: classifiers",
+    ])
+    action.content().split("\n").not_contains("Summary: old summary")
+
+_tests.append(_test_metadata_fields)
+
+def _test_metadata_file(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        metadata_file = "desc.md",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_metadata_file_impl,
+        target = name + "_subject",
+    )
+
+def _test_metadata_file_impl(env, target):
+    action = env.expect.that_target(target).action_named("PyWheel")
+    action.contains_at_least_args([
+        "--merge_metadata_file",
+        "tests/py_wheel/desc.md",
+    ])
+    action.contains_at_least_inputs(["tests/py_wheel/desc.md"])
+
+_tests.append(_test_metadata_file)
+
+def _test_extra_distinfo_files_strip_prefix(name):
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_files",
+        srcs = ["desc.md", "source_name"],
+    )
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        extra_distinfo_files = {
+            ":" + name + "_files": "tests/py_wheel/|licenses",
+            "source_name": "licenses/NOTICE",
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_extra_distinfo_files_strip_prefix_impl,
+        target = name + "_subject",
+    )
+
+def _test_extra_distinfo_files_strip_prefix_impl(env, target):
+    action = env.expect.that_target(target).action_named("PyWheel")
+    action.contains_at_least_args([
+        "--extra_distinfo_file",
+        "licenses/desc.md;tests/py_wheel/desc.md",
+        "--extra_distinfo_file",
+        "licenses/source_name;tests/py_wheel/source_name",
+        "--extra_distinfo_file",
+        "licenses/NOTICE;tests/py_wheel/source_name",
+    ])
+
+_tests.append(_test_extra_distinfo_files_strip_prefix)
+
+def _metadata_lines_with_prefix(target, prefix):
+    """Returns the lines of the generated metadata.txt starting with `prefix`.
+
+    Args:
+        target: the `py_wheel` target under test.
+        prefix: the line prefix to keep, e.g. `"License-File: "`.
+
+    Returns:
+        list[str] of the matching lines, in file order.
+    """
+    lines = []
+    for action in target.actions:
+        for output in action.outputs.to_list():
+            if not output.basename.endswith(".metadata.txt"):
+                continue
+            for line in action.content.split("\n"):
+                if line.startswith(prefix):
+                    lines.append(line)
+    return lines
+
+def _test_license_files_from_extra_distinfo_files(name):
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_files",
+        srcs = ["desc.md", "source_name"],
+    )
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        extra_distinfo_files = {
+            ":" + name + "_files": "tests/py_wheel/|licenses/group",
+            "source_name": "licenses/NOTICE",
+        },
+        metadata_fields = {
+            "License-File": ["NOTICE"],
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_license_files_from_extra_distinfo_files_impl,
+        target = name + "_subject",
+    )
+
+def _test_license_files_from_extra_distinfo_files_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+    action.content().split("\n").contains("Metadata-Version: 2.4")
+
+    # Paths are relative to `.dist-info/licenses/` and listed once each.
+    env.expect.that_collection(
+        _metadata_lines_with_prefix(target, "License-File: "),
+    ).contains_exactly([
+        "License-File: NOTICE",
+        "License-File: group/desc.md",
+        "License-File: group/source_name",
+    ])
+
+_tests.append(_test_license_files_from_extra_distinfo_files)
+
+def _test_no_license_files_keeps_metadata_version(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        extra_distinfo_files = {
+            "source_name": "NOTICE",
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_no_license_files_keeps_metadata_version_impl,
+        target = name + "_subject",
+    )
+
+def _test_no_license_files_keeps_metadata_version_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+    action.content().split("\n").contains("Metadata-Version: 2.1")
+    env.expect.that_collection(
+        _metadata_lines_with_prefix(target, "License-File: "),
+    ).has_size(0)
+
+_tests.append(_test_no_license_files_keeps_metadata_version)
+
+def _test_license_expression_replaces_license_field(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        license_expression = "MIT",
+        metadata_fields = {
+            "License": ["MIT License"],
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_license_expression_replaces_license_field_impl,
+        target = name + "_subject",
+    )
+
+def _test_license_expression_replaces_license_field_impl(env, target):
+    env.expect.that_collection(
+        _metadata_lines_with_prefix(target, "License"),
+    ).contains_exactly(["License-Expression: MIT"])
+
+_tests.append(_test_license_expression_replaces_license_field)
+
+def _test_extra_distinfo_files_dest(name):
+    rt_util.helper_target(
+        native.filegroup,
+        name = name + "_files",
+        srcs = ["desc.md", "source_name"],
+    )
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        extra_distinfo_files = {
+            ":" + name + "_files": "group",
+            "desc.md": "|licenses",
+            "source_name": "notices/",
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_extra_distinfo_files_dest_impl,
+        target = name + "_subject",
+    )
+
+def _test_extra_distinfo_files_dest_impl(env, target):
+    action = env.expect.that_target(target).action_named("PyWheel")
+    action.contains_at_least_args([
+        # A multi-file target without `|` goes into a directory.
+        "--extra_distinfo_file",
+        "group/desc.md;tests/py_wheel/desc.md",
+        "--extra_distinfo_file",
+        "group/source_name;tests/py_wheel/source_name",
+        # An empty strip_prefix without `.dist-info/` uses the basename.
+        "--extra_distinfo_file",
+        "licenses/desc.md;tests/py_wheel/desc.md",
+        # A value ending in `/` is a directory.
+        "--extra_distinfo_file",
+        "notices/source_name;tests/py_wheel/source_name",
+    ])
+
+_tests.append(_test_extra_distinfo_files_dest)
+
+def _test_metadata_fields_keep_generated_names(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist_" + name,
+        version = "0.0.0",
+        summary = "old summary",
+        metadata_fields = {
+            "name": ["other"],
+            "summary": ["new summary"],
+            "version": ["9.9.9"],
+        },
+    )
+    analysis_test(
+        name = name,
+        impl = _test_metadata_fields_keep_generated_names_impl,
+        target = name + "_subject",
+    )
+
+def _test_metadata_fields_keep_generated_names_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+
+    # `Name` and `Version` come from the attributes, and overrides keep the
+    # generated spelling of the field name.
+    action.content().split("\n").contains_exactly([
+        "Metadata-Version: 2.1",
+        "Name: mydist_test_metadata_fields_keep_generated_names",
+        "Summary: new summary",
+        "",
+    ])
+
+_tests.append(_test_metadata_fields_keep_generated_names)
+
+def _test_metadata_field_order(name):
+    rt_util.helper_target(
+        py_wheel,
+        name = name + "_subject",
+        distribution = "mydist",
+        version = "0.0.0",
+        classifiers = ["Typing :: Typed"],
+        project_urls = {"Home": "https://example.com"},
+        python_requires = ">=3.9",
+        requires = ["foo"],
+        summary = "A summary",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_metadata_field_order_impl,
+        target = name + "_subject",
+    )
+
+def _test_metadata_field_order_impl(env, target):
+    action = env.expect.that_target(target).action_generating(
+        "{package}/{name}.metadata.txt",
+    )
+
+    # The order matches older releases, so existing wheels do not change.
+    action.content().split("\n").contains_exactly([
+        "Metadata-Version: 2.1",
+        "Name: mydist",
+        "Summary: A summary",
+        "Project-URL: Home, https://example.com",
+        "Classifier: Typing :: Typed",
+        "Requires-Python: >=3.9",
+        "Requires-Dist: foo",
+        "",
+    ]).in_order()
+
+_tests.append(_test_metadata_field_order)
+
 def py_wheel_test_suite(name):
     test_suite(
         name = name,
