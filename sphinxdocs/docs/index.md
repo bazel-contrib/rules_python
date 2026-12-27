@@ -40,5 +40,6 @@ Bazel:
 
 starlark-docgen
 sphinx-bzl
+intersphinx
 readthedocs
 ```

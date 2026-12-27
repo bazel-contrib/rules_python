@@ -6,12 +6,6 @@ load(
     "get_default_canonical_id",
 )
 
-_ALLOWED_URL_SCHEMES = (
-    "https://",
-    "http://",
-    "file://",
-)
-
 _INVENTORY_FILENAME = "objects.inv"
 
 _BUILD_CONTENT = """\
@@ -20,47 +14,12 @@ package(default_visibility = ["//visibility:public"])
 
 filegroup(
     name = "inventory",
-    srcs = ["objects.inv"],
+    srcs = [{filename}],
 )
-"""
-
-def _validate_inventory_urls(urls, _fail = fail):
-    """Validates a non-empty list of Sphinx inventory download URLs.
-
-    Args:
-        urls: {type}`list[str]` URLs of the inventory file to download.
-        _fail: {type}`callable` injectable fail function for testing.
-
-    Returns:
-        {type}`bool` True if `urls` is valid, False after calling `_fail`.
-    """
-    if not urls:
-        _fail("inventory urls must not be empty")
-        return False
-
-    for url in urls:
-        valid = False
-        for scheme in _ALLOWED_URL_SCHEMES:
-            if url.startswith(scheme) and len(url) > len(scheme):
-                valid = True
-                break
-        if not valid:
-            _fail(
-                (
-                    "inventory URL must use http://, https://, or " +
-                    "file://: {}"
-                ).format(
-                    repr(url),
-                ),
-            )
-            return False
-    return True
+""".format(filename = repr(_INVENTORY_FILENAME))
 
 def _sphinx_inventory_repo_impl(rctx):
     urls = list(rctx.attr.urls)
-    if not _validate_inventory_urls(urls):
-        return None
-
     sha256 = rctx.attr.sha256
     cache_key_env = rctx.attr.cache_key_env
 
@@ -88,9 +47,18 @@ def _sphinx_inventory_repo_impl(rctx):
     if not hasattr(rctx, "repo_metadata"):
         return None
 
+    # Allow callers with rolling, unpinned inventory URLs to opt into Bazel's
+    # repo contents cache under an explicit cache-key bucket (for example, a
+    # daily UTC date via --repo_env). Downstream Sphinx actions still hash the
+    # downloaded inventory bytes, so relaxing strict fetch reproducibility here
+    # only trades mid-bucket drift for avoiding repeated upstream fetches.
     is_reproducible = bool(sha256 or env_cache_key)
     return rctx.repo_metadata(reproducible = is_reproducible)
 
+# Custom repository_rule instead of @bazel_tools//tools/build_defs/repo:http.bzl
+# http_file: http_file writes a legacy WORKSPACE file and cannot opt unpinned
+# rolling inventory URLs into repo_metadata(reproducible = True) via
+# cache_key_env.
 sphinx_inventory_repo = repository_rule(
     implementation = _sphinx_inventory_repo_impl,
     environ = [DEFAULT_CANONICAL_ID_ENV],
@@ -105,11 +73,11 @@ repository and exposes it via the `:inventory` filegroup.
         "cache_key_env": attr.string(
             doc = """
 Optional environment variable name (for example,
-`"SPHINXDOCS_INVENTORY_CACHE_KEY"`) read via `rctx.getenv()` when `sha256` is
-omitted. When set to a non-empty value (for example,
-`--repo_env=SPHINXDOCS_INVENTORY_CACHE_KEY=2026-12-26`), marks the repository
-reproducible and keys Bazel's repo contents cache on that value. Ignored when
-`sha256` is set.
+`"SPHINXDOCS_INVENTORY_CACHE_KEY"`) used to bucket Bazel's repo contents cache
+when `sha256` is omitted. When set to a non-empty value (for example, via
+`--repo_env=SPHINXDOCS_INVENTORY_CACHE_KEY=2026-12-26`), the repository is
+marked reproducible and cached under that value; when unset or empty, the
+repository stays non-reproducible. Ignored when `sha256` is set.
 """,
         ),
         "sha256": attr.string(
@@ -122,8 +90,9 @@ documentation URLs whose inventory files update frequently.
             allow_empty = False,
             mandatory = True,
             doc = """
-URLs of the Sphinx inventory file to download, tried in order until one
-succeeds (for example, `["https://docs.python.org/3/objects.inv"]`).
+Non-empty list of `http://`, `https://`, or `file://` URLs of the Sphinx
+inventory file to download, tried in order until one succeeds (for example,
+`["https://docs.python.org/3/objects.inv"]`).
 """,
         ),
     },
@@ -134,6 +103,4 @@ sphinx_inventory_repo_testing = struct(
     build_content = _BUILD_CONTENT,
     # callable: Repository rule implementation for mock-rctx unit testing.
     impl = _sphinx_inventory_repo_impl,
-    # callable: Function to validate inventory download URLs.
-    validate_inventory_urls = _validate_inventory_urls,
 )

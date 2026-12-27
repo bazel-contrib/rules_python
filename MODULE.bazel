@@ -159,6 +159,8 @@ sphinx_inventories = use_extension(
     "inventories",
     dev_dependency = True,
 )
+
+# LINT.IfChange(inventory_cache_key)
 sphinx_inventories.download(
     name = "python",
     cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
@@ -169,6 +171,8 @@ sphinx_inventories.download(
     cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
     urls = ["https://www.sphinx-doc.org/en/master/objects.inv"],
 )
+
+# LINT.ThenChange(//docs/readthedocs_build.sh:inventory_cache_key)
 use_repo(
     sphinx_inventories,
     "sphinx_inventories",

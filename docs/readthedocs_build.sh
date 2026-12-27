@@ -2,15 +2,25 @@
 
 set -eou pipefail
 
+# Bucket rolling intersphinx inventory fetches daily in UTC so repo contents
+# caches share across builds each day.
+# LINT.IfChange(inventory_cache_key)
+if [[ -n "${SPHINXDOCS_INVENTORY_CACHE_KEY:-}" ]]; then
+  inventory_cache_key="${SPHINXDOCS_INVENTORY_CACHE_KEY}"
+else
+  # -u (GNU --utc) formats UTC time portably on both Linux and macOS/BSD.
+  inventory_cache_key="$(date -u +%Y-%m-%d)"
+fi
+
 # Only forward environment variables that docs/conf.py actually reads so
 # volatile per-container variables (like HOSTNAME or READTHEDOCS_OUTPUT) do not
-# bust the SphinxBuildDocs action cache. Bucket rolling intersphinx inventory
-# fetches daily in UTC so repo contents caches share across builds each day.
+# bust the SphinxBuildDocs action cache.
 declare -a build_flags=(
-  "--repo_env=SPHINXDOCS_INVENTORY_CACHE_KEY=${SPHINXDOCS_INVENTORY_CACHE_KEY:-$(date -u +%Y-%m-%d)}"
+  "--repo_env=SPHINXDOCS_INVENTORY_CACHE_KEY=${inventory_cache_key}"
   "--@sphinxdocs//sphinxdocs:extra_defines=version=${READTHEDOCS_VERSION:-0.0.0}"
   "--@sphinxdocs//sphinxdocs:extra_env=READTHEDOCS=${READTHEDOCS:-}"
 )
+# LINT.ThenChange(//MODULE.bazel:inventory_cache_key)
 
 if [[ "${READTHEDOCS_VERSION_TYPE:-}" != "external" ]]; then
   build_flags+=(

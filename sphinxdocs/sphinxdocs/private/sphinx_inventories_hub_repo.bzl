@@ -69,6 +69,4 @@ Inventory repository names (for example, `["python", "sphinx"]`) to expose as
 sphinx_inventories_hub_repo_testing = struct(
     # callable: Repository rule implementation for mock-rctx unit testing.
     impl = _sphinx_inventories_hub_repo_impl,
-    # callable: Function rendering the generated hub BUILD.bazel content.
-    render_hub_build_file = _render_hub_build_file,
 )

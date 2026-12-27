@@ -1,7 +1,5 @@
 """Mocks for repository_ctx, module_ctx, and repo rules in unit tests."""
 
-load("@bazel_skylib//lib:types.bzl", "types")
-
 def _tag_new(**kwargs):
     """Creates a mock Bzlmod tag.
 
@@ -33,20 +31,17 @@ def _module_new(name, *, is_root = False, **tags):
         tags = struct(**tags),
     )
 
-def _mctx_new(*args, modules = None, with_extension_metadata = True):
+def _mctx_new(*modules):
     """Creates a mock `module_ctx` object.
 
     Args:
-        *args: {type}`tuple[struct, ...]` mock modules passed positionally.
-        modules: {type}`list[struct] | None` list of mock modules.
-        with_extension_metadata: {type}`bool` whether to include the
-            `extension_metadata` method on the returned mock.
+        *modules: {type}`tuple[struct, ...]` mock modules passed positionally.
 
     Returns:
         {type}`struct` mock `module_ctx` object with `modules`,
-        `extension_metadata_calls`, and optional `extension_metadata`.
+        `extension_metadata_calls`, and `extension_metadata`.
     """
-    module_list = list(args) + (list(modules) if modules else [])
+    module_list = list(modules)
     for i, mod in enumerate(module_list):
         if mod.is_root and i != 0:
             fail(
@@ -63,19 +58,26 @@ def _mctx_new(*args, modules = None, with_extension_metadata = True):
             metadata = kwargs,
         )
 
-    fields = {
-        # list[dict[str, Any]]: Recorded extension_metadata keyword args.
-        "extension_metadata_calls": extension_metadata_calls,
-        # list[struct]: Mock Bzlmod modules visible to the extension.
-        "modules": module_list,
-    }
-    if with_extension_metadata:
+    return struct(
         # callable: Records extension metadata calls and returns a stub.
-        fields["extension_metadata"] = _extension_metadata
-
-    return struct(**fields)
+        extension_metadata = _extension_metadata,
+        # list[dict[str, Any]]: Recorded extension_metadata keyword args.
+        extension_metadata_calls = extension_metadata_calls,
+        # list[struct]: Mock Bzlmod modules visible to the extension.
+        modules = module_list,
+    )
 
 def _get_download_file_name(url, output = ""):
+    """Computes the target output filename for a mocked download.
+
+    Args:
+        url: {type}`str` downloaded URL.
+        output: {type}`str` explicit output path relative to the repository
+            root, or empty string to derive the basename from `url`.
+
+    Returns:
+        {type}`str` output path relative to the repository root.
+    """
     if output:
         return str(output)
     return str(url).split("?")[0].split("/")[-1]
@@ -93,7 +95,7 @@ def _rctx_new(
         environ: {type}`dict[str, str] | None` environment variables exposed
             via `rctx.getenv()` and `rctx.os.environ`.
         mock_files: {type}`dict[str, str] | None` initial file contents keyed
-            by relative path.
+            by path relative to the repository root.
         mock_downloads: {type}`dict[str, str] | None` optional canned download
             contents keyed by URL.
         with_repo_metadata: {type}`bool` whether to include the
@@ -128,31 +130,31 @@ def _rctx_new(
 
     def _download(**kwargs):
         download_calls.append(kwargs)
-        if downloads:
-            # Bazel's repository_ctx.download accepts str or list[str].
-            url = kwargs["url"]
-            urls = url if types.is_list(url) else [url]
-            for u in urls:
-                if u in downloads:
-                    out = _get_download_file_name(u, kwargs.get("output", ""))
-                    files[out] = downloads[u]
-                    return struct(
-                        # str: Placeholder SHA-256 hex digest.
-                        sha256 = "mocksha256",
-                        # bool: Whether the mock download succeeded.
-                        success = True,
-                    )
-            if not kwargs.get("allow_fail", False):
-                fail("Download not mocked for url: {}".format(urls))
+        if not downloads:
             return struct(
+                # str: Placeholder SHA-256 hex digest.
+                sha256 = "mocksha256",
                 # bool: Whether the mock download succeeded.
-                success = False,
+                success = True,
             )
+
+        urls = kwargs["url"]
+        for u in urls:
+            if u in downloads:
+                out = _get_download_file_name(u, kwargs.get("output", ""))
+                files[out] = downloads[u]
+                return struct(
+                    # str: Placeholder SHA-256 hex digest.
+                    sha256 = "mocksha256",
+                    # bool: Whether the mock download succeeded.
+                    success = True,
+                )
+
+        if not kwargs.get("allow_fail", False):
+            fail("Download not mocked for url: {}".format(urls))
         return struct(
-            # str: Placeholder SHA-256 hex digest.
-            sha256 = "mocksha256",
             # bool: Whether the mock download succeeded.
-            success = True,
+            success = False,
         )
 
     def _repo_metadata(**kwargs):
@@ -175,7 +177,7 @@ def _rctx_new(
         "getenv": _getenv,
         # list[str]: Recorded environment variable names passed to `getenv`.
         "getenv_calls": getenv_calls,
-        # dict[str, str]: File contents written or pre-populated in the repo.
+        # dict[str, str]: File contents keyed by path relative to repo root.
         "mock_files": files,
         # str: Repository name.
         "name": attr.get("name", "mock"),

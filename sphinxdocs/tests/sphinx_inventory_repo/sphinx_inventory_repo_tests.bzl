@@ -17,65 +17,6 @@ load("//tests/support/mocks:mocks.bzl", "mocks")
 
 _tests = []
 
-def _test_validate_valid_urls(env):
-    valid_url_lists = [
-        ["https://docs.python.org/3/objects.inv"],
-        [
-            "https://mirror.example.com/objects.inv",
-            "http://example.com/objects.inv",
-            "file:///tmp/objects.inv",
-        ],
-    ]
-    for urls in valid_url_lists:
-        errors = []
-        ok = sphinx_inventory_repo_testing.validate_inventory_urls(
-            urls,
-            _fail = errors.append,
-        )
-        env.expect.that_bool(ok).equals(True)
-        env.expect.that_collection(errors).contains_exactly([])
-
-_tests.append(_test_validate_valid_urls)
-
-def _test_validate_empty_urls(env):
-    errors = []
-    ok = sphinx_inventory_repo_testing.validate_inventory_urls(
-        [],
-        _fail = errors.append,
-    )
-    env.expect.that_bool(ok).equals(False)
-    env.expect.that_collection(errors).contains_exactly([
-        "inventory urls must not be empty",
-    ])
-
-_tests.append(_test_validate_empty_urls)
-
-def _test_validate_invalid_urls(env):
-    invalid_url_lists = [
-        [""],
-        ["ftp://example.com/objects.inv"],
-        ["https://"],
-        ["objects.inv"],
-        [
-            "https://docs.python.org/3/objects.inv",
-            "ftp://example.com/objects.inv",
-        ],
-    ]
-    for urls in invalid_url_lists:
-        errors = []
-        ok = sphinx_inventory_repo_testing.validate_inventory_urls(
-            urls,
-            _fail = errors.append,
-        )
-        env.expect.that_bool(ok).equals(False)
-        env.expect.that_int(len(errors)).equals(1)
-        if errors:
-            env.expect.that_str(errors[0]).contains(
-                "must use http://, https://, or file://",
-            )
-
-_tests.append(_test_validate_invalid_urls)
-
 def _test_repo_impl_unpinned(env):
     rctx = mocks.rctx(
         attr = {
@@ -342,28 +283,6 @@ def _test_extension_creates_repos_and_hub(env):
 
 _tests.append(_test_extension_creates_repos_and_hub)
 
-def _test_extension_without_extension_metadata(env):
-    mctx = mocks.mctx(
-        mocks.module("root", is_root = True, download = []),
-        with_extension_metadata = False,
-    )
-    inventory_repo = mocks.repo()
-    hub_repo = mocks.repo()
-
-    result = inventories_extension_testing.impl(
-        mctx,
-        _repo_rule = inventory_repo.rule,
-        _hub_repo_rule = hub_repo.rule,
-    )
-
-    env.expect.that_bool(result == None).equals(True)
-    env.expect.that_collection(inventory_repo.calls).contains_exactly([])
-    env.expect.that_collection(hub_repo.calls).contains_exactly([
-        {"inventories": [], "name": "sphinx_inventories"},
-    ])
-
-_tests.append(_test_extension_without_extension_metadata)
-
 def _test_extension_first_definition_wins(env):
     modules = [
         mocks.module(
@@ -437,35 +356,6 @@ def _test_extension_rejects_invalid_names(env):
             env.expect.that_str(errors[0]).contains(expected_msg)
 
 _tests.append(_test_extension_rejects_invalid_names)
-
-def _test_extension_rejects_empty_urls(env):
-    modules = [
-        mocks.module(
-            "mod_a",
-            download = [
-                mocks.tag(
-                    cache_key_env = "",
-                    name = "python",
-                    sha256 = "",
-                    urls = [],
-                ),
-            ],
-        ),
-    ]
-    errors = []
-    collected = inventories_extension_testing.collect_inventories(
-        modules,
-        _fail = errors.append,
-    )
-
-    env.expect.that_bool(collected == None).equals(True)
-    env.expect.that_int(len(errors)).equals(1)
-    if errors:
-        env.expect.that_str(errors[0]).contains(
-            "must specify at least one URL",
-        )
-
-_tests.append(_test_extension_rejects_empty_urls)
 
 def sphinx_inventory_repo_test_suite(name):
     test_suite(name = name, basic_tests = _tests)

@@ -27,9 +27,6 @@ def _test_mctx(env):
         {"reproducible": True},
     ])
 
-    old_mctx = mocks.mctx(modules = [mod], with_extension_metadata = False)
-    env.expect.that_bool(hasattr(old_mctx, "extension_metadata")).equals(False)
-
 _tests.append(_test_mctx)
 
 def _test_rctx(env):

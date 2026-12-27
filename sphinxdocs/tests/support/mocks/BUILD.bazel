@@ -6,11 +6,8 @@ package(
 )
 
 bzl_library(
-    name = "mocks_bzl",
+    name = "mocks",
     srcs = ["mocks.bzl"],
-    deps = [
-        "@bazel_skylib//lib:types",
-    ],
 )
 
 mocks_test_suite(name = "mocks_tests")

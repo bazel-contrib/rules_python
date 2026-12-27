@@ -20,18 +20,21 @@ declare the same `name`, the first declaration wins.
     attrs = {
         "cache_key_env": attr.string(
             doc = """
-Optional environment variable name read via `rctx.getenv()` when `sha256` is
-omitted (for example, `"SPHINXDOCS_INVENTORY_CACHE_KEY"`). Pass a date bucket
-via `--repo_env` to share cached copies across CI runs and refresh periodically.
-Ignored when `sha256` is set.
+Optional environment variable name (for example,
+`"SPHINXDOCS_INVENTORY_CACHE_KEY"`) used to bucket Bazel's repo contents cache
+when `sha256` is omitted. When set to a non-empty value (for example, via
+`--repo_env=SPHINXDOCS_INVENTORY_CACHE_KEY=2026-12-26`), the repository is
+marked reproducible and cached under that value; when unset or empty, the
+repository stays non-reproducible. Ignored when `sha256` is set.
 """,
         ),
         "name": attr.string(
             mandatory = True,
             doc = """
-Name of the repository to create for this inventory and of the alias target
-exposed in the `@sphinx_inventories` hub repository (for example, `"python"`
-creates repo `@python` and alias `@sphinx_inventories//:python`).
+Non-empty name of the repository to create for this inventory and of the alias
+target exposed in the `@sphinx_inventories` hub repository (for example,
+`"python"` creates repo `@python` and alias `@sphinx_inventories//:python`).
+Must not be `"sphinx_inventories"`, which is reserved for the hub repository.
 """,
         ),
         "sha256": attr.string(
@@ -44,8 +47,9 @@ documentation URLs whose inventory files update frequently.
             allow_empty = False,
             mandatory = True,
             doc = """
-URLs of the Sphinx inventory file to download, tried in order until one
-succeeds (for example, `["https://docs.python.org/3/objects.inv"]`).
+Non-empty list of `http://`, `https://`, or `file://` URLs of the Sphinx
+inventory file to download, tried in order until one succeeds (for example,
+`["https://docs.python.org/3/objects.inv"]`).
 """,
         ),
     },
@@ -104,19 +108,6 @@ def _collect_inventories(modules, _fail = fail):
             if not _validate_inventory_name(tag.name, mod.name, _fail = _fail):
                 return None
 
-            urls = list(tag.urls)
-            if not urls:
-                _fail(
-                    (
-                        "inventory {} in module {} must specify at least " +
-                        "one URL"
-                    ).format(
-                        repr(tag.name),
-                        repr(mod.name),
-                    ),
-                )
-                return None
-
             if tag.name in collected:
                 continue
 
@@ -126,21 +117,20 @@ def _collect_inventories(modules, _fail = fail):
                 # str: Optional SHA-256 hex digest (empty string if unpinned).
                 sha256 = tag.sha256,
                 # list[str]: Download URLs for the Sphinx inventory file.
-                urls = urls,
+                urls = list(tag.urls),
             )
     return collected
 
 def _inventories_impl(
         mctx,
         _repo_rule = sphinx_inventory_repo,
-        _hub_repo_rule = sphinx_inventories_hub_repo,
-        _fail = fail):
-    collected = _collect_inventories(mctx.modules, _fail = _fail)
+        _hub_repo_rule = sphinx_inventories_hub_repo):
+    collected = _collect_inventories(mctx.modules)
     if collected == None:
         return None
 
-    repo_names = []
-    for name in sorted(collected.keys()):
+    repo_names = sorted(collected.keys())
+    for name in repo_names:
         spec = collected[name]
         _repo_rule(
             name = name,
@@ -148,16 +138,13 @@ def _inventories_impl(
             sha256 = spec.sha256,
             urls = spec.urls,
         )
-        repo_names.append(name)
 
     _hub_repo_rule(
         name = _HUB_NAME,
         inventories = repo_names,
     )
 
-    if hasattr(mctx, "extension_metadata"):
-        return mctx.extension_metadata(reproducible = True)
-    return None
+    return mctx.extension_metadata(reproducible = True)
 
 inventories = module_extension(
     doc = """
@@ -167,23 +154,7 @@ Collects `download` tags across modules, creates one repository named `<name>`
 per inventory so each file is fetched lazily and cached independently, and
 exposes them as aliases in the `@sphinx_inventories` hub repository.
 
-Example in `MODULE.bazel`:
-
-```starlark
-sphinx_inventories = use_extension(
-    "@sphinxdocs//sphinxdocs/extensions:inventories.bzl",
-    "inventories",
-    dev_dependency = True,
-)
-sphinx_inventories.download(
-    name = "python",
-    urls = ["https://docs.python.org/3/objects.inv"],
-)
-use_repo(sphinx_inventories, "sphinx_inventories")
-```
-
-Then wire `@sphinx_inventories//:python` into `sphinx_docs.renamed_srcs` and
-point `intersphinx_mapping` in `conf.py` to the local file name.
+See {ref}`sphinxdocs-intersphinx` for setup and caching usage.
 
 :::{versionadded} VERSION_NEXT_FEATURE
 :::
@@ -197,8 +168,6 @@ point `intersphinx_mapping` in `conf.py` to the local file name.
 inventories_extension_testing = struct(
     # callable: Function to collect and deduplicate inventory tags.
     collect_inventories = _collect_inventories,
-    # str: Name of the generated hub repository.
-    hub_name = _HUB_NAME,
     # callable: Module extension implementation with injectable repo rules.
     impl = _inventories_impl,
 )
