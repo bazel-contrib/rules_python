@@ -415,8 +415,14 @@ def _relative_url(page_url, url):
         {type}`str` the path relative to `page_url`, e.g. `../../files/foo`,
         or `url` unchanged if it is on another host or has another user info.
     """
-    page_origin, page_userinfo, page_path = _split_origin(page_url)
-    origin, userinfo, path = _split_origin(url)
+    page_origin, page_userinfo, page_path = _split_origin(
+        # Each `..` in the returned URL must match a directory of the page. The
+        # `$` is encoded like in the links, see `parse_simpleapi_html`.
+        urllib.remove_dot_segments(page_url).replace("$", "%24"),
+    )
+    origin, userinfo, path = _split_origin(
+        urllib.strip_empty_path_segments(url),
+    )
     if not origin or origin != page_origin:
         return url
     if userinfo and userinfo != page_userinfo:

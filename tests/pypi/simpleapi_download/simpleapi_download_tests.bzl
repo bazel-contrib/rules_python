@@ -17,6 +17,7 @@
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private/pypi:pypi_cache.bzl", "pypi_cache")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:simpleapi_download.bzl", "simpleapi_download")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:urllib.bzl", "urllib")  # buildifier: disable=bzl-visibility
 load("//tests/support/mocks:mocks.bzl", "mocks")
 
 _tests = []
@@ -848,6 +849,83 @@ def _test_same_host_links(env):
         ).equals(want or link + path)
 
 _tests.append(_test_same_host_links)
+
+def _test_index_url_with_dot_segments(env):
+    """The relative links resolve to the advertised URL."""
+    link = "https://m.example/a/files/" + _WHL_FILENAME
+    for index in [
+        "https://m.example/a/simple",
+        "https://m.example/a/./simple",
+        "https://m.example/a/b/../simple",
+        "https://m.example/a/b/c/../../simple",
+    ]:
+        mctx = mocks.mctx(
+            facts = {},
+            environ = {"MIRROR": index},
+            mock_downloads = {index + "/foo/": _foo_page(link)},
+        )
+        got = _download(
+            mctx,
+            {"foo": {"1.0": [_FOO_WHL]}},
+            pypi_cache(mctx = mctx),
+            index_url = "$MIRROR",
+            extra = [],
+        )
+        url = got["foo"].whls[_FOO_WHL].url
+        expect = env.expect.where(index = index)
+        expect.that_str(url).equals("../../files/" + _WHL_FILENAME)
+        expect.that_str(
+            urllib.absolute_url(index + "/foo/", url),
+        ).equals(link)
+
+_tests.append(_test_index_url_with_dot_segments)
+
+def _test_link_below_the_page(env):
+    """An empty segment after the page does not make the link root relative."""
+    index = "https://m.example/simple"
+    mctx = mocks.mctx(
+        facts = {},
+        mock_downloads = {
+            index + "/foo/": _foo_page(index + "/foo//" + _WHL_FILENAME),
+        },
+    )
+    got = _download(
+        mctx,
+        {"foo": {"1.0": [_FOO_WHL]}},
+        pypi_cache(mctx = mctx),
+        index_url = index,
+        extra = [],
+    )
+    env.expect.that_str(got["foo"].whls[_FOO_WHL].url).equals(_WHL_FILENAME)
+
+_tests.append(_test_link_below_the_page)
+
+def _test_token_with_dollar_sign_in_path(env):
+    """The token is not in the links, where the `$` is encoded."""
+    index = "https://m.example/to$ken/simple"
+    mctx = mocks.mctx(
+        facts = {},
+        environ = {"MIRROR": index},
+        mock_downloads = {
+            index + "/foo/": _foo_page(
+                "https://m.example/to$ken/files/" + _WHL_FILENAME,
+            ),
+        },
+    )
+    cache = pypi_cache(mctx = mctx)
+    got = _download(
+        mctx,
+        {"foo": {"1.0": [_FOO_WHL]}},
+        cache,
+        index_url = "$MIRROR",
+        extra = [],
+    )
+    env.expect.that_str(
+        got["foo"].whls[_FOO_WHL].url,
+    ).equals("../../files/" + _WHL_FILENAME)
+    env.expect.that_bool("ken/" in str(cache.get_facts())).equals(False)
+
+_tests.append(_test_token_with_dollar_sign_in_path)
 
 def _test_template_and_literal_index(env):
     """The facts of a template do not depend on the other hubs."""

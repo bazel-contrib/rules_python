@@ -173,5 +173,6 @@ urllib = struct(
     is_absolute = _is_downloadable,
     absolute_url = _resolved_absolute_url,
     redact_userinfo = _redact_userinfo,
+    remove_dot_segments = _remove_dot_segments,
     strip_empty_path_segments = _strip_empty_path_segments,
 )
