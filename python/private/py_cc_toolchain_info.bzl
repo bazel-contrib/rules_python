@@ -103,7 +103,7 @@ If available, information about C libraries, struct with fields:
         "platform_machine": """
 :type: str
 
-The {pep}`PEP 508` `platform_machine` marker
+The {pep}`508` `platform_machine` marker
 value for the target architecture, e.g. 'x86_64', 'aarch64'.
 
 :::{versionadded} 2.3.0
@@ -136,7 +136,7 @@ The SOABI tag for extension modules (see
         "sys_platform": """
 :type: str
 
-The {pep}`0508` `sys_platform` marker value
+The {pep}`508` `sys_platform` marker value
 for the target OS, e.g. 'linux', 'darwin', 'win32'.
 
 :::{versionadded} 2.2.0

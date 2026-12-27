@@ -9,12 +9,12 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 def test_generate_artifacts_manifest(tmp_path: Path):
     generate_script = (
-        runfiles.CreateOrRaise().root()
+        bazel_runfiles.CreateOrRaise().root()
         / "rules_python/dev/release_artifacts/generate_artifacts_manifest.py"
     )
 
@@ -92,7 +92,7 @@ def test_generate_artifacts_manifest(tmp_path: Path):
 
 
 def test_create_archive_and_notes_with_manifest(tmp_path: Path):
-    rf_root = runfiles.CreateOrRaise().root()
+    rf_root = bazel_runfiles.CreateOrRaise().root()
     archive_script = (
         rf_root / "rules_python/.github/workflows/create_archive_and_notes.sh"
     )

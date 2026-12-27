@@ -12,15 +12,17 @@ import sys
 import tarfile
 from pathlib import Path
 
+import bazel_runfiles
 import download_bazel
 import pytest
 import yaml
 
-from python.runfiles import runfiles
-
 
 def _action_dir() -> Path:
-    return runfiles.CreateOrRaise().root() / "rules_python/.github/actions/setup-bazel"
+    return (
+        bazel_runfiles.CreateOrRaise().root()
+        / "rules_python/.github/actions/setup-bazel"
+    )
 
 
 def _write_fake_bazel(bin_dir: Path, body: str, name: str = "bazel") -> Path:
@@ -39,7 +41,7 @@ def _sha256_file(path: Path) -> str:
 
 def test_action_yaml_invokes_executable_download_script(tmp_path: Path):
     """Verifies setup-bazel action.yaml runs dev/download_bazel.py and omits bazelisk-version."""
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     action_dir = _action_dir()
     script = rf.root() / "rules_python/dev/download_bazel.py"
     assert script.is_file()
@@ -98,7 +100,7 @@ def test_buildbuddy_bazelrc_cache_and_diagnostics():
     """Verifies buildbuddy.bazelrc includes recommended cache, diagnostic, and
     profiling flags.
     """
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     buildbuddy_path = rf.root() / "rules_python/buildbuddy.bazelrc"
     buildbuddy_lines = [
         line.strip()
@@ -129,7 +131,7 @@ def test_buildbuddy_bazelrc_cache_and_diagnostics():
 
 def test_buildbuddy_bazelrc_disables_remote_executor_on_macos_and_windows():
     """Verifies .bazelrc and buildbuddy.bazelrc disable remote_executor on macOS and Windows."""
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     buildbuddy_path = rf.root() / "rules_python/buildbuddy.bazelrc"
     buildbuddy_lines = [
         line.strip()

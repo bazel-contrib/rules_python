@@ -69,7 +69,7 @@ useful in monorepos where shared library targets need to depend on PyPI
 packages without knowing which specific hub or requirements lock file the
 consuming binary is using.
 
-#### Reserved `"pypi"` Hub Name
+### Reserved `"pypi"` Hub Name
 
 The hub name `"pypi"` is **reserved** for the automatically generated unified
 hub repository. Defining a concrete hub named `"pypi"` will cause a collision.
@@ -77,7 +77,7 @@ hub repository. Defining a concrete hub named `"pypi"` will cause a collision.
 For details on how this collision is handled and resolved via environment
 variables, see the {envvar}`RULES_PYTHON_PYPI_HUB_RESERVED` documentation.
 
-#### Configuring the Unified Hub
+### Configuring the Unified Hub
 
 To configure the unified hub, define your concrete hubs as usual, and
 optionally designate a default hub using the `pip.default` tag's
@@ -107,7 +107,7 @@ pip.default(default_hub = "pypi_b")
 use_repo(pip, "pypi")
 ```
 
-#### Dynamic Routing at Build Time
+### Dynamic Routing at Build Time
 
 By default, the unified `@pypi` repository will resolve packages from the
 designated `default_hub`. You can dynamically switch the active hub for a build

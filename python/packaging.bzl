@@ -102,7 +102,7 @@ def py_wheel(
         **kwargs):
     """Builds a Python Wheel.
 
-    Wheels are Python distribution format defined in {pep}`PEP 427`.
+    Wheels are Python distribution format defined in {pep}`427`.
 
     This macro packages a set of targets into a single wheel.
     It wraps the [py_wheel rule](#py_wheel_rule). See
