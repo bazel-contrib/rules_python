@@ -101,6 +101,12 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
   stable ABI one (`python3.lib`) for limited API modules, else the versioned one.
   Before, it passed both to the linker as a single argument
   ([#4426](https://github.com/bazel-contrib/rules_python/issues/4426)).
+* (coverage) A `[paths]` section in a `.coveragerc` file no longer makes the
+  program fail when coverage is collected; the section is now ignored
+  ([#4748](https://github.com/bazel-contrib/rules_python/pull/4748)).
+* (coverage) `bazel coverage` no longer analyzes the files that are not
+  instrumented, so tests in large source trees finish faster
+  ([#4748](https://github.com/bazel-contrib/rules_python/pull/4748)).
 * (py_wheel) {obj}`py_wheel` now writes a space before the `;` marker separator
   after a direct URL in `Requires-Dist`, so wheels with URL requirements that
   have environment markers or extras get valid PEP 508 metadata

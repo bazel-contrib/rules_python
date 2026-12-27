@@ -7,7 +7,10 @@ _PYPI_PYTHON_VERSION = "3.14"
 
 py_library(
     name = "lib",
-    srcs = ["lib.py"],
+    srcs = [
+        "lib.py",
+        "not_imported.py",
+    ],
 )
 
 # The program that is built with coverage enabled. It is run by the
