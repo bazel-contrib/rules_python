@@ -167,8 +167,10 @@ bzl_library(
         ":pip_repository_attrs",
         ":platform",
         ":pypi_cache",
+        ":shared_whl_files",
         ":simpleapi_download",
         ":unified_hub_repo",
+        ":whl_deps_repo",
         ":whl_library",
         "//python/private:auth",
         "//python/private:envvars",
@@ -442,6 +444,15 @@ bzl_library(
     deps = [
         ":parse_whl_name",
         ":python_tag",
+    ],
+)
+
+bzl_library(
+    name = "shared_whl_files",
+    srcs = ["shared_whl_files.bzl"],
+    deps = [
+        ":whl_archive",
+        ":whl_deps_repo",
     ],
 )
 

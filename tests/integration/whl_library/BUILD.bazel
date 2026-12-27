@@ -74,10 +74,21 @@ genquery(
     scope = ["@whl_deps_repo//:pkg"],
 )
 
+genquery(
+    name = "whl_deps_package_metadata",
+    # Bazel 7 has the older name of the attribute.
+    expression = " + ".join([
+        "labels(applicable_licenses, @whl_deps_repo//:pkg)",
+        "labels(package_metadata, @whl_deps_repo//:pkg)",
+    ]),
+    scope = ["@whl_deps_repo//:pkg"],
+)
+
 py_test(
     name = "test_contents",
     srcs = ["test_contents.py"],
     data = [
+        ":whl_deps_package_metadata",
         ":whl_deps_target_deps",
         ":whl_target_deps",
         "@pip_archive//:srcs",
@@ -91,6 +102,7 @@ py_test(
         "SRC_FILES": "$(locations @pip_archive//:srcs)",
         "WHL_DEPS": "$(location :whl_target_deps)",
         "WHL_DEPS_LOCATION": "$(location @whl_deps_repo//:whl)",
+        "WHL_DEPS_PACKAGE_METADATA": "$(location :whl_deps_package_metadata)",
         "WHL_FILES": "$(locations @whl_archive//:srcs)",
         "WHL_LOCATION": "$(location @whl_archive//:whl)",
         "WHL_TARGET_DEPS": "$(location :whl_deps_target_deps)",

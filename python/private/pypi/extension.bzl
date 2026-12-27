@@ -32,8 +32,10 @@ load(":pep508_env.bzl", "env")
 load(":pip_repository_attrs.bzl", "ATTRS")
 load(":platform.bzl", _plat = "platform")
 load(":pypi_cache.bzl", "pypi_cache")
+load(":shared_whl_files.bzl", "shared_whl_files")
 load(":simpleapi_download.bzl", "simpleapi_download")
 load(":unified_hub_repo.bzl", "unified_hub_repo")
+load(":whl_deps_repo.bzl", "whl_deps_repo")
 load(":whl_library.bzl", "whl_library")
 
 def _whl_mods_impl(whl_mods_dict):
@@ -430,6 +432,12 @@ You cannot use both the additive_build_content and additive_build_content_file a
             packages = out.whl_map.keys(),
         )
 
+    whl_repos = shared_whl_files(
+        whl_libraries,
+        hub_whl_map = hub_whl_map,
+        extra_aliases = extra_aliases,
+    )
+
     configured_hubs = hub_exposure(
         module_ctx,
         hubs = hubs,
@@ -465,7 +473,10 @@ You cannot use both the additive_build_content and additive_build_content_file a
         # that the hubs are configured for.
         hub_target_platforms = hub_target_platforms,
         unified_hub_requirements_bzl = config.unified_hub_requirements_bzl,
-        whl_libraries = whl_libraries,
+        # dict[str repo, dict[str, object] args]: the repos of the hubs with
+        # the dependencies of the wheels in the shared `whl_libraries`.
+        whl_deps_repos = whl_repos.whl_deps_repos,
+        whl_libraries = whl_repos.whl_libraries,
         whl_mods = whl_mods,
         platform_config_settings = {
             hub_name: {
@@ -577,6 +588,11 @@ def _pip_impl(module_ctx):
 
     - @@rules_python~override~pip~pip__websockets_py3_none_any_<sha256 prefix>
 
+    If several of these repositories have the same files, the files are in one
+    more repository and they only have the dependencies.
+
+    - @@rules_python~override~pip~whl_websockets_py3_none_any_<sha256 prefix>__shared
+
     And if the wheel has any other dependencies subsequent wheels are created in the same fashion.
 
     The hub repository has aliases for `pkg`, `data`, etc, which have a select that resolves to
@@ -608,6 +624,8 @@ def _pip_impl(module_ctx):
 
     for name, args in mods.whl_libraries.items():
         whl_library(name = name, **args)
+    for name, args in mods.whl_deps_repos.items():
+        whl_deps_repo(name = name, **args)
 
     for hub_name, whl_map in mods.hub_whl_map.items():
         hub_repository(

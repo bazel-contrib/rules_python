@@ -173,6 +173,7 @@ def _parse_modules(env, **kwargs):
             hub_group_map = subjects.dict,
             hub_whl_map = subjects.dict,
             unified_hub_requirements_bzl = subjects.bool,
+            whl_deps_repos = subjects.dict,
             whl_libraries = subjects.dict,
             whl_mods = subjects.dict,
         ),
@@ -911,8 +912,12 @@ def _test_shared_whl_repo_names_unambiguous(env):
         minor_mapping = {"3.11": "3.11.9", "3.12": "3.12.9"},
     )
 
+    # The files of the repos with the same args are shared by the hubs.
     pypi.whl_libraries().keys().contains_exactly([
         "pip__312__simple_py3_none_any_deadbeef",
+        "whl_simple_py3_none_any_deadbeef__shared",
+    ])
+    pypi.whl_deps_repos().keys().contains_exactly([
         "pip__simple_py3_none_any_deadbeef",
         "pip_312__simple_py3_none_any_deadbeef",
     ])

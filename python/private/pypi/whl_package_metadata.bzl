@@ -35,5 +35,6 @@ def whl_package_metadata(
     package_metadata(
         name = name,
         purl = builder.build(),
-        visibility = ["//:__subpackages__"],
+        # The repositories with the dependencies of a shared whl use it.
+        visibility = ["//visibility:public"],
     )

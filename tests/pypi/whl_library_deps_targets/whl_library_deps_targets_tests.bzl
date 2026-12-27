@@ -139,6 +139,37 @@ def _test_whl_library_deps_targets_no_deps(env):
 
 _tests.append(_test_whl_library_deps_targets_no_deps)
 
+def _test_whl_library_deps_targets_other_repo(env):
+    """All of the targets with the files are available in the deps repo."""
+    aliases = {}
+    whl_library_deps_targets(
+        name = "foo-0-py3-none-any.whl",
+        metadata_name = "Foo",
+        dep_template = "@pypi//{name}:{target}",
+        repo = "@@whl_foo//:metadata.json",
+        native = struct(
+            alias = lambda name, actual, **_: aliases.update({
+                name: str(actual),
+            }),
+            config_setting = lambda **_: None,
+            filegroup = lambda **_: None,
+        ),
+        rules = struct(
+            env_marker_setting = lambda **_: None,
+            py_library = lambda **_: None,
+        ),
+    )
+
+    env.expect.that_dict(aliases).contains_at_least({
+        "data": "@@whl_foo//:data",
+        "dist_info": "@@whl_foo//:dist_info",
+        "extracted_whl_files": "@@whl_foo//:extracted_whl_files",
+        "srcs": "@@whl_foo//:srcs",
+        "whl_file": "@@whl_foo//:whl_file",
+    })
+
+_tests.append(_test_whl_library_deps_targets_other_repo)
+
 def whl_library_deps_targets_test_suite(name):
     """create the test suite.
 
