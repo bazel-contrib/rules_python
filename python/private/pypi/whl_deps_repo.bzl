@@ -44,10 +44,10 @@ def _whl_deps_repo_impl(rctx):
 
     if rctx.attr.metadata_file and rctx.attr.metadata:
         logger.fail("Only one of 'metadata_file' and 'metadata' can be specified")
-        return
+        return None
     if not (rctx.attr.metadata_file or rctx.attr.metadata):
         logger.fail("At least one of 'metadata_file' and 'metadata' must be specified")
-        return
+        return None
 
     if rctx.attr.metadata_file:
         metadata_contents = rctx.read(rctx.attr.metadata_file)
@@ -77,6 +77,19 @@ def _whl_deps_repo_impl(rctx):
         extras = extras,
     )
     rctx.file("BUILD.bazel", build_file_contents)
+    if rctx.attr.package_metadata_target:
+        rctx.file("REPO.bazel", """\
+repo(
+    default_package_metadata = [
+        "{}",
+    ],
+)
+""".format(rctx.attr.package_metadata_target))
+
+    if hasattr(rctx, "repo_metadata"):
+        return rctx.repo_metadata(reproducible = True)
+
+    return None
 
 whl_deps_repo = repository_rule(
     attrs = whl_deps_attrs | {
@@ -90,6 +103,12 @@ The subset of the METADATA contents that is needed for generation of the depende
 """,
         ),
         "metadata_file": attr.label(doc = "An alternative way to pass {attr}`metadata` but as a file."),
+        "package_metadata_target": attr.label(
+            doc = """
+The `package_metadata` target of the repo with the files, which has the PURL. It
+is the default package metadata of the targets in this repo.
+""",
+        ),
         "repo": attr.label(doc = "A label at the root of the repo to get stuff from."),
     } | {
         "_rule_name": attr.string(default = "whl_deps_repo"),

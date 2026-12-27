@@ -117,6 +117,15 @@ class TestContents(unittest.TestCase):
             return f"@{parts[-1]}//{rest}"
         return label
 
+    def test_whl_deps_package_metadata(self):
+        self.assertEqual(
+            {
+                self._normalize_label(x)
+                for x in self._read_file("WHL_DEPS_PACKAGE_METADATA")
+            },
+            {"@whl_archive//:package_metadata"},
+        )
+
     def test_whl_deps_ar_the_same(self):
         for var, main_dep in {
             "WHL_DEPS": "@whl_archive//:pkg",
