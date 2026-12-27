@@ -36,11 +36,17 @@ runs:
           - dev/uv.lock
           - tools/publish/uv.lock
         bazelrc: |
+          # LINT.IfChange(setup_bazel_shared_flags)
           # .bazelrc enables --config=pyrefly by default; disable the pyrefly
           # output group here so operational workflows don't download the
           # pyrefly toolchain or type-check targets before running them.
           build --output_groups=-pyrefly
+          # Use the smaller stripped python-build-standalone archive to speed up
+          # CI toolchain fetches when debug symbols and stdlib tests aren't needed.
           build --//python/config_settings:py_pbs_distribution=install_only_stripped
+          # LINT.ThenChange(
+          #   //dev/buildkite/setup_bazel.py:setup_bazel_shared_flags
+          # )
           ${{ inputs.buildbuddy_api_key && format('common --config={0}', inputs.buildbuddy_config) || '' }}
           build --build_metadata=ROLE=CI
           build --build_metadata=VISIBILITY=PUBLIC

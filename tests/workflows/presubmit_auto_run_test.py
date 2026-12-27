@@ -7,6 +7,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+import bazel_runfiles
 import presubmit_auto_run
 import pytest
 import yaml
@@ -15,8 +16,6 @@ from presubmit_auto_run import (
     _main,
     process_pull_request,
 )
-
-from python.runfiles import runfiles
 
 
 @pytest.fixture(name="gha_env", autouse=True)
@@ -359,7 +358,7 @@ def test_main_exits_with_status_code(gha_env, mock_subprocess_run):
 
 
 def test_workflow_pull_request_target_safety():
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     workflow_path = rf.root() / "rules_python/.github/workflows/pr-labeler.yaml"
     wf = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
 

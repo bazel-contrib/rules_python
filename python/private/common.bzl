@@ -50,6 +50,7 @@ BUILTIN_BUILD_PYTHON_ZIP = [] if config.bazel_10_or_later else [
     "//command_line_option:build_python_zip",
 ]
 
+# LINT.IfChange(explicit_symlink)
 # Not an actual provider. Provider used for memory efficiency.
 # buildifier: disable=name-conventions
 ExplicitSymlink = provider(
@@ -69,11 +70,12 @@ runfiles.add([link, target])
 """,
     fields = {
         "files": "depset[File] of files that should be included if this symlink is used",
-        "link_to_path": "Path the symlink should point to",
+        "link_to_path": "Runfiles-root-relative path the symlink should point to",
         "runfiles_path": "runfiles-root-relative path for the symlink",
         "venv_path": "venv-root-relative path for the symlink",
     },
 )
+# LINT.ThenChange(//python/py_executable_info.bzl:explicit_symlink)
 
 def maybe_builtin_build_python_zip(value, settings = None):
     settings = settings or {}

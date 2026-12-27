@@ -10,13 +10,12 @@ import tempfile
 import unittest
 import zipfile
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class SdistCextTest(unittest.TestCase):
     def test_import_cext_and_metadata(self):
-        rf = runfiles.Create()
-        assert rf is not None
+        rf = bazel_runfiles.CreateOrRaise()
         rloc_a = rf.Rlocation(
             "rules_python/tests/pypi/py_sdist_wheel/sdist_cext_a.whldir"
         )
@@ -37,8 +36,7 @@ class SdistCextTest(unittest.TestCase):
                 sys.path.remove(tmp)
 
     def test_wheel_determinism_across_distinct_scratch_dirs(self):
-        rf = runfiles.Create()
-        assert rf is not None
+        rf = bazel_runfiles.CreateOrRaise()
         rloc_a = rf.Rlocation(
             "rules_python/tests/pypi/py_sdist_wheel/sdist_cext_a.whldir"
         )

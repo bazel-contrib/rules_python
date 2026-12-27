@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+import bazel_runfiles
 import pytest
 
 from dev.bazelci import presubmit_flags
-from python.runfiles import runfiles
 
 
 def _find_problems(tasks: Mapping[str, Mapping[str, object]]) -> list[str]:
@@ -23,7 +23,7 @@ def _find_problems(tasks: Mapping[str, Mapping[str, object]]) -> list[str]:
 
 
 def test_presubmit_has_no_flag_problems():
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     presubmit = rf.root() / "rules_python" / presubmit_flags.PRESUBMIT_PATH
     tasks = presubmit_flags.load_tasks(presubmit.read_text(encoding="utf-8"))
 

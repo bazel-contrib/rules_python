@@ -2,24 +2,16 @@ load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
 load("//tests/support:support.bzl", "NOT_WINDOWS")
 
-py_library(
-    name = "verified_download",
-    testonly = True,
-    srcs = ["//dev:verified_download.py"],
-    imports = ["../../dev"],
-    target_compatible_with = NOT_WINDOWS,
-)
-
 pytest_test(
     name = "verified_download_test",
     srcs = ["verified_download_test.py"],
     data = [
         "//.github/actions/download-tool:all_files",
-        "//dev:verified_download.py",
+        "//dev:bazel_setup_scripts",
     ],
     target_compatible_with = NOT_WINDOWS,
     deps = [
-        ":verified_download",
+        "//dev:verified_download",
         "//python/runfiles",
         "@pypi//pyyaml",
     ],
@@ -112,7 +104,7 @@ pytest_test(
     srcs = ["release_build_artifacts_test.py"],
     data = [
         "//.github/workflows:all_files",
-        "//dev/platforms:BUILD.bazel",
+        "//dev/platforms:build_file",
     ],
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
@@ -140,22 +132,14 @@ pytest_test(
     srcs = ["release_artifacts_test.py"],
     data = [
         "//:MODULE.bazel",
-        "//.github/workflows:create_archive_and_notes.sh",
-        "//dev/release_artifacts:generate_artifacts_manifest.py",
+        "//.github/workflows:all_files",
+        "//dev/release_artifacts:release_scripts",
     ],
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
+        "//dev/release_artifacts:verify_elf",
         "//python/runfiles",
     ],
-)
-
-py_library(
-    name = "download_bazel",
-    testonly = True,
-    srcs = ["//dev:download_bazel.py"],
-    imports = ["../../dev"],
-    target_compatible_with = NOT_WINDOWS,
-    deps = [":verified_download"],
 )
 
 pytest_test(
@@ -165,12 +149,12 @@ pytest_test(
         "//:.bazelrc",
         "//:buildbuddy.bazelrc",
         "//.github/actions/setup-bazel:all_files",
-        "//dev:download_bazel.py",
-        "//dev:verified_download.py",
+        "//dev:bazel_setup_scripts",
     ],
     target_compatible_with = NOT_WINDOWS,
     deps = [
-        ":download_bazel",
+        "//dev:download_bazel",
+        "//dev:verified_download",
         "//python/runfiles",
         "@pypi//pyyaml",
     ],
