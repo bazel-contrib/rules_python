@@ -20,15 +20,6 @@ _CACHE_ENV = [
     # keep-sorted end
 ]
 
-# The light fixtures that CI measures, see README.md.
-_CI_FIXTURES = [
-    # keep-sorted start
-    "dev",
-    "examples_bzlmod",
-    "sphinxdocs",
-    # keep-sorted end
-]
-
 # dict[str fixture, Label uv.lock]: the uv.lock file of each fixture, see
 # README.md. The `pypi_bench_*` files are downloaded at a pinned commit of
 # their project, see MODULE.bazel.
@@ -48,7 +39,7 @@ _FIXTURES = {
 _GEN_SYNTH_LOCK = Label(":gen_synth_lock")
 
 # dict[str fixture, str args]: the arguments of gen_synth_lock.py, which
-# writes `<fixture>/uv.lock`.
+# writes `<fixture>/uv.lock` and `<fixture>/cycles.json`.
 _SYNTH = {
     # keep-sorted start
     "synth": "1000",
@@ -136,16 +127,24 @@ def _bench_metrics_impl(ctx):
     args.add(files_list, format = "--files=%s")
     args.add(ctx.file.wheels.path, format = "--wheels=%s")
 
+    inputs = ctx.files._srcs + [
+        ctx.file.uv_lock,
+        ctx.file._bazelversion,
+        ctx.file.wheels,
+        files_list,
+    ]
+    if ctx.file.requirement_cycles:
+        args.add(
+            ctx.file.requirement_cycles,
+            format = "--requirement-cycles=%s",
+        )
+        inputs.append(ctx.file.requirement_cycles)
+
     ctx.actions.run(
         executable = ctx.executable._collect,
         arguments = [args],
         env = _bench_env(ctx),
-        inputs = ctx.files._srcs + [
-            ctx.file.uv_lock,
-            ctx.file._bazelversion,
-            ctx.file.wheels,
-            files_list,
-        ],
+        inputs = inputs,
         tools = [ctx.executable.bazelisk],
         outputs = [out],
         mnemonic = "BenchMetrics",
@@ -178,6 +177,13 @@ bench_metrics = rule(
         "fixture": attr.string(
             mandatory = True,
             doc = "The name of the fixture, the hub is `@bench_<fixture>`.",
+        ),
+        "requirement_cycles": attr.label(
+            allow_single_file = [".json"],
+            doc = """
+The JSON file of the `experimental_requirement_cycles` of the hub, for a
+uv.lock file with dependency cycles between packages.
+""",
         ),
         "uv_lock": attr.label(
             allow_single_file = True,
@@ -250,9 +256,8 @@ def bench_metrics_targets(name):
 
     They are a genrule per synthetic lock, a `bench_wheels` target
     `wheels_<fixture>` and a `bench_metrics` target `metrics_<fixture>` per
-    fixture, a `bench_metrics_merge` target `name`
-    of all fixtures and `<name>_ci` of the light fixtures that CI measures.
-    All of them are `manual`.
+    fixture and a `bench_metrics_merge` target `name`
+    of all fixtures, which CI measures. All of them are `manual`.
 
     Args:
         name: {type}`str` the name of the merged metrics target.
@@ -260,14 +265,25 @@ def bench_metrics_targets(name):
     for fixture, args in _SYNTH.items():
         native.genrule(
             name = fixture + "_uv_lock",
-            outs = [fixture + "/uv.lock"],
-            cmd = "$(execpath {}) {} > $@".format(_GEN_SYNTH_LOCK, args),
+            outs = [
+                fixture + "/cycles.json",
+                fixture + "/uv.lock",
+            ],
+            cmd = " ".join([
+                "$(execpath {})".format(_GEN_SYNTH_LOCK),
+                "--cycles-out=$(execpath {}/cycles.json)".format(fixture),
+                args,
+                "> $(execpath {}/uv.lock)".format(fixture),
+            ]),
             tags = ["manual"],
             tools = [_GEN_SYNTH_LOCK],
         )
 
     metrics = []
     for fixture, uv_lock in _FIXTURES.items():
+        requirement_cycles = None
+        if fixture in _SYNTH:
+            requirement_cycles = fixture + "/cycles.json"
         bench_wheels(
             name = "wheels_" + fixture,
             tags = ["manual"],
@@ -277,6 +293,7 @@ def bench_metrics_targets(name):
             name = "metrics_" + fixture,
             bazelisk = _BAZELISK,
             fixture = fixture,
+            requirement_cycles = requirement_cycles,
             tags = ["manual"],
             uv_lock = uv_lock,
             wheels = ":wheels_" + fixture,
@@ -286,14 +303,5 @@ def bench_metrics_targets(name):
     bench_metrics_merge(
         name = name,
         srcs = metrics,
-        tags = ["manual"],
-    )
-
-    ci_metrics = []
-    for fixture in _CI_FIXTURES:
-        ci_metrics.append(":metrics_" + fixture)
-    bench_metrics_merge(
-        name = name + "_ci",
-        srcs = ci_metrics,
         tags = ["manual"],
     )

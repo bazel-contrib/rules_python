@@ -10,7 +10,8 @@ fixtures.
 Usage:
 
     collect.py measure --fixture=NAME --uv-lock=FILE --bazelversion=FILE \
-        --bazel=BAZELISK --files=FILE --wheels=DIR --out=FILE
+        --bazel=BAZELISK --files=FILE --wheels=DIR --out=FILE \
+        [--requirement-cycles=FILE]
     collect.py merge --out=FILE FILE...
 
 Each line of the `--files` file is `<path>\t<path in rules_python>`: the
@@ -83,6 +84,7 @@ python.toolchain(python_version = "3.12")
 
 bench = use_extension("{extension}", "bench")
 bench.parse(
+    experimental_requirement_cycles = {cycles},
     hub_name = "{hub}",
     python_version = "3.12",
     target_platforms = [
@@ -119,9 +121,17 @@ _STDERR_BEGIN = "=" * 20 + " STDERR BEGIN " + "=" * 20
 _STDERR_END = "=" * 20 + " STDERR END " + "=" * 20
 
 
-def module_bazel(fixture):
-    """Return the root MODULE.bazel of the nested workspace of a fixture."""
+def module_bazel(fixture, requirement_cycles):
+    """Return the root MODULE.bazel of the nested workspace of a fixture.
+
+    Args:
+        fixture: str, the name of the fixture.
+        requirement_cycles: dict[str, list[str]], the packages of each group
+            of `experimental_requirement_cycles`.
+    """
     return _MODULE_BAZEL.format(
+        # A JSON dict of lists of strings is also a Starlark literal.
+        cycles=json.dumps(requirement_cycles, sort_keys=True),
         extension=_EXTENSION_LABEL,
         hub="bench_" + fixture,
     )
@@ -330,7 +340,13 @@ def _workspace(args, root):
     copy_wheels(args.wheels, workspace)
     shutil.copyfile(args.uv_lock, os.path.join(workspace, "uv.lock"))
     shutil.copyfile(args.bazelversion, os.path.join(workspace, ".bazelversion"))
-    pathlib.Path(workspace, "MODULE.bazel").write_text(module_bazel(args.fixture))
+    requirement_cycles = {}
+    if args.requirement_cycles:
+        with open(args.requirement_cycles, encoding="utf-8") as f:
+            requirement_cycles = json.load(f)
+    pathlib.Path(workspace, "MODULE.bazel").write_text(
+        module_bazel(args.fixture, requirement_cycles)
+    )
     pathlib.Path(workspace, "BUILD.bazel").write_text(_BUILD_BAZEL)
     pathlib.Path(workspace, "warmup.py").write_text("")
     return workspace
@@ -634,6 +650,10 @@ def main(argv=None):
         "--wheels",
         required=True,
         help="the directory of the dummy wheels of `bench_wheels`",
+    )
+    measure.add_argument(
+        "--requirement-cycles",
+        help="the JSON file of the `experimental_requirement_cycles` of the hub",
     )
     measure.add_argument("--out", required=True)
 

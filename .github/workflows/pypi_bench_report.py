@@ -16,7 +16,7 @@ Usage:
 
     pypi_bench_report.py --head=metrics.json --out-dir=DIR
 
-The `--head` file is the `metrics.json` of `:metrics_ci`. The details of
+The `--head` file is the `metrics.json` of `:metrics`. The details of
 the pull request come from `$GITHUB_EVENT_PATH`. The repository root must be
 on `PYTHONPATH`, for `report.py` of the benchmarks.
 """

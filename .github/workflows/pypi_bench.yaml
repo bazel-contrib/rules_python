@@ -1,6 +1,6 @@
 name: PyPI hub benchmarks
 
-# Measures the uv.lock hub benchmarks of the light fixtures, see
+# Measures the uv.lock hub benchmarks of all fixtures, see
 # tests/pypi/graph_harness/bench/README.md. On main, the metrics of each
 # commit are the baseline artifact of the pull requests based on it. The
 # paths cover the files of the cache key of the metrics, see
@@ -91,10 +91,10 @@ jobs:
         uses: ./.github/actions/setup-bazel
 
       - name: Build the metrics
-        run: bazel build //tests/pypi/graph_harness/bench:metrics_ci
+        run: bazel build //tests/pypi/graph_harness/bench:metrics
 
       - name: Copy the metrics
-        run: install -D --mode=0644 bazel-bin/tests/pypi/graph_harness/bench/metrics_ci.json bench-out/metrics.json
+        run: install -D --mode=0644 bazel-bin/tests/pypi/graph_harness/bench/metrics.json bench-out/metrics.json
 
       - name: Upload the baseline
         if: github.event_name == 'push'

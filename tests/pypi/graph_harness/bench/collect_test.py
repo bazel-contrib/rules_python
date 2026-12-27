@@ -194,11 +194,18 @@ def test_merge():
 
 
 def test_module_bazel():
-    got = collect.module_bazel("dev")
+    got = collect.module_bazel("dev", {})
 
     assert 'hub_name = "bench_dev"' in got
     assert 'path = "rules_python"' in got
     assert 'use_repo(bench, "bench_dev")' in got
+    assert "experimental_requirement_cycles = {}," in got
+
+
+def test_module_bazel_requirement_cycles():
+    got = collect.module_bazel("synth", {"cycle_a": ["a", "b"]})
+
+    assert 'experimental_requirement_cycles = {"cycle_a": ["a", "b"]},' in got
 
 
 def _fake_bazel(tmp_path, script):

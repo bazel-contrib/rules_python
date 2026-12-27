@@ -55,7 +55,9 @@ extras of a package, a cycle of three packages every 25 packages and a
 package forked per platform every 10 packages. With `--forks-list-both`, the
 forks depend on both versions of the forked packages with contradictory
 markers, which uv does not write, but which stresses the markers of the hub
-graph.
+graph. The cycles between packages are the `experimental_requirement_cycles` of
+the hub, because Bazel cannot analyze them otherwise. `gen_synth_lock.py` writes
+them to `<fixture>/cycles.json`.
 
 ## Running
 
@@ -66,8 +68,8 @@ bazel run //tests/pypi/graph_harness/bench:report -- \
 ```
 
 `:metrics_<fixture>` writes the metrics of a fixture as
-`metrics_<fixture>.json`, `:metrics` merges all fixtures into
-`metrics.json` and `:metrics_ci` merges the fixtures that CI measures. `:report` prints the metrics of one file as a markdown table
+`metrics_<fixture>.json` and `:metrics` merges all fixtures into
+`metrics.json`. `:report` prints the metrics of one file as a markdown table
 per fixture. With two files, base and head, it prints the base, the head and
 their difference for each metric, and how many of the exact metrics are
 unchanged.
@@ -124,9 +126,8 @@ each step.
 ## Comparing branches
 
 The baselines come from CI: on each push to `main` that can change the
-metrics, `.github/workflows/pypi_bench.yaml` builds `:metrics_ci`, the
-metrics of the light fixtures `dev`, `examples_bzlmod` and `sphinxdocs`,
-and uploads them as the artifact `pypi-bench-metrics-<commit>` for 90
+metrics, `.github/workflows/pypi_bench.yaml` builds `:metrics`, the
+metrics of all fixtures, and uploads them as the artifact `pypi-bench-metrics-<commit>` for 90
 days. On a pull request, it builds the metrics of the head, downloads the
 artifact of the merge base with `main`, or of the nearest older commit of
 `main` that has one, and writes the report to the job summary.

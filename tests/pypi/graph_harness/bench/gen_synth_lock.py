@@ -2,15 +2,17 @@
 
 The lock is written to the standard output. It has N packages with extras,
 cycles between the extras of a package, cycles of three packages and packages
-forked per platform, see README.md.
+forked per platform, see README.md. `--cycles-out` writes the cycles of three
+packages as the JSON of the `experimental_requirement_cycles` of the hub.
 
 Usage:
 
-    gen_synth_lock.py [--forks-list-both] N > uv.lock
+    gen_synth_lock.py [--forks-list-both] [--cycles-out=FILE] N > uv.lock
 """
 
 import argparse
 import dataclasses
+import json
 import random
 import sys
 
@@ -92,6 +94,7 @@ def _graph(n):
             _add_unconditional(graph.deps[names[i - 2]], names[i - 1])
             _add_unconditional(graph.deps[names[i - 1]], name)
             _add_unconditional(deps, names[i - 2])
+            graph.cycles["cycle_" + names[i - 2]] = names[i - 2 : i + 1]
         if name in graph.with_extras:
             deps.append((name, "e0", None))
             extras: dict[str, list[_Edge]] = {}
@@ -153,9 +156,8 @@ def _package_lines(graph, name, version, fork, forks_list_both):
     return out
 
 
-def generate(n, forks_list_both):
-    """Return the text of a lock with `n` packages."""
-    graph = _graph(n)
+def generate(graph, forks_list_both):
+    """Return the text of the lock of a graph."""
     out = [
         "# A synthetic lock of the hub graph benchmarks, see gen_synth_lock.py.",
         "version = 1",
@@ -201,6 +203,8 @@ class _Graph:
     with_extras: set[str]
     # The `(dep, extra, marker)` dependencies of each package.
     deps: dict[str, list[_Edge]] = dataclasses.field(default_factory=dict)
+    # The packages of each dependency cycle between packages, by group name.
+    cycles: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     # The `(dep, extra, marker)` dependencies of each extra of each package.
     optional: dict[str, dict[str, list[_Edge]]] = dataclasses.field(
         default_factory=dict
@@ -218,8 +222,17 @@ def main():
             "each fork, with contradictory markers, which uv does not do"
         ),
     )
+    parser.add_argument(
+        "--cycles-out",
+        help="the JSON file to write the cycles between packages to",
+    )
     args = parser.parse_args()
-    sys.stdout.write(generate(args.packages, args.forks_list_both))
+    graph = _graph(args.packages)
+    sys.stdout.write(generate(graph, args.forks_list_both))
+    if args.cycles_out:
+        with open(args.cycles_out, "w", encoding="utf-8") as f:
+            json.dump(graph.cycles, f, indent=2, sort_keys=True)
+            f.write("\n")
 
 
 if __name__ == "__main__":

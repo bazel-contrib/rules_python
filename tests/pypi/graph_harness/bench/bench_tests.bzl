@@ -26,6 +26,10 @@ def _test_hermetic_env(name):
         name = name,
         impl = _test_hermetic_env_impl,
         target = name + "_subject",
+        # The build may set the variables of `_test_cache_env`.
+        config_settings = {
+            "//command_line_option:action_env": [],
+        },
     )
 
 _tests.append(_test_hermetic_env)
