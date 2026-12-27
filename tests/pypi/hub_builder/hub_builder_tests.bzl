@@ -237,7 +237,7 @@ def _test_uv_lock_only(env):
             "dep_template": "@pypi//{name}:{target}",
             "envsubst": ["FOO"],
             "filename": "simple-0.0.1-py3-none-any.whl",
-            "index_url": "https://pypi.org/simple",
+            "index_url": "https://pypi.org/simple/simple",
             "integrity": "sha256-3q2+7w==",
             "requirement": "simple==0.0.1",
             "urls": ["https://files.pythonhosted.org/packages/simple-0.0.1-py3-none-any.whl"],
