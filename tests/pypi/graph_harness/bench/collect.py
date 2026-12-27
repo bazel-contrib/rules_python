@@ -11,6 +11,7 @@ Usage:
 
     collect.py measure --fixture=NAME --uv-lock=FILE --bazelversion=FILE \
         --bazel=BAZELISK --files=FILE --wheels=DIR --out=FILE \
+        --python-version=X.Y [--python-version=X.Y ...] \
         [--requirement-cycles=FILE]
     collect.py merge --out=FILE FILE...
 
@@ -37,7 +38,7 @@ import tempfile
 _HARNESS_PACKAGE = "tests/pypi/graph_harness"
 _EXTENSION_LABEL = "@rules_python//{}:extension.bzl".format(_HARNESS_PACKAGE)
 _EXTENSION_ID = "@@rules_python+//{}:extension.bzl%bench".format(_HARNESS_PACKAGE)
-_PYTHON_VERSION = "--@rules_python//python/config_settings:python_version=3.12"
+_PYTHON_VERSION_FLAG = "--@rules_python//python/config_settings:python_version="
 
 # The package of the root module with the dummy wheels of the whl
 # repositories, see extension.bzl.
@@ -80,13 +81,20 @@ local_path_override(
 )
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
-python.toolchain(python_version = "3.12")
-
+{toolchains}
 bench = use_extension("{extension}", "bench")
+{parses}use_repo(bench, "{hub}")
+"""
+
+_TOOLCHAIN = """\
+python.toolchain(python_version = "{python_version}")
+"""
+
+_PARSE = """\
 bench.parse(
     experimental_requirement_cycles = {cycles},
     hub_name = "{hub}",
-    python_version = "3.12",
+    python_version = "{python_version}",
     target_platforms = [
         "linux_aarch64",
         "linux_x86_64",
@@ -95,7 +103,6 @@ bench.parse(
     ],
     uv_lock = "//:uv.lock",
 )
-use_repo(bench, "{hub}")
 """
 
 _BUILD_BAZEL = """\
@@ -121,19 +128,31 @@ _STDERR_BEGIN = "=" * 20 + " STDERR BEGIN " + "=" * 20
 _STDERR_END = "=" * 20 + " STDERR END " + "=" * 20
 
 
-def module_bazel(fixture, requirement_cycles):
+def module_bazel(fixture, requirement_cycles, python_versions):
     """Return the root MODULE.bazel of the nested workspace of a fixture.
 
     Args:
         fixture: str, the name of the fixture.
         requirement_cycles: dict[str, list[str]], the packages of each group
             of `experimental_requirement_cycles`.
+        python_versions: list[str], the Python versions of the hub, e.g.
+            `3.12`, with a `parse` call each.
     """
+    hub = "bench_" + fixture
+    # A JSON dict of lists of strings is also a Starlark literal.
+    cycles = json.dumps(requirement_cycles, sort_keys=True)
+    toolchains = []
+    parses = []
+    for python_version in python_versions:
+        toolchains.append(_TOOLCHAIN.format(python_version=python_version))
+        parses.append(
+            _PARSE.format(cycles=cycles, hub=hub, python_version=python_version)
+        )
     return _MODULE_BAZEL.format(
-        # A JSON dict of lists of strings is also a Starlark literal.
-        cycles=json.dumps(requirement_cycles, sort_keys=True),
         extension=_EXTENSION_LABEL,
-        hub="bench_" + fixture,
+        hub=hub,
+        parses="".join(parses),
+        toolchains="".join(toolchains),
     )
 
 
@@ -345,7 +364,7 @@ def _workspace(args, root):
         with open(args.requirement_cycles, encoding="utf-8") as f:
             requirement_cycles = json.load(f)
     pathlib.Path(workspace, "MODULE.bazel").write_text(
-        module_bazel(args.fixture, requirement_cycles)
+        module_bazel(args.fixture, requirement_cycles, args.python_version)
     )
     pathlib.Path(workspace, "BUILD.bazel").write_text(_BUILD_BAZEL)
     pathlib.Path(workspace, "warmup.py").write_text("")
@@ -399,17 +418,20 @@ def _measure_loading(bazel, hub):
     }
 
 
-def _measure_analysis(bazel, hub):
+def _measure_analysis(bazel, hub, python_version):
     """Measure the analysis of the hub after the analysis of the toolchains.
+
+    A build has a single Python version, so it analyzes the hub for that one.
 
     Returns:
         dict[str, int | float]: the metrics of the analysis.
     """
-    bazel.run("build", "--nobuild", _PYTHON_VERSION, "//:warmup")
+    flag = _PYTHON_VERSION_FLAG + python_version
+    bazel.run("build", "--nobuild", flag, "//:warmup")
     result, profile = bazel.profiled(
         "build",
         "--nobuild",
-        _PYTHON_VERSION,
+        flag,
         "@{}//...".format(hub),
     )
     metrics = {
@@ -480,7 +502,7 @@ def _measure_steps(bazel, hub, whl_query):
     }
 
 
-def _measure(bazel, fixture):
+def _measure(bazel, fixture, python_version):
     """Measure the hub of a fixture with the steps of README.md.
 
     Returns:
@@ -490,7 +512,7 @@ def _measure(bazel, fixture):
     metrics = {}
     metrics.update(_measure_extension(bazel, hub))
     metrics.update(_measure_loading(bazel, hub))
-    metrics.update(_measure_analysis(bazel, hub))
+    metrics.update(_measure_analysis(bazel, hub, python_version))
     repos = _measure_repos(bazel)
     prefix = canonical_prefix(_hub_dir(bazel.info("output_base"), hub))
     whl_query = whl_repos_query(prefix, repos, hub)
@@ -519,7 +541,7 @@ def _measure_main(args):
             root,
         )
         try:
-            metrics = _measure(bazel, args.fixture)
+            metrics = _measure(bazel, args.fixture, args.python_version[0])
         finally:
             bazel.shutdown()
     finally:
@@ -650,6 +672,12 @@ def main(argv=None):
         "--wheels",
         required=True,
         help="the directory of the dummy wheels of `bench_wheels`",
+    )
+    measure.add_argument(
+        "--python-version",
+        action="append",
+        required=True,
+        help="a Python version of the hub, the analysis uses the first one",
     )
     measure.add_argument(
         "--requirement-cycles",

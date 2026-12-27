@@ -29,6 +29,7 @@ _FIXTURES = {
     # keep-sorted start
     "dev": Label("//dev:uv.lock"),
     "examples_bzlmod": Label("//examples:bzlmod/uv.lock"),
+    "examples_bzlmod_multi_python": Label("//examples:bzlmod/uv.lock"),
     "lerobot": Label("@pypi_bench_lerobot_uv_lock//file"),
     "litellm": Label("@pypi_bench_litellm_uv_lock//file"),
     "pydantic_ai": Label("@pypi_bench_pydantic_ai_uv_lock//file"),
@@ -37,6 +38,21 @@ _FIXTURES = {
     "synth_forks": Label(":synth_forks/uv.lock"),
     # keep-sorted end
 }
+
+# dict[str fixture, list[str]]: the Python versions of the hubs that are not
+# only for `_DEFAULT_PYTHON_VERSIONS`.
+_PYTHON_VERSIONS = {
+    # keep-sorted start block=yes
+    # The versions of the `pip` hub of examples/bzlmod/MODULE.bazel.
+    "examples_bzlmod_multi_python": [
+        "3.13",
+        "3.14",
+        "3.15",
+    ],
+    # keep-sorted end
+}
+
+_DEFAULT_PYTHON_VERSIONS = ["3.12"]
 
 # The fixtures whose uv.lock file is downloaded.
 _DOWNLOADED = [
@@ -137,6 +153,7 @@ def _bench_metrics_impl(ctx):
     args.add(out, format = "--out=%s")
     args.add(files_list, format = "--files=%s")
     args.add(ctx.file.wheels.path, format = "--wheels=%s")
+    args.add_all(ctx.attr.python_versions, format_each = "--python-version=%s")
 
     inputs = ctx.files._srcs + [
         ctx.file.uv_lock,
@@ -188,6 +205,14 @@ bench_metrics = rule(
         "fixture": attr.string(
             mandatory = True,
             doc = "The name of the fixture, the hub is `@bench_<fixture>`.",
+        ),
+        "python_versions": attr.string_list(
+            allow_empty = False,
+            default = _DEFAULT_PYTHON_VERSIONS,
+            doc = """
+The Python versions of the hub, with a `parse` call each. The analysis is
+measured for the first one.
+""",
         ),
         "requirement_cycles": attr.label(
             allow_single_file = [".json"],
@@ -338,6 +363,10 @@ def bench_metrics_targets(name):
             name = "metrics_" + fixture,
             bazelisk = _BAZELISK,
             fixture = fixture,
+            python_versions = _PYTHON_VERSIONS.get(
+                fixture,
+                _DEFAULT_PYTHON_VERSIONS,
+            ),
             requirement_cycles = requirement_cycles,
             tags = ["manual"],
             uv_lock = uv_lock,

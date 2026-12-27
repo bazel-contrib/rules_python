@@ -10,7 +10,8 @@ keeps them like any other build output. The targets are `manual`, so
 ## Fixtures
 
 Each fixture is a hub `@bench_<fixture>`, created like the `pip` hubs by
-`../extension.bzl`, for Python 3.12 and four platforms. The extension uses
+`../extension.bzl`, for Python 3.12 and four platforms, except for the Python
+versions of `examples_bzlmod_multi_python`. The extension uses
 the same code as `pip`, including the `whl_library` of each wheel, but
 `whl_library` extracts a dummy wheel instead of downloading the wheel.
 
@@ -33,12 +34,20 @@ repository gets its own `@@//wheels:<filename>`.
 |---------|---------|
 | `dev` | `dev/uv.lock` |
 | `examples_bzlmod` | `examples/bzlmod/uv.lock` |
+| `examples_bzlmod_multi_python` | `examples/bzlmod/uv.lock` for Python 3.13, 3.14 and 3.15 |
 | `sphinxdocs` | `sphinxdocs/dev/uv.lock` |
 | `lerobot` | [`huggingface/lerobot@caf8e96`][lerobot] |
 | `litellm` | [`BerriAI/litellm@0be643d`][litellm] |
 | `pydantic_ai` | [`pydantic/pydantic-ai@9136fe9`][pydantic_ai] |
 | `synth` | `gen_synth_lock.py 1000` |
 | `synth_forks` | `gen_synth_lock.py 200 --forks-list-both` |
+
+`examples_bzlmod_multi_python` has a `parse` call for each Python version of
+the `pip` hub of `examples/bzlmod`. The whl repositories are created per
+version, so only this fixture shows the cost of more versions: the
+repositories that the extension creates and the targets, packages and Starlark
+steps of the whl repositories. A build has a single Python version, so the
+analysis is only measured for the first one, 3.13.
 
 The `lerobot`, `litellm` and `pydantic_ai` locks are the uv.lock files of
 these projects at a pinned commit. The root `MODULE.bazel` downloads only

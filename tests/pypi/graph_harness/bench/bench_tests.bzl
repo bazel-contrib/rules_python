@@ -121,5 +121,39 @@ def _test_cache_env_impl(env, target):
         "XDG_CACHE_HOME": "/xdg",
     })
 
+def _test_python_versions(name):
+    bench_metrics(
+        name = name + "_subject",
+        # A stub, so that the test does not fetch bazelisk.
+        bazelisk = "bazelisk_stub.sh",
+        fixture = "dev",
+        python_versions = [
+            "3.13",
+            "3.14",
+        ],
+        tags = ["manual"],
+        uv_lock = "//dev:uv.lock",
+        wheels = name + "_wheels",
+    )
+    bench_wheels(
+        name = name + "_wheels",
+        tags = ["manual"],
+        uv_lock = "//dev:uv.lock",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_python_versions_impl,
+        target = name + "_subject",
+    )
+
+_tests.append(_test_python_versions)
+
+def _test_python_versions_impl(env, target):
+    action = env.expect.that_target(target).action_named("BenchMetrics")
+    action.argv().contains_at_least([
+        "--python-version=3.13",
+        "--python-version=3.14",
+    ]).in_order()
+
 def bench_test_suite(name):
     test_suite(name = name, tests = _tests)

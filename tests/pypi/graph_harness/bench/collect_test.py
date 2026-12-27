@@ -1,5 +1,6 @@
 import gzip
 import json
+import re
 from unittest import mock
 
 import pytest
@@ -194,7 +195,7 @@ def test_merge():
 
 
 def test_module_bazel():
-    got = collect.module_bazel("dev", {})
+    got = collect.module_bazel("dev", {}, ["3.12"])
 
     assert 'hub_name = "bench_dev"' in got
     assert 'path = "rules_python"' in got
@@ -203,9 +204,28 @@ def test_module_bazel():
 
 
 def test_module_bazel_requirement_cycles():
-    got = collect.module_bazel("synth", {"cycle_a": ["a", "b"]})
+    got = collect.module_bazel("synth", {"cycle_a": ["a", "b"]}, ["3.12"])
 
     assert 'experimental_requirement_cycles = {"cycle_a": ["a", "b"]},' in got
+
+
+def test_module_bazel_python_versions():
+    cycles = {"cycle_a": ["a", "b"]}
+    got = collect.module_bazel("dev", cycles, ["3.13", "3.14"])
+
+    assert re.findall(r"^python\.toolchain\(.*\)$", got, re.MULTILINE) == [
+        'python.toolchain(python_version = "3.13")',
+        'python.toolchain(python_version = "3.14")',
+    ]
+    # One `bench.parse` per version, all of them in the same hub.
+    assert re.findall(r'^    python_version = "(.*)",$', got, re.MULTILINE) == [
+        "3.13",
+        "3.14",
+    ]
+    assert got.count("bench.parse(") == 2
+    assert got.count('hub_name = "bench_dev"') == 2
+    assert got.count('experimental_requirement_cycles = {"cycle_a"') == 2
+    assert got.count("use_repo(") == 1
 
 
 def _fake_bazel(tmp_path, script):
