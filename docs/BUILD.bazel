@@ -82,6 +82,9 @@ sphinx_docs(
         ],
     ) + ["//gazelle/docs"],
     config = "conf.py",
+    extra_opts = [
+        "--fail-on-warning",
+    ],
     formats = [
         "html",
     ],
