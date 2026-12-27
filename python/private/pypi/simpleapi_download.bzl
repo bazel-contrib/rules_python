@@ -100,13 +100,11 @@ def simpleapi_download(
     )
 
     # The index URLs may be templates, so the file URLs are joined with the
-    # resolved URLs. The facts are keyed by the resolved URLs without the
-    # credentials, so that a different value of an env var does not reuse
-    # the facts of another index.
+    # resolved URLs.
     resolve_url = lambda url: _normalize_url(
         envsubst(url, attr.envsubst, ctx.getenv),
     )
-    fact_url = lambda url: urllib.redact_userinfo(resolve_url(url))
+    fact_url = lambda url: _fact_url(ctx, attr, url)
 
     # Ensure the value is not frozen
     index_urls = [] + (attr.extra_index_urls or [])
@@ -365,10 +363,32 @@ def _find_locked(read, indexes, hashes, resolve_url):
 
     return found
 
+def _fact_url(ctx, attr, url):
+    """Return the URL that keys the facts of an index in the lock file.
+
+    The facts of the primary index are keyed by the resolved URL, so that a
+    different value of its env var does not reuse the facts of another index.
+    The facts of the other indexes are keyed by their URL template.
+
+    Args:
+        ctx: The module_ctx or repository_ctx.
+        attr: The attributes with the `index_url` and `envsubst`.
+        url: {type}`str` the URL of an index or of a page on it, which may be
+            a template.
+
+    Returns:
+        {type}`str` the URL without the user info, e.g. credentials.
+    """
+    primary = attr.index_url.rstrip("/")
+    if (url + "/").startswith(primary + "/"):
+        url = _normalize_url(envsubst(url, attr.envsubst, ctx.getenv))
+    return urllib.redact_userinfo(url)
+
 def _relative_url(page_url, url):
     """Return the URL relative to the package page if it is on the same host.
 
-    This keeps the resolved index URL templates out of the lockfile.
+    This keeps the host and the user info of the resolved index URL templates
+    out of the lockfile.
 
     Args:
         page_url: {type}`str` the resolved package page URL ending with `/`.
@@ -536,7 +556,7 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
     """
     real_url = _normalize_url(envsubst(url, attr.envsubst, ctx.getenv))
 
-    cache_key = (urllib.redact_userinfo(real_url), real_url, versions)
+    cache_key = (_fact_url(ctx, attr, url), real_url, versions)
     cached_result = cache.get(cache_key)
     if cached_result != None:
         # An empty result is an index root page without the packages.

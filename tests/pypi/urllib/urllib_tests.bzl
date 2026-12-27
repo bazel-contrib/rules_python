@@ -49,12 +49,16 @@ def _test_absolute_url(env):
 
     # The URLs of a template extra index are joined with the template, which
     # resolves to a URL with dot segments.
-    env.expect.that_str(urllib.absolute_url(
-        "https://pypi.org/simple/foo/",
-        "${EXTRA}/foo/../../files/file.whl",
-        envsubst = ["EXTRA"],
-        getenv = {"EXTRA": "https://user:pass@example.com/simple"}.get,
-    )).equals("https://user:pass@example.com/files/file.whl")
+    for extra in [
+        "https://user:pass@example.com/simple",
+        "https://user:pass@example.com/simple/",
+    ]:
+        env.expect.that_str(urllib.absolute_url(
+            "https://pypi.org/simple/foo/",
+            "${EXTRA}/foo/../../files/file.whl",
+            envsubst = ["EXTRA"],
+            getenv = {"EXTRA": extra}.get,
+        )).equals("https://user:pass@example.com/files/file.whl")
 
 _tests.append(_test_absolute_url)
 

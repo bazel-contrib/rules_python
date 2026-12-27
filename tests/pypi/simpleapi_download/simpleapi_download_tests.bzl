@@ -644,11 +644,9 @@ def _test_locked_failed_later_page(env):
 _tests.append(_test_locked_failed_later_page)
 
 def _test_locked_template_index(env):
-    """The facts store the resolved index and URLs relative to its host.
+    """The facts store the index template and URLs relative to its host.
 
     The files are joined with the template, which the repositories resolve.
-    The facts are keyed by the resolved URL, so that a different value of
-    the env var does not reuse them.
     """
     _run(
         env,
@@ -660,7 +658,7 @@ def _test_locked_template_index(env):
             _dist(_FOO_WHL, "$MIRROR/foo/../../files/" + _WHL_FILENAME),
         )},
         want_facts = _facts({
-            "foo@{}@{}".format(_FOO_WHL, _MIRROR): "/files/" + _WHL_FILENAME,
+            "foo@{}@$MIRROR".format(_FOO_WHL): "/files/" + _WHL_FILENAME,
             "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,
         }),
     )
@@ -721,6 +719,31 @@ def _test_template_index_facts_redact_userinfo(env):
 
 _tests.append(_test_template_index_facts_redact_userinfo)
 
+def _test_unlocked_template_extra_index_facts(env):
+    """The facts of an extra index store its template, not its value."""
+    mirror = "https://user:secret@mirror.example/simple"
+    whl_url = "https://mirror.example/files/" + _WHL_FILENAME
+    mctx = mocks.mctx(
+        facts = {},
+        environ = {"MIRROR": mirror},
+        mock_downloads = {
+            _MAIN + "/": "",
+            mirror + "/": '<a href="foo/">foo</a>',
+            mirror + "/foo/": '<a href="{}#{}">{}</a>'.format(
+                whl_url,
+                _FOO_WHL.replace(":", "="),
+                _WHL_FILENAME,
+            ),
+        },
+    )
+    cache = pypi_cache(mctx = mctx)
+    _download(mctx, _unlocked("foo"), cache, extra = ["$MIRROR"])
+    facts = str(cache.get_facts())
+    env.expect.that_bool("$MIRROR" in facts).equals(True)
+    env.expect.that_bool("mirror.example/simple" in facts).equals(False)
+
+_tests.append(_test_unlocked_template_extra_index_facts)
+
 def _test_locked_template_index_url_redact_userinfo(env):
     """The file URLs of a template primary index have no credentials.
 
@@ -761,7 +784,7 @@ def _test_locked_template_extra_index_url_redact_userinfo(env):
     mirror = "https://user:secret@mirror.example/simple"
     mctx = mocks.mctx(
         facts = _facts({
-            "foo@{}@https://***@mirror.example/simple".format(_FOO_WHL): (
+            "foo@{}@$MIRROR".format(_FOO_WHL): (
                 "/files/" + _WHL_FILENAME
             ),
             "foo@{}@{}".format(_FOO_CPU_WHL, _EXTRA): _CPU_URL,

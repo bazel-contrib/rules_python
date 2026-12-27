@@ -124,10 +124,10 @@ def _resolved_absolute_url(
         _with_envsubst(candidate, envsubst, getenv),
     )
 
-    # Ensure that we strip empty path segments when making an absolute URL.
     # The URLs of a template extra index have dot segments, see
-    # `simpleapi_download`.
-    return _strip_empty_path_segments(_remove_dot_segments(url))
+    # `simpleapi_download`. The empty path segments are stripped first,
+    # because each `..` must remove a segment that is not empty.
+    return _remove_dot_segments(_strip_empty_path_segments(url))
 
 def _redact_userinfo(text):
     """Redact the user info, e.g. credentials, of the URLs in a string.

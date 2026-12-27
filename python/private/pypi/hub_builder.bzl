@@ -825,9 +825,10 @@ def _create_whl_repos(
             whl_modifications[normalize_name(whl_name)] = mod
 
     whl_envsubst = pip_attr.envsubst
-    if self._get_index_urls.get(python_version):
+    if self._get_index_urls.get(python_version) and not pip_attr.uv_lock:
         # The index URL is passed to the repositories unresolved, so they need
-        # all of the env vars that are used to resolve it.
+        # all of the env vars that are used to resolve it. The URLs of a
+        # `uv.lock` file are not templates.
         whl_envsubst = combined_envsubst
 
     common_args = _common_args(
