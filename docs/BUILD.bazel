@@ -89,7 +89,10 @@ sphinx_docs(
         "//:CONTRIBUTING.md": "contributing.md",
         ":merged_changelog": "changelog.md",
         "@sphinxdocs//sphinxdocs/inventories:bazel_inventory": "bazel_inventory.inv",
-    },
+    } | ({
+        "@sphinx_inventories//:python": "python.inv",
+        "@sphinx_inventories//:sphinx": "sphinx.inv",
+    } if BZLMOD_ENABLED else {}),
     sphinx = ":sphinx-build",
     strip_prefix = package_name() + "/",
     tags = ["docs"],

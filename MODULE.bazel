@@ -154,6 +154,30 @@ local_path_override(
     path = "sphinxdocs",
 )
 
+sphinx_inventories = use_extension(
+    "@sphinxdocs//sphinxdocs/extensions:inventories.bzl",
+    "inventories",
+    dev_dependency = True,
+)
+
+# LINT.IfChange(inventory_cache_key)
+sphinx_inventories.download(
+    name = "python",
+    cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
+    urls = ["https://docs.python.org/3/objects.inv"],
+)
+sphinx_inventories.download(
+    name = "sphinx",
+    cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
+    urls = ["https://www.sphinx-doc.org/en/master/objects.inv"],
+)
+
+# LINT.ThenChange(//docs/readthedocs_build.sh:inventory_cache_key)
+use_repo(
+    sphinx_inventories,
+    "sphinx_inventories",
+)
+
 bazel_dep(
     name = "rules_bazel_integration_test",
     version = "0.37.1",

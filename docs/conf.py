@@ -127,9 +127,11 @@ nitpick_ignore_regex = [
 # --- Intersphinx configuration
 
 intersphinx_mapping = {
-    "python": ("https://docs.python.org/3", None),
-    "sphinx": ("https://www.sphinx-doc.org/en/master", None),
+    # keep-sorted start
     "bazel": ("https://bazel.build/", "bazel_inventory.inv"),
+    "python": ("https://docs.python.org/3", "python.inv"),
+    "sphinx": ("https://www.sphinx-doc.org/en/master", "sphinx.inv"),
+    # keep-sorted end
 }
 
 # --- Extlinks configuration
