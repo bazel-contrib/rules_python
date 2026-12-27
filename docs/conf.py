@@ -119,9 +119,6 @@ nitpick_ignore_regex = [
     ("bzl:type", r"DepsetBuilder"),
     ("bzl:type", r"RunfilesBuilder"),
     ("bzl:type", r"BuiltinPyInfo"),
-    # Bazel 7.x emits Stardoc origin keys for legacy built-in Python providers.
-    ("bzl:type", r"@@_builtins//:common/python/providers\.bzl%PyInfo"),
-    ("bzl:type", r"@@_builtins//:common/python/providers\.bzl%PyRuntimeInfo"),
     ("bzl:type", r".*SentinelInfo"),
     ("bzl:type", r".*SphinxDocsLibraryInfo"),
     ("bzl:type", r".*_SphinxRunInfo"),
