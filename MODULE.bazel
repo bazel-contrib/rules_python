@@ -154,6 +154,24 @@ local_path_override(
     path = "sphinxdocs",
 )
 
+sphinx_inventories = use_extension(
+    "@sphinxdocs//sphinxdocs/extensions:inventories.bzl",
+    "inventories",
+    dev_dependency = True,
+)
+sphinx_inventories.download(
+    name = "python",
+    urls = ["https://docs.python.org/3/objects.inv"],
+)
+sphinx_inventories.download(
+    name = "sphinx",
+    urls = ["https://www.sphinx-doc.org/en/master/objects.inv"],
+)
+use_repo(
+    sphinx_inventories,
+    "sphinx_inventories",
+)
+
 bazel_dep(
     name = "rules_bazel_integration_test",
     version = "0.37.1",

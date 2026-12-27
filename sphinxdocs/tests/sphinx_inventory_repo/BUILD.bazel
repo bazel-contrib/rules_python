@@ -1,0 +1,6 @@
+load(
+    ":sphinx_inventory_repo_tests.bzl",
+    "sphinx_inventory_repo_test_suite",
+)
+
+sphinx_inventory_repo_test_suite(name = "sphinx_inventory_repo_tests")
