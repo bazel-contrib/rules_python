@@ -436,9 +436,10 @@ def _shared_repo_name(self, *, python_version, repo):
 
     The contents of such a repo depend only on its args, so the Python
     versions with the same args share it. The first repo has no Python version
-    in its name, e.g. `pip__foo`. One with other args has the first version
-    that uses it, e.g. `pip__312__foo`. The `__` keeps the names apart from
-    those of a hub `pip_312` or a package `312-foo`.
+    in its name, e.g. `pip__foo`. One with other args ends with the first
+    version that uses it, e.g. `pip__foo__312`. The `repo.repo_name` never has
+    a `__`, so the names are different from those of other hubs, e.g.
+    `pip_312` or `pip__312`.
 
     Args:
         self: implicitly added
@@ -454,14 +455,9 @@ def _shared_repo_name(self, *, python_version, repo):
         if args == repo.args:
             return name
 
+    name = "{}__{}".format(self.name, repo.repo_name)
     if repos:
-        name = "{}__{}__{}".format(
-            self.name,
-            version_label(python_version),
-            repo.repo_name,
-        )
-    else:
-        name = "{}__{}".format(self.name, repo.repo_name)
+        name = "{}__{}".format(name, version_label(python_version))
     repos[name] = repo.args
     return name
 

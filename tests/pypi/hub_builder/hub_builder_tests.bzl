@@ -1046,12 +1046,12 @@ def _test_uv_lock_multiple_python_versions_different_args(env):
     # same args still share one.
     pypi.whl_map().contains_exactly({
         "simple": {
-            "pypi__316__simple_py3_none_any_deadbeef": [
-                _setting("3.16"),
-                _setting("3.17"),
-            ],
             "pypi__simple_py3_none_any_deadbeef": [
                 _setting("3.15"),
+            ],
+            "pypi__simple_py3_none_any_deadbeef__316": [
+                _setting("3.16"),
+                _setting("3.17"),
             ],
         },
     })
@@ -1073,8 +1073,8 @@ def _test_uv_lock_multiple_python_versions_different_extras(env):
     # The extras select the dependencies of the repo.
     pypi.whl_map().contains_exactly({
         "simple": {
-            "pypi__316__simple_py3_none_any_deadbeef": [_setting("3.16")],
             "pypi__simple_py3_none_any_deadbeef": [_setting("3.15")],
+            "pypi__simple_py3_none_any_deadbeef__316": [_setting("3.16")],
         },
     })
 

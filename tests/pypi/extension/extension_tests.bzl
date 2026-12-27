@@ -877,13 +877,14 @@ simple==0.0.1 \
 _tests.append(_test_default_index_setting)
 
 def _test_shared_whl_repo_names_unambiguous(env):
-    # The versioned name of `pip` for 3.12 and the shared name of `pip_312`
-    # must not be the same.
+    # The names of the second repo of `pip`, which has other args, and of the
+    # first repos of the other hubs must not be the same.
     parse = []
     for hub_name, python_version, exclude in [
         ("pip", "3.11", []),
         ("pip", "3.12", ["**/*.txt"]),
         ("pip_312", "3.12", []),
+        ("pip__312", "3.12", []),
     ]:
         parse.append(_parse(
             hub_name = hub_name,
@@ -914,6 +915,7 @@ def _test_shared_whl_repo_names_unambiguous(env):
     pypi.whl_libraries().keys().contains_exactly([
         "pip__312__simple_py3_none_any_deadbeef",
         "pip__simple_py3_none_any_deadbeef",
+        "pip__simple_py3_none_any_deadbeef__312",
         "pip_312__simple_py3_none_any_deadbeef",
     ])
 
