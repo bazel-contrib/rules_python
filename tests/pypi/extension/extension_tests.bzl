@@ -904,6 +904,10 @@ def _test_shared_whl_repo_names_unambiguous(env):
             "python_3_11_host": "unit_test_interpreter_target",
             "python_3_12_host": "unit_test_interpreter_target",
         },
+        interpreter_platforms = {
+            "python_3_11_host": ["linux_x86_64"],
+            "python_3_12_host": ["linux_x86_64"],
+        },
         minor_mapping = {"3.11": "3.11.9", "3.12": "3.12.9"},
     )
 
