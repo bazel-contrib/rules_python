@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import bazel_runfiles
+
 from dev import sync_downloader_configs
-from python.runfiles import runfiles
 
 # Maps subworkspace directory names (from SUBWORKSPACE_DIRS) to their runfiles
 # path prefixes relative to rf.root().
@@ -20,7 +21,7 @@ _SUBWORKSPACE_RUNFILES_PREFIXES = {
 
 
 def test_subworkspace_files_match_root():
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     root = rf.root()
 
     assert set(_SUBWORKSPACE_RUNFILES_PREFIXES) == set(

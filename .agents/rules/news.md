@@ -19,6 +19,7 @@ Adhere to `CONTRIBUTING.md` and the rules below when drafting or reviewing
   * Internal refactoring
   * Test-only changes
   * CI or agent configuration changes
+  * Changes under `sphinxdocs/` (`@sphinxdocs`)
   * Fixes or follow-ups to unreleased code introduced since the last release
 * Never edit `CHANGELOG.md` directly for unreleased changes.
 
@@ -52,8 +53,11 @@ Adhere to `CONTRIBUTING.md` and the rules below when drafting or reviewing
 
 ## Sphinx MyST Cross-References and Issue Links
 * Use `` {obj}`<symbol>` `` (or `{attr}` / `{rule}`) only for
-  cross-referencable Starlark or Python API symbols. Never wrap metadata files
-  (e.g., `RECORD`), file paths, external packages, or CLI tools in `{obj}`.
+  cross-referencable Starlark API symbols. For Python stdlib or `runfiles`
+  symbols, use explicit Python domain roles (`{py:class}`, `{py:func}`,
+  `{py:meth}`, `{py:data}`), as `CHANGELOG.md` sets
+  `:::{default-domain} bzl`. Never wrap metadata files (e.g., `RECORD`), file
+  paths, external packages, or CLI tools in `{obj}`.
 * Use short `` {flag}`--<name>` `` cross-references for
   `//python/config_settings` flags (e.g., `` {flag}`--coverage` `` instead of
   `--@rules_python//python/config_settings:coverage`); `sphinx_bzl`

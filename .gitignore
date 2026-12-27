@@ -60,4 +60,6 @@ MODULE.bazel.lock
 
 # Agent scratch directories
 .agents/**/scratch
+# Used by Antigravity to coordinate multiple agents
+.agents/teamwork
 

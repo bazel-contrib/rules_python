@@ -5,7 +5,8 @@ import json
 import shutil
 import unittest
 
-from python.runfiles import runfiles
+import bazel_runfiles
+
 from tests.integration import runner
 
 _NEED_SHRUBBERY_FLAG = "--@rules_python//python/private/toolchains:need_shrubbery=yes"
@@ -14,7 +15,7 @@ _NEED_SHRUBBERY_FLAG = "--@rules_python//python/private/toolchains:need_shrubber
 class PrebuiltToolchainTest(runner.TestCase):
     def setUp(self):
         super().setUp()
-        rf = runfiles.CreateOrRaise()
+        rf = bazel_runfiles.CreateOrRaise()
         shrubbery = (rf.root() / "rules_python/crates/shrubbery/shrubbery").resolve()
         self.assertTrue(
             shrubbery.is_file(),

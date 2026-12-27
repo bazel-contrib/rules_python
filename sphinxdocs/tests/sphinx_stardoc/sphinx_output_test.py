@@ -115,6 +115,7 @@ class SphinxOutputTest(parameterized.TestCase):
         ("file_without_repo", "//lang:rule.bzl", "rule.html"),
         ("file_with_repo", "@testrepo//lang:rule.bzl", "rule.html"),
         ("package_absolute", "//lang", "target.html"),
+        ("package_with_repo", "@testrepo//lang", "target.html"),
         ("package_basename", "lang", "target.html"),
         ("relative_doc_link", "Rule documentation", "rule.html"),
         # fmt: on

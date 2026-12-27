@@ -20,7 +20,7 @@ import subprocess
 import unittest
 import zipfile
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 _WHEELMAKER_IMPL = os.environ["WHEELMAKER_IMPL"]
 
@@ -30,10 +30,9 @@ class WheelTest(unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        self.runfiles = runfiles.Create()
+        self.runfiles = bazel_runfiles.CreateOrRaise()
 
     def _get_path(self, filename):
-        assert self.runfiles is not None  # type assert
         runfiles_path = os.path.join("rules_python/examples/wheel", filename)
         path = self.runfiles.Rlocation(runfiles_path)
         # The runfiles API can return None if the path doesn't exist or

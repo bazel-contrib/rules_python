@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 def _write_fake_bazel(bin_dir: Path, body: str) -> Path:
@@ -20,7 +20,7 @@ def _write_fake_bazel(bin_dir: Path, body: str) -> Path:
 
 
 def _rtd_script() -> Path:
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     return rf.root() / "rules_python/docs/readthedocs_build.sh"
 
 

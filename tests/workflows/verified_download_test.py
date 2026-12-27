@@ -9,6 +9,7 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+import bazel_runfiles
 import pytest
 import verified_download
 import yaml
@@ -18,12 +19,11 @@ from verified_download import (
     parse_url_list,
 )
 
-from python.runfiles import runfiles
-
 
 def _action_dir() -> Path:
     return (
-        runfiles.CreateOrRaise().root() / "rules_python/.github/actions/download-tool"
+        bazel_runfiles.CreateOrRaise().root()
+        / "rules_python/.github/actions/download-tool"
     )
 
 
@@ -32,7 +32,7 @@ def _sha256(data: bytes) -> str:
 
 
 def test_action_yaml_accepts_urls_and_caches_by_name_and_sha256() -> None:
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     action_dir = _action_dir()
     script = rf.root() / "rules_python/dev/verified_download.py"
     assert script.is_file()
