@@ -962,8 +962,12 @@ new-package==0.0.1 --hash=sha256:deadb00f2
 
 _tests.append(_test_simple_multiple_python_versions)
 
-def _multiple_python_versions_hub(env, parse_args, uv_lock = _SIMPLE_UV_LOCK):
-    """Create a hub from one uv.lock for several Python versions.
+def _multiple_python_versions_hub(
+        env,
+        parse_args,
+        uv_lock = _SIMPLE_UV_LOCK,
+        uv_lock_by_version = {}):
+    """Create a hub from uv.lock files for several Python versions.
 
     Args:
         env: {type}`struct` `rules_testing` test environment.
@@ -971,6 +975,8 @@ def _multiple_python_versions_hub(env, parse_args, uv_lock = _SIMPLE_UV_LOCK):
             of the `pip.parse` call of each Python version. Each version has
             its own interpreter.
         uv_lock: {type}`str` the contents of the uv.lock file.
+        uv_lock_by_version: {type}`dict[str, str]` the contents for the Python
+            versions that have another uv.lock file.
 
     Returns:
         The subject of the built hub.
@@ -988,7 +994,9 @@ def _multiple_python_versions_hub(env, parse_args, uv_lock = _SIMPLE_UV_LOCK):
             _mock_mctx(
                 os_name = "osx",
                 arch_name = "aarch64",
-                mock_files = {"uv.lock": uv_lock},
+                mock_files = {
+                    "uv.lock": uv_lock_by_version.get(python_version, uv_lock),
+                },
             ),
             _parse(
                 hub_name = "pypi",
@@ -1049,6 +1057,28 @@ def _test_uv_lock_multiple_python_versions_different_args(env):
     })
 
 _tests.append(_test_uv_lock_multiple_python_versions_different_args)
+
+def _test_uv_lock_multiple_python_versions_different_extras(env):
+    simple = json.decode(_SIMPLE_UV_LOCK)["package"][0]
+    pypi = _multiple_python_versions_hub(
+        env,
+        {"3.15": {}, "3.16": {}},
+        uv_lock_by_version = {
+            "3.16": json.encode({"package": [
+                simple | {"optional-dependencies": {"foo": []}},
+            ]}),
+        },
+    )
+
+    # The extras select the dependencies of the repo.
+    pypi.whl_map().contains_exactly({
+        "simple": {
+            "pypi__316__simple_py3_none_any_deadbeef": [_setting("3.16")],
+            "pypi__simple_py3_none_any_deadbeef": [_setting("3.15")],
+        },
+    })
+
+_tests.append(_test_uv_lock_multiple_python_versions_different_extras)
 
 def _test_uv_lock_multiple_patch_versions(env):
     # The order of the variables does not make the args different. They are not
