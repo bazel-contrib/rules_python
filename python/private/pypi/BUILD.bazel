@@ -400,6 +400,7 @@ bzl_library(
     name = "pypi_cache",
     srcs = ["pypi_cache.bzl"],
     deps = [
+        ":urllib",
         ":version_from_filename",
         "@bazel_skylib//lib:types",
     ],

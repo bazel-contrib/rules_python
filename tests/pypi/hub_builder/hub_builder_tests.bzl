@@ -1409,6 +1409,24 @@ simple==0.0.1 --hash=sha256:deadb00f
             expect_extra_index_urls = [],
             expect_url = "from-env.example.com/simple/",
         ),
+        # The templates of a requirements file are not resolved either.
+        struct(
+            requirements_txt = """\
+--index-url=$INDEX
+--extra-index-url=${EXTRA}
+simple==0.0.1 --hash=sha256:deadb00f
+""",
+            experimental_index_url = "",
+            experimental_extra_index_urls = [],
+            envsubst = ["INDEX", "EXTRA"],
+            environ = {
+                "EXTRA": "https://user:secret@extra.example.com/simple",
+                "INDEX": "https://user:secret@index.example.com/simple",
+            },
+            expect_index_url = "$INDEX",
+            expect_extra_index_urls = ["${EXTRA}"],
+            expect_url = "../../files/simple-0.0.1-py3-none-any.whl",
+        ),
     ]:
         got_kwargs = {}
 

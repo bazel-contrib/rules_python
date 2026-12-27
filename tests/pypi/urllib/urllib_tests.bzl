@@ -64,6 +64,9 @@ def _test_absolute_url(env):
     for url in [
         "https://example.com/file.whl?token=a/../b",
         "https://example.com/file.whl#a/../b",
+        "https://example.com/file.whl?next=https://a//b",
+        "https://example.com/file.whl?next=a//",
+        "https://example.com/file.whl#a//b?c//d",
     ]:
         env.expect.that_str(urllib.absolute_url(
             "https://pypi.org/simple/foo/",

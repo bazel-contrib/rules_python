@@ -9,6 +9,7 @@ In the future the same will be used to:
 """
 
 load("@bazel_skylib//lib:types.bzl", "types")
+load(":urllib.bzl", "urllib")
 load(":version_from_filename.bzl", "version_from_filename")
 
 # This value should be changed whenever the storage format changes.
@@ -199,7 +200,7 @@ def _pypi_cache_set_locked(self, pkg, digest, dist, *, fact_url = None):
         fact_url: {type}`callable | None` returns the URL that keys the facts
             of an index, e.g. the resolved URL without the userinfo.
     """
-    if not self._facts:
+    if not self._facts or _has_credentials(dist.url):
         return
 
     self._facts.facts["fact_version"] = _FACT_VERSION
@@ -313,6 +314,14 @@ def facts_cache(known_facts, facts_version = _FACT_VERSION):
         facts = facts,
     )
 
+def _has_credentials(url):
+    """Whether the URL has user info, which must not be in the lock file.
+
+    The files may only be downloadable with it, so their facts are not stored
+    and the index is read again by the next evaluation.
+    """
+    return urllib.redact_userinfo(url) != url
+
 def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_version):
     if known_facts.get("fact_version") != facts_version:
         # cannot trust known facts, different version that we know how to parse
@@ -345,6 +354,10 @@ def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_ver
             # facts come from a user-editable lockfile (e.g. a botched merge),
             # so skip anything that is not an encoded entry instead of failing.
             continue
+
+        if _has_credentials(url):
+            # Stored by an older version, drop it from the lock file.
+            return None
 
         filename, digest, yanked = _decode_dist_entry(entry, url)
 
@@ -433,6 +446,13 @@ def _store_facts(facts, fact_version, index_url, value):
     Adding a new field to the encoded entry requires bumping `_FACT_VERSION`.
     """
     if not value:
+        return value
+
+    if type(value) == "dict":
+        urls = value.values()
+    else:
+        urls = [d.url for d in value.sdists.values() + value.whls.values()]
+    if any([_has_credentials(url) for url in urls]):
         return value
 
     facts["fact_version"] = fact_version

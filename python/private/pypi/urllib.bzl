@@ -52,6 +52,18 @@ def _with_envsubst(url, envsubst = None, getenv = None):
 
     return _envsubst(url, envsubst, getenv)
 
+def _split_path(url):
+    """Split a URL before its query or fragment.
+
+    Args:
+        url: {type}`str` the URL.
+
+    Returns:
+        A tuple of the URL up to the end of the path and the rest.
+    """
+    path = url.partition("#")[0].partition("?")[0]
+    return path, url[len(path):]
+
 def _strip_empty_path_segments(url):
     """Removes empty path segments from a URL. Does nothing for urls with no scheme.
 
@@ -62,8 +74,10 @@ def _strip_empty_path_segments(url):
 
     Returns:
         The url with empty path segments removed and any trailing slash preserved.
-        If the url had no scheme it is returned unchanged.
+        If the url had no scheme it is returned unchanged. The query and the
+        fragment are kept as is.
     """
+    url, suffix = _split_path(url)
     sep = "://"
     scheme, _, rest = url.partition(sep)
     if scheme.lower() == "file" and rest.startswith("/"):
@@ -71,12 +85,12 @@ def _strip_empty_path_segments(url):
         rest = rest[1:]
 
     if rest == "":
-        return url
+        return url + suffix
     stripped = "/".join([p for p in rest.split("/") if p])
     if url.endswith("/"):
-        return "{}{}{}/".format(scheme, sep, stripped)
+        return "{}{}{}/{}".format(scheme, sep, stripped, suffix)
     else:
-        return "{}{}{}".format(scheme, sep, stripped)
+        return "{}{}{}{}".format(scheme, sep, stripped, suffix)
 
 def _remove_dot_segments(url):
     """Remove the `.` and `..` path segments of an absolute URL.
@@ -87,17 +101,12 @@ def _remove_dot_segments(url):
     Returns:
         {type}`str` the URL without the dot segments.
     """
-    scheme, sep, rest = url.partition("://")
+    path, suffix = _split_path(url)
+    scheme, sep, rest = path.partition("://")
     if not sep or "/." not in rest:
         return url
 
-    path, query_sep, query = rest, "", ""
-    for char in ["#", "?"]:
-        head, char_sep, tail = path.partition(char)
-        if char_sep:
-            path, query_sep, query = head, char_sep, tail + query_sep + query
-
-    host, slash, path = path.partition("/")
+    host, slash, path = rest.partition("/")
     segments = []
     for segment in path.split("/"):
         if segment == "..":
@@ -111,8 +120,7 @@ def _remove_dot_segments(url):
         host,
         slash,
         "/".join(segments),
-        query_sep,
-        query,
+        suffix,
     ])
 
 def _resolved_absolute_url(

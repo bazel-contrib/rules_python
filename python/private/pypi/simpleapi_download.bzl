@@ -634,6 +634,7 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
                 output = output,
                 cache = cache,
                 cache_key = cache_key,
+                envsubst_vars = attr.envsubst,
                 page_url = page_url,
                 parse_index = parse_index,
             ),
@@ -645,9 +646,32 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
         output = output,
         cache = cache,
         cache_key = cache_key,
+        envsubst_vars = attr.envsubst,
         page_url = page_url,
         parse_index = parse_index,
     )
+
+def _escape_env_vars(content, envsubst_vars):
+    """Escape the env vars on a page, so that they are not substituted.
+
+    The repositories substitute the env vars in the file URLs. Without this
+    an index could read the values, e.g. the credentials of another index,
+    with a link to `https://example.org/$VAR/foo.whl`.
+
+    Args:
+        content: {type}`str` the contents of the page.
+        envsubst_vars: {type}`list[str]` the names of the env vars.
+
+    Returns:
+        {type}`str` the contents with the `$` of the env vars URL encoded.
+    """
+    if "$" not in content:
+        return content
+
+    for var in envsubst_vars:
+        content = content.replace("$" + var, "%24" + var)
+        content = content.replace("${" + var, "%24{" + var)
+    return content
 
 def _read_index_result(
         ctx,
@@ -656,12 +680,13 @@ def _read_index_result(
         output,
         cache,
         cache_key,
+        envsubst_vars,
         page_url,
         parse_index):
     if not result.success:
         return struct(success = False)
 
-    content = ctx.read(output)
+    content = _escape_env_vars(ctx.read(output), envsubst_vars)
 
     # An index root page without packages is a successful read with an empty
     # result, so that the other indexes are still searched.
