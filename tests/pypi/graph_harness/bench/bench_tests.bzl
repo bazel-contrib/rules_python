@@ -72,9 +72,10 @@ def _test_wheels_impl(env, target):
         matching.file_basename_equals("uv.lock"),
     )
 
-    # The zipper is `zipper.exe` on Windows.
+    # The zipper is `zipper.exe` on Windows, and its directory depends on
+    # whether it is prebuilt.
     action.inputs().contains_predicate(
-        matching.file_path_matches("*/zip/zipper/zipper*"),
+        matching.file_basename_contains("zipper"),
     )
     env.expect.that_target(target).default_outputs().contains_exactly([
         "{package}/{name}",

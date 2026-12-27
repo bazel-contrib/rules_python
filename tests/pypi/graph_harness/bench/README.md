@@ -146,16 +146,16 @@ each step.
 
 ## Comparing branches
 
-The baselines come from CI: on each push to `main` that can change the
-metrics, `.github/workflows/pypi_bench.yaml` builds `:metrics`, the
-metrics of all fixtures, and uploads them as the artifact `pypi-bench-metrics-<commit>` for 90
+The baselines come from CI: on each push to `main` that can change the metrics,
+`.github/workflows/pypi_bench.yaml` builds `:metrics`, the metrics of all
+fixtures, and uploads them as the artifact `pypi-bench-metrics-<commit>` for 90
 days. On a pull request, it builds the metrics of the head, downloads the
-artifact of the merge base with `main`, or of the nearest older commit of
-`main` that has one, and writes the report to the job summary.
-`pypi_bench_comment.yaml` then posts it as one comment on the pull
-request, which it updates on each run. If the exact metrics of each
-fixture equal the baseline, it posts no comment and only updates an
-existing one to say so.
+artifact of the merge base with `main`, or of the nearest older commit of `main`
+that has one, and writes the report to the job summary.
+`pypi_bench_comment.yaml` then posts it as one comment on the pull request,
+which it updates on each run. The comment names the measured commit, because the
+pull request may have newer ones. If the exact metrics of each fixture equal the
+baseline, it posts no comment and only updates an existing one to say so.
 
 Locally, build the metrics on each branch, copy them aside and compare
 them:

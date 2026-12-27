@@ -14,6 +14,7 @@ _FORK = "someone/rules_python"
 _BRANCH = "feature"
 _MARKER = "<!-- pypi-bench-report run_id=100 run_attempt=2 -->"
 _BASELINE = "0123456789abcdef0123456789abcdef01234567"
+_MEASURED = "Measured commit: {}\n".format(_HEAD)
 
 
 @pytest.fixture(name="report_dir", autouse=True)
@@ -85,7 +86,7 @@ def test_creates_the_comment(report_dir, mocker):
         (
             "POST",
             "repos/{}/issues/42/comments".format(_REPO),
-            _MARKER + "\n| metric | value |\n",
+            _MARKER + "\n" + _MEASURED + "\n| metric | value |\n",
         )
     ]
 
@@ -232,6 +233,8 @@ def test_unchanged_updates_the_comment_of_an_older_run(report_dir, mocker):
             "PATCH",
             "repos/{}/issues/comments/7".format(_REPO),
             _MARKER
+            + "\n"
+            + _MEASURED
             + "\nThe exact metrics are now unchanged against main's `0123456`.\n",
         )
     ]

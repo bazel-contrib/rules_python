@@ -137,12 +137,16 @@ def _check_pr(repo: str, pr_number: int, workflow_run: dict) -> None:
         )
 
 
-def _comment_body(report: str, marker: str) -> str:
-    """Returns the comment of a report, without its mentions or marker."""
+def _comment_body(report: str, marker: str, head_sha: str) -> str:
+    """Returns the comment of a report, without its mentions or marker.
+
+    The comment names the measured commit, because the pull request may get
+    new commits at any time.
+    """
     report = report.replace(MARKER_PREFIX, "")
     # An HTML entity, so that `@user` does not notify the user.
     report = report.replace("@", "&#64;")
-    return "{}\n{}".format(marker, report)
+    return "{}\nMeasured commit: {}\n\n{}".format(marker, head_sha, report)
 
 
 def _find_comment(repo: str, pr_number: int) -> tuple[int, tuple[int, int]] | None:
@@ -168,10 +172,15 @@ def _find_comment(repo: str, pr_number: int) -> tuple[int, tuple[int, int]] | No
 
 
 def _post(
-    repo: str, pr_number: int, report: str, run: tuple[int, int], create: bool
+    repo: str,
+    pr_number: int,
+    report: str,
+    run: tuple[int, int],
+    head_sha: str,
+    create: bool,
 ) -> None:
     """Updates the comment of an older run, or creates it if `create`."""
-    body = _comment_body(report, _MARKER_TEMPLATE.format(*run))
+    body = _comment_body(report, _MARKER_TEMPLATE.format(*run), head_sha)
     comment = _find_comment(repo, pr_number)
     if comment is None and not create:
         print("No comment: the exact metrics are unchanged")
@@ -212,7 +221,14 @@ def post_report(report_dir: Path) -> None:
         report = _read_report(report_dir / "report.md")
     _check_pr(repo, pr_number, workflow_run)
     run = (workflow_run["id"], workflow_run["run_attempt"])
-    _post(repo, pr_number, report, run, create=status != "unchanged")
+    _post(
+        repo,
+        pr_number,
+        report,
+        run,
+        workflow_run["head_sha"],
+        create=status != "unchanged",
+    )
 
 
 def _main() -> None:
