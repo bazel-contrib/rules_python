@@ -831,6 +831,30 @@ def _test_default_index_setting(env):
             want_index_url = "${RULES_PYTHON_PIP_INDEX_URL}",
             want_envsubst = ["RULES_PYTHON_PIP_INDEX_URL"],
         ),
+        struct(
+            modules = [
+                _mod(
+                    name = "my_module",
+                    default = [
+                        _default(
+                            index_url = "${INDEX:-https://pypi.org/simple}",
+                            envsubst = ["INDEX"],
+                        ),
+                    ],
+                    parse = [
+                        _parse(
+                            hub_name = "pypi_a",
+                            python_version = "3.15",
+                            requirements_lock = "requirements_internal.txt",
+                        ),
+                    ],
+                ),
+            ],
+            # A default that resolves to the public index does not override
+            # the index of the file.
+            want_index_url = "https://file.example/simple",
+            want_envsubst = ["INDEX"],
+        ),
     ]:
         pypi = _parse_modules(
             env,
@@ -840,6 +864,12 @@ def _test_default_index_setting(env):
                 arch_name = "x86_64",
                 mock_files = {
                     "requirements.txt": """\
+simple==0.0.1 \
+    --hash=sha256:deadbeef \
+    --hash=sha256:deadbaaf""",
+                    "requirements_internal.txt": """\
+--index-url="https://file.example/simple"
+
 simple==0.0.1 \
     --hash=sha256:deadbeef \
     --hash=sha256:deadbaaf""",

@@ -69,7 +69,7 @@ def to_purl(*, index_url, envsubst, getenv, metadata, filename):
     if index_url:
         purl["repository_url"] = urllib.redact_userinfo(
             _envsubst(index_url, envsubst, getenv),
-        )
+        ).replace("://***@", "://")
     if filename:
         purl["file_name"] = filename
 

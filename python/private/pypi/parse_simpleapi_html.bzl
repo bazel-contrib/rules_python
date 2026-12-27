@@ -96,7 +96,11 @@ def parse_simpleapi_html(*, content, parse_index = False):
         cursor = end_tag + 4
 
         attrs = _parse_attrs(attr_part)
-        href = attrs.get("href", "")
+
+        # The repositories substitute the env vars in the URLs. Encode the `$`,
+        # so that a link such as `https://example.org/$VAR/foo.whl` cannot send
+        # the value, e.g. the credentials of another index, to a server.
+        href = attrs.get("href", "").replace("$", "%24")
         if not href:
             continue
 

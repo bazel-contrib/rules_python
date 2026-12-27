@@ -16,7 +16,7 @@ def _test_purl_repository_url(env):
         (
             template,
             {"PIP_INDEX_URL": "https://user:secret@mirror.example/simple"},
-            "https://***@mirror.example/simple/foo/",
+            "https://mirror.example/simple/foo/",
         ),
     ]:
         got = to_purl(

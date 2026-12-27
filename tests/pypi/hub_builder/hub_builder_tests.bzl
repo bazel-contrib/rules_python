@@ -220,12 +220,29 @@ def _test_uv_lock_only(env):
             python_version = "3.15",
             requirements_lock = None,
             uv_lock = "uv.lock",
+            envsubst = ["FOO"],
         ),
+        default_envsubst = ["INDEX"],
     )
     pypi = builder.build()
 
     pypi.exposed_packages().contains_exactly(["simple"])
     pypi.group_map().contains_exactly({})
+
+    # The URLs of the lock file are not templates, so the env vars of
+    # `pip.default` are not needed.
+    pypi.whl_libraries().contains_exactly({
+        "pypi_315_simple_py3_none_any_deadbeef": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "envsubst": ["FOO"],
+            "filename": "simple-0.0.1-py3-none-any.whl",
+            "index_url": "https://pypi.org/simple",
+            "integrity": "sha256-3q2+7w==",
+            "requirement": "simple==0.0.1",
+            "urls": ["https://files.pythonhosted.org/packages/simple-0.0.1-py3-none-any.whl"],
+        },
+    })
 
 _tests.append(_test_uv_lock_only)
 

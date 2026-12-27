@@ -525,7 +525,7 @@ def _whl_dist():
     return _dist(_FOO_WHL, _WHL_URL)
 
 def _facts(*facts):
-    result = {"fact_version": "v4"}
+    result = {"fact_version": "v5"}
     for f in facts:
         result.update(f)
     return result
@@ -809,32 +809,71 @@ def _test_file_url_with_credentials(env):
 
 _tests.append(_test_file_url_with_credentials)
 
-def _test_file_url_with_env_var(env):
-    """An index cannot read the env vars with the links on its pages."""
-    for var in ["$MIRROR", "${MIRROR}", "${MIRROR:-foo}"]:
-        path = "https://files.example/{}/" + _WHL_FILENAME
+def _foo_page(url):
+    """Return a package page with a single link."""
+    return '<a href="{}#{}">{}</a>'.format(
+        url,
+        _FOO_WHL.replace(":", "="),
+        _WHL_FILENAME,
+    )
+
+def _test_same_host_links(env):
+    """The links are only made relative if nothing is lost."""
+    path = "/secret/files/" + _WHL_FILENAME
+    for mirror, link, want in [
+        ("https://m.example:443", "https://m.example", _WHL_URL),
+        ("https://m.example", "https://M.example:443", _WHL_URL),
+        ("http://m.example:80", "http://m.example", _WHL_URL),
+        ("https://u:p@m.example", "https://m.example", _WHL_URL),
+        ("https://u:p@m.example", "https://u:p@m.example", _WHL_URL),
+        ("https://m.example:8443", "https://m.example", None),
+        ("https://m.example", "https://u:p@m.example", None),
+        ("https://a:b@m.example", "https://u:p@m.example", None),
+    ]:
+        index = mirror + "/secret/simple"
         mctx = mocks.mctx(
             facts = {},
-            environ = {"MIRROR": _MIRROR},
-            mock_downloads = {
-                _MAIN + "/foo/": '<a href="{}#{}">{}</a>'.format(
-                    path.format(var),
-                    _FOO_WHL.replace(":", "="),
-                    _WHL_FILENAME,
-                ),
-            },
+            environ = {"MIRROR": index},
+            mock_downloads = {index + "/foo/": _foo_page(link + path)},
         )
         got = _download(
             mctx,
             {"foo": {"1.0": [_FOO_WHL]}},
             pypi_cache(mctx = mctx),
+            index_url = "$MIRROR",
             extra = [],
         )
-        env.expect.that_str(got["foo"].whls[_FOO_WHL].url).equals(
-            path.format(var.replace("$", "%24")),
-        )
+        env.expect.where(mirror = mirror, link = link).that_str(
+            got["foo"].whls[_FOO_WHL].url,
+        ).equals(want or link + path)
 
-_tests.append(_test_file_url_with_env_var)
+_tests.append(_test_same_host_links)
+
+def _test_template_and_literal_index(env):
+    """The facts of a template do not depend on the other hubs."""
+    mctx = mocks.mctx(
+        facts = {},
+        environ = {"MIRROR": _MIRROR},
+        mock_downloads = {
+            _MIRROR + "/foo/": _foo_page(
+                _MIRROR.rpartition("/")[0] + "/files/" + _WHL_FILENAME,
+            ),
+        },
+    )
+    cache = pypi_cache(mctx = mctx)
+    for index_url in [_MIRROR, "$MIRROR"]:
+        _download(
+            mctx,
+            _unlocked("foo"),
+            cache,
+            index_url = index_url,
+            extra = [],
+        )
+    env.expect.that_dict(cache.get_facts()["foo@$MIRROR"]).contains_exactly({
+        _WHL_URL: _FOO_WHL,
+    })
+
+_tests.append(_test_template_and_literal_index)
 
 def _test_template_index_default_value(env):
     """The facts of a template that uses its default have the default URL.
@@ -918,7 +957,7 @@ def _test_unlocked_partial_extra_index_reads_only_facts(env):
                 "https://files.example/bar-2.0-py3-none-any.whl": _BAR_WHL,
             },
             "bar@https://main.example/simple/": "/simple/bar/",
-            "fact_version": "v4",
+            "fact_version": "v5",
             "foo@https://extra.example/simple": {
                 "../../files/foo-1.0+cpu-py3-none-any.whl": _FOO_CPU_WHL,
             },

@@ -387,13 +387,18 @@ def _fact_url(ctx, attr, url):
     return urllib.redact_userinfo(url)
 
 def _split_origin(url):
-    """Split a URL into the origin without the user info and the path."""
+    """Split a URL into the normalized origin, the user info and the path."""
     scheme, sep, rest = url.partition("://")
     if not sep:
-        return "", url
+        return "", "", url
 
     host, _, path = rest.partition("/")
-    return scheme + sep + host.rpartition("@")[2], path
+    userinfo, _, host = host.rpartition("@")
+    host = host.lower()
+    port = {"http": ":80", "https": ":443"}.get(scheme)
+    if port:
+        host = host.removesuffix(port)
+    return scheme + sep + host, userinfo, path
 
 def _relative_url(page_url, url):
     """Return the URL relative to the page if it is on the same host.
@@ -408,11 +413,13 @@ def _relative_url(page_url, url):
 
     Returns:
         {type}`str` the path relative to `page_url`, e.g. `../../files/foo`,
-        or `url` unchanged if it is on another host.
+        or `url` unchanged if it is on another host or has another user info.
     """
-    page_origin, page_path = _split_origin(page_url)
-    origin, path = _split_origin(url)
+    page_origin, page_userinfo, page_path = _split_origin(page_url)
+    origin, userinfo, path = _split_origin(url)
     if not origin or origin != page_origin:
+        return url
+    if userinfo and userinfo != page_userinfo:
         return url
 
     page_dirs = page_path.rstrip("/").split("/") if page_path else []
@@ -437,13 +444,15 @@ def _relative_page(page_url, page):
     Returns:
         The same as `page`, but with the URLs from {obj}`_relative_url`.
     """
+    if type(page) == "dict":
+        # Only the presence of a package is used and a mirror of PyPI has too
+        # many of them to resolve each URL.
+        return {pkg: pkg.replace("_", "-") + "/" for pkg in page}
+
     relative = lambda url: _relative_url(
         page_url,
         urllib.absolute_url(page_url, url),
     )
-    if type(page) == "dict":
-        return {pkg: relative(url) for pkg, url in page.items()}
-
     dists = {"sdists": {}, "whls": {}}
     for kind, by_digest in dists.items():
         for digest, dist in getattr(page, kind).items():
@@ -585,11 +594,13 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
     real_url = _normalize_url(envsubst(url, attr.envsubst, ctx.getenv))
 
     fact_url = _fact_url(ctx, attr, url)
-    cache_key = (fact_url, real_url, versions)
 
     # The URLs on the pages of a template that uses its env vars may have the
-    # values.
+    # values, so they are stored relative to the page. Such a page has its own
+    # key, because another hub may use the same index without a template.
     page_url = None if fact_url == real_url else real_url
+    memory_key = "{} {}".format(fact_url, real_url) if page_url else real_url
+    cache_key = (fact_url, memory_key, versions)
     cached_result = cache.get(cache_key)
     if cached_result != None:
         # An empty result is an index root page without the packages.
@@ -634,7 +645,6 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
                 output = output,
                 cache = cache,
                 cache_key = cache_key,
-                envsubst_vars = attr.envsubst,
                 page_url = page_url,
                 parse_index = parse_index,
             ),
@@ -646,32 +656,9 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
         output = output,
         cache = cache,
         cache_key = cache_key,
-        envsubst_vars = attr.envsubst,
         page_url = page_url,
         parse_index = parse_index,
     )
-
-def _escape_env_vars(content, envsubst_vars):
-    """Escape the env vars on a page, so that they are not substituted.
-
-    The repositories substitute the env vars in the file URLs. Without this
-    an index could read the values, e.g. the credentials of another index,
-    with a link to `https://example.org/$VAR/foo.whl`.
-
-    Args:
-        content: {type}`str` the contents of the page.
-        envsubst_vars: {type}`list[str]` the names of the env vars.
-
-    Returns:
-        {type}`str` the contents with the `$` of the env vars URL encoded.
-    """
-    if "$" not in content:
-        return content
-
-    for var in envsubst_vars:
-        content = content.replace("$" + var, "%24" + var)
-        content = content.replace("${" + var, "%24{" + var)
-    return content
 
 def _read_index_result(
         ctx,
@@ -680,13 +667,12 @@ def _read_index_result(
         output,
         cache,
         cache_key,
-        envsubst_vars,
         page_url,
         parse_index):
     if not result.success:
         return struct(success = False)
 
-    content = _escape_env_vars(ctx.read(output), envsubst_vars)
+    content = ctx.read(output)
 
     # An index root page without packages is a successful read with an empty
     # result, so that the other indexes are still searched.

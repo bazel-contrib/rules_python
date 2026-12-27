@@ -28,7 +28,9 @@ load(":version_from_filename.bzl", "version_from_filename")
 #      `<url>[|<filename>[|<yanked>]]`, where `<url>` may be relative to the
 #      package page on `<index_url>` or its host origin. Packages that are not
 #      on an index map to `""` in the index URL facts.
-_FACT_VERSION = "v4"
+# v5: the facts of an index URL template that uses its env vars are keyed by
+#      the template, and their URLs on the same host are relative to the page.
+_FACT_VERSION = "v5"
 
 def pypi_cache(mctx = None, store = None):
     """The cache for PyPI index queries.
@@ -354,10 +356,6 @@ def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_ver
             # facts come from a user-editable lockfile (e.g. a botched merge),
             # so skip anything that is not an encoded entry instead of failing.
             continue
-
-        if _has_credentials(url):
-            # Stored by an older version, drop it from the lock file.
-            return None
 
         filename, digest, yanked = _decode_dist_entry(entry, url)
 
