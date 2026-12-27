@@ -93,6 +93,14 @@ def _ensure_bazel_shim() -> None:
     verified_download.prepend_to_path(shim_dir)
 
 
+def _windows_output_user_root() -> str:
+    """Returns a short Windows output_user_root path to stay under MAX_PATH."""
+    drive = _REPO_ROOT.drive
+    if len(drive) == 2 and drive[0].isalpha() and drive[1] == ":":
+        return f"{drive}/b"
+    return "C:/b"
+
+
 def write_buildkite_bazelrc() -> None:
     """Appends Buildkite release-check flags to `user.bazelrc` when on Buildkite."""
     # Guard user.bazelrc writes on BUILDKITE so local runs don't mutate a user's
@@ -100,7 +108,13 @@ def write_buildkite_bazelrc() -> None:
     if not os.environ.get("BUILDKITE"):
         return
     user_bazelrc = _REPO_ROOT / "user.bazelrc"
-    content = "\n".join(_BUILDKITE_BAZELRC_LINES) + "\n"
+    lines = list(_BUILDKITE_BAZELRC_LINES)
+    if verified_download.detect_os() == "windows":
+        # Default C:/users/<user>/_bazel_<user> pushes rules_rust sysroot .rlib
+        # paths past Windows' 260-char MAX_PATH, failing MSVC link.exe with
+        # LNK1181. Use a short per-drive output_user_root like GHA/BazelCI.
+        lines.append(f"startup --output_user_root={_windows_output_user_root()}")
+    content = "\n".join(lines) + "\n"
     with user_bazelrc.open("a", encoding="utf-8") as f:
         f.write(content)
 

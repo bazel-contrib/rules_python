@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+from pathlib import PureWindowsPath
 
 import download_bazel
 import pipeline
@@ -189,6 +190,42 @@ def test_setup_bazel_delegates_to_download_bazel_when_missing(
     with pytest.raises(SystemExit) as exc_info:
         setup_bazel.main(["--", "true"])
     assert exc_info.value.code != 0
+
+
+def test_setup_bazel_writes_short_windows_output_user_root(tmp_path, monkeypatch):
+    """Windows Buildkite jobs use a short output_user_root to avoid MAX_PATH."""
+    monkeypatch.setenv("BUILDKITE", "true")
+    monkeypatch.setattr(setup_bazel, "_REPO_ROOT", tmp_path)
+
+    # Non-Windows does not add --output_user_root.
+    monkeypatch.setattr(verified_download, "detect_os", lambda: "linux")
+    setup_bazel.write_buildkite_bazelrc()
+    linux_rc = (tmp_path / "user.bazelrc").read_text(encoding="utf-8")
+    assert "--output_user_root=" not in linux_rc
+
+    # Windows with a local drive uses <drive>/b; non-drive paths fall back to C:/b.
+    monkeypatch.setattr(verified_download, "detect_os", lambda: "windows")
+    monkeypatch.setattr(
+        setup_bazel,
+        "_REPO_ROOT",
+        PureWindowsPath(r"D:\buildkite\builds\agent\bazel-contrib\rules-python"),
+    )
+    assert setup_bazel._windows_output_user_root() == "D:/b"
+
+    monkeypatch.setattr(
+        setup_bazel,
+        "_REPO_ROOT",
+        PureWindowsPath(r"\\server\share\rules-python"),
+    )
+    assert setup_bazel._windows_output_user_root() == "C:/b"
+
+    # End-to-end write_buildkite_bazelrc on Windows writes startup --output_user_root.
+    # POSIX tmp_path has no drive letter, exercising the C:/b fallback directly.
+    (tmp_path / "user.bazelrc").unlink()
+    monkeypatch.setattr(setup_bazel, "_REPO_ROOT", tmp_path)
+    setup_bazel.write_buildkite_bazelrc()
+    win_rc = (tmp_path / "user.bazelrc").read_text(encoding="utf-8")
+    assert "startup --output_user_root=C:/b" in win_rc
 
 
 def test_build_sh_strict_vs_warning_only_and_staging(fake_repo, tmp_path):

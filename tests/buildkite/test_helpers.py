@@ -44,6 +44,7 @@ def make_fake_repo(tmp_path: Path) -> tuple[Path, str]:
         "dev/release_artifacts/build.sh",
         "dev/release_artifacts/generate_artifacts_manifest.py",
         "dev/release_artifacts/verify.sh",
+        "dev/release_artifacts/verify_elf.py",
         "dev/verified_download.py",
     ]
     for rel in files_to_copy:
