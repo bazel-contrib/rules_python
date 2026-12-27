@@ -353,7 +353,7 @@ def _find_locked(read, indexes, hashes, resolve_url):
                     # str: configured index URL template that serves this hash.
                     index_url = indexes[pkg][i],
                     # str: distribution URL, absolute or relative to the
-                    # package page on `index_url` or its host origin.
+                    # package page on `index_url`.
                     url = _relative_url(page_url, dist.url),
                     # str: distribution filename.
                     filename = dist.filename,
@@ -366,73 +366,97 @@ def _find_locked(read, indexes, hashes, resolve_url):
 def _fact_url(ctx, attr, url):
     """Return the URL that keys the facts of an index in the lock file.
 
-    The facts of the primary index are keyed by the resolved URL, so that a
-    different value of its env var does not reuse the facts of another index.
-    The facts of the other indexes are keyed by their URL template.
+    An index URL template that uses its env vars is the key as is. So the
+    values, which may have credentials, are not in the lock file, and the
+    machines with different values have the same facts. A template that only
+    uses its default values is resolved, because the files of the default
+    index may have other URLs than those of a mirror.
 
     Args:
         ctx: The module_ctx or repository_ctx.
-        attr: The attributes with the `index_url` and `envsubst`.
+        attr: The attributes with the `envsubst`.
         url: {type}`str` the URL of an index or of a page on it, which may be
             a template.
 
     Returns:
         {type}`str` the URL without the user info, e.g. credentials.
     """
-    primary = attr.index_url.rstrip("/")
-    if (url + "/").startswith(primary + "/"):
-        url = _normalize_url(envsubst(url, attr.envsubst, ctx.getenv))
+    default = _normalize_url(envsubst(url, attr.envsubst, lambda *_: ""))
+    if default == _normalize_url(envsubst(url, attr.envsubst, ctx.getenv)):
+        url = default
     return urllib.redact_userinfo(url)
 
+def _split_origin(url):
+    """Split a URL into the origin without the user info and the path."""
+    scheme, sep, rest = url.partition("://")
+    if not sep:
+        return "", url
+
+    host, _, path = rest.partition("/")
+    return scheme + sep + host.rpartition("@")[2], path
+
 def _relative_url(page_url, url):
-    """Return the URL relative to the package page if it is on the same host.
+    """Return the URL relative to the page if it is on the same host.
 
-    This keeps the host and the user info of the resolved index URL templates
-    out of the lockfile.
-
-    Args:
-        page_url: {type}`str` the resolved package page URL ending with `/`.
-        url: {type}`str` the distribution URL advertised on the package page.
-
-    Returns:
-        {type}`str` path relative to `page_url` when `url` is under it,
-        root-relative to `page_url`'s host origin when on the same origin, or
-        `url` unchanged otherwise.
-    """
-    if url.startswith(page_url):
-        return url[len(page_url):]
-
-    scheme, sep, rest = page_url.partition("://")
-    origin = scheme + sep + rest.partition("/")[0]
-    if sep and url.startswith(origin + "/"):
-        return url[len(origin):]
-
-    return url
-
-def _template_url(page_url, resolved, url):
-    """Return a URL on the host of an index URL template with the template.
-
-    The repositories resolve the template when they download the file, so
-    the credentials that the env vars of the template may have are not in
-    their args.
+    This keeps the resolved index URL templates out of the lock file and out
+    of the args of the repositories, because the path that the URLs have in
+    common, which may have a token, is not in the returned URL.
 
     Args:
-        page_url: {type}`str` the package page URL template ending with `/`.
-        resolved: {type}`str` the resolved package page URL.
-        url: {type}`str` the absolute URL of the file.
+        page_url: {type}`str` the resolved URL of the page ending with `/`.
+        url: {type}`str` the absolute URL advertised on the page.
 
     Returns:
-        {type}`str` the URL joined with the template if it is on the host of
-        the resolved page, otherwise `url` unchanged.
+        {type}`str` the path relative to `page_url`, e.g. `../../files/foo`,
+        or `url` unchanged if it is on another host.
     """
-    scheme, sep, rest = resolved.partition("://")
-    origin = scheme + sep + rest.partition("/")[0]
-    if not sep or not url.startswith(origin + "/"):
+    page_origin, page_path = _split_origin(page_url)
+    origin, path = _split_origin(url)
+    if not origin or origin != page_origin:
         return url
 
-    page_path = resolved[len(origin) + 1:].rstrip("/")
-    ups = "../" * len(page_path.split("/")) if page_path else ""
-    return page_url + ups + url[len(origin) + 1:]
+    page_dirs = page_path.rstrip("/").split("/") if page_path else []
+    parts = path.split("/")
+    common = 0
+    for page_dir, part in zip(page_dirs, parts[:-1]):
+        if page_dir != part:
+            break
+        common += 1
+
+    ups = [".."] * (len(page_dirs) - common)
+    return "/".join(ups + parts[common:])
+
+def _relative_page(page_url, page):
+    """Return the parsed page with the URLs relative to it.
+
+    Args:
+        page_url: {type}`str` the resolved URL of the page ending with `/`.
+        page: {type}`dict[str, str] | struct` the parsed index root or package
+            page.
+
+    Returns:
+        The same as `page`, but with the URLs from {obj}`_relative_url`.
+    """
+    relative = lambda url: _relative_url(
+        page_url,
+        urllib.absolute_url(page_url, url),
+    )
+    if type(page) == "dict":
+        return {pkg: relative(url) for pkg, url in page.items()}
+
+    dists = {"sdists": {}, "whls": {}}
+    for kind, by_digest in dists.items():
+        for digest, dist in getattr(page, kind).items():
+            by_digest[digest] = struct(
+                digest = dist.digest,
+                filename = dist.filename,
+                metadata_sha256 = dist.metadata_sha256,
+                metadata_url = relative(dist.metadata_url),
+                url = relative(dist.url),
+                version = dist.version,
+                yanked = dist.yanked,
+            )
+    return struct(hashes_by_version = page.hashes_by_version, **dists)
 
 def _locked_result(
         pkg,
@@ -487,7 +511,9 @@ def _locked_result(
             resolved = resolve_url(page_url)
             url = urllib.absolute_url(resolved, url)
             if resolved != page_url:
-                url = _template_url(page_url, resolved, url)
+                relative = _relative_url(resolved, url)
+                if relative != url:
+                    url = page_url + relative
 
         version = hashes[digest]
         dist = struct(
@@ -528,7 +554,9 @@ def _locked_result(
     )
 
 def _normalize_url(url):
-    return urllib.strip_empty_path_segments(url)
+    # The `//` in the default value of a template, e.g. of
+    # `${INDEX:-file:///tmp/simple}`, is not an empty path segment.
+    return url if "${" in url else urllib.strip_empty_path_segments(url)
 
 def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = None, **download_kwargs):
     """Read SimpleAPI.
@@ -556,7 +584,12 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
     """
     real_url = _normalize_url(envsubst(url, attr.envsubst, ctx.getenv))
 
-    cache_key = (_fact_url(ctx, attr, url), real_url, versions)
+    fact_url = _fact_url(ctx, attr, url)
+    cache_key = (fact_url, real_url, versions)
+
+    # The URLs on the pages of a template that uses its env vars may have the
+    # values.
+    page_url = None if fact_url == real_url else real_url
     cached_result = cache.get(cache_key)
     if cached_result != None:
         # An empty result is an index root page without the packages.
@@ -601,6 +634,7 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
                 output = output,
                 cache = cache,
                 cache_key = cache_key,
+                page_url = page_url,
                 parse_index = parse_index,
             ),
         )
@@ -611,10 +645,19 @@ def _read_simpleapi(ctx, url, attr, cache, versions, parse_index, get_auth = Non
         output = output,
         cache = cache,
         cache_key = cache_key,
+        page_url = page_url,
         parse_index = parse_index,
     )
 
-def _read_index_result(ctx, *, result, output, cache, cache_key, parse_index):
+def _read_index_result(
+        ctx,
+        *,
+        result,
+        output,
+        cache,
+        cache_key,
+        page_url,
+        parse_index):
     if not result.success:
         return struct(success = False)
 
@@ -623,6 +666,8 @@ def _read_index_result(ctx, *, result, output, cache, cache_key, parse_index):
     # An index root page without packages is a successful read with an empty
     # result, so that the other indexes are still searched.
     output = parse_simpleapi_html(content = content, parse_index = parse_index)
+    if page_url:
+        output = _relative_page(page_url, output)
     cache.setdefault(cache_key, output)
     return struct(
         # bool: whether reading the Simple API page succeeded.

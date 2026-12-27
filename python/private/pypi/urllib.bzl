@@ -43,16 +43,7 @@ def _absolute_url(index_url, candidate):
         root_directory = _get_root_directory(index_url)
         return "{}{}".format(root_directory, candidate)
 
-    if candidate.startswith(".."):
-        # relative path with up references
-        candidate_parts = candidate.split("..")
-        last = candidate_parts[-1]
-        for _ in range(len(candidate_parts) - 1):
-            index_url, _, _ = index_url.rstrip("/").rpartition("/")
-
-        return "{}/{}".format(index_url, last.strip("/"))
-
-    # relative path without up-references
+    # The up-references are removed by the caller
     return "{}/{}".format(index_url.rstrip("/"), candidate)
 
 def _with_envsubst(url, envsubst = None, getenv = None):
@@ -91,7 +82,7 @@ def _remove_dot_segments(url):
     """Remove the `.` and `..` path segments of an absolute URL.
 
     Args:
-        url: {type}`str` the URL.
+        url: {type}`str` the URL. Its query and fragment are kept as is.
 
     Returns:
         {type}`str` the URL without the dot segments.
@@ -100,7 +91,13 @@ def _remove_dot_segments(url):
     if not sep or "/." not in rest:
         return url
 
-    host, slash, path = rest.partition("/")
+    path, query_sep, query = rest, "", ""
+    for char in ["#", "?"]:
+        head, char_sep, tail = path.partition(char)
+        if char_sep:
+            path, query_sep, query = head, char_sep, tail + query_sep + query
+
+    host, slash, path = path.partition("/")
     segments = []
     for segment in path.split("/"):
         if segment == "..":
@@ -108,7 +105,15 @@ def _remove_dot_segments(url):
                 segments.pop()
         elif segment != ".":
             segments.append(segment)
-    return scheme + sep + host + slash + "/".join(segments)
+    return "".join([
+        scheme,
+        sep,
+        host,
+        slash,
+        "/".join(segments),
+        query_sep,
+        query,
+    ])
 
 def _resolved_absolute_url(
         index_url,
