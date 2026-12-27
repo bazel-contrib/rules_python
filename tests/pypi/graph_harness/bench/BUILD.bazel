@@ -65,7 +65,13 @@ py_binary(
     srcs = ["report.py"],
 )
 
-# The `metrics_<fixture>` targets of each fixture and their merge.
+py_library(
+    name = "requirement_cycles",
+    srcs = ["requirement_cycles.py"],
+)
+
+# The `metrics_<fixture>` targets of each fixture and their merge, and the
+# `cycles_test_<fixture>` tests.
 bench_metrics_targets(name = "metrics")
 
 pytest_test(
@@ -81,7 +87,10 @@ pytest_test(
     name = "gen_synth_lock_test",
     size = "small",
     srcs = ["gen_synth_lock_test.py"],
-    deps = [":gen_synth_lock_lib"],
+    deps = [
+        ":gen_synth_lock_lib",
+        ":requirement_cycles",
+    ],
 )
 
 pytest_test(
@@ -94,6 +103,13 @@ pytest_test(
         ":gen_wheels_lib",
         "//python/runfiles",
     ],
+)
+
+pytest_test(
+    name = "requirement_cycles_test",
+    size = "small",
+    srcs = ["requirement_cycles_test.py"],
+    deps = [":requirement_cycles"],
 )
 
 pytest_test(

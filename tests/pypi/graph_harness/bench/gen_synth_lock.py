@@ -1,8 +1,8 @@
 """Generate a synthetic uv.lock file for the hub graph benchmarks.
 
 The lock is written to the standard output. It has N packages with extras,
-cycles between the extras of a package, cycles of three packages and packages
-forked per platform, see README.md. `--cycles-out` writes the cycles of three
+cycles between the extras of a package, cycles between packages and packages
+forked per platform, see README.md. `--cycles-out` writes the cycles between
 packages as the JSON of the `experimental_requirement_cycles` of the hub.
 
 Usage:
@@ -21,6 +21,18 @@ _HASH = "sha256:" + "1" * 64
 _LINUX = "sys_platform == 'linux'"
 _OTHER = "sys_platform != 'linux'"
 _FORKS = (("1.0", _LINUX), ("2.0", _OTHER))
+
+# The cycles between packages repeat every `_CYCLES_PERIOD` packages. Each
+# starts at its offset and its packages are consecutive: the other
+# dependencies are only on later packages, so no other package is a part of a
+# cycle.
+_CYCLES_PERIOD = 25
+_RING_OFFSET = 0
+_EXTRA_CYCLE_OFFSET = 6
+_MARKER_CYCLE_OFFSET = 11
+_STAR_OFFSET = 16
+_RING_SIZE = 3
+_STAR_SIZE = 6
 
 # A `(dep, extra, marker)` dependency of a package or of its extra.
 _Edge = tuple[str, str | None, str | None]
@@ -64,12 +76,59 @@ def _dep_lines(name, forked, extra, marker, fork, forks_list_both):
     return lines
 
 
-def _add_unconditional(deps, dep):
-    """Makes the dependency on a package, without an extra, unconditional."""
-    for edge in list(deps):
-        if edge[0] == dep and edge[1] is None:
-            deps.remove(edge)
-    deps.append((dep, None, None))
+def _set_dep(graph, name, dep, extra=None, marker=None):
+    """Makes a package, or its extra, depend on another package only once."""
+    all_deps = [graph.deps[name], *graph.optional.get(name, {}).values()]
+    for deps in all_deps:
+        deps[:] = [edge for edge in deps if edge[0] != dep]
+    if extra:
+        graph.optional[name][extra].append((dep, None, marker))
+    else:
+        graph.deps[name].append((dep, None, marker))
+
+
+def _add_ring(graph, packages):
+    """Adds a cycle a -> b -> c -> a."""
+    for i, name in enumerate(packages):
+        _set_dep(graph, name, packages[(i + 1) % len(packages)])
+
+
+def _add_extra_cycle(graph, packages):
+    """Adds a cycle a[e1] -> b -> a, e.g. `litellm` and `semantic-router`."""
+    a, b = packages
+    _set_dep(graph, a, b, extra="e1")
+    _set_dep(graph, b, a)
+
+
+def _add_marker_cycle(graph, packages):
+    """Adds a cycle a -> b -> a that exists only on Linux."""
+    a, b = packages
+    _set_dep(graph, a, b, marker=_LINUX)
+    _set_dep(graph, b, a)
+
+
+def _add_star(graph, packages):
+    """Adds cycles of a package with each other one, e.g. of old `sphinx`."""
+    center = packages[0]
+    for name in packages[1:]:
+        _set_dep(graph, center, name)
+        _set_dep(graph, name, center)
+
+
+def _add_cycles(graph):
+    """Adds the cycles between packages."""
+    shapes = (
+        (_RING_OFFSET, _RING_SIZE, _add_ring),
+        (_EXTRA_CYCLE_OFFSET, 2, _add_extra_cycle),
+        (_MARKER_CYCLE_OFFSET, 2, _add_marker_cycle),
+        (_STAR_OFFSET, _STAR_SIZE, _add_star),
+    )
+    for period in range(0, len(graph.names), _CYCLES_PERIOD):
+        for offset, size, add in shapes:
+            packages = graph.names[period + offset : period + offset + size]
+            if len(packages) == size:
+                add(graph, packages)
+                graph.cycles["cycle_" + packages[0]] = packages
 
 
 def _graph(n):
@@ -79,7 +138,7 @@ def _graph(n):
     graph = _Graph(
         names=names,
         forked=set(names[5::10]),
-        with_extras=set(names[::3]),
+        with_extras=set(names[::3]) | set(names[_EXTRA_CYCLE_OFFSET::_CYCLES_PERIOD]),
     )
     for i, name in enumerate(names):
         later = names[i + 1 :]
@@ -89,12 +148,6 @@ def _graph(n):
             if rng.random() < 0.2:
                 marker = "sys_platform == 'win32'"
             deps.append((dep, None, marker))
-        if i % 25 == 2:
-            # A cycle of three packages, a -> b -> c -> a.
-            _add_unconditional(graph.deps[names[i - 2]], names[i - 1])
-            _add_unconditional(graph.deps[names[i - 1]], name)
-            _add_unconditional(deps, names[i - 2])
-            graph.cycles["cycle_" + names[i - 2]] = names[i - 2 : i + 1]
         if name in graph.with_extras:
             deps.append((name, "e0", None))
             extras: dict[str, list[_Edge]] = {}
@@ -108,6 +161,7 @@ def _graph(n):
             extras["all"] = [(name, "e1", None), (name, "e2", None)]
             graph.optional[name] = extras
         graph.deps[name] = deps
+    _add_cycles(graph)
     return graph
 
 

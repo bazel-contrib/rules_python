@@ -1,5 +1,7 @@
 """Rules that measure the uv.lock hub benchmarks, see README.md."""
 
+load("//python:pytest_test.bzl", "pytest_test")
+
 # The bazelisk binary that runs the nested Bazel.
 _BAZELISK = Label("@bazel_binaries_bazelisk//:bazelisk")
 
@@ -35,6 +37,15 @@ _FIXTURES = {
     "synth_forks": Label(":synth_forks/uv.lock"),
     # keep-sorted end
 }
+
+# The fixtures whose uv.lock file is downloaded.
+_DOWNLOADED = [
+    # keep-sorted start
+    "lerobot",
+    "litellm",
+    "pydantic_ai",
+    # keep-sorted end
+]
 
 _GEN_SYNTH_LOCK = Label(":gen_synth_lock")
 
@@ -251,13 +262,47 @@ bench_metrics_merge = rule(
     doc = "Merge the metrics of `bench_metrics` targets into `<name>.json`.",
 )
 
+def _cycles_test(*, name, uv_lock, requirement_cycles, tags):
+    """Test that the requirement cycles are the cycles of the uv.lock file.
+
+    Args:
+        name: {type}`str` the name of the test.
+        uv_lock: {type}`Label` the uv.lock file.
+        requirement_cycles: {type}`str | None` the JSON file of the cycles.
+        tags: {type}`list[str]` the tags of the test.
+    """
+    data = [uv_lock]
+    env = {
+        "REQUIREMENT_CYCLES": "",
+        "UV_LOCK": "$(rlocationpath {})".format(uv_lock),
+    }
+    if requirement_cycles:
+        data.append(requirement_cycles)
+        env["REQUIREMENT_CYCLES"] = "$(rlocationpath {})".format(
+            requirement_cycles,
+        )
+    pytest_test(
+        name = name,
+        size = "small",
+        srcs = ["fixture_cycles_test.py"],
+        data = data,
+        env = env,
+        tags = tags,
+        deps = [
+            ":requirement_cycles",
+            "//python/runfiles",
+        ],
+    )
+
 def bench_metrics_targets(name):
     """Define the targets of the benchmarks of all fixtures.
 
     They are a genrule per synthetic lock, a `bench_wheels` target
     `wheels_<fixture>` and a `bench_metrics` target `metrics_<fixture>` per
     fixture and a `bench_metrics_merge` target `name`
-    of all fixtures, which CI measures. All of them are `manual`.
+    of all fixtures, which CI measures. All of them are `manual`. The
+    `cycles_test_<fixture>` tests are `manual` only for the downloaded uv.lock
+    files, which are pinned.
 
     Args:
         name: {type}`str` the name of the merged metrics target.
@@ -299,6 +344,12 @@ def bench_metrics_targets(name):
             wheels = ":wheels_" + fixture,
         )
         metrics.append(":metrics_" + fixture)
+        _cycles_test(
+            name = "cycles_test_" + fixture,
+            uv_lock = uv_lock,
+            requirement_cycles = requirement_cycles,
+            tags = ["manual"] if fixture in _DOWNLOADED else [],
+        )
 
     bench_metrics_merge(
         name = name,

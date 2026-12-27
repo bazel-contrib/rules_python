@@ -51,13 +51,25 @@ and the `sha256`.
 [pydantic_ai]: https://github.com/pydantic/pydantic-ai/blob/9136fe90a8ba7cafcfe7146799583ab571101c99/uv.lock
 
 The synthetic lock has extras on every third package, cycles between the
-extras of a package, a cycle of three packages every 25 packages and a
-package forked per platform every 10 packages. With `--forks-list-both`, the
-forks depend on both versions of the forked packages with contradictory
-markers, which uv does not write, but which stresses the markers of the hub
-graph. The cycles between packages are the `experimental_requirement_cycles` of
+extras of a package and a package forked per platform every 10 packages. Every
+25 packages it also has a cycle between packages of each of these shapes:
+
+- a ring of three packages,
+- two packages, where only an extra closes the cycle, e.g. `litellm` and
+  `semantic-router`,
+- two packages, where the cycle exists only on Linux because of a marker,
+- a package with a cycle with each of five other packages, e.g. an old
+  `sphinx`.
+
+With `--forks-list-both`, the forks depend on both versions of the forked
+packages with contradictory markers, which uv does not write, but which stresses
+the markers of the hub graph.
+
+The cycles between packages are the `experimental_requirement_cycles` of
 the hub, because Bazel cannot analyze them otherwise. `gen_synth_lock.py` writes
-them to `<fixture>/cycles.json`.
+them to `<fixture>/cycles.json`. `:cycles_test_<fixture>` computes the cycles of
+the uv.lock file of a fixture, see `requirement_cycles.py`, and fails if they are
+not the declared ones, e.g. after an update of the packages.
 
 ## Running
 
