@@ -30,3 +30,8 @@ globs: "*.sh"
   an expected state documented with an inline comment.
 * Under `set -e`, do not check `$?` after a simple command; test failing
   commands directly via `if ! cmd; then` or `cmd || ...`.
+* Under `set -e`, declare variables (`local`, `declare`, `export`) separately
+  before assigning command substitutions (e.g., `local val; val="$(cmd)"`) so
+  non-zero exit statuses are not masked without breaking local scope
+  (ShellCheck `SC2155`). Apply `readonly` or `declare -r` after assigning
+  (declaring `local` first inside functions).

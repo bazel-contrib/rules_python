@@ -63,3 +63,14 @@ globs: "docs/**,RELEASING.md,sphinxdocs/docs/**,gazelle/docs/**,*.bzl,\
   or fixing `strip_prefix` for pages in `sphinx_docs` or `sphinx_docs_library`,
   check `redirects` in `docs/conf.py` so `sphinx_reredirects` does not silently
   overwrite a newly rendered HTML page.
+* **Plain Technical Prose**: Avoid AI or marketing clichés (such as
+  `"with zero X"`, `"seamless"`, or `"effortlessly"`); state concrete behavior
+  directly (e.g., `"reads local files instead of performing network access"`).
+* **No Backwards-Compatibility Workarounds for `//docs`**: `//docs` only builds
+  on recent Bazel versions (Bazel 8+ with Bzlmod on Linux/macOS via
+  `_TARGET_COMPATIBLE_WITH`, and pinned Bazel 9 in `.bazelversion`), not
+  Bazel 7, WORKSPACE, or Windows. Do not add backwards-compatibility
+  workarounds for older Bazel versions to `docs/conf.py` or `//docs` targets;
+  gate `//docs` targets with `_TARGET_COMPATIBLE_WITH` and `tags = ["docs"]`
+  instead. (Published `@sphinxdocs` rules still support Bazel 8+ per
+  `.bcr/sphinxdocs/presubmit.yml`.)
