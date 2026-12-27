@@ -75,8 +75,7 @@ class SdistWheelBuilderTest(unittest.TestCase):
             self.assertTrue(pathlib.Path(bare_rloc).is_file())
 
     def test_cross_platform_pure_python_sdist_builds(self):
-        rf = runfiles.Create()
-        assert rf is not None
+        rf = bazel_runfiles.CreateOrRaise()
         native_whldir_rloc = rf.Rlocation(
             "rules_python/tests/pypi/py_sdist_wheel/sdist_demo-0.5.0.whldir"
         )
