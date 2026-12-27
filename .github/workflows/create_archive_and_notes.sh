@@ -51,7 +51,8 @@ git archive \
   ":!MODULE.bazel" \
   ":!python/private/artifacts_manifest.bzl" |
   gzip > "$ARCHIVE"
-SHA=$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')
+SHA_OUTPUT=$(sha256sum -- "$ARCHIVE")
+read -r SHA _ <<< "$SHA_OUTPUT"
 
 cat > release_notes.txt << EOF
 

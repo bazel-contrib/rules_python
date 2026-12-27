@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("//python:py_library.bzl", "py_library")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load(
     ":cc_toolchain_available_config_setting.bzl",
@@ -125,5 +126,12 @@ filegroup(
         "build.sh",
         "generate_artifacts_manifest.py",
         "verify.sh",
+        "verify_elf.py",
     ],
+)
+
+py_library(
+    name = "verify_elf",
+    srcs = ["verify_elf.py"],
+    imports = ["."],
 )
