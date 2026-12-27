@@ -11,7 +11,8 @@ environments, those live fetches fail or emit warnings.
 
 The {obj}`//sphinxdocs/extensions:inventories.bzl%inventories`
 Bzlmod extension moves inventory downloads into Bazel's repository phase so
-Sphinx reads local files with zero network access during build actions.
+Sphinx reads local files instead of performing network access during build
+actions.
 
 ## Setup
 
