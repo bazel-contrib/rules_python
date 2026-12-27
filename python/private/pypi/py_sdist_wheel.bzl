@@ -20,6 +20,7 @@ load(
     "TARGET_TOOLCHAIN_TYPE",
 )
 load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
+load(":sdist_platform.bzl", "SdistPlatformInfo")
 
 BOOTSTRAP_BUILD_PACKAGES = {
     "build": True,
@@ -41,25 +42,6 @@ _BOOTSTRAP_DEPS = [
 _BOOTSTRAP_REPO_NAMES = {
     dep_label.repo_name: True
     for dep_label in _BOOTSTRAP_DEPS
-}
-
-_PLATFORM_CONSTRAINTS = {
-    Label("@platforms//cpu:aarch32"): "cpu=arm",
-    Label("@platforms//cpu:aarch64"): "cpu=aarch64",
-    Label("@platforms//cpu:arm64e"): "cpu=aarch64",
-    Label("@platforms//cpu:armv7"): "cpu=arm",
-    Label("@platforms//cpu:i386"): "cpu=x86_32",
-    # python/versions.bzl maps ppc64le-unknown-linux-gnu to @platforms//cpu:ppc,
-    # so normalize both ppc and ppc64le to "ppc" to match _detect_host_cpu().
-    Label("@platforms//cpu:ppc"): "cpu=ppc",
-    Label("@platforms//cpu:ppc64le"): "cpu=ppc",
-    Label("@platforms//cpu:riscv64"): "cpu=riscv64",
-    Label("@platforms//cpu:s390x"): "cpu=s390x",
-    Label("@platforms//cpu:x86_32"): "cpu=x86_32",
-    Label("@platforms//cpu:x86_64"): "cpu=x86_64",
-    Label("@platforms//os:linux"): "os=linux",
-    Label("@platforms//os:macos"): "os=macos",
-    Label("@platforms//os:windows"): "os=windows",
 }
 
 PY_SDIST_WHEEL_ATTRS = {
@@ -159,8 +141,10 @@ set to `""` so build backends do not query host `pkg-config` files.
         cfg = "exec",
         default = _BOOTSTRAP_DEPS,
     ),
-    "_platform_constraints": lambda: attrb.LabelKeyedStringDict(
-        default = _PLATFORM_CONSTRAINTS,
+    "_exec_platform": lambda: attrb.Label(
+        cfg = "exec",
+        default = Label("//python/private/pypi:current_sdist_platform"),
+        providers = [SdistPlatformInfo],
     ),
     "_py_cc_headers": lambda: attrb.Label(
         cfg = "exec",
@@ -169,6 +153,10 @@ set to `""` so build backends do not query host `pkg-config` files.
     "_sdist_wheel_builder_helpers": lambda: attrb.Label(
         allow_files = True,
         default = Label("//python/private/pypi:sdist_wheel_builder_helpers"),
+    ),
+    "_target_platform": lambda: attrb.Label(
+        default = Label("//python/private/pypi:current_sdist_platform"),
+        providers = [SdistPlatformInfo],
     ),
 }
 
@@ -240,6 +228,23 @@ def _validate_sdist_toolchains(exec_runtime, target_runtime):
                 tvi.minor,
             ),
         )
+
+def _is_cross_platform(exec_platform, target_platform):
+    """Tells if the known OS or CPU of the platforms differ.
+
+    An execution platform without a known OS or CPU constraint is not treated
+    as different; the builder compares the target with the actual host.
+
+    Args:
+        exec_platform: {type}`SdistPlatformInfo` of the execution platform.
+        target_platform: {type}`SdistPlatformInfo` of the target platform.
+
+    Returns:
+        {type}`bool`
+    """
+    if exec_platform.os and exec_platform.os != target_platform.os:
+        return True
+    return bool(exec_platform.cpu) and exec_platform.cpu != target_platform.cpu
 
 def _resolve_sdist_output_names(name):
     if name.endswith(".whldir"):
@@ -449,15 +454,9 @@ def _py_sdist_wheel_impl(ctx):
         if tvi.major and tvi.minor != None:
             args.add("--target-python-version", "{}.{}".format(tvi.major, tvi.minor))
 
-    target_os = ""
-    target_cpu = ""
-    for constraint_target, spec in ctx.attr._platform_constraints.items():
-        if ctx.target_platform_has_constraint(constraint_target[platform_common.ConstraintValueInfo]):
-            kind, _, val = spec.partition("=")
-            if kind == "os":
-                target_os = val
-            elif kind == "cpu":
-                target_cpu = val
+    target_platform = ctx.attr._target_platform[SdistPlatformInfo]
+    target_os = target_platform.os
+    target_cpu = target_platform.cpu
     if not target_os or not target_cpu:
         docs_url = "https://rules-python.readthedocs.io/en/latest/support.html#supported-platforms"
         fail(
@@ -487,9 +486,15 @@ def _py_sdist_wheel_impl(ctx):
 
     # Skip Bazel C/C++ and Python header wiring on Windows: MSVC uses
     # different flags/env vars (INCLUDE/LIB, no -isystem) and its PATH
-    # entry would override the inherited shell PATH.
+    # entry would override the inherited shell PATH. Cross-platform builds
+    # skip it too: only pure-Python wheels are allowed, so the environment
+    # and files of the target toolchain must not affect the action.
+    use_cc = target_os != "windows" and not _is_cross_platform(
+        ctx.attr._exec_platform[SdistPlatformInfo],
+        target_platform,
+    )
     cc_env = {}
-    if cc_toolchain and target_os != "windows":
+    if cc_toolchain and use_cc:
         cc_result = _cc_toolchain_args(ctx, cc_toolchain, args)
         cc_env = cc_result.env
         transitive_inputs.extend(cc_result.transitive_inputs)
@@ -497,7 +502,7 @@ def _py_sdist_wheel_impl(ctx):
     # Host Python C headers (include/python3.x/Python.h, pyconfig.h).
     # Resolved in the exec configuration so cross-platform pure-Python builds
     # do not require a target-platform C++ toolchain just to analyze py_cc_toolchain.
-    if CcInfo in ctx.attr._py_cc_headers and target_os != "windows":
+    if CcInfo in ctx.attr._py_cc_headers and use_cc:
         transitive_inputs.append(
             _py_cc_header_args(ctx.attr._py_cc_headers[CcInfo], args),
         )
