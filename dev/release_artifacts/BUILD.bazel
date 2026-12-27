@@ -119,6 +119,11 @@ bzl_library(
     ],
 )
 
-exports_files([
-    "generate_artifacts_manifest.py",
-])
+filegroup(
+    name = "release_scripts",
+    srcs = [
+        "build.sh",
+        "generate_artifacts_manifest.py",
+        "verify.sh",
+    ],
+)

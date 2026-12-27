@@ -15,10 +15,10 @@
 
 package(default_visibility = ["//:__subpackages__"])
 
-# For the test that the release workflow's matrix matches these platforms.
-exports_files(
-    ["BUILD.bazel"],
-    visibility = ["//tests/workflows:__pkg__"],
+# For the tests that the release workflows' matrices match these platforms.
+filegroup(
+    name = "build_file",
+    srcs = ["BUILD.bazel"],
 )
 
 platform(

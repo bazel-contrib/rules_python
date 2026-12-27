@@ -15,6 +15,7 @@ from pathlib import Path
 import bazel_runfiles
 import download_bazel
 import pytest
+import verified_download
 import yaml
 
 
@@ -180,7 +181,7 @@ def test_download_bazelisk_from_primary_url(
 ):
     """Verifies download_bazel.py downloads Bazelisk, checks SHA-256, and updates GITHUB_PATH."""
     calls_file = tmp_path / "calls.txt"
-    release_dir = tmp_path / "releases" / "v1.30.0"
+    release_dir = tmp_path / "releases" / "v1.31.0"
     asset = _write_fake_bazel(
         release_dir,
         f'echo "$@" >> "{calls_file}"\necho "bazel 9.1.1"\n',
@@ -193,8 +194,8 @@ def test_download_bazelisk_from_primary_url(
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("BAZELISK_HOME", raising=False)
     monkeypatch.setenv("GITHUB_PATH", str(github_path))
-    monkeypatch.setattr(download_bazel, "_detect_os", lambda: "linux")
-    monkeypatch.setattr(download_bazel, "_detect_arch", lambda: "amd64")
+    monkeypatch.setattr(verified_download, "detect_os", lambda: "linux")
+    monkeypatch.setattr(verified_download, "detect_arch", lambda: "amd64")
     monkeypatch.setitem(
         download_bazel.BAZELISK_URLS,
         "linux-amd64",
@@ -237,8 +238,8 @@ def test_download_bazelisk_falls_back_to_npm_mirror(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("BAZELISK_HOME", raising=False)
-    monkeypatch.setattr(download_bazel, "_detect_os", lambda: "linux")
-    monkeypatch.setattr(download_bazel, "_detect_arch", lambda: "amd64")
+    monkeypatch.setattr(verified_download, "detect_os", lambda: "linux")
+    monkeypatch.setattr(verified_download, "detect_arch", lambda: "amd64")
     monkeypatch.setitem(
         download_bazel.BAZELISK_URLS,
         "linux-amd64",
@@ -273,8 +274,8 @@ def test_download_bazelisk_reuses_cached_binary(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("BAZELISK_HOME", raising=False)
-    monkeypatch.setattr(download_bazel, "_detect_os", lambda: "linux")
-    monkeypatch.setattr(download_bazel, "_detect_arch", lambda: "amd64")
+    monkeypatch.setattr(verified_download, "detect_os", lambda: "linux")
+    monkeypatch.setattr(verified_download, "detect_arch", lambda: "amd64")
     monkeypatch.setitem(
         download_bazel.BAZELISK_URLS,
         "linux-amd64",
@@ -301,8 +302,8 @@ def test_download_bazelisk_exhausts_retries_and_cleans_cache(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("BAZELISK_HOME", raising=False)
-    monkeypatch.setattr(download_bazel, "_detect_os", lambda: "linux")
-    monkeypatch.setattr(download_bazel, "_detect_arch", lambda: "amd64")
+    monkeypatch.setattr(verified_download, "detect_os", lambda: "linux")
+    monkeypatch.setattr(verified_download, "detect_arch", lambda: "amd64")
     monkeypatch.setitem(
         download_bazel.BAZELISK_URLS,
         "linux-amd64",
@@ -316,13 +317,22 @@ def test_download_bazelisk_exhausts_retries_and_cleans_cache(
         ],
     )
 
-    with pytest.raises(SystemExit) as exc_info:
+    with pytest.raises(
+        verified_download.DownloadError,
+        match="Failed to download Bazelisk after 2 attempts",
+    ):
         asyncio.run(download_bazel._setup_bazelisk(max_attempts=2, initial_delay=0))
 
+    assert not (home / ".cache/bazelisk").exists()
+
+    # CLI main() catches DownloadError, logs ::error::, and exits with code 1.
+    monkeypatch.setattr(download_bazel, "MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(download_bazel, "INITIAL_DELAY_SECONDS", 0)
+    with pytest.raises(SystemExit) as exc_info:
+        asyncio.run(download_bazel.main())
     assert exc_info.value.code == 1
     out = capsys.readouterr().out
-    assert "::error::Failed to download Bazelisk after 2 attempts" in out
-    assert not (home / ".cache/bazelisk").exists()
+    assert "::error::Failed to download Bazelisk after 1 attempts" in out
 
 
 def test_download_bazel_succeeds_first_try(
@@ -416,12 +426,12 @@ exit 1
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.setenv("BAZELISK_HOME", str(bazelisk_home))
 
-    with pytest.raises(SystemExit) as exc_info:
+    with pytest.raises(
+        verified_download.DownloadError,
+        match="Failed to download Bazel after 3 attempts",
+    ):
         asyncio.run(download_bazel._download_bazel(max_attempts=3, initial_delay=0))
 
-    assert exc_info.value.code == 1
-    out = capsys.readouterr().out
     assert len(calls_file.read_text(encoding="utf-8").splitlines()) == 3
-    assert "::error::Failed to download Bazel after 3 attempts" in out
     assert not (home / ".cache/bazelisk").exists()
     assert not bazelisk_home.exists()
