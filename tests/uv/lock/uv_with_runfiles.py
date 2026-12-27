@@ -1,14 +1,14 @@
 import argparse
 from pathlib import Path
 
-from python import runfiles
+import bazel_runfiles
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-file", type=Path, required=True)
     args, _ = parser.parse_known_args()
-    root = runfiles.CreateOrRaise().root()
+    root = bazel_runfiles.CreateOrRaise().root()
     # Refer to the main repository by its apparent name so the paths resolve
     # under both bzlmod (`_main`) and WORKSPACE (`rules_python`).
     for location, expected in [

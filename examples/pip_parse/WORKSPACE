@@ -32,18 +32,6 @@ pip_parse(
     # environment = {"HTTPS_PROXY": "http://my.proxy.fun/"},
     name = "pypi",
 
-    # Requirement groups allow Bazel to tolerate PyPi cycles by putting dependencies
-    # which are known to form cycles into groups together.
-    experimental_requirement_cycles = {
-        "sphinx": [
-            "sphinx",
-            "sphinxcontrib-qthelp",
-            "sphinxcontrib-htmlhelp",
-            "sphinxcontrib-devhelp",
-            "sphinxcontrib-applehelp",
-            "sphinxcontrib-serializinghtml",
-        ],
-    },
     # (Optional) You can provide extra parameters to pip.
     # Here, make pip output verbose (this is usable with `quiet = False`).
     # extra_pip_args = ["-v"],

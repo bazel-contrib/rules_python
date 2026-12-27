@@ -2,6 +2,7 @@
 # Project: Bazel
 # Version: 7.3.0
 # The remainder of this file is compressed using zlib
+@rules_cc//cc/private:cc_info.bzl%CcInfo bzl:provider 1 rules/lib/providers/CcInfo -
 Action bzl:type 1 rules/lib/Action -
 Attribute bzl:type 1 rules/lib/builtins/Attribute -
 CcInfo bzl:provider 1 rules/lib/providers/CcInfo -
@@ -9,11 +10,13 @@ CcInfo.linking_context bzl:provider-field 1 rules/lib/providers/CcInfo#linking_c
 DefaultInfo bzl:type 1 rules/lib/providers/DefaultInfo -
 ExecutionInfo bzl:type 1 rules/lib/providers/ExecutionInfo -
 File bzl:type 1 rules/lib/File -
+FilesToRunProvider bzl:type 1 rules/lib/providers/FilesToRunProvider -
 Label bzl:type 1 rules/lib/Label -
 Name bzl:type 1 concepts/labels#target-names -
 RBE bzl:obj 1 remote/rbe -
 RunEnvironmentInfo bzl:type 1 rules/lib/providers/RunEnvironmentInfo -
 Target bzl:type 1 rules/lib/builtins/Target -
+TemplateVariableInfo bzl:type 1 rules/lib/providers/TemplateVariableInfo -
 ToolchainInfo bzl:type 1 rules/lib/providers/ToolchainInfo.html -
 alias bzl:rule 1 reference/be/general#alias -
 attr.bool bzl:type 1 rules/lib/toplevel/attr#bool -
@@ -173,4 +176,5 @@ toolchain.target_settings bzl:attr 1 reference/be/platforms-and-toolchains#toolc
 toolchain_type bzl:type 1 rules/lib/builtins/toolchain_type.html -
 transition bzl:type 1 rules/lib/builtins/transition -
 tuple bzl:type 1 rules/lib/core/tuple -
+windows_enable_symlinks bzl:flag 1 reference/command-line-reference#param-no-windows-enable-symlinks -
 workspace_status_command bzl:flag 1 reference/command-line-reference#build-flag--workspace_status_command -

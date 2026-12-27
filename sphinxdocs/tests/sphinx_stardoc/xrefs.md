@@ -56,4 +56,5 @@ Various tests of cross referencing support
 ## Package refs
 
 * absolute label {obj}`//lang`
+* with repo {obj}`@testrepo//lang`
 * package basename {obj}`lang`

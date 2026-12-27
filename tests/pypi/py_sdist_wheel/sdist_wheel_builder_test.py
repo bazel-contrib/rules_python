@@ -11,10 +11,10 @@ import unittest
 import unittest.mock
 import zipfile
 
+import bazel_runfiles
 import sdist_wheel_builder
 import sdist_wheel_helpers
 
-from python.runfiles import runfiles
 from tests.pypi.py_sdist_wheel.make_test_sdist import write_sdist_tar
 
 
@@ -29,8 +29,7 @@ def _builder_env() -> dict[str, str]:
 
 class SdistWheelBuilderTest(unittest.TestCase):
     def test_built_sdist_demo_whldir_and_whl_file(self):
-        rf = runfiles.Create()
-        assert rf is not None
+        rf = bazel_runfiles.CreateOrRaise()
         whldir_rloc = rf.Rlocation(
             "rules_python/tests/pypi/py_sdist_wheel/sdist_demo-0.5.0.whldir"
         )
