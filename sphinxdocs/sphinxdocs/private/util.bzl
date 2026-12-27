@@ -56,3 +56,21 @@ def add_tag(attrs, tag):
             attrs["tags"] = tags + [tag]
     else:
         attrs["tags"] = [tag]
+
+def repo_relative_path(file):
+    """Returns the repository-relative path for a `File`.
+
+    For files in external repositories, `File.short_path` starts with
+    `../<repo_name>/`. Strip that prefix so path matching and relocation
+    work consistently for both main and external repositories.
+
+    Args:
+        file: {type}`File` The file whose path to normalize.
+
+    Returns:
+        {type}`str` Path relative to the file's own repository root.
+    """
+    short_path = file.short_path
+    if short_path.startswith("../"):
+        return short_path.removeprefix("../").partition("/")[2]
+    return short_path

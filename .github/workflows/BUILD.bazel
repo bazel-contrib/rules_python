@@ -1,12 +1,20 @@
 package(default_visibility = ["//tests:__subpackages__"])
 
 exports_files(
-    glob(["*"]),
-    visibility = ["//tests:__subpackages__"],
+    [
+        "check_keep_sorted.py",
+        "on_comment.py",
+        "on_pr_closed.py",
+        "presubmit_auto_run.py",
+    ],
+    visibility = ["//tests/workflows:__pkg__"],
 )
 
 filegroup(
     name = "all_files",
-    srcs = glob(["*"]),
-    visibility = ["//tests:__subpackages__"],
+    srcs = glob(
+        ["*"],
+        exclude = ["BUILD.bazel"],
+    ),
+    visibility = ["//:__subpackages__"],
 )

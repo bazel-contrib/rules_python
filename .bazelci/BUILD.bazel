@@ -3,3 +3,8 @@ filegroup(
     srcs = ["presubmit.yml"],
     visibility = ["//:__subpackages__"],
 )
+
+exports_files(
+    ["run_sequential.py"],
+    visibility = ["//tests/bazelci:__pkg__"],
+)

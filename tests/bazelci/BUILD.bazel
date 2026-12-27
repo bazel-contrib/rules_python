@@ -1,3 +1,4 @@
+load("//python:py_library.bzl", "py_library")
 load("//python:pytest_test.bzl", "pytest_test")
 
 pytest_test(
@@ -7,5 +8,23 @@ pytest_test(
     deps = [
         "//dev/bazelci:presubmit_flags",
         "//python/runfiles",
+    ],
+)
+
+py_library(
+    name = "run_sequential",
+    testonly = True,
+    srcs = ["//.bazelci:run_sequential.py"],
+    imports = ["../../.bazelci"],
+    deps = ["@pypi//pyyaml"],
+)
+
+pytest_test(
+    name = "run_sequential_test",
+    size = "small",
+    srcs = ["run_sequential_test.py"],
+    deps = [
+        ":run_sequential",
+        "@pypi//pyyaml",
     ],
 )

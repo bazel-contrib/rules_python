@@ -232,7 +232,7 @@ invocation-wide plugin registration or its restriction on non-root conftests.
 Set the {term}`# gazelle:python_resolve_pytest_plugins bool` directive to `false`
 to turn this off for a package and its subpackages.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 
 ### Binaries

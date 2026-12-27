@@ -40,6 +40,7 @@ jobs:
       # failure.
       fail-fast: false
       matrix:
+        # LINT.IfChange(release_build_matrix)
         include:
           - triple: aarch64-apple-darwin
             runner: macos-15
@@ -55,8 +56,11 @@ jobs:
             runner: windows-2022
           - triple: linux
             runner: ubuntu-latest
+        # LINT.ThenChange(
+        #   //dev/buildkite/pipeline.py:release_build_matrix
+        # )
     env:
-      REF: ${{ inputs.ref || github.sha }}
+      INPUT_REF: ${{ inputs.ref }}
       TRIPLE: ${{ matrix.triple }}
     steps:
       - name: Checkout
@@ -78,16 +82,20 @@ jobs:
       # release branches. Skip refs without dev/platforms, since their scripts
       # don't build for the job's platform, or don't exist. If a ref's
       # dev/platforms lacks the job's platform, build.sh fails.
+      # LINT.IfChange(release_build_steps)
       - name: Build artifacts
         id: build
         if: hashFiles('dev/platforms/BUILD.bazel') != ''
-        run: dev/release_artifacts/build.sh "$REF" "$TRIPLE"
+        run: dev/release_artifacts/build.sh -- "$INPUT_REF" "$TRIPLE"
 
       # build.sh only sets `files` if the build succeeded. If the build failed,
       # it only adds a warning, since releases don't use the files yet.
       - name: Verify artifacts
         if: steps.build.outputs.files != ''
         run: dev/release_artifacts/verify.sh "$TRIPLE"
+      # LINT.ThenChange(
+      #   //dev/buildkite/build_release_artifact.sh:release_build_steps
+      # )
 
       # Stores the files with this workflow run so the package job, caller
       # workflow, and users viewing the run can download them.
@@ -121,6 +129,7 @@ jobs:
             || (github.event_name != 'pull_request' && secrets.BUILDBUDDY_READ_WRITE_KEY)
             || '' }}
 
+      # LINT.IfChange(release_build_wheel)
       - name: Build runfiles wheel
         env:
           INPUT_REF: ${{ inputs.ref }}
@@ -135,6 +144,9 @@ jobs:
 
       - name: Check runfiles wheel
         run: bazel-bin/tools/publish/twine check bazel-bin/python/runfiles/dist/*.whl
+      # LINT.ThenChange(
+      #   //dev/buildkite/build_wheel.sh:release_build_wheel
+      # )
 
       - name: Upload runfiles wheel
         uses: actions/upload-artifact@v7
@@ -170,6 +182,7 @@ jobs:
       # patch releases of older release branches that predate these scripts and
       # artifacts (and while artifact build failures are non-fatal). They can be
       # removed once older release branches are no longer supported.
+      # LINT.IfChange(release_package_steps)
       - name: Generate SHA256SUMS
         if: hashFiles('release-artifacts/*') != ''
         working-directory: release-artifacts
@@ -207,3 +220,6 @@ jobs:
             release_notes.txt
             SHA256SUMS
           if-no-files-found: error
+      # LINT.ThenChange(
+      #   //dev/buildkite/package_release.sh:release_package_steps
+      # )

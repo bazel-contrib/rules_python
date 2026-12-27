@@ -33,7 +33,7 @@ load(":argparse.bzl", "argparse")
 load(":hash.bzl", "hash")
 load(":index_sources.bzl", "index_sources")
 load(":parse_requirements_txt.bzl", "parse_requirements_txt")
-load(":pep508_evaluate.bzl", "evaluate")
+load(":pep508_evaluate.bzl", "evaluate", "evaluate_prepared", "prepare")
 load(":pep508_requirement.bzl", "requirement")
 load(":select_whl.bzl", "select_whl")
 
@@ -578,8 +578,11 @@ def _parse_requirements_from_req_files(
     index_url = None
     extra_index_urls = []
 
-    # The same lines are used on many platforms, so parse them once.
+    # The same lines and markers are used on many platforms, so parse them
+    # once and prepare each platform env lazily on its first marker.
     parsed_reqs = {}
+    parsed_markers = {}
+    prepared_envs = {}
     for file, plats in requirements_by_platform.items():
         logger.trace(lambda: "Using {} for {}".format(file, plats))
         contents = ctx.read(file)
@@ -613,12 +616,23 @@ def _parse_requirements_from_req_files(
 
         for plat in plats:
             plat_env = platforms.get(plat)
+            prepared = prepared_envs.get(plat)
 
             plat_reqs = []
             for entry in parse_result.requirements:
                 marker = parsed_reqs[entry[1]].marker
-                if not marker or (
-                    plat_env and evaluate(marker, env = plat_env.env)
+                if not marker:
+                    plat_reqs.append(entry)
+                    continue
+                if not plat_env:
+                    continue
+                if prepared == None:
+                    prepared = prepare(plat_env.env)
+                    prepared_envs[plat] = prepared
+                if evaluate_prepared(
+                    marker,
+                    prepared = prepared,
+                    cache = parsed_markers,
                 ):
                     plat_reqs.append(entry)
             requirements[plat] = plat_reqs

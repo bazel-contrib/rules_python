@@ -1,5 +1,5 @@
 load("//python:py_library.bzl", "py_library")
-load("//python:py_test.bzl", "py_test")
+load("//python:pytest_test.bzl", "pytest_test")
 load("//tests/support:support.bzl", "NOT_WINDOWS")
 
 package(default_visibility = ["//visibility:private"])
@@ -59,7 +59,7 @@ py_library(
     ],
 )
 
-py_test(
+pytest_test(
     name = "fetch_pr_queue_test",
     size = "small",
     srcs = ["fetch_pr_queue_test.py"],
@@ -67,7 +67,7 @@ py_test(
     deps = [":fetch_pr_queue"],
 )
 
-py_test(
+pytest_test(
     name = "server_test",
     size = "small",
     srcs = ["server_test.py"],

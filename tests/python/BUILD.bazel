@@ -13,5 +13,13 @@
 # limitations under the License.
 
 load(":python_tests.bzl", "register_python_tests")
+load(
+    ":python_version_and_constraints_tests.bzl",
+    "python_version_and_constraints_test_suite",
+)
 
 register_python_tests(name = "python_tests")
+
+python_version_and_constraints_test_suite(
+    name = "python_version_and_constraints_tests",
+)

@@ -279,7 +279,7 @@ def env(*, env = None, os, arch, python_version = "", extra = None):
     """Return an env target platform
 
     NOTE: This is for use during the loading phase. For the analysis phase,
-    `env_marker_setting()` constructs the env dict.
+    `prepared_env_marker()` constructs the env dict.
 
     Args:
         env: {type}`str` the environment.

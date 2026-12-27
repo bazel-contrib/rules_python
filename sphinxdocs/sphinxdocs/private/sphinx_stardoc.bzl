@@ -20,7 +20,12 @@ load("@bazel_skylib//lib:types.bzl", "types")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@io_bazel_stardoc//stardoc:stardoc.bzl", "stardoc")
 load("//sphinxdocs/private:sphinx_docs_library_macro.bzl", "sphinx_docs_library")
-load("//sphinxdocs/private:util.bzl", "add_tag", "copy_propagating_kwargs")  # buildifier: disable=bzl-visibility
+load(
+    "//sphinxdocs/private:util.bzl",
+    "add_tag",
+    "copy_propagating_kwargs",
+    "repo_relative_path",
+)
 
 _StardocInputHelperInfo = provider(
     doc = "Extracts the single source file from a bzl library.",
@@ -253,7 +258,8 @@ def _stardoc_proto_to_markdown_impl(ctx):
     args.add("--proto", ctx.file.src)
 
     if not ctx.outputs.output:
-        output_name = ctx.attr.output_name_from[_StardocInputHelperInfo].file.short_path
+        input_file = ctx.attr.output_name_from[_StardocInputHelperInfo].file
+        output_name = repo_relative_path(input_file)
         output_name = paths.replace_extension(output_name, ".md")
         output_name = ctx.attr.prefix + output_name.removeprefix(ctx.attr.strip_prefix)
         output = ctx.actions.declare_file(output_name)

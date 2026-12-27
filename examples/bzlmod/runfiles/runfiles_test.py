@@ -15,29 +15,30 @@
 import os
 import unittest
 
+import bazel_runfiles
 from other_module.pkg import lib
-
-from python.runfiles import runfiles
 
 
 class RunfilesTest(unittest.TestCase):
-    # """Unit tests for `runfiles.Runfiles`."""
+    # """Unit tests for `bazel_runfiles.Runfiles`."""
     def testCurrentRepository(self):
-        self.assertEqual(runfiles.Create().CurrentRepository(), "")
+        self.assertEqual(bazel_runfiles.CreateOrRaise().CurrentRepository(), "")
 
     def testRunfilesWithRepoMapping(self):
-        data_path = runfiles.Create().Rlocation("example_bzlmod/runfiles/data/data.txt")
+        data_path = bazel_runfiles.CreateOrRaise().Rlocation(
+            "example_bzlmod/runfiles/data/data.txt"
+        )
         with open(data_path, "rt", encoding="utf-8", newline="\n") as f:
             self.assertEqual(f.read().strip(), "Hello, example_bzlmod!")
 
     def testRunfileWithRlocationpath(self):
         data_rlocationpath = os.getenv("DATA_RLOCATIONPATH")
-        data_path = runfiles.Create().Rlocation(data_rlocationpath)
+        data_path = bazel_runfiles.CreateOrRaise().Rlocation(data_rlocationpath)
         with open(data_path, "rt", encoding="utf-8", newline="\n") as f:
             self.assertEqual(f.read().strip(), "Hello, example_bzlmod!")
 
     def testRunfileInOtherModuleWithOurRepoMapping(self):
-        data_path = runfiles.Create().Rlocation(
+        data_path = bazel_runfiles.CreateOrRaise().Rlocation(
             "our_other_module/other_module/pkg/data/data.txt"
         )
         with open(data_path, "rt", encoding="utf-8", newline="\n") as f:
@@ -55,7 +56,7 @@ class RunfilesTest(unittest.TestCase):
 
     def testRunfileInOtherModuleWithRlocationpath(self):
         data_rlocationpath = os.getenv("OTHER_MODULE_DATA_RLOCATIONPATH")
-        data_path = runfiles.Create().Rlocation(data_rlocationpath)
+        data_path = bazel_runfiles.CreateOrRaise().Rlocation(data_rlocationpath)
         with open(data_path, "rt", encoding="utf-8", newline="\n") as f:
             self.assertEqual(f.read().strip(), "Hello, other_module!")
 

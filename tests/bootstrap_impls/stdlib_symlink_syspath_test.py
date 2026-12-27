@@ -10,7 +10,7 @@ import pathlib
 import re
 import sys
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 def _is_stdlib_path(path_str: str) -> bool:
@@ -28,7 +28,7 @@ def _is_stdlib_path(path_str: str) -> bool:
 
 
 def test_stdlib_sys_path_in_runfiles() -> None:
-    rf = runfiles.CreateOrRaise()
+    rf = bazel_runfiles.CreateOrRaise()
     runfiles_root = rf.root()
 
     stdlib_paths = [p for p in sys.path if _is_stdlib_path(p)]

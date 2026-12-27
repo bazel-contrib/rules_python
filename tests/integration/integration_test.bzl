@@ -100,6 +100,9 @@ def rules_python_integration_test(
         **kwargs):
     """Runs a bazel-in-bazel integration test.
 
+    Also defines a `{name}_workspace_files` `filegroup` containing the
+    workspace files, which sibling integration tests can pass via `data`.
+
     Args:
         name: Name of the test. This gets appended by the bazel version.
         workspace_path: The directory name. Defaults to `name` without the

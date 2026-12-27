@@ -36,12 +36,21 @@ from dataclasses import dataclass
 # ==============================================================================
 
 _DEFAULT_GH_REPO = "bazel-contrib/rules_python"
+# LINT.IfChange(default_bk_pipeline)
 _DEFAULT_BK_PIPELINE = "bazel/rules-python-python"
+# LINT.ThenChange(//.agents/scripts/buildkite_web.py:default_bk_pipeline)
+
+# Cap `bk` CLI calls so a stalled Buildkite API request cannot hang retries.
+_BK_TIMEOUT_SECONDS = 60
 
 _GH_ACTIONS_URL_RE = re.compile(
     r"github\.com/([^/]+/[^/]+)/actions/runs/(\d+)(?:/job/(\d+))?"
 )
 _BK_BUILD_URL_RE = re.compile(r"buildkite\.com/([^/]+/[^/]+)/builds/(\d+)")
+# `bk` errors for an org that its token cannot access, e.g.
+# `GET https://api.buildkite.com/v2/...: 404 No organization found`.
+# A 404 for a missing build of an accessible org is no access error.
+_BK_ACCESS_ERROR_RE = re.compile(r": (?:401|403)\b|: 404 No organization found")
 
 # GitHub rejects `gh run rerun` while sibling matrix jobs in the workflow run are
 # still executing; poll up to 15 minutes (60 * 15s) for the parent run to finish.
@@ -164,6 +173,39 @@ def _check_cli(cmd_name: str, install_url: str) -> None:
             f"❌ Error: '{cmd_name}' CLI is not installed or not in PATH.\n"
             f"Please install it from {install_url}"
         ) from e
+
+
+def _bk_org(target: BuildkiteBuildTarget) -> str:
+    if "/" not in target.pipeline:
+        return ""
+    return target.pipeline.split("/")[0]
+
+
+def _bk_web_url(target: BuildkiteBuildTarget) -> str:
+    if "/" not in target.pipeline:
+        return ""
+    return f"https://buildkite.com/{target.pipeline}/builds/{target.build_number}"
+
+
+def _check_bk_access(
+    res: subprocess.CompletedProcess[str], org: str, web_url: str
+) -> None:
+    """Raises `BuildkiteAccessError` if `bk` failed for lack of access to `org`.
+
+    Args:
+        res: The finished `bk` command, with its stderr captured as text.
+        org: The Buildkite org slug, or empty if unknown.
+        web_url: The page to retry in the web UI, or empty if unknown.
+    """
+    if res.returncode == 0 or not _BK_ACCESS_ERROR_RE.search(res.stderr or ""):
+        return
+    org_name = f"the Buildkite org '{org}'" if org else "the Buildkite org"
+    where = f" at {web_url}" if web_url else ""
+    raise BuildkiteAccessError(
+        f"❌ Error: the 'bk' token cannot access {org_name} "
+        f"({res.stderr.strip()}). Retrying needs a token for that org: run "
+        f"'bk configure' for it, or retry in the web UI{where}."
+    )
 
 
 def _extract_json_object(raw_output: str) -> dict[str, object]:
@@ -315,6 +357,10 @@ class CiRetryError(Exception):
     """Raised when CLI prerequisites or target arguments are invalid."""
 
 
+class BuildkiteAccessError(CiRetryError):
+    """Raised when the `bk` token cannot access the org of a build."""
+
+
 class OperationMode(enum.Enum):
     """Execution mode for retrying, unblocking, or rebuilding CI targets."""
 
@@ -375,23 +421,55 @@ class BuildkiteProvider:
             "bk",
             "build",
             "view",
-            target.build_number,
-            "-p",
-            target.pipeline,
+            f"--pipeline={target.pipeline}",
             "--json",
+            "--",
+            target.build_number,
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        res = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=_BK_TIMEOUT_SECONDS
+        )
+        _check_bk_access(res, _bk_org(target), _bk_web_url(target))
+        res.check_returncode()
         data = json.loads(res.stdout)
         jobs = data.get("jobs", []) if isinstance(data, dict) else []
         if isinstance(jobs, list):
             return jobs
         return []
 
+    def _run_bk(self, cmd: list[str], org: str, web_url: str) -> bool:
+        """Runs a `bk` command that changes a build.
+
+        Args:
+            cmd: Complete `bk` command argument vector.
+            org: Buildkite org slug, or empty string if unknown.
+            web_url: Build web UI URL for recovery guidance, or empty string.
+
+        Returns:
+            Whether the command succeeded.
+
+        Raises:
+            BuildkiteAccessError: If the `bk` token cannot access `org`.
+        """
+        try:
+            res = subprocess.run(
+                cmd, stderr=subprocess.PIPE, text=True, timeout=_BK_TIMEOUT_SECONDS
+            )
+        except subprocess.TimeoutExpired:
+            print(
+                f"❌ Error: '{' '.join(cmd[:3])}' timed out after "
+                f"{_BK_TIMEOUT_SECONDS}s.",
+                file=sys.stderr,
+            )
+            return False
+        _check_bk_access(res, org, web_url)
+        sys.stderr.write(res.stderr or "")
+        return res.returncode == 0
+
     def retry_job_by_uuid(self, target: BuildkiteJobTarget) -> bool:
         self._ensure_cli()
         print(f"🚀 Retrying individual Buildkite job UUID: {target.job_uuid}")
-        res = subprocess.run(["bk", "job", "retry", target.job_uuid])
-        return res.returncode == 0
+        return self._run_bk(["bk", "job", "retry", "--", target.job_uuid], "", "")
 
     def rebuild_build(self, target: BuildkiteBuildTarget) -> bool:
         self._ensure_cli()
@@ -399,21 +477,22 @@ class BuildkiteProvider:
             f"🚀 Rebuilding entire build #{target.build_number} "
             f"for pipeline: {target.pipeline}"
         )
-        res = subprocess.run(
-            [
-                "bk",
-                "build",
-                "rebuild",
-                target.build_number,
-                "-p",
-                target.pipeline,
-                "--yes",
-            ]
-        )
-        return res.returncode == 0
+        cmd = [
+            "bk",
+            "build",
+            "rebuild",
+            f"--pipeline={target.pipeline}",
+            "--yes",
+            "--",
+            target.build_number,
+        ]
+        return self._run_bk(cmd, _bk_org(target), _bk_web_url(target))
 
     def unblock_manual_jobs(
-        self, jobs: Sequence[Mapping[str, object]]
+        self,
+        jobs: Sequence[Mapping[str, object]],
+        org: str = "",
+        web_url: str = "",
     ) -> tuple[list[Mapping[str, object]], bool]:
         unblocked: list[Mapping[str, object]] = []
         all_ok = True
@@ -426,8 +505,9 @@ class BuildkiteProvider:
             if jid and jstate in _BLOCKED_BK_JOB_STATES and is_manual_block:
                 jname = str(job.get("name") or job.get("label") or jid)
                 print(f"🔓 Unblocking manual approval job '{jname}' (ID: {jid})...")
-                res = subprocess.run(["bk", "job", "unblock", jid, "--no-input"])
-                if res.returncode != 0:
+                if not self._run_bk(
+                    ["bk", "job", "unblock", "--no-input", "--", jid], org, web_url
+                ):
                     all_ok = False
                 unblocked.append(job)
         return unblocked, all_ok
@@ -445,6 +525,9 @@ class BuildkiteProvider:
         """
         try:
             jobs = self._view_build(target)
+        except BuildkiteAccessError as e:
+            print(str(e), file=sys.stderr)
+            return False, False
         except (subprocess.SubprocessError, json.JSONDecodeError) as e:
             print(f"❌ Error fetching build jobs: {e}", file=sys.stderr)
             return False, False
@@ -467,11 +550,16 @@ class BuildkiteProvider:
             return False, not fail_on_missing
 
         all_ok = True
+        org = _bk_org(target)
+        web_url = _bk_web_url(target)
         for jid, name, state in matched:
             print(f"🚀 Retrying job '{name}' (ID: {jid}, status: {state})...")
-            res = subprocess.run(["bk", "job", "retry", jid])
-            if res.returncode != 0:
-                all_ok = False
+            try:
+                if not self._run_bk(["bk", "job", "retry", "--", jid], org, web_url):
+                    all_ok = False
+            except BuildkiteAccessError as e:
+                print(str(e), file=sys.stderr)
+                return True, False
         return True, all_ok
 
     def handle_build(
@@ -481,15 +569,41 @@ class BuildkiteProvider:
         job_pattern: str = "",
         rebuild_if_no_failed_jobs: bool = True,
     ) -> bool:
+        try:
+            return self._handle_build(
+                target, mode, job_pattern, rebuild_if_no_failed_jobs
+            )
+        except BuildkiteAccessError as e:
+            print(str(e), file=sys.stderr)
+            return False
+
+    def _handle_build(
+        self,
+        target: BuildkiteBuildTarget,
+        mode: OperationMode,
+        job_pattern: str,
+        rebuild_if_no_failed_jobs: bool,
+    ) -> bool:
         if mode == OperationMode.MATCH_JOBS:
             matched, all_ok = self.retry_jobs_by_name(
                 target, job_pattern, fail_on_missing=True
             )
             return matched and all_ok
 
+        org = _bk_org(target)
+        web_url = _bk_web_url(target)
+
         if mode == OperationMode.UNBLOCK:
-            jobs = self._view_build(target)
-            unblocked, all_ok = self.unblock_manual_jobs(jobs)
+            try:
+                jobs = self._view_build(target)
+            except subprocess.TimeoutExpired:
+                print(
+                    f"❌ Error: 'bk build view' timed out after "
+                    f"{_BK_TIMEOUT_SECONDS}s.",
+                    file=sys.stderr,
+                )
+                return False
+            unblocked, all_ok = self.unblock_manual_jobs(jobs, org, web_url)
             if not unblocked:
                 print(
                     f"ℹ️ No blocked manual approval jobs found in build "
@@ -509,7 +623,7 @@ class BuildkiteProvider:
                     return self.rebuild_build(target)
                 return False
 
-            unblocked_jobs, unblock_ok = self.unblock_manual_jobs(jobs)
+            unblocked_jobs, unblock_ok = self.unblock_manual_jobs(jobs, org, web_url)
             failed_jobs: list[dict[str, object]] = []
             for job in jobs:
                 state = str(job.get("state") or "")
@@ -527,8 +641,9 @@ class BuildkiteProvider:
                     jid = str(job["id"])
                     jname = str(job.get("name") or job.get("label") or jid)
                     print(f"🚀 Retrying failed job '{jname}' (ID: {jid})...")
-                    res = subprocess.run(["bk", "job", "retry", jid])
-                    if res.returncode != 0:
+                    if not self._run_bk(
+                        ["bk", "job", "retry", "--", jid], org, web_url
+                    ):
                         all_ok = False
                 return all_ok
 

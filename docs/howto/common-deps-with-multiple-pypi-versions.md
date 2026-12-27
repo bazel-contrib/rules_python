@@ -1,3 +1,6 @@
+:::{default-domain} bzl
+:::
+
 (common-deps-with-multiple-pypi-versions)=
 # How to use a common set of dependencies with multiple PyPI versions
 

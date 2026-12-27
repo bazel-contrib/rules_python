@@ -18,6 +18,7 @@ load(
     "//python/private/pypi:pep508_requirement.bzl",
     "requirement",
     "strip_extras",
+    "to_pep508",
 )  # buildifier: disable=bzl-visibility
 
 _tests = []
@@ -137,6 +138,42 @@ def _test_requirement_line_parsing(env):
     env.expect.that_dict(got).contains_exactly(want)
 
 _tests.append(_test_requirement_line_parsing)
+
+def _test_direct_url_marker_detection(env):
+    # A `;` after a direct URL starts a marker only if a complete marker
+    # follows it, otherwise it is a part of the URL.
+    url = "foo @ https://example.org/a"
+    for text, is_marker in {
+        "": False,
+        " ": False,
+        "'a' == 'b'": True,
+        "'a' not in os_name": True,
+        "(os_name == 'a'": False,
+        "(os_name == 'a' or extra == 'b') and sys_platform == 'c'": True,
+        "os.name == 'a'": True,
+        "os_name == 'a' and": False,
+        "os_name == 'a')": False,
+        "os_name == os_name": True,
+        "os_name not 'a'": False,
+        "param/foo-1.0.whl": False,
+        "platform.system == 'a'": False,
+        "python_implementation == 'CPython'": True,
+        # The string literals are validated as well
+        "python_version == '\\N{DIGIT ONE}'": False,
+        "python_version == '\\x3'": False,
+        "python_version === '3'": True,
+        "python_version ~= '3.1'": True,
+        "unknown == 'a'": False,
+    }.items():
+        if is_marker:
+            want = url + " ;" + text
+        else:
+            want = url + ";" + text
+        env.expect.where(text = text).that_str(
+            to_pep508(url + ";" + text),
+        ).equals(want.rstrip())
+
+_tests.append(_test_direct_url_marker_detection)
 
 def _test_strip_extras(env):
     for line, want in [

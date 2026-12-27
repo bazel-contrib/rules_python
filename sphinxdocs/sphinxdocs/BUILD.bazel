@@ -23,6 +23,7 @@ package(
 filegroup(
     name = "distribution",
     srcs = glob(["**/*"]) + [
+        "//sphinxdocs/extensions:distribution",
         "//sphinxdocs/private:distribution",
     ],
     visibility = ["//:__pkg__"],

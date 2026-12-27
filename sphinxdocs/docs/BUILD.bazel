@@ -42,7 +42,7 @@ sphinx_docs_library(
         ["api/**/*.md"],
     ),
     prefix = "api/sphinxdocs/",
-    strip_prefix = "sphinxdocs/docs/api/",
+    strip_prefix = "docs/api/",
 )
 
 sphinx_stardocs(
@@ -53,6 +53,7 @@ sphinx_stardocs(
         "//sphinxdocs:sphinx_docs_library",
         "//sphinxdocs:sphinx_docs_library_info",
         "//sphinxdocs:sphinx_stardoc",
+        "//sphinxdocs/extensions:inventories",
         "//sphinxdocs/private:sphinx_docs_library",
     ],
     prefix = "api/sphinxdocs/",

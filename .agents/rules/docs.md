@@ -1,14 +1,17 @@
 ---
 trigger: glob
 description: Documentation formatting, Sphinx MyST style rules, and documentation build correctness
-globs: "docs/**,RELEASING.md"
+globs: "docs/**,RELEASING.md,sphinxdocs/docs/**,gazelle/docs/**,*.bzl,\
+  CHANGELOG.md,news/*.md"
 ---
 
 # Documentation Rules
 
 * Act as an expert in tech writing, Sphinx, MyST, and markdown.
 * Wrap lines at 80 columns.
-* Use hyphens (`-`) in file names instead of underscores (`_`).
+* Use hyphens (`-`) instead of underscores (`_`) in Markdown doc file names
+  under `docs/`, `sphinxdocs/docs/`, and `gazelle/docs/` (not `.bzl`, `news/`,
+  or top-level files like `RELEASING.md` / `CHANGELOG.md`).
 * Document user-visible behavior, not internal workarounds or implementation
   details.
 * **API Docstrings vs. Narrative Docs**: Keep `.bzl` docstrings brief (purpose
@@ -42,3 +45,32 @@ globs: "docs/**,RELEASING.md"
 * **Documentation Build Correctness**: Ensure new `.bzl` files or user-facing APIs are properly registered in documentation build targets (e.g. `//docs:docs` or relevant Starlark API reference generation configs).
 * **`RELEASING.md` Scope**: Keep `RELEASING.md` focused strictly on how to
   perform a release; do not document presubmit CI behavior in it.
+* **Starlark Docstring Types & Roles**:
+  * Use `` {type}`str` `` (not `` {type}`string` ``) in Starlark
+    `Args:`/`Returns:` docstrings.
+  * Add manual `::::{bzl:typedef}` directives only for unexported providers or
+    ad-hoc structs referenced in public docstrings that `sphinx_stardoc` does
+    not document automatically (exported `provider()` symbols and structs with
+    a `TYPEDEF` field are documented automatically and fail on duplicate IDs).
+  * Use MyST `` {pep}`<num>` `` with bare PEP numbers rather than `PEP <num>`,
+    RST `` :pep:`<num>` ``, or custom role overrides.
+  * Use explicit Python domain roles (`{py:class}`, `{py:func}`, `{py:meth}`,
+    `{py:data}`) for Python stdlib or `runfiles` symbols on `bzl`-domain pages
+    (such as `CHANGELOG.md`).
+* **Consecutive Headings**: Keep Markdown and `.bzl` module docstring heading
+  levels consecutive (do not skip levels such as `##` to `####`).
+* **Redirects vs. Rendered Pages (`docs/conf.py`)**: When adding, relocating,
+  or fixing `strip_prefix` for pages in `sphinx_docs` or `sphinx_docs_library`,
+  check `redirects` in `docs/conf.py` so `sphinx_reredirects` does not silently
+  overwrite a newly rendered HTML page.
+* **Plain Technical Prose**: Avoid AI or marketing clichés (such as
+  `"with zero X"`, `"seamless"`, or `"effortlessly"`); state concrete behavior
+  directly (e.g., `"reads local files instead of performing network access"`).
+* **No Backwards-Compatibility Workarounds for `//docs`**: `//docs` only builds
+  on recent Bazel versions (Bazel 8+ with Bzlmod on Linux/macOS via
+  `_TARGET_COMPATIBLE_WITH`, and pinned Bazel 9 in `.bazelversion`), not
+  Bazel 7, WORKSPACE, or Windows. Do not add backwards-compatibility
+  workarounds for older Bazel versions to `docs/conf.py` or `//docs` targets;
+  gate `//docs` targets with `_TARGET_COMPATIBLE_WITH` and `tags = ["docs"]`
+  instead. (Published `@sphinxdocs` rules still support Bazel 8+ per
+  `.bcr/sphinxdocs/presubmit.yml`.)

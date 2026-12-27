@@ -29,6 +29,213 @@ Unreleased changes are tracked as individual files in the [news/](./news)
 directory, or view the [latest generated
 changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
+{#v2-6-0}
+## [2.6.0] - 2026-12-23
+
+[2.6.0]: https://github.com/bazel-contrib/rules_python/releases/tag/2.6.0
+
+{#v2-6-0-changed}
+### Changed
+* (gazelle) A missing `gazelle_python.yaml` is now looked for only once per directory instead of on every import, which speeds up Gazelle in repositories with many packages.
+* (pypi) Direct URL source distributions are now built from Bazel-downloaded
+  archives, so downloader configuration and credential helpers apply
+  ([#4636](https://github.com/bazel-contrib/rules_python/pull/4636)).
+* (pypi) Invalid versions, version specifiers, PEP 508 requirements and
+  environment markers now fail instead of being silently accepted, as they are
+  now parsed by [`pypackaging.bzl`](https://github.com/jvolkman/pypackaging.bzl)
+  (a Starlark port of [`packaging`](https://github.com/pypa/packaging)).
+  `WORKSPACE` users get `pypackaging.bzl` from {obj}`py_repositories`.
+* (pypi) Packages without a wheel for a configured platform are now incompatible
+  instead of failing analysis; configure via {flag}`--unavailable_package_mode`
+  ([#4641](https://github.com/bazel-contrib/rules_python/pull/4641)).
+* (pypi) The Python toolchain version now overrides the version keys of
+  {flag}`--pip_env_marker_config`, and a `;` after a direct URL starts a marker
+  only if it fully parses
+  ([#4638](https://github.com/bazel-contrib/rules_python/pull/4638)).
+* (rules) {obj}`VenvSymlinkEntry.version` is the version as it is spelled in the
+  name of the `.dist-info` directory and is no longer normalized by
+  `rules_python`.
+* (rules) {obj}`pytest_test` uses `pytest-bazel` 1.0, which shards the tests
+  itself, so `pytest-shard` and `pytest-randomly` are no longer added to the
+  `deps` by default. `pytest_shard` is deprecated, and `pytest_randomly` is
+  optional: set it to run the tests in a random order. `pytest-bazel` 1.0 also
+  changes some defaults, e.g. `--test_filter` selects tests by their exact
+  names, see its [changelog](https://github.com/aignas/pytest-bazel/blob/main/CHANGELOG.md).
+* (toolchains) The `python` extension's result is the same on every host; a
+  missing host runtime now fails only when its `_host` interpreter is used.
+  ([#4597](https://github.com/bazel-contrib/rules_python/issues/4597))
+* (toolchains) The exec tools toolchain declarations no longer use `select()`
+  in `target_settings`, so Bazel versions with bazelbuild/bazel#31301 analyze
+  them once instead of once per configuration
+  ([#4683](https://github.com/bazel-contrib/rules_python/issues/4683)).
+* (workspace) **BREAKING** `rules_python` now requires `package_metadata` 0.0.13
+  or newer. WORKSPACE users who define `@package_metadata` themselves (e.g. via
+  another dependency) must update it, e.g. with an `http_archive` of
+  `package_metadata-0.0.13` (`strip_prefix = "package_metadata-0.0.13/metadata"`).
+  ([#4276](https://github.com/bazel-contrib/rules_python/pull/4276))
+* (zipapp) {obj}`py_zipapp_binary` stores runfiles symlinks to packed files as
+  symlinks, not copies (`extractall` writes link targets).
+
+{#v2-6-0-fixed}
+### Fixed
+* Fixed loading of the root `@rules_python//` package when `rules_python` is
+  used as an external repository that includes the `gazelle` directory, e.g.
+  via `git_override` or `local_path_override`. Previously, the internal
+  `//:gazelle_downloader_configs` target used labels that crossed into the
+  `//gazelle` package and failed loading of every target in the root package.
+* Fixed using `main_module` with `pyc_collection = "include_pyc"`
+  in executables.
+* (binaries/tests) Stamped binaries no longer run a build data action on every
+  build. Rules that read the workspace status from
+  {obj}`PyExecutableInfo.build_data_file` need to adapt and read it from the
+  runfiles instead
+  ([#4615](https://github.com/bazel-contrib/rules_python/pull/4615)).
+* (binaries/tests) Warnings printed by `py_binary` and `py_test` now show file
+  paths relative to the working directory at launch instead of absolute paths,
+  which keeps the output deterministic, e.g. under remote execution
+  ([#4441](https://github.com/bazel-contrib/rules_python/pull/4441)).
+* (bootstrap) Fixed {flag}`--bootstrap_impl` resetting to `system_python` for
+  tools built in the exec configuration under Bazel 10
+  ([#4477](https://github.com/bazel-contrib/rules_python/pull/4477)).
+* (cc) {obj}`py_extension` on Windows now links one CPython import library: the
+  stable ABI one (`python3.lib`) for limited API modules, else the versioned one.
+  Before, it passed both to the linker as a single argument
+  ([#4426](https://github.com/bazel-contrib/rules_python/issues/4426)).
+* (py_wheel) {obj}`py_wheel` now writes a space before the `;` marker separator
+  after a direct URL in `Requires-Dist`, so wheels with URL requirements that
+  have environment markers or extras get valid PEP 508 metadata
+  ([#4158](https://github.com/bazel-contrib/rules_python/issues/4158)).
+* (pypi) Building wheels from sdists no longer fails when the host sets
+  `PIP_REQUIRE_VIRTUALENV`
+  ([#3138](https://github.com/bazel-contrib/rules_python/issues/3138)).
+* (pypi) Clarified the error for conflicting lock file entries on the same
+  platforms, including uv `conflicts`; tracked in
+  [#4644](https://github.com/bazel-contrib/rules_python/issues/4644)
+  ([#4639](https://github.com/bazel-contrib/rules_python/pull/4639)).
+* (pypi) Environment markers now use the `platform_machine` that Python reports
+  on each OS, e.g. `AMD64` on Windows, also in WORKSPACE {obj}`pip_parse`
+  ([#4637](https://github.com/bazel-contrib/rules_python/pull/4637)).
+* (pypi) Exact platform values in {attr}`pip.parse.requirements_by_platform`,
+  like `linux_x86_64`, now match for pre-release Python versions
+  ([#4621](https://github.com/bazel-contrib/rules_python/pull/4621)).
+* (pypi) Fixed toolchain `python_full_version` and `implementation_version`
+  environment marker formatting for omitted micro versions and pre-releases
+  ([#4638](https://github.com/bazel-contrib/rules_python/pull/4638)).
+* (pypi) Hosts without a native `zip` binary can now patch wheels.
+* (pypi) Include platform-specific packages in the unified
+  `@pypi` hub so that their aliases resolve on supported target
+  platforms. ([#4171](https://github.com/bazel-contrib/rules_python/issues/4171))
+* (pypi) Lockfile facts now store files for locked hashes and packages missing
+  from each index, so re-evaluation makes no index calls
+  ([#4581](https://github.com/bazel-contrib/rules_python/issues/4581)).
+* (pypi) On Windows, wheel scripts and `RECORD` files are now rewritten with
+  Python instead of PowerShell, which fails under PowerShell's ConstrainedLanguage
+  mode ([#4702](https://github.com/bazel-contrib/rules_python/pull/4702)).
+* (pypi) Only include `uv.lock` packages in `all_requirements`,
+  `all_whl_requirements`, and `all_data_requirements` when they resolve across
+  all configured target platforms in {obj}`pip.parse`.
+* (pypi) Preserve bytecode package initializers explicitly included as
+  `__init__.pyc` in wheel data
+  ([#2178](https://github.com/bazel-contrib/rules_python/issues/2178)).
+* (pypi) Self-referential package extras are now resolved for multi-word names
+  and evaluated per platform when they include environment markers
+  ([#4620](https://github.com/bazel-contrib/rules_python/pull/4620)).
+* (pypi) Slash-only {obj}`pip.default.index_url` values, e.g. `"/"`, are now an
+  error instead of silently disabling the SimpleAPI. To not use the SimpleAPI for
+  all of the packages of a {obj}`pip.parse` call, set
+  {attr}`pip.parse.simpleapi_skip` to `["*"]`
+  ([#4573](https://github.com/bazel-contrib/rules_python/pull/4573)).
+* (pypi) Wheel entry points are now found on case-sensitive filesystems when the
+  `METADATA` name's case differs from its `.dist-info` directory
+  ([#4602](https://github.com/bazel-contrib/rules_python/issues/4602)).
+* (pypi) `pip_parse` now generates packages on Windows ARM64 hosts instead of an
+  empty hub repository
+  ([#3913](https://github.com/bazel-contrib/rules_python/issues/3913)).
+* (pypi) {attr}`pip.parse.uv_lock` no longer fails on packages with a direct URL
+  source distribution; files of `path` sources are ignored with a warning
+  ([#4636](https://github.com/bazel-contrib/rules_python/pull/4636)).
+* (pypi) {obj}`compile_pip_requirements` no longer writes absolute runfiles paths
+  into the lock file annotations on Windows when used from another repository.
+* (pypi) {obj}`pip.parse` with an `X.Y` {attr}`pip.parse.python_version` now
+  uses the newest pinned `X.Y.Z` toolchain on the host instead of being
+  ignored ([#4694](https://github.com/bazel-contrib/rules_python/pull/4694)).
+* (rules) Bzlmod builds no longer warn about the deprecated
+  `@rules_cc//cc/common`; the minimum `rules_cc` is now 0.2.28
+  ([#4593](https://github.com/bazel-contrib/rules_python/issues/4593)).
+* (rules) The label values of label flags in `config_settings`, such as
+  {flag}`--debugger`, are now resolved relative to the package of the caller,
+  like label attributes, instead of relative to `rules_python`.
+* (rules) {obj}`py_binary` and {obj}`py_test` no longer declare an unused C++
+  toolchain dependency.
+* (toolchains) Fetching a macOS python-build-standalone runtime from release
+  `20251209` or later no longer runs `install_name_tool`, because these releases
+  already set the `libpython*.dylib` id to `@rpath/<dylib>`. For older releases,
+  if `install_name_tool` is not on `PATH`, the id is left unchanged and a warning
+  is logged instead of failing the fetch
+  ([#4527](https://github.com/bazel-contrib/rules_python/issues/4527)).
+* (toolchains) Preserve interpreter symlinks in the Bazel runfiles of Python
+  binaries and tests that use a custom runtime
+  ([#3564](https://github.com/bazel-contrib/rules_python/issues/3564)).
+* (toolchains) Runtime manifests added with
+  {obj}`python.override.add_runtime_manifest_urls` or
+  {obj}`python.override.add_runtime_manifest_files` now prefer non-debug
+  python-build-standalone builds over debug (`Py_DEBUG`) builds
+  ([#4442](https://github.com/bazel-contrib/rules_python/issues/4442)).
+* (toolchains) `RULES_PYTHON_REPO_TOOLCHAIN_<VERSION>_<OS>_<ARCH>` now selects the host
+  interpreter under bzlmod when more than one runtime matches the host
+  ([#4617](https://github.com/bazel-contrib/rules_python/pull/4617)).
+* (toolchains) {obj}`python.single_version_override` without `urls` no longer
+  resets the `strip_prefix` of the existing archives, which broke the
+  freethreaded toolchains that use the `full` archives.
+* (uv) The `.update` target of {obj}`lock` now refuses arguments and prints the
+  equivalent `.run` command, which passes them to `uv`. It used to accept and drop
+  them, so `--upgrade-package` reported success without upgrading anything.
+* (uv) Toolchain downloads without `auth_patterns` no longer fail on newer Bazel
+  versions ([#4690](https://github.com/bazel-contrib/rules_python/issues/4690)).
+* (venvs) Match `.dist-info` only at a package's import root so vendored metadata
+  no longer drops real distributions
+  ([#4673](https://github.com/bazel-contrib/rules_python/issues/4673)).
+* (zipapp) `--build_python_zip` now keeps symlinks in the runfiles as symlinks,
+  so it no longer fails when a `py_binary` has another `py_binary` in its
+  runfiles.
+
+{#v2-6-0-added}
+### Added
+* (coverage) Added the {flag}`--coverage` flag to use the `coverage` package
+  locked in the requirements, e.g. `@pypi//coverage`, without configuring the
+  Python toolchains. It can be a `py_library` that bundles plugins and
+  `.coveragerc` files, which are merged, and it can be set per target via
+  `config_settings`
+  ([#3902](https://github.com/bazel-contrib/rules_python/issues/3902)).
+* (gazelle) Resolve literal `pytest_plugins` declarations into Python target
+  dependencies, including reusable plugins' prerequisite declarations. Set
+  `# gazelle:python_resolve_pytest_plugins false` to turn this off.
+* (pypi) Added {obj}`pip.configure` to limit the packages that a hub exposes to
+  the ones listed in the dependency groups of a `pyproject.toml` file
+  ([#3413](https://github.com/bazel-contrib/rules_python/issues/3413)).
+* (pypi) The default `_freethreaded` {obj}`pip.default` platforms now select the
+  `abi3t` wheels that use the stable ABI for the free-threaded builds as specified
+  in [PEP 803](https://peps.python.org/pep-0803/). The version-specific `cp3xt`
+  wheels are still preferred over `abi3t` wheels.
+* (pypi) The default {obj}`pip.default` platforms now cover all of the platforms
+  of the hermetic Python toolchains: `linux_armv7`, `linux_i386`, `linux_ppc`,
+  `linux_riscv64`, `linux_s390x`, `linux_x86_64_musl`, `osx_arm64e` and
+  `windows_x86_32`, together with their `_freethreaded` variants. The glibc Linux
+  platforms now also match on the {flag}`--py_linux_libc` flag.
+* (pypi) {attr}`pip.parse.target_platforms` accepts `"*"` to evaluate the
+  requirements for all built-in default platforms and any custom platforms
+  configured with {obj}`pip.default`.
+* (pypi) {obj}`pip_parse` and {obj}`multi_pip_parse` now support `uv.lock` files
+  via the {attr}`pip_parse.uv_lock` attribute, so `WORKSPACE` users can consume
+  the `uv.lock` files generated by {obj}`lock`.
+* (rules) Custom rules can now provide directory-backed (`TreeArtifact`) virtual
+  environment symlink entries that merge with overlapping packages.
+* (toolchains) python-build-standalone debug (`Py_DEBUG`) runtimes registered
+  with {obj}`python.single_version_platform_override` now provide their headers
+  and `libpython` on Linux and macOS, and report the `d` ABI flag
+  ([#4471](https://github.com/bazel-contrib/rules_python/issues/4471)).
+
+
 {#v2-5-2}
 ## [2.5.2] - 2026-12-01
 
@@ -305,7 +512,7 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 
 {#v2-4-0-changed}
 ### Changed
-* (bootstrap) {obj}`sys.path` adds the Python runtime in runfiles instead
+* (bootstrap) {py:data}`sys.path` adds the Python runtime in runfiles instead
   of the underlying Bazel repository cache directory
   ([#4104](https://github.com/bazel-contrib/rules_python/pull/4104)).
 * (gazelle) Deprecate the `requirements` argument of `gazelle_python_manifest`
@@ -342,15 +549,17 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 * (pypi) Fixed wheel RECORD file generation on Windows so that rewritten shebang
   scripts correctly include the `.bat` extension
   ([#4114](https://github.com/bazel-contrib/rules_python/pull/4114)).
-* (pypi) Fixed {obj}`RECORD` file paths for extracted `.data` directory contents
-  so that {obj}`importlib.metadata.files()` correctly locates installed
+* (pypi) Fixed `RECORD` file paths for extracted `.data` directory contents
+  so that {py:func}`importlib.metadata.files()` correctly locates installed
   distribution files ([#4025](https://github.com/bazel-contrib/rules_python/pull/4025)).
 * (pypi) Venv mode now works on NixOS and no longer requires coreutils to process
   wheel scripts and RECORD files
   ([#4125](https://github.com/bazel-contrib/rules_python/pull/4125)).
 * (rules) Fixed loading Python extension modules from paths longer than `MAX_PATH` on Windows.
-* (runfiles) Updated {obj}`runfiles.Path` method signatures for Python 3.14
-  typeshed compatibility and fixed {obj}`runfiles.Path.match` on Python 3.12+.
+* (runfiles) Updated {py:class}`runfiles.Path <bazel_runfiles.runfiles.Path>`
+  method signatures for Python 3.14 typeshed compatibility and fixed
+  {py:meth}`runfiles.Path.match <bazel_runfiles.runfiles.Path.match>` on
+  Python 3.12+.
   ([#4023](https://github.com/bazel-contrib/rules_python/issues/4023))
 * (stamping) The build data spawn action is now skipped when `--stamp=false` and,
   instead the metadata file is written at analysis time via `ctx.actions.write()`.
@@ -371,8 +580,9 @@ changelog](https://rules-python.readthedocs.io/en/latest/changelog.html).
 * (pypi) `py.typed` files from wheels are now included in the `pyi_srcs` of the
   wheel's `py_library`, alongside `.pyi` files. The `py.typed` file of
   `//python/runfiles` is now included in its `pyi_srcs` as well.
-* (runfiles) Added {obj}`Runfiles.CreateOrRaise` to return a `Runfiles` instance
-  or raise an error if runfiles cannot be found.
+* (runfiles) Added {py:meth}`Runfiles.CreateOrRaise
+  <bazel_runfiles.runfiles.Runfiles.CreateOrRaise>` to return a `Runfiles`
+  instance or raise an error if runfiles cannot be found.
 * (uv) Added {obj}`directory` attribute to {obj}`lock` to support running `uv`
   commands within subdirectories when generating lock files. Defaults to the
   package directory, set it to `None` or `""` to set it to the root of the repo
@@ -558,7 +768,7 @@ longer share the same venv output directory.
 * Added {bzl:obj}`features.loadable_symbols` to allow detecting public symbols
 exported by bzl files.
 * Exposed {bzl:obj}`VenvSymlinkEntry` and {bzl:obj}`VenvSymlinkKind` in
-{bzl:target}`//python:py_info.bzl`.
+{bzl:obj}`//python:py_info.bzl`.
 * (pypi) Added `@pypi` repo: a unified hub of `pip.parse` hubs.
 * (pypi) Added a `dep` tag class to the `pip` bzlmod extension. This allows
   modules to declare abstract PyPI dependencies, ensuring target structures
@@ -648,13 +858,14 @@ and [#1975](https://github.com/bazel-contrib/rules_python/issues/1975).
 * (toolchains) Support dynamically fetching and registering Python runtimes
   from a python-build-standalone manifest file using
   `python.override(add_runtime_manifest_urls = ..., runtime_manifest_sha = ...)`.
-* (toolchain) Added {obj}`python.override.toolchain_target_settings` to allow
+* (toolchain) Added {obj}`python.override.add_target_settings` to allow
   adding `config_setting` labels to all registered toolchains.
 * (windows) Full venv support for Windows is available. Set
   {obj}`--venvs_site_packages=yes` to enable.
-* (test/binaries) When {obj}`--venv_site_packages=yes` is enabled,
+* (test/binaries) When {flag}`--venvs_site_packages=yes` is enabled,
   wheel `data`, `bin`, and `include` files are populated into the venv.
-* (runfiles) Added a pathlib-compatible API: {obj}`Runfiles.root()`
+* (runfiles) Added a pathlib-compatible API:
+  {py:meth}`Runfiles.root() <bazel_runfiles.runfiles.Runfiles.root>`
   Fixes [#3296](https://github.com/bazel-contrib/rules_python/issues/3296).
 * (gazelle) Support alias_kind directive.
   Fixes [#3183](https://github.com/bazel-contrib/rules_python/issues/3183).
@@ -807,7 +1018,7 @@ Other changes:
 * (wheel) Specifying a path ending in `/` as a destination in `data_files`
   will now install file(s) to a folder, preserving their basename.
 * Various attributes and fields added to support venvs on Windows:
-  * {obj}`py_runtime.venv_bin_files` and {obj}`PyRuntime.venv_binfiles`
+  * {obj}`py_runtime.venv_bin_files` and {obj}`PyRuntimeInfo.venv_bin_files`
     field added to specify additional Python runtime files Windows needs for
     venvs.
   * {obj}`PyExecutableInfo.venv_interpreter_runfiles`, and
@@ -1122,7 +1333,8 @@ Other changes:
   add a comment to
   [#2949](https://github.com/bazel-contrib/rules_python/issues/2949) if you run into any
   problems.
-  With this release we are deprecating {obj}`pip.parse.experimental_target_platforms` and
+  With this release we are deprecating
+  `pip.parse.experimental_target_platforms` and
   `pip_repository.experimental_target_platforms`. For users using `WORKSPACE` and
   vendoring the `requirements.bzl` file, please re-vendor so that downstream is unaffected
   when the APIs get removed. If you need to customize the way the dependencies get

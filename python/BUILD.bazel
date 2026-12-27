@@ -31,6 +31,7 @@ that @rules_python//python is only concerned with the core rules.
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 load("//python/private:python_toolchain_type.bzl", "python_toolchain_type")
+load("//python/private:python_version_flag.bzl", "python_version_flag")
 load(":current_py_toolchain.bzl", "current_py_toolchain")
 
 package(default_visibility = ["//visibility:public"])
@@ -70,15 +71,15 @@ exports_files([
     "python.bzl",  # Deprecated, please use defs.bzl
 ])
 
-# This target can be used to inspect the current Python major version. To use,
-# put it in the `flag_values` attribute of a `config_setting` and test it
-# against the values "PY2" or "PY3". It will always match one or the other.
+# Legacy read-only flag for the Python major version. Because rules_python no
+# longer supports Python 2, this target always reports "PY3" (including on
+# Bazel 7.x-8.x, regardless of `--python_version` or
+# `--incompatible_py3_is_default`), so `:PY3` always matches and `:PY2` never
+# matches.
 #
-# If you do not need to test any other flags in combination with the Python
-# version, then as a convenience you may use the predefined `config_setting`s
-# `@rules_python//python:PY2` and `@rules_python//python:PY3`.
-#
-# Example usage:
+# To use it, put it in the `flag_values` attribute of a `config_setting`, or use
+# the predefined `config_setting`s `@rules_python//python:PY2` and
+# `@rules_python//python:PY3`:
 #
 #     config_setting(
 #         name = "py3_on_arm",
@@ -86,32 +87,22 @@ exports_files([
 #         flag_values = {"@rules_python//python:python_version": "PY3"},
 #     )
 #
-#     my_target(
-#         ...
-#         some_attr = select({
-#             ":py3_on_arm": ...,
-#             ...
-#         }),
-#         ...
-#     )
-#
-# Caution: Do not `select()` on the built-in command-line flags `--force_python`
-# or `--python_version`, as they do not always reflect the true Python version
-# of the current target. `select()`-ing on them can lead to action conflicts and
-# will be disallowed.
-alias(
+# Defined directly rather than aliasing `@bazel_tools//tools/python` so Bazel
+# can drop these targets without adding a dependency back on `@rules_python`.
+python_version_flag(
     name = "python_version",
-    actual = "@bazel_tools//tools/python:python_version",
 )
 
-alias(
+# These `config_setting`s intentionally omit the `is_` prefix to preserve their
+# legacy public target names for compatibility.
+config_setting(
     name = "PY2",
-    actual = "@bazel_tools//tools/python:PY2",
+    flag_values = {":python_version": "PY2"},
 )
 
-alias(
+config_setting(
     name = "PY3",
-    actual = "@bazel_tools//tools/python:PY3",
+    flag_values = {":python_version": "PY3"},
 )
 
 # The toolchain type for Python rules. Provides a Python 2 and/or Python 3

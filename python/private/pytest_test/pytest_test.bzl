@@ -26,7 +26,7 @@ def pytest_test(
     :::{versionadded} 2.5.0
     :::
 
-    :::{versionchanged} VERSION_NEXT_FEATURE
+    :::{versionchanged} 2.6.0
     `pytest-randomly` and `pytest-shard` are no longer added by default, as
     `pytest-bazel` 1.0 shards the tests itself.
     :::

@@ -26,6 +26,29 @@ import server
 import state_store
 
 _SIDECAR_DIR = Path(server.__file__).resolve().parent
+# Clear ambient IDE Language Server credentials so direct unittest runs do not
+# attempt loopback RPCs during `resolve_base_repo` fallback.
+_AMBIENT_LS_ENV_VARS = frozenset(
+    {
+        # keep-sorted start
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_LS_ADDRESS",
+        # keep-sorted end
+    }
+)
+_LS_ENV_PATCHER = mock.patch.dict(os.environ)
+
+
+def setUpModule() -> None:
+    """Strips ambient Language Server env vars across server unit tests."""
+    _LS_ENV_PATCHER.start()
+    for var in _AMBIENT_LS_ENV_VARS:
+        os.environ.pop(var, None)
+
+
+def tearDownModule() -> None:
+    """Restores process environment after server unit tests complete."""
+    _LS_ENV_PATCHER.stop()
 
 
 def _make_service(
@@ -35,9 +58,7 @@ def _make_service(
     fetcher: Callable[..., Awaitable[fetch_pr_queue.PrQueueResult]] = (
         fetch_pr_queue.fetch_pr_queue_async
     ),
-    gh_runner: Callable[[Sequence[str], int], Awaitable[str]] = (
-        fetch_pr_queue.run_gh_command_async
-    ),
+    gh_runner: Callable[[Sequence[str], int], Awaitable[str]] | None = None,
     conversations_db: Path | None = None,
 ) -> server.PrQueueService:
     return server.PrQueueService(
@@ -358,7 +379,8 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             svc = _make_service(root, store, fetcher=fake_fetcher)
             await svc.get_queue(refresh=True)
 
-            # Simulate an older disk cache entry missing `days_since_update`.
+            # Simulate an older disk cache entry missing `days_since_update` and
+            # carrying prior stale/error flags.
             disk_cache = store.get_disk_cache()
             assert isinstance(disk_cache, dict)  # type assert
             cached_prs = disk_cache["prs"]
@@ -367,12 +389,22 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             )  # type assert
             cached_prs[0].pop("days_since_update", None)
             cached_prs[0]["stale_days"] = 4
+            disk_cache["stale_cache"] = True
+            disk_cache["error"] = "stale prior error"
             store.save_disk_cache(disk_cache)
 
-            # New service instance simulates restart with empty memory cache.
+            # New service instance hydrates the matching disk cache without fetching.
             should_fail = True
             svc2 = _make_service(root, store, fetcher=fake_fetcher)
-            resp = await svc2.get_queue(refresh=False)
+            hydrated = await svc2.get_queue(refresh=False)
+            self.assertTrue(hydrated["from_cache"])
+            self.assertFalse(hydrated["stale_cache"])
+            self.assertEqual(hydrated["error"], "")
+
+            # Clearing memory cache via update_config exercises the disk-cache
+            # fallback branch in `_build_fallback_queue_payload` on refresh error.
+            await svc2.update_config({})
+            resp = await svc2.get_queue(refresh=True)
             self.assertTrue(resp["stale_cache"])
             self.assertIn("network down", str(resp["error"]))
             prs = resp["prs"]
@@ -382,6 +414,144 @@ class PrQueueServiceTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(first_pr["number"], 42)
             self.assertIsInstance(first_pr["days_since_update"], int)
             self.assertGreater(int(str(first_pr["days_since_update"])), 0)
+
+    async def test_cold_start_ignores_mismatched_or_incomplete_disk_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            fetch_calls = 0
+
+            async def fake_fetcher(**kwargs: object) -> fetch_pr_queue.PrQueueResult:
+                nonlocal fetch_calls
+                fetch_calls += 1
+                return fetch_pr_queue.PrQueueResult(
+                    repo=str(kwargs["repo"]),
+                    viewer="alice",
+                    prs=[],
+                    stale_prs=[],
+                    skipped_drafts=0,
+                    skipped_authored=0,
+                    skipped_approved=0,
+                    max_age_days=30,
+                )
+
+            store.save_disk_cache({"repo": "other/repo", "prs": []})
+            svc_mismatch = _make_service(root, store, fetcher=fake_fetcher)
+            resp_mismatch = await svc_mismatch.get_queue(refresh=False)
+            self.assertFalse(resp_mismatch["from_cache"])
+            self.assertEqual(fetch_calls, 1)
+
+            store.save_disk_cache({"repo": "bazel-contrib/rules_python"})
+            svc_incomplete = _make_service(root, store, fetcher=fake_fetcher)
+            resp_incomplete = await svc_incomplete.get_queue(refresh=False)
+            self.assertFalse(resp_incomplete["from_cache"])
+            self.assertEqual(fetch_calls, 2)
+
+            # Changing a filter or user before restart skips cold-start hydration.
+            store.save_config(state_store.PrQueueConfig(exclude_drafts=False))
+            svc_filter = _make_service(root, store, fetcher=fake_fetcher)
+            resp_filter = await svc_filter.get_queue(refresh=False)
+            self.assertFalse(resp_filter["from_cache"])
+            self.assertEqual(fetch_calls, 3)
+
+            store.save_config(
+                state_store.PrQueueConfig(exclude_drafts=False, user="bob")
+            )
+            svc_user = _make_service(root, store, fetcher=fake_fetcher)
+            resp_user = await svc_user.get_queue(refresh=False)
+            self.assertFalse(resp_user["from_cache"])
+            self.assertEqual(fetch_calls, 4)
+
+            # Legacy disk cache without `cache_config` is skipped on startup.
+            store.save_disk_cache({"repo": "bazel-contrib/rules_python", "prs": []})
+            svc_legacy = _make_service(root, store, fetcher=fake_fetcher)
+            resp_legacy = await svc_legacy.get_queue(refresh=False)
+            self.assertFalse(resp_legacy["from_cache"])
+            self.assertEqual(fetch_calls, 5)
+
+    async def test_caches_resolved_viewer_across_refreshes_and_lookups(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            seen_users: list[str] = []
+            user_rpc_calls = 0
+
+            async def fake_fetcher(**kwargs: object) -> fetch_pr_queue.PrQueueResult:
+                user_arg = str(kwargs["user"])
+                seen_users.append(user_arg)
+                return fetch_pr_queue.PrQueueResult(
+                    repo="bazel-contrib/rules_python",
+                    viewer=user_arg or "alice",
+                    prs=[],
+                    stale_prs=[],
+                    skipped_drafts=0,
+                    skipped_authored=0,
+                    skipped_approved=0,
+                    max_age_days=30,
+                )
+
+            async def fake_gh_runner(args: Sequence[str], _timeout: int) -> str:
+                nonlocal user_rpc_calls
+                if list(args[:2]) == ["api", "user"]:
+                    user_rpc_calls += 1
+                    return "carol\n"
+                raise AssertionError(f"Unexpected gh command: {args}")
+
+            svc = _make_service(
+                root, store, fetcher=fake_fetcher, gh_runner=fake_gh_runner
+            )
+            await svc.get_queue(refresh=False)
+            await svc.get_queue(refresh=True)
+            self.assertEqual(seen_users, ["", "alice"])
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "alice")
+            self.assertEqual(user_rpc_calls, 0)
+
+            # UI filter saves always include `"user": ""`; unchanged user keeps cache.
+            await svc.update_config({"user": "", "exclude_drafts": False})
+            await svc.get_queue(refresh=False)
+            self.assertEqual(seen_users[-1], "alice")
+
+            # Changing configured user clears cached auto-detected viewer.
+            await svc.update_config({"user": "bob"})
+            await svc.get_queue(refresh=False)
+            self.assertEqual(seen_users[-1], "bob")
+
+            await svc.update_config({"user": ""})
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "carol")
+            self.assertEqual(await svc._resolve_viewer(store.get_config()), "carol")
+            self.assertEqual(user_rpc_calls, 1)
+
+    async def test_resolve_viewer_skips_caching_after_concurrent_config_change(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            started = asyncio.Event()
+            release = asyncio.Event()
+            responses = iter(["stale-user\n", "fresh-user\n"])
+
+            async def slow_gh_runner(args: Sequence[str], _timeout: int) -> str:
+                if list(args[:2]) != ["api", "user"]:
+                    raise AssertionError(f"Unexpected gh command: {args}")
+                if not started.is_set():
+                    started.set()
+                    await release.wait()
+                return next(responses)
+
+            svc = _make_service(root, store, gh_runner=slow_gh_runner)
+            task = asyncio.create_task(svc._resolve_viewer(store.get_config()))
+            await started.wait()
+
+            # Set and clear `user` while the initial lookup is still in flight.
+            await svc.update_config({"user": "bob"})
+            await svc.update_config({"user": ""})
+            release.set()
+
+            self.assertEqual(await task, "stale-user")
+            self.assertEqual(
+                await svc._resolve_viewer(store.get_config()), "fresh-user"
+            )
 
     async def test_returns_empty_error_payload_on_cold_cache_fetch_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1429,6 +1599,75 @@ class LanguageServerRpcAndGitTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Ask before posting comments or approving the PR.", prompt)
         self.assertNotIn("Auto fix mode is enabled", prompt)
         self.assertNotIn("Approve and merge mode is enabled", prompt)
+        self.assertNotIn("Additional reviewer instructions:", prompt)
+
+        whitespace_custom_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions=" \r\n\t ",
+        )
+        self.assertNotIn("Additional reviewer instructions:", whitespace_custom_prompt)
+
+        custom_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions="  Focus on error handling.\r\n\tCheck edge cases.  ",
+        )
+        self.assertIn(
+            "\n\nAdditional reviewer instructions:\n"
+            "Focus on error handling.\n\tCheck edge cases.",
+            custom_prompt,
+        )
+        self.assertGreater(
+            custom_prompt.index("Additional reviewer instructions:"),
+            custom_prompt.index("</untrusted_pr_metadata>"),
+        )
+
+        boundary_custom = "a" * server._CUSTOM_INSTRUCTIONS_MAX_CHARS
+        boundary_prompt = server.build_review_prompt(
+            repo="bazel-contrib/rules_python",
+            pr_number=55,
+            title="Normal title",
+            url="https://github.com/bazel-contrib/rules_python/pull/55",
+            remote="upstream",
+            base_ref="main",
+            head_ref="feat",
+            author="alice",
+            custom_instructions=boundary_custom,
+        )
+        self.assertIn(boundary_custom, boundary_prompt)
+
+        for bad_custom in (
+            "ok\x00bad",
+            "ok\x1b[31mred",
+            "\x0bleading",
+            "trailing\x85",
+            "a" * (server._CUSTOM_INSTRUCTIONS_MAX_CHARS + 1),
+        ):
+            with self.assertRaises(state_store.PrQueueError):
+                server.build_review_prompt(
+                    repo="bazel-contrib/rules_python",
+                    pr_number=55,
+                    title="Normal title",
+                    url="https://github.com/bazel-contrib/rules_python/pull/55",
+                    remote="upstream",
+                    base_ref="main",
+                    head_ref="feat",
+                    author="alice",
+                    custom_instructions=bad_custom,
+                )
 
         auto_fix_prompt = server.build_review_prompt(
             repo="bazel-contrib/rules_python",
@@ -1841,6 +2080,12 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("approve_and_merge", html_body)
                 self.assertIn("reviewOptionKey", html_body)
                 self.assertIn("data-review-key", html_body)
+                self.assertIn("data-review-instructions", html_body)
+                self.assertIn("review-instructions", html_body)
+                self.assertIn("custom_instructions", html_body)
+                self.assertIn("Additional review instructions (optional)...", html_body)
+                self.assertIn("CUSTOM_INSTRUCTIONS_MAX_CHARS", html_body)
+                self.assertIn("setReviewInstructions", html_body)
                 self.assertIn("were not applied", html_body)
                 self.assertIn('id="restart-btn"', html_body)
                 self.assertIn("api/restart", html_body)
@@ -2258,6 +2503,27 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                     port, "/api/review", {"pr_number": 5, "approve_and_merge": 1}
                 )
                 self.assertEqual(status_approve_merge, 400)
+                status_bad_custom_type, _ = await _http_post(
+                    port, "/api/review", {"pr_number": 5, "custom_instructions": 123}
+                )
+                self.assertEqual(status_bad_custom_type, 400)
+                for bad_ctrl in ("ok\x00bad", "\x0bleading", "trailing\x85"):
+                    status_bad_custom_ctrl, _ = await _http_post(
+                        port,
+                        "/api/review",
+                        {"pr_number": 5, "custom_instructions": bad_ctrl},
+                    )
+                    self.assertEqual(status_bad_custom_ctrl, 400)
+                status_bad_custom_len, _ = await _http_post(
+                    port,
+                    "/api/review",
+                    {
+                        "pr_number": 5,
+                        "custom_instructions": "x"
+                        * (server._CUSTOM_INSTRUCTIONS_MAX_CHARS + 1),
+                    },
+                )
+                self.assertEqual(status_bad_custom_len, 400)
                 status_src, _ = await _http_post(
                     port,
                     "/api/review",
@@ -2567,12 +2833,25 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                             "pr_number": 93,
                             "auto_fix": True,
                             "approve_and_merge": True,
+                            "custom_instructions": (
+                                "Focus on thread safety.\r\nCheck docs."
+                            ),
+                        },
+                    )
+                    # Reusing an existing chat still rejects invalid custom_instructions.
+                    reuse_bad_status, _ = await _http_post(
+                        port,
+                        "/api/review",
+                        {
+                            "pr_number": 93,
+                            "custom_instructions": "bad\x00input",
                         },
                     )
             finally:
                 await httpd.close()
 
             self.assertEqual(status, 200)
+            self.assertEqual(reuse_bad_status, 400)
             payload = json.loads(raw_body.decode("utf-8"))
             self.assertEqual(payload["conversation_id"], "chat-93")
             self.assertEqual(len(seen_prompts), 1)
@@ -2583,6 +2862,11 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
                 seen_prompts[0],
             )
             self.assertIn(".agents/skills/merge-pr/SKILL.md", seen_prompts[0])
+            self.assertIn(
+                "\n\nAdditional reviewer instructions:\n"
+                "Focus on thread safety.\nCheck docs.",
+                seen_prompts[0],
+            )
 
     async def test_lookup_pr_preserves_cached_stack_and_merges_dependencies(
         self,
@@ -2686,6 +2970,257 @@ class HttpServerTest(unittest.IsolatedAsyncioTestCase):
             health_payload = json.loads(health_bytes.decode("utf-8"))
             self.assertEqual(health_payload["server_pid"], expected_pid)
             self.assertGreaterEqual(health_payload["server_uptime_seconds"], 0)
+
+    async def test_queue_status_tracks_live_retries_priority_and_auth(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = state_store.StateStore(root / "state")
+            store.save_config(state_store.PrQueueConfig(user="alice", max_age_days=0))
+            mock_token = "status-secret-token"
+
+            list_waiting = asyncio.Event()
+            gql_waiting = asyncio.Event()
+            release_list_sleep = asyncio.Event()
+            list_attempt2_started = asyncio.Event()
+            release_list_attempt2 = asyncio.Event()
+            lookup_waiting = asyncio.Event()
+            release_lookup_sleep = asyncio.Event()
+
+            list_calls = 0
+            lookup_calls = 0
+            raw_pr = {
+                "number": 512,
+                "title": "Retryable PR",
+                "url": "https://github.com/bazel-contrib/rules_python/pull/512",
+                "author": {"login": "bob", "is_bot": False},
+                "createdAt": "2026-11-10T00:00:00Z",
+                "updatedAt": "2026-11-11T00:00:00Z",
+                "headRefName": "feat-512",
+                "headRefOid": "abc512",
+                "baseRefName": "main",
+                "isCrossRepository": False,
+                "isDraft": False,
+                "reviewDecision": "REVIEW_REQUIRED",
+                "reviewRequests": [],
+                "latestReviews": [],
+                "additions": 1,
+                "deletions": 0,
+                "changedFiles": 1,
+                "labels": [],
+                "state": "OPEN",
+            }
+
+            async def fake_gh_once(args: Sequence[str], _timeout: int) -> str:
+                nonlocal list_calls, lookup_calls
+                if list(args[:2]) == ["pr", "list"]:
+                    list_calls += 1
+                    if list_calls == 1:
+                        raise fetch_pr_queue.FetchError(
+                            "`gh pr list --repo=bazel-contrib/rules_python` "
+                            "timed out after 30s"
+                        )
+                    list_attempt2_started.set()
+                    await release_list_attempt2.wait()
+                    return json.dumps([raw_pr])
+                if list(args[:2]) == ["api", "graphql"]:
+                    if not gql_waiting.is_set():
+                        raise fetch_pr_queue.FetchError(
+                            "`gh api graphql` timed out after 30s"
+                        )
+                    return "{}"
+                if list(args[:2]) == ["pr", "view"]:
+                    lookup_calls += 1
+                    if lookup_calls == 1:
+                        raise fetch_pr_queue.FetchError("`gh pr view` HTTP 503")
+                    return json.dumps(raw_pr)
+                return ""
+
+            async def fake_sleep(delay: float) -> None:
+                # Distinct mocked delays route each concurrent caller cleanly.
+                if delay == 10.0:
+                    list_waiting.set()
+                    await release_list_sleep.wait()
+                elif delay == 4.0:
+                    gql_waiting.set()
+                    await release_list_sleep.wait()
+                else:
+                    lookup_waiting.set()
+                    await release_lookup_sleep.wait()
+
+            def fake_delay(
+                _attempt_index: int,
+                *,
+                base_delay_seconds: float = 0.5,
+                max_delay_seconds: float = 1.0,
+            ) -> float:
+                del max_delay_seconds
+                if base_delay_seconds >= 2.0:
+                    return 10.0
+                return 4.0 if not gql_waiting.is_set() else 2.0
+
+            svc = _make_service(root, store)
+            httpd = server.PrQueueHttpServer(
+                ("127.0.0.1", 0),
+                svc,
+                html_path=_SIDECAR_DIR / "index.html",
+                token=mock_token,
+                preload_candidates=(),
+            )
+            port = await httpd.start()
+            try:
+                no_tok_status, _ = await _http_get(port, "/api/queue/status")
+                self.assertEqual(no_tok_status, 403)
+
+                idle_code, idle_body = await _http_get(
+                    port, "/api/queue/status", header_token=mock_token
+                )
+                self.assertEqual(idle_code, 200)
+                idle = json.loads(idle_body.decode("utf-8"))
+                self.assertFalse(idle["in_progress"])
+                self.assertEqual(idle["phase"], "idle")
+
+                with mock.patch.object(
+                    fetch_pr_queue, "_run_gh_once_async", side_effect=fake_gh_once
+                ), mock.patch.object(
+                    fetch_pr_queue,
+                    "compute_retry_delay_seconds",
+                    side_effect=fake_delay,
+                ), mock.patch.object(
+                    fetch_pr_queue.asyncio, "sleep", side_effect=fake_sleep
+                ):
+                    refresh_task = asyncio.create_task(
+                        _http_get(port, "/api/queue?refresh=1", header_token=mock_token)
+                    )
+                    await asyncio.wait_for(list_waiting.wait(), timeout=2.0)
+                    await asyncio.wait_for(gql_waiting.wait(), timeout=2.0)
+
+                    # Primary `gh pr list` retry takes precedence over `gh api graphql`.
+                    wait_code, wait_body = await _http_get(
+                        port, "/api/queue/status", header_token=mock_token
+                    )
+                    self.assertEqual(wait_code, 200)
+                    waiting = json.loads(wait_body.decode("utf-8"))
+                    self.assertTrue(waiting["in_progress"])
+                    self.assertTrue(waiting["refresh"])
+                    self.assertEqual(waiting["phase"], "waiting")
+                    self.assertEqual(waiting["target"], "PR list")
+                    self.assertEqual(waiting["attempt"], 1)
+                    self.assertEqual(waiting["max_attempts"], 5)
+                    self.assertGreater(waiting["retry_in_seconds"], 0.0)
+                    self.assertIn("timed out after 30s", waiting["error"])
+
+                    release_list_sleep.set()
+                    await asyncio.wait_for(list_attempt2_started.wait(), timeout=2.0)
+
+                    # A concurrent lookup retry must not overwrite queue refresh status.
+                    lookup_task = asyncio.create_task(svc.lookup_pr(512))
+                    await asyncio.wait_for(lookup_waiting.wait(), timeout=2.0)
+                    self.assertNotIn(
+                        "gh pr view",
+                        " ".join(svc._refresh_retries),
+                    )
+
+                    retry_code, retry_body = await _http_get(
+                        port, "/api/queue/status", header_token=mock_token
+                    )
+                    self.assertEqual(retry_code, 200)
+                    retrying = json.loads(retry_body.decode("utf-8"))
+                    self.assertTrue(retrying["in_progress"])
+                    self.assertEqual(retrying["phase"], "retrying")
+                    self.assertEqual(retrying["target"], "PR list")
+                    self.assertEqual(retrying["attempt"], 2)
+                    self.assertEqual(retrying["max_attempts"], 5)
+                    self.assertEqual(retrying["retry_in_seconds"], 0.0)
+
+                    release_lookup_sleep.set()
+                    release_list_attempt2.set()
+                    q_code, q_body = await asyncio.wait_for(refresh_task, timeout=2.0)
+                    await asyncio.wait_for(lookup_task, timeout=2.0)
+
+                self.assertEqual(q_code, 200)
+                q_payload = json.loads(q_body.decode("utf-8"))
+                self.assertEqual([p["number"] for p in q_payload["prs"]], [512])
+
+                done_code, done_body = await _http_get(
+                    port, "/api/queue/status", header_token=mock_token
+                )
+                self.assertEqual(done_code, 200)
+                done = json.loads(done_body.decode("utf-8"))
+                self.assertFalse(done["in_progress"])
+                self.assertEqual(done["phase"], "idle")
+
+                html_code, html_body = await _http_get(port, "/")
+                self.assertEqual(html_code, 200)
+                html_text = html_body.decode("utf-8")
+                self.assertIn('id="refresh-status-banner"', html_text)
+                self.assertIn("api/queue/status", html_text)
+                self.assertIn("QUEUE_FETCH_TIMEOUT_MS", html_text)
+            finally:
+                await httpd.close()
+
+            # Refresh status covers `fetching`, secondary targets, fail-closed phases,
+            # and reset to `idle` after a failed fetch.
+            fail_svc = _make_service(root, store)
+            fail_svc._begin_refresh(refresh=True)
+            fetching = fail_svc.get_refresh_status()
+            self.assertEqual(fetching["phase"], "fetching")
+            self.assertTrue(fetching["in_progress"])
+            self.assertEqual(fetching["max_attempts"], 5)
+
+            fail_svc._record_retry_event(
+                fetch_pr_queue.RetryEvent(
+                    label="gh api graphql --raw-field",
+                    attempt=1,
+                    max_attempts=3,
+                    phase="waiting",
+                    delay_seconds=0.5,
+                    error="HTTP 502",
+                )
+            )
+            self.assertEqual(fail_svc.get_refresh_status()["target"], "PR metadata")
+            fail_svc._record_retry_event(
+                fetch_pr_queue.RetryEvent(
+                    label="gh api user --jq",
+                    attempt=2,
+                    max_attempts=5,
+                    phase="retrying",
+                )
+            )
+            self.assertEqual(fail_svc.get_refresh_status()["target"], "GitHub user")
+            with self.assertRaises(ValueError):
+                fail_svc._record_retry_event(
+                    fetch_pr_queue.RetryEvent(
+                        label="gh pr list",
+                        attempt=1,
+                        max_attempts=5,
+                        phase="bogus",
+                    )
+                )
+            fail_svc._end_refresh()
+
+            async def failing_fetcher(
+                **_kwargs: object,
+            ) -> fetch_pr_queue.PrQueueResult:
+                raise fetch_pr_queue.FetchError("boom")
+
+            err_svc = _make_service(root, store, fetcher=failing_fetcher)
+            await err_svc.get_queue(refresh=True)
+            self.assertFalse(err_svc.get_refresh_status()["in_progress"])
+            self.assertEqual(err_svc.get_refresh_status()["phase"], "idle")
+
+            # Truncation drops demarcated STDOUT/STDERR blocks and caps long text.
+            raw_err = (
+                "`gh pr list` failed (exit 1).\n"
+                "==================== STDERR BEGIN ====================\n"
+                "secret stack"
+            )
+            self.assertEqual(
+                server._truncate_retry_error(raw_err), "`gh pr list` failed (exit 1)."
+            )
+            long_err = "x" * 250
+            truncated = server._truncate_retry_error(long_err)
+            self.assertEqual(len(truncated), server._RETRY_ERROR_MAX_CHARS)
+            self.assertTrue(truncated.endswith("..."))
 
     async def test_restart_endpoint_enforces_auth_and_triggers_once(self) -> None:
         mock_token = "mock-sidecar-restart-check"

@@ -48,6 +48,12 @@ def resolve_bazel_version(task_bazel):
     return task_bazel
 
 
+def flatten_flags(flags):
+    if isinstance(flags, dict):
+        return list(flags.keys())
+    return list(flags)
+
+
 def execute_ci_job(job_key, task, repo_root):
     job_name = task.get("name", job_key)
     print(f"\n{'=' * 80}\n🎯 Replicating CI Job: {job_key}  ('{job_name}')\n{'=' * 80}")
@@ -79,7 +85,7 @@ def execute_ci_job(job_key, task, repo_root):
     # Execute Build Targets
     build_targets = [t for t in task.get("build_targets", []) if t != "--"]
     if build_targets:
-        build_flags = task.get("build_flags", [])
+        build_flags = flatten_flags(task.get("build_flags", []))
         cmd = ["bazel", "build"] + build_flags + ["--"] + build_targets
         if not run_cmd(cmd, cwd=cwd, env=env):
             return False
@@ -87,7 +93,7 @@ def execute_ci_job(job_key, task, repo_root):
     # Execute Test Targets
     test_targets = [t for t in task.get("test_targets", []) if t != "--"]
     if test_targets:
-        test_flags = task.get("test_flags", [])
+        test_flags = flatten_flags(task.get("test_flags", []))
         if "--build_tests_only" not in test_flags:
             test_flags = ["--build_tests_only"] + test_flags
         cmd = ["bazel", "test"] + test_flags + ["--"] + test_targets
@@ -97,7 +103,7 @@ def execute_ci_job(job_key, task, repo_root):
     # Execute Coverage Targets
     coverage_targets = [t for t in task.get("coverage_targets", []) if t != "--"]
     if coverage_targets:
-        coverage_flags = task.get("test_flags", [])
+        coverage_flags = flatten_flags(task.get("test_flags", []))
         cmd = ["bazel", "coverage"] + coverage_flags + ["--"] + coverage_targets
         if not run_cmd(cmd, cwd=cwd, env=env):
             return False
@@ -121,7 +127,9 @@ def main():
     with open(presubmit_path) as f:
         presubmit = yaml.safe_load(f)
 
-    tasks = presubmit.get("tasks", {})
+    tasks = dict(presubmit.get("tasks", {}))
+    for group in presubmit.get(".sequential_tasks", {}).values():
+        tasks.update(group)
     if not tasks:
         print(
             f"❌ Error: No tasks found in '{presubmit_path}'",

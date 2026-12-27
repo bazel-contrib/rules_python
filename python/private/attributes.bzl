@@ -455,7 +455,7 @@ more information about risks and considerations.
 :::{versionadded} 1.7.0
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 The label values of settings are resolved relative to the package of the
 caller.
 :::
@@ -532,7 +532,7 @@ be avoided if possible.
 Stamping of build data output is always disabled for the exec config.
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 Changes to stable workspace status keys invalidate the runfiles of stamped
 binaries.
 :::

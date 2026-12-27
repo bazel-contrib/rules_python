@@ -534,6 +534,8 @@ class _BzlCurrentFile(sphinx_docutils.SphinxDirective):
         if basename in ("BUILD.bazel", "BUILD"):
             # Allow xref //foo
             extra_alt_names.append(package_label)
+            # Allow xref @repo//foo
+            extra_alt_names.append(repo + package_label)
             basename = os.path.basename(package_label)
             # Handle //:BUILD.bazel
             if not basename:

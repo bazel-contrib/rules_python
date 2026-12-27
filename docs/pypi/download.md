@@ -69,7 +69,7 @@ useful in monorepos where shared library targets need to depend on PyPI
 packages without knowing which specific hub or requirements lock file the
 consuming binary is using.
 
-#### Reserved `"pypi"` Hub Name
+### Reserved `"pypi"` Hub Name
 
 The hub name `"pypi"` is **reserved** for the automatically generated unified
 hub repository. Defining a concrete hub named `"pypi"` will cause a collision.
@@ -77,7 +77,7 @@ hub repository. Defining a concrete hub named `"pypi"` will cause a collision.
 For details on how this collision is handled and resolved via environment
 variables, see the {envvar}`RULES_PYTHON_PYPI_HUB_RESERVED` documentation.
 
-#### Configuring the Unified Hub
+### Configuring the Unified Hub
 
 To configure the unified hub, define your concrete hubs as usual, and
 optionally designate a default hub using the `pip.default` tag's
@@ -107,7 +107,7 @@ pip.default(default_hub = "pypi_b")
 use_repo(pip, "pypi")
 ```
 
-#### Dynamic Routing at Build Time
+### Dynamic Routing at Build Time
 
 By default, the unified `@pypi` repository will resolve packages from the
 designated `default_hub`. You can dynamically switch the active hub for a build
@@ -243,7 +243,7 @@ the `pyproject.toml` selects the optional dependencies of the project. The
 packages that are not part of the hub are ignored, so a single `pyproject.toml`
 can list tools that are missing from the lock file.
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::
 
 (per-os-arch-requirements)=
@@ -364,7 +364,7 @@ have the package make its targets incompatible, and only if the
 `default_version` is unset or does not have the package either; otherwise the
 package of the `default_version` is used. There is no per-platform handling.
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 The targets of a package without a wheel for a configured platform are
 incompatible instead of failing the analysis. Added the
 {flag}`--unavailable_package_mode` flag.
@@ -444,8 +444,13 @@ specification](https://packaging.python.org/en/latest/specifications/dependency-
 You can return a subset of the keys. The markers can only use the variables
 from the specification, so additional keys are not used.
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+The `python_version`, `python_full_version` and `implementation_version` keys
+always come from the Python toolchain when it sets `interpreter_version_info`;
+the configured values are used only for toolchains without it.
+
+:::{versionchanged} 2.6.0
 The markers that use variables outside of the specification are now errors.
+The version keys of the Python toolchain now win over the configured ones.
 :::
 
 [metadata]: https://packaging.python.org/en/latest/specifications/core-metadata/
@@ -499,7 +504,7 @@ allows the user to configure the behaviour by using the following publicly
 available flags:
 * {obj}`--@rules_python//python/config_settings:py_linux_libc` for selecting the Linux libc variant.
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 Packages with `--hash` on every requirement line now resolve each hash across
 configured indexes in declared order and cache locked-hash URLs in
 `MODULE.bazel.lock` facts.

@@ -313,7 +313,7 @@ The following substitutions are made during template expansion:
 :::{versionadded} 1.0.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 Added the `%coverage_from_deps%` substitution.
 :::
 """,
@@ -343,7 +343,7 @@ The following substitutions are made during template expansion:
 :::{versionadded} 0.33.0
 :::
 
-:::{versionchanged} VERSION_NEXT_FEATURE
+:::{versionchanged} 2.6.0
 Added the `%coverage_rcfiles%` substitution.
 :::
 """,

@@ -93,6 +93,23 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   `rctx.read(Label(...))`.
 * **`repository_ctx.repo_metadata`**: `repository_ctx.repo_metadata` was
   introduced in Bazel 8.3.0.
+* **Hub-and-Spoke Model for Bzlmod Extensions**: When a module extension would
+  force callers to pass many generated repositories to `use_repo()`, use the
+  hub-and-spoke model instead: create one lazily fetched backing repository per
+  item plus a single hub repository of `alias` targets so callers only
+  `use_repo` the hub. In single-hub extensions without cross-hub or
+  `PYTHONPATH` naming constraints, use each item's declared `name` verbatim
+  (rejecting only empty names and collisions with other generated repos such as
+  the hub).
+* **Download URL Lists**: Accept `urls = attr.string_list(allow_empty = False,
+  mandatory = True)` (not singular `url`) on download tags and repo rules so
+  callers can supply mirror or fallback URLs.
+* **Duplicate Tags & Name Validation**: In module extensions collecting shared,
+  root-overridable resource tags across modules, keep the first declaration
+  silently on duplicate names (matching Bzlmod root-module-first override
+  semantics) instead of failing—unlike unique-hub or per-module declarations
+  that must reject duplicates. Leave repository and target name character
+  validation to Bazel.
 
 ## BUILD & Target Hygiene
 * Do not use deprecated `$(location)` or `$(locations)`. In execution-root
@@ -205,3 +222,8 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
 * Use a single `contains_at_least([...])` or `contains_exactly([...])` call
   instead of chaining multiple `.contains(...)` assertions on the same
   collection.
+* **Shared Test Mocks (`tests/support/`)**: Reuse mock `rctx`, `mctx`, module,
+  tag, and repo helpers from `//tests/support/mocks:mocks.bzl` (available in
+  both `@rules_python` and `@sphinxdocs`) rather than defining inline
+  `_make_fake_*` helpers inside test files; factor new reusable test utilities
+  under `tests/support/`.
