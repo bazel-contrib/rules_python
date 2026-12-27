@@ -160,12 +160,13 @@ def _test_whl_library_deps_targets_other_repo(env):
         ),
     )
 
+    # `str(Label(...))`, because it has only one `@` without bzlmod.
     env.expect.that_dict(aliases).contains_at_least({
-        "data": "@@whl_foo//:data",
-        "dist_info": "@@whl_foo//:dist_info",
-        "extracted_whl_files": "@@whl_foo//:extracted_whl_files",
-        "srcs": "@@whl_foo//:srcs",
-        "whl_file": "@@whl_foo//:whl_file",
+        "data": str(Label("@@whl_foo//:data")),
+        "dist_info": str(Label("@@whl_foo//:dist_info")),
+        "extracted_whl_files": str(Label("@@whl_foo//:extracted_whl_files")),
+        "srcs": str(Label("@@whl_foo//:srcs")),
+        "whl_file": str(Label("@@whl_foo//:whl_file")),
     })
 
 _tests.append(_test_whl_library_deps_targets_other_repo)
