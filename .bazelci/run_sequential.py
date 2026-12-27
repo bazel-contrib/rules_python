@@ -48,6 +48,8 @@ import yaml
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 _PRESUBMIT = _REPO_ROOT / ".bazelci" / "presubmit.yml"
+# Where the Linux jobs of BazelCI mount the Buildkite checkout in the container.
+_DOCKER_WORKDIR = pathlib.Path("/workdir")
 _PLATFORM_PLACEHOLDER = "${{ platform }}"
 _BAZEL_PLACEHOLDER = "${{ bazel }}"
 _DESCRIPTION = (__doc__ or "Runs a group of BazelCI tasks sequentially.").splitlines()[
@@ -91,6 +93,8 @@ def _bazelci() -> _BazelCI:
     In Bazel downstream and migration pipelines, `bazelci.py` downloads itself
     into `BUILDKITE_BUILD_CHECKOUT_PATH` and then clones and `chdir`s into a
     separate repository checkout, so `_REPO_ROOT` does not contain `bazelci.py`.
+    The Linux jobs run in a container without that variable, where the checkout
+    is `_DOCKER_WORKDIR`.
 
     Returns:
         The loaded `bazelci` module.
@@ -100,6 +104,7 @@ def _bazelci() -> _BazelCI:
     if checkout:
         candidates.append(pathlib.Path(checkout) / "bazelci.py")
     candidates.append(_REPO_ROOT / "bazelci.py")
+    candidates.append(_DOCKER_WORKDIR / "bazelci.py")
 
     script_path: pathlib.Path | None = None
     for candidate in candidates:

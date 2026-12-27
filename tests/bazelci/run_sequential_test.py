@@ -72,10 +72,29 @@ def test_bazelci_falls_back_to_repo_root(tmp_path: pathlib.Path) -> None:
         assert vars(module)["SOURCE"] == "repo"
 
 
+def test_bazelci_falls_back_to_docker_workdir(tmp_path: pathlib.Path) -> None:
+    repo = tmp_path / "repo"
+    workdir = tmp_path / "workdir"
+    repo.mkdir()
+    workdir.mkdir()
+    (workdir / "bazelci.py").write_text("SOURCE = 'workdir'\n", encoding="utf-8")
+
+    with mock.patch.object(run_sequential, "_REPO_ROOT", repo), mock.patch.object(
+        run_sequential, "_DOCKER_WORKDIR", workdir
+    ), mock.patch.dict("os.environ", {}, clear=True), mock.patch.dict(
+        sys.modules, {}, clear=False
+    ):
+        sys.modules.pop("bazelci", None)
+        module = run_sequential._bazelci()
+        assert vars(module)["SOURCE"] == "workdir"
+
+
 def test_bazelci_missing_raises(tmp_path: pathlib.Path) -> None:
-    with mock.patch.object(run_sequential, "_REPO_ROOT", tmp_path), mock.patch.dict(
-        "os.environ", {}, clear=True
-    ), pytest.raises(FileNotFoundError, match="bazelci.py"):
+    with mock.patch.object(run_sequential, "_REPO_ROOT", tmp_path), mock.patch.object(
+        run_sequential, "_DOCKER_WORKDIR", tmp_path
+    ), mock.patch.dict("os.environ", {}, clear=True), pytest.raises(
+        FileNotFoundError, match="bazelci.py"
+    ):
         run_sequential._bazelci()
 
 
