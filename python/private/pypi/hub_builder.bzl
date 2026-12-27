@@ -92,7 +92,7 @@ def hub_builder(
         # find duplicates.
         # dict[str versioned_name, dict[str, object] args]
         _args_by_versioned_name = {},  # modified by _add_whl_library
-        # The repos of files that Bazel downloads, see `_shared_repo_name`.
+        # The repos of wheels that Bazel downloads, see `_shared_repo_name`.
         # dict[str base_name, dict[str repo_name, dict[str, object] args]]
         # where `base_name` is the `repo_name` from `_whl_repo()`
         _shared_repos = {},  # modified by _shared_repo_name
@@ -412,8 +412,27 @@ def _describe_conflicting_whl_libraries(
 
     return first_repo, second_repo
 
+def _is_shareable(args):
+    """Return whether the Python versions of a hub can share a repo.
+
+    The repos of the sdists use the interpreter of their Python version, so
+    they always have the version in their name.
+
+    Args:
+        args: {type}`dict[str, object]` the args of the repo.
+
+    Returns:
+        {type}`bool` `True` if Bazel downloads the file and no interpreter is
+        needed to extract it.
+    """
+    return (
+        "urls" in args and
+        "python_interpreter" not in args and
+        "python_interpreter_target" not in args
+    )
+
 def _shared_repo_name(self, *, python_version, repo):
-    """Return the name of the repo of a file that Bazel downloads.
+    """Return the name of the repo of a wheel that Bazel downloads.
 
     The contents of such a repo depend only on its args, so the Python
     versions with the same args share it. The first repo has no Python version
@@ -485,7 +504,7 @@ def _add_whl_library(self, *, python_version, whl, repo):
             return
     self._args_by_versioned_name[versioned_name] = repo.args
 
-    if repo.args.get("urls"):
+    if _is_shareable(repo.args):
         repo_name = _shared_repo_name(
             self,
             python_version = python_version,

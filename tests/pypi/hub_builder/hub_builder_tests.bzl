@@ -1083,8 +1083,8 @@ def _test_uv_lock_multiple_python_versions_sdist(env):
     # Each Python version builds the sdist with its own interpreter.
     pypi.whl_map().contains_exactly({
         "simple": {
-            "pypi__316__simple_sdist_deadbeef": [_setting("3.16")],
-            "pypi__simple_sdist_deadbeef": [_setting("3.15")],
+            "pypi_315_simple_sdist_deadbeef": [_setting("3.15")],
+            "pypi_316_simple_sdist_deadbeef": [_setting("3.16")],
         },
     })
 
@@ -1896,7 +1896,7 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
     pypi.group_map().contains_exactly({})
     pypi.whl_map().contains_exactly({
         "direct_sdist_without_sha": {
-            "pypi__any_name": [
+            "pypi_315_any_name": [
                 whl_config_setting(
                     target_platforms = (
                         "cp315_linux_aarch64",
@@ -1992,6 +1992,16 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
         },
     })
     pypi.whl_libraries().contains_exactly({
+        "pypi_315_any_name": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "extra_pip_args": ["--extra-args-for-sdist-building"],
+            "filename": "any-name.tar.gz",
+            "integrity": "",
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "direct_sdist_without_sha @ some-archive/any-name.tar.gz",
+            "urls": ["some-archive/any-name.tar.gz"],
+        },
         "pypi_315_git_dep": {
             "config_load": "@pypi//:config.bzl",
             "dep_template": "@pypi//{name}:{target}",
@@ -2005,16 +2015,6 @@ git_dep @ git+https://git.server/repo/project@deadbeefdeadbeef
             "extra_pip_args": ["--extra-args-for-sdist-building"],
             "python_interpreter_target": "unit_test_interpreter_target",
             "requirement": "pip_fallback==0.0.1",
-        },
-        "pypi__any_name": {
-            "config_load": "@pypi//:config.bzl",
-            "dep_template": "@pypi//{name}:{target}",
-            "extra_pip_args": ["--extra-args-for-sdist-building"],
-            "filename": "any-name.tar.gz",
-            "integrity": "",
-            "python_interpreter_target": "unit_test_interpreter_target",
-            "requirement": "direct_sdist_without_sha @ some-archive/any-name.tar.gz",
-            "urls": ["some-archive/any-name.tar.gz"],
         },
         "pypi__direct_without_sha_0_0_1_py3_none_any": {
             "config_load": "@pypi//:config.bzl",
