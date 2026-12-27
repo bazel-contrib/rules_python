@@ -416,9 +416,8 @@ def _relative_url(page_url, url):
         or `url` unchanged if it is on another host or has another user info.
     """
     page_origin, page_userinfo, page_path = _split_origin(
-        # Each `..` in the returned URL must match a directory of the page. The
-        # `$` is encoded like in the links, see `parse_simpleapi_html`.
-        urllib.remove_dot_segments(page_url).replace("$", "%24"),
+        # Each `..` in the returned URL must match a directory of the page.
+        urllib.remove_dot_segments(page_url),
     )
     origin, userinfo, path = _split_origin(
         urllib.strip_empty_path_segments(url),
@@ -427,6 +426,11 @@ def _relative_url(page_url, url):
         return url
     if userinfo and userinfo != page_userinfo:
         return url
+
+    # The `$` is encoded in the links, see `parse_simpleapi_html`, but not in
+    # the part that a relative link has from the page.
+    page_path = page_path.replace("$", "%24")
+    path = path.replace("$", "%24")
 
     page_dirs = page_path.rstrip("/").split("/") if page_path else []
     parts = path.split("/")

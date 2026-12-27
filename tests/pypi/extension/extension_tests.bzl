@@ -734,7 +734,7 @@ def _test_default_index_setting(env):
                 ),
             ],
             want_index_url = "https://pypi.org/simple",
-            want_envsubst = [],
+            want_index_envsubst = [],
         ),
         struct(
             modules = [
@@ -755,7 +755,7 @@ def _test_default_index_setting(env):
                 ),
             ],
             want_index_url = "https://pypi.internal.org/simple",
-            want_envsubst = [],
+            want_index_envsubst = [],
         ),
         struct(
             modules = [
@@ -778,7 +778,7 @@ def _test_default_index_setting(env):
             # We want the file to have lower precedence than our default if the
             # `my_module` is setting the default.
             want_index_url = "https://pypi.internal.org/simple",
-            want_envsubst = [],
+            want_index_envsubst = [],
         ),
         struct(
             modules = [
@@ -803,7 +803,7 @@ def _test_default_index_setting(env):
             # The unresolved template is passed on, because the resolved value
             # may contain credentials.
             want_index_url = "${RULES_PYTHON_PIP_INDEX_URL}",
-            want_envsubst = ["RULES_PYTHON_PIP_INDEX_URL"],
+            want_index_envsubst = ["RULES_PYTHON_PIP_INDEX_URL"],
         ),
         struct(
             modules = [
@@ -829,7 +829,7 @@ def _test_default_index_setting(env):
             # `my_module` is setting the default. The unresolved template is
             # passed on, because the resolved value may contain credentials.
             want_index_url = "${RULES_PYTHON_PIP_INDEX_URL}",
-            want_envsubst = ["RULES_PYTHON_PIP_INDEX_URL"],
+            want_index_envsubst = ["RULES_PYTHON_PIP_INDEX_URL"],
         ),
         struct(
             modules = [
@@ -853,7 +853,7 @@ def _test_default_index_setting(env):
             # A default that resolves to the public index does not override
             # the index of the file.
             want_index_url = "https://file.example/simple",
-            want_envsubst = ["INDEX"],
+            want_index_envsubst = ["INDEX"],
         ),
     ]:
         pypi = _parse_modules(
@@ -899,10 +899,10 @@ simple==0.0.1 \
             "requirement": "simple==0.0.1",
             "urls": ["file://simple-0.0.1-py3-none-any.whl"],
         }
-        if test.want_envsubst:
+        if test.want_index_envsubst:
             # The env vars of `pip.default` are needed to resolve the index
             # URL template in the repository rules.
-            want_whl_library["envsubst"] = test.want_envsubst
+            want_whl_library["index_envsubst"] = test.want_index_envsubst
         pypi.whl_libraries().contains_exactly({
             "pypi_a_315_simple_py3_none_any_deadbeef": want_whl_library,
         })

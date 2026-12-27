@@ -60,6 +60,17 @@ def _test_absolute_url(env):
             getenv = {"EXTRA": extra}.get,
         )).equals("https://user:pass@example.com/files/file.whl")
 
+    # A dot segment at the end is a directory
+    for url, want in {
+        "https://example.com/a/.": "https://example.com/a/",
+        "https://example.com/a/..": "https://example.com/",
+        "https://example.com/a/b/..?c=d": "https://example.com/a/?c=d",
+    }.items():
+        env.expect.that_str(urllib.absolute_url(
+            "https://pypi.org/simple/foo/",
+            url,
+        )).equals(want)
+
     # The query and the fragment are kept as is
     for url in [
         "https://example.com/file.whl?token=a/../b",

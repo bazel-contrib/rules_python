@@ -903,29 +903,64 @@ _tests.append(_test_link_below_the_page)
 def _test_token_with_dollar_sign_in_path(env):
     """The token is not in the links, where the `$` is encoded."""
     index = "https://m.example/to$ken/simple"
-    mctx = mocks.mctx(
-        facts = {},
-        environ = {"MIRROR": index},
-        mock_downloads = {
-            index + "/foo/": _foo_page(
-                "https://m.example/to$ken/files/" + _WHL_FILENAME,
-            ),
-        },
-    )
-    cache = pypi_cache(mctx = mctx)
-    got = _download(
-        mctx,
-        {"foo": {"1.0": [_FOO_WHL]}},
-        cache,
-        index_url = "$MIRROR",
-        extra = [],
-    )
-    env.expect.that_str(
-        got["foo"].whls[_FOO_WHL].url,
-    ).equals("../../files/" + _WHL_FILENAME)
-    env.expect.that_bool("ken/" in str(cache.get_facts())).equals(False)
+    for link in [
+        "https://m.example/to$ken/files/",
+        "../../files/",
+        "/to$ken/files/",
+    ]:
+        mctx = mocks.mctx(
+            facts = {},
+            environ = {"MIRROR": index},
+            mock_downloads = {
+                index + "/foo/": _foo_page(link + _WHL_FILENAME),
+            },
+        )
+        cache = pypi_cache(mctx = mctx)
+        got = _download(
+            mctx,
+            {"foo": {"1.0": [_FOO_WHL]}},
+            cache,
+            index_url = "$MIRROR",
+            extra = [],
+        )
+        expect = env.expect.where(link = link)
+        expect.that_str(
+            got["foo"].whls[_FOO_WHL].url,
+        ).equals("../../files/" + _WHL_FILENAME)
+        expect.that_bool("ken/" in str(cache.get_facts())).equals(False)
 
 _tests.append(_test_token_with_dollar_sign_in_path)
+
+def _test_facts_cannot_use_env_vars(env):
+    """The URLs in the lock file are not templates."""
+    link = "https://other.example/{}/" + _WHL_FILENAME
+    mctx = mocks.mctx(
+        facts = {},
+        environ = {"MIRROR": _MIRROR},
+        mock_downloads = {_MIRROR + "/foo/": _foo_page(link.format("dir"))},
+    )
+    for versions in [{"foo": {"1.0": [_FOO_WHL]}}, _unlocked("foo")]:
+        cache = pypi_cache(mctx = mctx)
+        _download(mctx, versions, cache, index_url = "$MIRROR", extra = [])
+        facts = json.decode(
+            json.encode(cache.get_facts()).replace("/dir/", "/$MIRROR/"),
+        )
+        mctx_with_facts = mocks.mctx(
+            facts = facts,
+            environ = {"MIRROR": _MIRROR},
+        )
+        got = _download(
+            mctx_with_facts,
+            versions,
+            pypi_cache(mctx = mctx_with_facts),
+            index_url = "$MIRROR",
+            extra = [],
+        )
+        env.expect.where(versions = versions).that_str(
+            got["foo"].whls[_FOO_WHL].url,
+        ).equals(link.format("%24MIRROR"))
+
+_tests.append(_test_facts_cannot_use_env_vars)
 
 def _test_template_and_literal_index(env):
     """The facts of a template do not depend on the other hubs."""

@@ -791,6 +791,13 @@ def _create_whl_repos(
     """
     logger = self._logger
     platforms = self._platforms[python_version]
+
+    # dict[str url, True], the URLs from the SimpleAPI.
+    index_file_urls = {}
+    get_index_urls = self._get_index_urls.get(python_version)
+    if get_index_urls:
+        get_index_urls = _recording_urls(get_index_urls, index_file_urls)
+
     requirements_by_platform = parse_requirements(
         module_ctx,
         requirements_by_platform = requirements_files_by_platform(
@@ -808,7 +815,7 @@ def _create_whl_repos(
         uv_lock = pip_attr.uv_lock,
         platforms = platforms,
         extra_pip_args = pip_attr.extra_pip_args,
-        get_index_urls = self._get_index_urls.get(python_version),
+        get_index_urls = get_index_urls,
         toml_decode = getattr(self._config, "toml_decode", None),
         logger = logger,
     )
@@ -824,18 +831,10 @@ def _create_whl_repos(
         for mod, whl_name in pip_attr.whl_modifications.items():
             whl_modifications[normalize_name(whl_name)] = mod
 
-    whl_envsubst = pip_attr.envsubst
-    if self._get_index_urls.get(python_version) and not pip_attr.uv_lock:
-        # The index URL is passed to the repositories unresolved, so they need
-        # all of the env vars that are used to resolve it. The URLs of a
-        # `uv.lock` file are not templates.
-        whl_envsubst = combined_envsubst
-
     common_args = _common_args(
         self,
         module_ctx,
         pip_attr = pip_attr,
-        whl_envsubst = whl_envsubst,
     )
 
     for whl in requirements_by_platform:
@@ -845,10 +844,22 @@ def _create_whl_repos(
             whl_modifications = whl_modifications,
         )
         for src in whl.srcs:
+            is_index_file = src.url in index_file_urls
+            index_args = {}
+            if is_index_file and combined_envsubst != pip_attr.envsubst:
+                # The index URL is passed to the repositories unresolved, so
+                # they need all of the env vars that are used to resolve it,
+                # in the same order.
+                # The other files must not use them, because a direct URL in a
+                # requirements file could send them to any host.
+                index_args["index_envsubst"] = combined_envsubst
+
             repo = _whl_repo(
                 src = src,
-                index_url = whl.index_url,
-                whl_library_args = whl_library_args,
+                index_url = (
+                    whl.index_url if is_index_file or pip_attr.uv_lock else ""
+                ),
+                whl_library_args = whl_library_args | index_args,
                 download_only = pip_attr.download_only,
                 netrc = self._config.netrc or pip_attr.netrc,
                 use_downloader = src.url and _use_downloader(self, python_version, whl.name),
@@ -865,7 +876,19 @@ def _create_whl_repos(
                 repo = repo,
             )
 
-def _common_args(self, module_ctx, *, pip_attr, whl_envsubst):
+def _recording_urls(get_index_urls, urls):
+    """Wrap `get_index_urls` to add the URLs of the found files to a dict."""
+
+    def _get_index_urls(*args, **kwargs):
+        packages = get_index_urls(*args, **kwargs)
+        for package in packages.values():
+            for dist in package.whls.values() + package.sdists.values():
+                urls[dist.url] = True
+        return packages
+
+    return _get_index_urls
+
+def _common_args(self, module_ctx, *, pip_attr):
     # Construct args separately so that the lock file can be smaller and does not include unused
     # attrs.
     whl_library_args = dict(
@@ -878,7 +901,7 @@ def _common_args(self, module_ctx, *, pip_attr, whl_envsubst):
         download_only = pip_attr.download_only,
         enable_implicit_namespace_pkgs = pip_attr.enable_implicit_namespace_pkgs,
         environment = pip_attr.environment,
-        envsubst = whl_envsubst,
+        envsubst = pip_attr.envsubst,
         pip_data_exclude = pip_attr.pip_data_exclude,
     )
 

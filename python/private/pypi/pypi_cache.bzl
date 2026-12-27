@@ -179,7 +179,7 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes, *, fact_url = None):
                 index_url = index_url,
                 # str: file URL, absolute or relative to the package page on
                 # `index_url` or its host origin.
-                url = url,
+                url = _encode_url(url),
                 # str: distribution filename.
                 filename = filename,
                 # str | None: yank reason if yanked, else None.
@@ -324,6 +324,13 @@ def _has_credentials(url):
     """
     return urllib.redact_userinfo(url) != url
 
+def _encode_url(url):
+    """Encode the `$`, because the URLs in the lock file are not templates.
+
+    The URLs of the simple API pages are encoded by `parse_simpleapi_html`.
+    """
+    return url.replace("$", "%24")
+
 def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_version):
     if known_facts.get("fact_version") != facts_version:
         # cannot trust known facts, different version that we know how to parse
@@ -382,7 +389,7 @@ def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_ver
             version = version,
             metadata_url = "",
             metadata_sha256 = "",
-            url = url,
+            url = _encode_url(url),
             yanked = yanked,
         ))
 

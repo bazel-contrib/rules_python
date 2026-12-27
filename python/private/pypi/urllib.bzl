@@ -114,6 +114,9 @@ def _remove_dot_segments(url):
                 segments.pop()
         elif segment != ".":
             segments.append(segment)
+    if path.endswith(("/.", "/..")) or path in (".", ".."):
+        # The last segment is a directory.
+        segments.append("")
     return "".join([
         scheme,
         sep,
