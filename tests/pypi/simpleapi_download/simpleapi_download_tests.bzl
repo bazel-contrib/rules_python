@@ -900,11 +900,13 @@ def _test_link_below_the_page(env):
 
 _tests.append(_test_link_below_the_page)
 
-def _test_token_with_dollar_sign_in_path(env):
+def _test_token_with_dollar_sign(env):
     """The token is not in the links, where the `$` is encoded."""
-    index = "https://m.example/to$ken/simple"
+    index = "https://user:to$ken@m.example/to$ken/simple"
     for link in [
         "https://m.example/to$ken/files/",
+        "https://user:to$ken@m.example/to$ken/files/",
+        "https://user:to%24ken@m.example/to%24ken/files/",
         "../../files/",
         "/to$ken/files/",
     ]:
@@ -929,7 +931,7 @@ def _test_token_with_dollar_sign_in_path(env):
         ).equals("../../files/" + _WHL_FILENAME)
         expect.that_bool("ken/" in str(cache.get_facts())).equals(False)
 
-_tests.append(_test_token_with_dollar_sign_in_path)
+_tests.append(_test_token_with_dollar_sign)
 
 def _test_facts_cannot_use_env_vars(env):
     """The URLs in the lock file are not templates."""

@@ -850,9 +850,9 @@ def _test_default_index_setting(env):
                     ],
                 ),
             ],
-            # A default that resolves to the public index does not override
-            # the index of the file.
-            want_index_url = "https://file.example/simple",
+            # A template of the `my_module` overrides the index of the file, also
+            # if it resolves to the public index.
+            want_index_url = "${INDEX:-https://pypi.org/simple}",
             want_index_envsubst = ["INDEX"],
         ),
     ]:

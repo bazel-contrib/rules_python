@@ -514,16 +514,12 @@ def _set_get_index_urls(
         mctx.getenv,
     )
     if not resolved_index_url:
+        # Not resolved, because a template of `pip.default` overrides the index
+        # of the requirements files, also if it resolves to the public index.
         default_index_url = self._config.index_url
-        resolved_index_url = envsubst(
-            default_index_url,
-            combined_envsubst,
-            mctx.getenv,
-        )
+        resolved_index_url = default_index_url
+    is_default_public = resolved_index_url.rstrip("/") == _PUBLIC_INDEX_URL
     default_extra_index_urls = pip_attr.experimental_extra_index_urls or []
-    is_default_public = (
-        resolved_index_url.rstrip("/") == _PUBLIC_INDEX_URL
-    )
 
     self._use_downloader.setdefault(python_version, {}).update({
         normalize_name(s): False

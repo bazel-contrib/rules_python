@@ -424,11 +424,13 @@ def _relative_url(page_url, url):
     )
     if not origin or origin != page_origin:
         return url
-    if userinfo and userinfo != page_userinfo:
-        return url
 
     # The `$` is encoded in the links, see `parse_simpleapi_html`, but not in
     # the part that a relative link has from the page.
+    page_userinfo = page_userinfo.replace("$", "%24")
+    userinfo = userinfo.replace("$", "%24")
+    if userinfo and userinfo != page_userinfo:
+        return url
     page_path = page_path.replace("$", "%24")
     path = path.replace("$", "%24")
 
