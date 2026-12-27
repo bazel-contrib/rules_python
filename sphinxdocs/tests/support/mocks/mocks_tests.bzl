@@ -35,10 +35,18 @@ _tests.append(_test_mctx)
 def _test_rctx(env):
     rctx = mocks.rctx(
         attr = {"name": "demo"},
+        environ = {"FOO": "bar"},
         mock_files = {"existing.txt": "hello"},
         mock_downloads = {"https://example.com/objects.inv": "inv-bytes"},
     )
     env.expect.that_str(rctx.name).equals("demo")
+    env.expect.that_str(rctx.os.environ["FOO"]).equals("bar")
+    env.expect.that_str(rctx.getenv("FOO")).equals("bar")
+    env.expect.that_str(rctx.getenv("MISSING", "fallback")).equals("fallback")
+    env.expect.that_collection(rctx.getenv_calls).contains_exactly([
+        "FOO",
+        "MISSING",
+    ]).in_order()
     env.expect.that_str(rctx.read("existing.txt")).equals("hello")
 
     rctx.file("BUILD.bazel", "# generated", executable = False)

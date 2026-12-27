@@ -82,6 +82,7 @@ def _get_download_file_name(url, output = ""):
 
 def _rctx_new(
         attr = None,
+        environ = None,
         mock_files = None,
         mock_downloads = None,
         with_repo_metadata = True):
@@ -89,6 +90,8 @@ def _rctx_new(
 
     Args:
         attr: {type}`dict[str, Any] | None` repository rule attributes.
+        environ: {type}`dict[str, str] | None` environment variables exposed
+            via `rctx.getenv()` and `rctx.os.environ`.
         mock_files: {type}`dict[str, str] | None` initial file contents keyed
             by relative path.
         mock_downloads: {type}`dict[str, str] | None` optional canned download
@@ -97,19 +100,25 @@ def _rctx_new(
             `repo_metadata` method on the returned mock.
 
     Returns:
-        {type}`struct` mock `repository_ctx` object with `attr`, `name`,
-        `mock_files`, `download_calls`, `repo_metadata_calls`, `file`, `read`,
-        `download`, and optional `repo_metadata`.
+        {type}`struct` mock `repository_ctx` object with `attr`, `name`, `os`,
+        `mock_files`, `download_calls`, `getenv_calls`, `repo_metadata_calls`,
+        `file`, `read`, `getenv`, `download`, and optional `repo_metadata`.
     """
     attr = attr or {}
+    env = dict(environ or {})
     files = dict(mock_files or {})
     downloads = dict(mock_downloads or {})
     download_calls = []
+    getenv_calls = []
     repo_metadata_calls = []
 
     def _file(path, content = "", executable = True, legacy_utf8 = True):
         _ = executable, legacy_utf8  # @unused
         files[str(path)] = content
+
+    def _getenv(key, default = None):
+        getenv_calls.append(key)
+        return env.get(key, default)
 
     def _read(path):
         path_str = str(path)
@@ -162,10 +171,19 @@ def _rctx_new(
         "download_calls": download_calls,
         # callable: Writes content to mock_files.
         "file": _file,
+        # callable: Looks up an env var in `environ` and records the key.
+        "getenv": _getenv,
+        # list[str]: Recorded environment variable names passed to `getenv`.
+        "getenv_calls": getenv_calls,
         # dict[str, str]: File contents written or pre-populated in the repo.
         "mock_files": files,
         # str: Repository name.
         "name": attr.get("name", "mock"),
+        # struct: Mock repository_os with `environ` dict[str, str].
+        "os": struct(
+            # dict[str, str]: Environment variables visible to the repo rule.
+            environ = env,
+        ),
         # callable: Reads a file from mock_files.
         "read": _read,
         # list[dict[str, Any]]: Recorded repo_metadata keyword arguments.

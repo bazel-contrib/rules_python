@@ -161,10 +161,12 @@ sphinx_inventories = use_extension(
 )
 sphinx_inventories.download(
     name = "python",
+    cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
     urls = ["https://docs.python.org/3/objects.inv"],
 )
 sphinx_inventories.download(
     name = "sphinx",
+    cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
     urls = ["https://www.sphinx-doc.org/en/master/objects.inv"],
 )
 use_repo(

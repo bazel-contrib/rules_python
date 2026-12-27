@@ -18,6 +18,14 @@ declare the same `name`, the first declaration wins.
 :::
 """,
     attrs = {
+        "cache_key_env": attr.string(
+            doc = """
+Optional environment variable name read via `rctx.getenv()` when `sha256` is
+omitted (for example, `"SPHINXDOCS_INVENTORY_CACHE_KEY"`). Pass a date bucket
+via `--repo_env` to share cached copies across CI runs and refresh periodically.
+Ignored when `sha256` is set.
+""",
+        ),
         "name": attr.string(
             mandatory = True,
             doc = """
@@ -88,7 +96,7 @@ def _collect_inventories(modules, _fail = fail):
 
     Returns:
         {type}`dict[str, struct] | None` mapping inventory name to
-        `struct(urls, sha256)`, or `None` after calling `_fail`.
+        `struct(urls, sha256, cache_key_env)`, or `None` after calling `_fail`.
     """
     collected = {}
     for mod in modules:
@@ -113,6 +121,8 @@ def _collect_inventories(modules, _fail = fail):
                 continue
 
             collected[tag.name] = struct(
+                # str: Optional env var name supplying an unpinned cache key.
+                cache_key_env = tag.cache_key_env,
                 # str: Optional SHA-256 hex digest (empty string if unpinned).
                 sha256 = tag.sha256,
                 # list[str]: Download URLs for the Sphinx inventory file.
@@ -134,6 +144,7 @@ def _inventories_impl(
         spec = collected[name]
         _repo_rule(
             name = name,
+            cache_key_env = spec.cache_key_env,
             sha256 = spec.sha256,
             urls = spec.urls,
         )

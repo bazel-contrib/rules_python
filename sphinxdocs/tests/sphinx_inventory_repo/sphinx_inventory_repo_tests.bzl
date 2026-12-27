@@ -79,6 +79,7 @@ _tests.append(_test_validate_invalid_urls)
 def _test_repo_impl_unpinned(env):
     rctx = mocks.rctx(
         attr = {
+            "cache_key_env": "",
             "sha256": "",
             "urls": ["https://docs.python.org/3/objects.inv"],
         },
@@ -91,6 +92,7 @@ def _test_repo_impl_unpinned(env):
             "url": ["https://docs.python.org/3/objects.inv"],
         },
     ])
+    env.expect.that_collection(rctx.getenv_calls).contains_exactly([])
     env.expect.that_str(rctx.mock_files["REPO.bazel"]).equals("")
     env.expect.that_str(rctx.mock_files["BUILD.bazel"]).equals(
         sphinx_inventory_repo_testing.build_content,
@@ -102,6 +104,41 @@ def _test_repo_impl_unpinned(env):
 
 _tests.append(_test_repo_impl_unpinned)
 
+def _test_repo_impl_unpinned_cache_key_env_set(env):
+    rctx = mocks.rctx(
+        attr = {
+            "cache_key_env": "SPHINXDOCS_INVENTORY_CACHE_KEY",
+            "sha256": "",
+            "urls": ["https://docs.python.org/3/objects.inv"],
+        },
+        environ = {"SPHINXDOCS_INVENTORY_CACHE_KEY": "2026-12-26"},
+    )
+    result = sphinx_inventory_repo_testing.impl(rctx)
+
+    env.expect.that_collection(rctx.getenv_calls).contains_exactly([
+        "SPHINXDOCS_INVENTORY_CACHE_KEY",
+    ])
+    env.expect.that_bool(result.metadata["reproducible"]).equals(True)
+
+_tests.append(_test_repo_impl_unpinned_cache_key_env_set)
+
+def _test_repo_impl_unpinned_cache_key_env_unset(env):
+    rctx = mocks.rctx(
+        attr = {
+            "cache_key_env": "SPHINXDOCS_INVENTORY_CACHE_KEY",
+            "sha256": "",
+            "urls": ["https://docs.python.org/3/objects.inv"],
+        },
+    )
+    result = sphinx_inventory_repo_testing.impl(rctx)
+
+    env.expect.that_collection(rctx.getenv_calls).contains_exactly([
+        "SPHINXDOCS_INVENTORY_CACHE_KEY",
+    ])
+    env.expect.that_bool(result.metadata["reproducible"]).equals(False)
+
+_tests.append(_test_repo_impl_unpinned_cache_key_env_unset)
+
 def _test_repo_impl_pinned(env):
     urls = [
         "https://mirror.example.com/objects.inv",
@@ -109,9 +146,36 @@ def _test_repo_impl_pinned(env):
     ]
     rctx = mocks.rctx(
         attr = {
+            "cache_key_env": "SPHINXDOCS_INVENTORY_CACHE_KEY",
             "sha256": "deadbeef",
             "urls": urls,
         },
+        environ = {"SPHINXDOCS_INVENTORY_CACHE_KEY": "2026-12-26"},
+    )
+    result = sphinx_inventory_repo_testing.impl(rctx)
+
+    env.expect.that_collection(rctx.download_calls).contains_exactly([
+        {
+            "canonical_id": " ".join(urls),
+            "output": "objects.inv",
+            "sha256": "deadbeef",
+            "url": urls,
+        },
+    ])
+    env.expect.that_collection(rctx.getenv_calls).contains_exactly([])
+    env.expect.that_bool(result.metadata["reproducible"]).equals(True)
+
+_tests.append(_test_repo_impl_pinned)
+
+def _test_repo_impl_pinned_canonical_id_disabled(env):
+    urls = ["https://docs.python.org/3/objects.inv"]
+    rctx = mocks.rctx(
+        attr = {
+            "cache_key_env": "",
+            "sha256": "deadbeef",
+            "urls": urls,
+        },
+        environ = {"BAZEL_HTTP_RULES_URLS_AS_DEFAULT_CANONICAL_ID": "0"},
     )
     result = sphinx_inventory_repo_testing.impl(rctx)
 
@@ -124,11 +188,12 @@ def _test_repo_impl_pinned(env):
     ])
     env.expect.that_bool(result.metadata["reproducible"]).equals(True)
 
-_tests.append(_test_repo_impl_pinned)
+_tests.append(_test_repo_impl_pinned_canonical_id_disabled)
 
 def _test_repo_impl_without_repo_metadata(env):
     rctx = mocks.rctx(
         attr = {
+            "cache_key_env": "",
             "sha256": "",
             "urls": ["https://docs.python.org/3/objects.inv"],
         },
@@ -207,11 +272,13 @@ def _test_extension_creates_repos_and_hub(env):
             is_root = True,
             download = [
                 mocks.tag(
+                    cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
                     name = "sphinx",
                     sha256 = "",
                     urls = ["https://www.sphinx-doc.org/en/master/objects.inv"],
                 ),
                 mocks.tag(
+                    cache_key_env = "",
                     name = "python",
                     sha256 = "abc123",
                     urls = [
@@ -225,6 +292,7 @@ def _test_extension_creates_repos_and_hub(env):
             "dep_mod",
             download = [
                 mocks.tag(
+                    cache_key_env = "",
                     name = "python",
                     sha256 = "abc123",
                     urls = [
@@ -246,6 +314,7 @@ def _test_extension_creates_repos_and_hub(env):
 
     env.expect.that_collection(inventory_repo.calls).contains_exactly([
         {
+            "cache_key_env": "",
             "name": "python",
             "sha256": "abc123",
             "urls": [
@@ -254,6 +323,7 @@ def _test_extension_creates_repos_and_hub(env):
             ],
         },
         {
+            "cache_key_env": "SPHINXDOCS_INVENTORY_CACHE_KEY",
             "name": "sphinx",
             "sha256": "",
             "urls": ["https://www.sphinx-doc.org/en/master/objects.inv"],
@@ -301,6 +371,7 @@ def _test_extension_first_definition_wins(env):
             is_root = True,
             download = [
                 mocks.tag(
+                    cache_key_env = "FIRST_ENV",
                     name = "python",
                     sha256 = "firstsha",
                     urls = ["https://docs.python.org/3/objects.inv"],
@@ -311,6 +382,7 @@ def _test_extension_first_definition_wins(env):
             "mod_b",
             download = [
                 mocks.tag(
+                    cache_key_env = "SECOND_ENV",
                     name = "python",
                     sha256 = "secondsha",
                     urls = ["https://docs.python.org/3.13/objects.inv"],
@@ -330,6 +402,7 @@ def _test_extension_first_definition_wins(env):
         "https://docs.python.org/3/objects.inv",
     ])
     env.expect.that_str(collected["python"].sha256).equals("firstsha")
+    env.expect.that_str(collected["python"].cache_key_env).equals("FIRST_ENV")
 
 _tests.append(_test_extension_first_definition_wins)
 
@@ -344,6 +417,7 @@ def _test_extension_rejects_invalid_names(env):
                 "mod_a",
                 download = [
                     mocks.tag(
+                        cache_key_env = "",
                         name = bad_name,
                         sha256 = "",
                         urls = ["https://docs.python.org/3/objects.inv"],
@@ -370,6 +444,7 @@ def _test_extension_rejects_empty_urls(env):
             "mod_a",
             download = [
                 mocks.tag(
+                    cache_key_env = "",
                     name = "python",
                     sha256 = "",
                     urls = [],

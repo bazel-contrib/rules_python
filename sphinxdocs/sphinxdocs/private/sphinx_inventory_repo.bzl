@@ -1,5 +1,11 @@
 """Repository rule to fetch a single Sphinx intersphinx inventory file."""
 
+load(
+    "@bazel_tools//tools/build_defs/repo:cache.bzl",
+    "DEFAULT_CANONICAL_ID_ENV",
+    "get_default_canonical_id",
+)
+
 _ALLOWED_URL_SCHEMES = (
     "https://",
     "http://",
@@ -55,13 +61,24 @@ def _sphinx_inventory_repo_impl(rctx):
     if not _validate_inventory_urls(urls):
         return None
 
+    sha256 = rctx.attr.sha256
+    cache_key_env = rctx.attr.cache_key_env
+
+    env_cache_key = None
+    if not sha256 and cache_key_env:
+        # Read via rctx.getenv only when unpinned so sha256-pinned repos are
+        # unaffected when the cache-key env var rotates.
+        env_cache_key = rctx.getenv(cache_key_env)
+
     download_kwargs = {
         "output": _INVENTORY_FILENAME,
         "url": urls,
     }
-    sha256 = rctx.attr.sha256
     if sha256:
         download_kwargs["sha256"] = sha256
+        canonical_id = get_default_canonical_id(rctx, urls)
+        if canonical_id:
+            download_kwargs["canonical_id"] = canonical_id
 
     rctx.download(**download_kwargs)
     rctx.file("REPO.bazel", "", executable = False)
@@ -71,10 +88,12 @@ def _sphinx_inventory_repo_impl(rctx):
     if not hasattr(rctx, "repo_metadata"):
         return None
 
-    return rctx.repo_metadata(reproducible = bool(sha256))
+    is_reproducible = bool(sha256 or env_cache_key)
+    return rctx.repo_metadata(reproducible = is_reproducible)
 
 sphinx_inventory_repo = repository_rule(
     implementation = _sphinx_inventory_repo_impl,
+    environ = [DEFAULT_CANONICAL_ID_ENV],
     doc = """
 Downloads a single Sphinx intersphinx inventory (`objects.inv`) file into a
 repository and exposes it via the `:inventory` filegroup.
@@ -83,6 +102,16 @@ repository and exposes it via the `:inventory` filegroup.
 :::
 """,
     attrs = {
+        "cache_key_env": attr.string(
+            doc = """
+Optional environment variable name (for example,
+`"SPHINXDOCS_INVENTORY_CACHE_KEY"`) read via `rctx.getenv()` when `sha256` is
+omitted. When set to a non-empty value (for example,
+`--repo_env=SPHINXDOCS_INVENTORY_CACHE_KEY=2026-12-26`), marks the repository
+reproducible and keys Bazel's repo contents cache on that value. Ignored when
+`sha256` is set.
+""",
+        ),
         "sha256": attr.string(
             doc = """
 Optional expected SHA-256 hex digest of the inventory file. Omit for rolling

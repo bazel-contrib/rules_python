@@ -4,8 +4,10 @@ set -eou pipefail
 
 # Only forward environment variables that docs/conf.py actually reads so
 # volatile per-container variables (like HOSTNAME or READTHEDOCS_OUTPUT) do not
-# bust the SphinxBuildDocs action cache.
+# bust the SphinxBuildDocs action cache. Bucket rolling intersphinx inventory
+# fetches daily in UTC so repo contents caches share across builds each day.
 declare -a build_flags=(
+  "--repo_env=SPHINXDOCS_INVENTORY_CACHE_KEY=${SPHINXDOCS_INVENTORY_CACHE_KEY:-$(date -u +%Y-%m-%d)}"
   "--@sphinxdocs//sphinxdocs:extra_defines=version=${READTHEDOCS_VERSION:-0.0.0}"
   "--@sphinxdocs//sphinxdocs:extra_env=READTHEDOCS=${READTHEDOCS:-}"
 )

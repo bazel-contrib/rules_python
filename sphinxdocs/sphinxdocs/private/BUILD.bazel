@@ -110,6 +110,15 @@ bzl_library(
 )
 
 bzl_library(
+    name = "bazel_tools",
+    srcs = [
+        # Only public target available across Bazel versions covering
+        # @bazel_tools//tools/build_defs/repo:cache.bzl.
+        "@bazel_tools//tools:bzl_srcs",
+    ],
+)
+
+bzl_library(
     name = "sphinx_inventories_hub_repo",
     srcs = ["sphinx_inventories_hub_repo.bzl"],
 )
@@ -117,6 +126,7 @@ bzl_library(
 bzl_library(
     name = "sphinx_inventory_repo",
     srcs = ["sphinx_inventory_repo.bzl"],
+    deps = [":bazel_tools"],
 )
 
 bzl_library(
