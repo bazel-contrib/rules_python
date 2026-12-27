@@ -32,16 +32,19 @@ def test_cycles_that_share_a_package_are_one():
     assert requirement_cycles.find_cycles(lock) == [["a", "b", "c"]]
 
 
-def test_cycle_through_an_extra_needs_the_extra():
+def test_cycle_through_an_extra():
+    """The hub uses all extras of the lock file, also if nothing requests them."""
     packages = _package("a", extras='x = [{ name = "b" }]') + _package(
         "b", '{ name = "a" }'
     )
 
     with_extra = _root('{ name = "a", extra = ["x"] }') + packages
     without_extra = _root('{ name = "a" }, { name = "b" }') + packages
+    without_root = packages
 
     assert requirement_cycles.find_cycles(with_extra) == [["a", "b"]]
-    assert requirement_cycles.find_cycles(without_extra) == []
+    assert requirement_cycles.find_cycles(without_extra) == [["a", "b"]]
+    assert requirement_cycles.find_cycles(without_root) == [["a", "b"]]
 
 
 def test_cycle_with_a_marker():

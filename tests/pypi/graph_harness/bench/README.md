@@ -115,7 +115,8 @@ files:
    of step 5 without the hub.
 7. `bazel query --max_computation_steps=1` of the hub and then of the whl
    repositories: each package fails to load with the number of its Starlark
-   steps.
+   steps. `bazel query --output=package` lists the packages before that, and
+   the action fails if one of them has no steps.
 
 Each command has a timeout of 30 minutes, so that a hung fetch fails the
 action.

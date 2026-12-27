@@ -268,6 +268,58 @@ def test_run_times_out_with_the_stderr(tmp_path):
     _assert_stderr(str(e.value), "hung\n")
 
 
+_STEPS_ERROR = (
+    "ERROR: no such package '@@hub//{}': BUILD file computation took 34 "
+    "steps, but --max_computation_steps=1"
+)
+
+
+def _fake_steps_bazel(tmp_path, packages):
+    """Return a `_Bazel` that reports the steps of the packages."""
+    errors = "\n".join([_STEPS_ERROR.format(package) for package in packages])
+    return _fake_bazel(tmp_path, 'echo "{}" >&2\nexit 1\n'.format(errors))
+
+
+def test_steps_of_all_packages(tmp_path):
+    # The root package has no rules, so `_packages` does not list it.
+    bazel = _fake_steps_bazel(tmp_path, ["", "a"])
+
+    assert collect._steps(bazel, ["@@hub//a"], "@hub//...") == {
+        "@@hub//": 34,
+        "@@hub//a": 34,
+    }
+
+
+def test_steps_fail_if_a_package_is_missing(tmp_path):
+    bazel = _fake_steps_bazel(tmp_path, ["", "a"])
+
+    with pytest.raises(SystemExit) as e:
+        collect._steps(bazel, ["@@hub//a", "@@hub//b"], "@hub//...")
+
+    assert "No steps for the packages: @@hub//b" in str(e.value)
+    _assert_stderr(
+        str(e.value), "\n".join([_STEPS_ERROR.format(p) for p in ["", "a"]]) + "\n"
+    )
+
+
+def test_running_keeps_the_error_if_the_shutdown_fails(tmp_path, capsys):
+    bazel = _fake_bazel(tmp_path, "echo stuck >&2\nexit 7\n")
+
+    with pytest.raises(ValueError, match="measurement"):
+        with bazel.running():
+            raise ValueError("measurement")
+
+    assert "failed with exit code 7" in capsys.readouterr().err
+
+
+def test_running_fails_if_the_shutdown_fails(tmp_path):
+    bazel = _fake_bazel(tmp_path, "echo stuck >&2\nexit 7\n")
+
+    with pytest.raises(SystemExit, match="failed with exit code 7"):
+        with bazel.running():
+            pass
+
+
 @pytest.mark.parametrize(
     "platform, environ, want",
     [

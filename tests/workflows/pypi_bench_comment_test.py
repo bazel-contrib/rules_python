@@ -14,6 +14,7 @@ _FORK = "someone/rules_python"
 _BRANCH = "feature"
 _MARKER = "<!-- pypi-bench-report run_id=100 run_attempt=2 -->"
 _BASELINE = "0123456789abcdef0123456789abcdef01234567"
+_RUN_URL = "https://github.com/bazel-contrib/rules_python/actions/runs/100"
 _MEASURED = "Measured commit: {}\n".format(_HEAD)
 
 
@@ -36,6 +37,7 @@ def _write_event(tmp_path, **workflow_run):
         "id": 100,
         "run_attempt": 2,
         "head_sha": _HEAD,
+        "html_url": _RUN_URL,
         "head_branch": _BRANCH,
         "head_repository": {"full_name": _FORK},
         "pull_requests": [],
@@ -160,6 +162,24 @@ def test_rejects_a_large_report(report_dir, mocker):
         post_report(report_dir)
 
     gh.assert_not_called()
+
+
+def test_links_the_run_if_the_comment_is_too_large(report_dir, mocker):
+    # The report is below its size cap, but each `@` needs 5 characters.
+    (report_dir / "report.md").write_text("@" * (MAX_REPORT_BYTES // 2))
+    gh = _FakeGh()
+    mocker.patch("pypi_bench_comment._gh_api", side_effect=gh)
+
+    post_report(report_dir)
+
+    assert gh.writes[0][2] == (
+        _MARKER
+        + "\n"
+        + _MEASURED
+        + "\nThe report is too large for a comment, see [the run]({}).\n".format(
+            _RUN_URL
+        )
+    )
 
 
 def test_resolves_the_pr_among_other_open_prs(report_dir, mocker):

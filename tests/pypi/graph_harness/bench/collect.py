@@ -22,6 +22,7 @@ relative to the copy of rules_python.
 
 import argparse
 import collections
+import contextlib
 import getpass
 import gzip
 import json
@@ -468,11 +469,18 @@ def _measure_whl_loading(bazel, whl_query):
     return {"whl_targets": len(result.stdout.splitlines())}
 
 
-def _steps(bazel, *args):
+def _packages(bazel, *args):
+    """Return the packages of a query that have targets."""
+    result = bazel.run("query", "--output=package", "--consistent_labels", *args)
+    return result.stdout.split()
+
+
+def _steps(bazel, packages, *args):
     """Return the Starlark steps of each package of a query.
 
     It runs after the other steps, because the flag makes the packages fail
-    to load.
+    to load. The query always fails for the same reason, so instead of the
+    exit code it checks that each of the `packages` has steps.
     """
     result = bazel.run(
         "query",
@@ -481,7 +489,15 @@ def _steps(bazel, *args):
         *args,
         check=False,
     )
-    return parse_steps(result.stderr)
+    steps = parse_steps(result.stderr)
+    missing = sorted(set(packages) - set(steps))
+    if missing:
+        sys.exit(
+            "No steps for the packages: {}\n{}".format(
+                ", ".join(missing), _stderr_block(result.stderr)
+            )
+        )
+    return steps
 
 
 def _measure_steps(bazel, hub, whl_query):
@@ -490,8 +506,13 @@ def _measure_steps(bazel, hub, whl_query):
     Returns:
         dict[str, int]: the metrics of the steps.
     """
-    hub_steps = _steps(bazel, "@{}//...".format(hub))
-    whl_steps = _steps(bazel, "--query_file=" + bazel.write_query(whl_query))
+    hub_query = "@{}//...".format(hub)
+    whl_query_file = "--query_file=" + bazel.write_query(whl_query)
+    # List all packages first, because the flag of `_steps` reloads them.
+    hub_packages = _packages(bazel, hub_query)
+    whl_packages = _packages(bazel, whl_query_file)
+    hub_steps = _steps(bazel, hub_packages, hub_query)
+    whl_steps = _steps(bazel, whl_packages, whl_query_file)
     return {
         "hub_packages": len(hub_steps),
         "hub_build_steps": sum(hub_steps.values()),
@@ -540,10 +561,8 @@ def _measure_main(args):
             os.path.join(root, "u"),
             root,
         )
-        try:
+        with bazel.running():
             metrics = _measure(bazel, args.fixture, args.python_version[0])
-        finally:
-            bazel.shutdown()
     finally:
         shutil.rmtree(root)
 
@@ -646,8 +665,22 @@ class _Bazel:
     def info(self, key):
         return self.run("info", key).stdout.strip()
 
+    @contextlib.contextmanager
+    def running(self):
+        """Shut the server down at the end, also after an error."""
+        try:
+            yield
+        except BaseException:
+            try:
+                self.shutdown()
+            except SystemExit as e:
+                # Only a warning, so that it does not hide the first error.
+                print("WARNING: {}".format(e), file=sys.stderr)
+            raise
+        self.shutdown()
+
     def shutdown(self):
-        self._call([self.bazel] + self.startup + ["shutdown"], check=False)
+        self._call([self.bazel] + self.startup + ["shutdown"], check=True)
 
 
 def main(argv=None):

@@ -46,6 +46,12 @@ _MARKER_RE = re.compile(
 # The size cap of the report, below the 65536 characters of a comment.
 MAX_REPORT_BYTES = 60000
 
+# The GitHub limit of the characters of a comment.
+_MAX_COMMENT_CHARS = 65536
+
+# The report of a comment that would be larger than the limit.
+_TOO_LARGE_TEMPLATE = "The report is too large for a comment, see [the run]({}).\n"
+
 # The author of the comments of the workflow.
 _BOT = "github-actions[bot]"
 
@@ -176,11 +182,17 @@ def _post(
     pr_number: int,
     report: str,
     run: tuple[int, int],
-    head_sha: str,
+    workflow_run: dict,
     create: bool,
 ) -> None:
     """Updates the comment of an older run, or creates it if `create`."""
-    body = _comment_body(report, _MARKER_TEMPLATE.format(*run), head_sha)
+    marker = _MARKER_TEMPLATE.format(*run)
+    head_sha = workflow_run["head_sha"]
+    body = _comment_body(report, marker, head_sha)
+    if len(body) > _MAX_COMMENT_CHARS:
+        # The escaped mentions are longer than the ones in the report.
+        report = _TOO_LARGE_TEMPLATE.format(workflow_run["html_url"])
+        body = _comment_body(report, marker, head_sha)
     comment = _find_comment(repo, pr_number)
     if comment is None and not create:
         print("No comment: the exact metrics are unchanged")
@@ -226,7 +238,7 @@ def post_report(report_dir: Path) -> None:
         pr_number,
         report,
         run,
-        workflow_run["head_sha"],
+        workflow_run,
         create=status != "unchanged",
     )
 
