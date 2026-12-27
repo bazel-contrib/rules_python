@@ -13,6 +13,7 @@
 # limitations under the License.
 
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_python_internal//:rules_python_config.bzl", "config")
 load("@sphinxdocs//sphinxdocs:readthedocs.bzl", "readthedocs_install")
 load("@sphinxdocs//sphinxdocs:sphinx.bzl", "sphinx_build_binary", "sphinx_docs")
 load("@sphinxdocs//sphinxdocs:sphinx_docs_library.bzl", "sphinx_docs_library")
@@ -30,17 +31,19 @@ exports_files(
     visibility = ["//:__subpackages__"],
 )
 
-# We only build for Linux and Mac because:
-# 1. The actual doc process only runs on Linux
+# We only build for Linux and Mac with Bzlmod and Bazel 8+ because:
+# 1. The actual doc process only runs on Linux with Bzlmod on recent Bazel
 # 2. Mac is a common development platform, and is close enough to Linux
 #    it's feasible to make work.
-# Making CI happy under Windows is too much of a headache, though, so we don't
-# bother with that.
+# Making CI happy under Windows, WORKSPACE, or Bazel 7 is too much of a
+# headache, though, so we don't bother with that.
+_DOCS_SUPPORTED = BZLMOD_ENABLED and config.bazel_8_or_later
+
 _TARGET_COMPATIBLE_WITH = select({
     "@platforms//os:linux": [],
     "@platforms//os:macos": [],
     "//conditions:default": ["@platforms//:incompatible"],
-}) if BZLMOD_ENABLED else ["@platforms//:incompatible"]
+}) if _DOCS_SUPPORTED else ["@platforms//:incompatible"]
 
 py_binary(
     name = "merge_changelog",
@@ -82,6 +85,9 @@ sphinx_docs(
         ],
     ) + ["//gazelle/docs"],
     config = "conf.py",
+    extra_opts = [
+        "--fail-on-warning",
+    ],
     formats = [
         "html",
     ],
@@ -108,6 +114,8 @@ sphinx_docs(
 
 build_test(
     name = "docs_build_test",
+    tags = ["docs"],
+    target_compatible_with = _TARGET_COMPATIBLE_WITH,
     targets = [":docs"],
 )
 
