@@ -90,3 +90,23 @@ def test_on_pr_merged_success(mocker, mock_git, mock_gh):
 
     # Verify ProcessBackports.run() was called
     mock_pb_instance.run.assert_called_once()
+
+
+def test_on_pr_merged_multiline_backport_comment(mocker, mock_git, mock_gh):
+    args = argparse.Namespace(pr=124, remote="origin", dry_run=True)
+    mock_gh.pr_comments = {124: [{"body": "Looks good!\r\n  /BACKPORT  \r\nThanks!"}]}
+    mock_gh.create_issue(
+        title="Release 2.1.0",
+        body="## Backports\n- [ ] #124 | status=pending\n",
+        labels=["type: release"],
+    )
+
+    mock_pb_class = mocker.patch("dev.release.on_pr_merged.ProcessBackports")
+    mock_pb_instance = MagicMock()
+    mock_pb_instance.run.return_value = 0
+    mock_pb_class.return_value = mock_pb_instance
+
+    result = OnPrMerged(args, mock_git, mock_gh).run()
+
+    assert result == 0
+    mock_pb_instance.run.assert_called_once()

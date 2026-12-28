@@ -1,0 +1,50 @@
+name: "Release: On PR Merged"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'The merged PR number to process for backports'
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      pr:
+        description: 'The merged PR number to process for backports'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: read
+
+jobs:
+  process_backports:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Configure Git Identity
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Process Backports
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          bazel run \
+            --//python/config_settings:py_pbs_distribution=install_only_stripped \
+            //dev/release -- on-pr-merged \
+            --remote origin \
+            --no-dry-run \
+            -- \
+            "$PR_NUMBER"
