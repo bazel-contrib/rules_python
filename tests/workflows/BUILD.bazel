@@ -137,6 +137,7 @@ pytest_test(
     ],
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
+        "//dev/release_artifacts:generate_artifacts_manifest",
         "//dev/release_artifacts:verify_elf",
         "//python/runfiles",
     ],

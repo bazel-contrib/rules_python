@@ -34,11 +34,10 @@ def make_fake_repo(tmp_path: Path) -> tuple[Path, str]:
 
     files_to_copy = [
         "dev/buildkite/build_release_artifact.sh",
-        "dev/buildkite/build_wheel.sh",
-        "dev/buildkite/common.sh",
-        "dev/buildkite/package_release.sh",
         "dev/buildkite/setup_bazel.py",
         "dev/buildkite/setup_python.py",
+        "dev/buildkite/verify_release_artifacts.py",
+        "dev/buildkite/verify_release_artifacts.sh",
         "dev/download_bazel.py",
         "dev/platforms/BUILD.bazel",
         "dev/release_artifacts/build.sh",

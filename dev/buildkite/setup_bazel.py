@@ -26,13 +26,18 @@ import verified_download
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
+# LINT.IfChange(buildkite_setup_timeout_budget)
 # Conservative per-request/per-invocation timeout (<= 60s) and bounded retries
 # (<= 3 attempts, 2s and 4s delays <= 5s). Worst-case total (6.1m Bazelisk
 # across 2 sources + 3.1m `bazel --version` = 9.2m) leaves headroom inside
-# pipeline.py's 30-minute build/wheel timeout even after setup_python.py (6.1m).
+# pipeline.py's 30-minute job timeout even after setup_python.py (6.1m).
 _DOWNLOAD_TIMEOUT_SECONDS = 60.0
 _MAX_ATTEMPTS = 3
 _INITIAL_DELAY_SECONDS = 2.0
+# LINT.ThenChange(
+#   //dev/buildkite/pipeline.py:buildkite_setup_timeout_budget,
+#   //dev/buildkite/setup_python.py:buildkite_setup_timeout_budget,
+# )
 
 _BUILDKITE_BAZELRC_LINES = (
     "",

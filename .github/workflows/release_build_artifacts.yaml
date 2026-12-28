@@ -83,6 +83,8 @@ jobs:
       # don't build for the job's platform, or don't exist. If a ref's
       # dev/platforms lacks the job's platform, build.sh fails.
       # LINT.IfChange(release_build_steps)
+      # Release workflows pass INPUT_REF for stamping; Buildkite PR checks pass
+      # an empty embed label to preserve remote cache hits.
       - name: Build artifacts
         id: build
         if: hashFiles('dev/platforms/BUILD.bazel') != ''
@@ -129,7 +131,6 @@ jobs:
             || (github.event_name != 'pull_request' && secrets.BUILDBUDDY_READ_WRITE_KEY)
             || '' }}
 
-      # LINT.IfChange(release_build_wheel)
       - name: Build runfiles wheel
         env:
           INPUT_REF: ${{ inputs.ref }}
@@ -144,9 +145,6 @@ jobs:
 
       - name: Check runfiles wheel
         run: bazel-bin/tools/publish/twine check bazel-bin/python/runfiles/dist/*.whl
-      # LINT.ThenChange(
-      #   //dev/buildkite/build_wheel.sh:release_build_wheel
-      # )
 
       - name: Upload runfiles wheel
         uses: actions/upload-artifact@v7
@@ -182,7 +180,6 @@ jobs:
       # patch releases of older release branches that predate these scripts and
       # artifacts (and while artifact build failures are non-fatal). They can be
       # removed once older release branches are no longer supported.
-      # LINT.IfChange(release_package_steps)
       - name: Generate SHA256SUMS
         if: hashFiles('release-artifacts/*') != ''
         working-directory: release-artifacts
@@ -220,6 +217,3 @@ jobs:
             release_notes.txt
             SHA256SUMS
           if-no-files-found: error
-      # LINT.ThenChange(
-      #   //dev/buildkite/package_release.sh:release_package_steps
-      # )

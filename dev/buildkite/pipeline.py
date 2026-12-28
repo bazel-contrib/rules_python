@@ -4,9 +4,9 @@
 Usage: dev/buildkite/pipeline.py | buildkite-agent pipeline upload
 
 Emits Buildkite JSON using only the Python standard library; no input files or
-credentials are required. Schedules platform binary builds and verification,
-runfiles wheel build and twine check, and release packaging on `bazel-contrib`'s
-hosted queues.
+credentials are required. Always runs PR-style checks on `bazel-contrib`'s
+hosted queues: builds and verifies platform release binaries, then runs a
+low-cost Bazel analysis-phase verification step against those binaries.
 """
 
 from __future__ import annotations
@@ -15,18 +15,21 @@ import json
 from typing import TypedDict
 
 _LINUX_BUILD_QUEUE = "linux-medium"
-_LINUX_PACKAGE_QUEUE = "linux-small"
+_LINUX_VERIFY_QUEUE = "linux-small"
 _MACOS_QUEUE = "macos-medium"
 _WINDOWS_QUEUE = "windows-medium"
 _WINDOWS_BASH = r'"%ProgramFiles%\Git\bin\bash.exe"'
 
-# Platform and wheel builds normally complete in a few minutes; 30 minutes
-# bounds hung jobs while staying above the ~15.3-minute worst-case combined
-# setup_python.py (6.1m) + setup_bazel.py (9.2m) download retry budget.
+# LINT.IfChange(buildkite_setup_timeout_budget)
+# Platform builds and analysis-phase verification normally complete in a few
+# minutes; 30 minutes bounds hung jobs while staying above the ~15.3-minute
+# worst-case combined setup_python.py (6.1m) + setup_bazel.py (9.2m) download
+# retry budget.
 _BUILD_TIMEOUT_MINUTES = 30
-# Packaging normally completes in under a minute; 15 minutes bounds hung jobs
-# while staying above setup_python.py's 6.1-minute worst-case download budget.
-_PACKAGE_TIMEOUT_MINUTES = 15
+# LINT.ThenChange(
+#   //dev/buildkite/setup_bazel.py:buildkite_setup_timeout_budget,
+#   //dev/buildkite/setup_python.py:buildkite_setup_timeout_budget,
+# )
 
 # Hosted bazel-contrib queues provide Apple Silicon (macos-medium) and x86-64
 # Windows (windows-medium), so x86_64-apple-darwin, i686-pc-windows-msvc, and
@@ -91,24 +94,17 @@ def _artifact_step(spec: _ArtifactBuild) -> _Step:
 
 
 def pipeline() -> dict[str, list[_Step]]:
-    """Return Buildkite release-artifact build, wheel, and package steps."""
+    """Return Buildkite PR-style release-artifact build and verify steps."""
     build_steps = [_artifact_step(spec) for spec in _ARTIFACT_BUILDS]
-    wheel_step: _Step = {
-        "label": ":python: Build wheel",
-        "key": "build-wheel",
-        "agents": {"queue": _LINUX_BUILD_QUEUE},
-        "timeout_in_minutes": _BUILD_TIMEOUT_MINUTES,
-        "command": "dev/buildkite/build_wheel.sh",
-    }
-    package_step: _Step = {
-        "label": ":package: Package release",
-        "key": "package",
+    verify_step: _Step = {
+        "label": ":mag: Verify release artifacts",
+        "key": "verify-artifacts",
         "depends_on": [step["key"] for step in build_steps],
-        "agents": {"queue": _LINUX_PACKAGE_QUEUE},
-        "timeout_in_minutes": _PACKAGE_TIMEOUT_MINUTES,
-        "command": "dev/buildkite/package_release.sh",
+        "agents": {"queue": _LINUX_VERIFY_QUEUE},
+        "timeout_in_minutes": _BUILD_TIMEOUT_MINUTES,
+        "command": "dev/buildkite/verify_release_artifacts.sh",
     }
-    return {"steps": [*build_steps, wheel_step, package_step]}
+    return {"steps": [*build_steps, verify_step]}
 
 
 class _ArtifactBuild(TypedDict):

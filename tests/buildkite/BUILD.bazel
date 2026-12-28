@@ -39,10 +39,12 @@ pytest_test(
 )
 
 pytest_test(
-    name = "package_release_test",
-    srcs = ["package_release_test.py"],
+    name = "verify_release_artifacts_test",
+    srcs = ["verify_release_artifacts_test.py"],
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         ":test_helpers",
+        "//dev:verified_download",
+        "//dev/buildkite:verify_release_artifacts",
     ],
 )
