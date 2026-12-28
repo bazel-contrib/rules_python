@@ -131,6 +131,12 @@ filegroup(
 )
 
 py_library(
+    name = "generate_artifacts_manifest",
+    srcs = ["generate_artifacts_manifest.py"],
+    imports = ["."],
+)
+
+py_library(
     name = "verify_elf",
     srcs = ["verify_elf.py"],
     imports = ["."],

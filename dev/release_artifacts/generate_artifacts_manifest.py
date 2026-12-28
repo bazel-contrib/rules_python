@@ -60,11 +60,18 @@ def _os_constraint(triple: str) -> str:
     raise ValueError(f"Unsupported OS in triple: {triple}")
 
 
+def entry_name(base: str) -> str:
+    """Converts a release artifact stem (e.g. `shrubbery-x86_64-...`) to a repo-safe name."""
+    return base.replace("-", "_").replace(".", "_")
+
+
 def generate_manifest(
-    tag: str,
     artifacts_dir: Path,
-    repo: str,
+    base_url: str,
 ) -> dict[str, dict[str, list[ArtifactEntry]]]:
+    url_prefix = base_url.rstrip("/")
+    if not url_prefix:
+        raise ValueError("base_url must be non-empty")
     artifacts: dict[str, list[ArtifactEntry]] = {}
     for file_path in sorted(artifacts_dir.iterdir()):
         filename = file_path.name
@@ -78,9 +85,9 @@ def generate_manifest(
 
         cpu = _cpu_constraint(triple)
         os_constraint = _os_constraint(triple)
-        name = base.replace("-", "_").replace(".", "_")
+        name = entry_name(base)
         sha256 = hashlib.sha256(file_path.read_bytes()).hexdigest()
-        url = f"https://github.com/{repo}/releases/download/{tag}/{filename}"
+        url = f"{url_prefix}/{filename}"
 
         artifacts.setdefault(artifact, []).append(
             {
@@ -142,7 +149,8 @@ def _main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        manifest = generate_manifest(args.tag, args.artifacts_dir, args.repo)
+        base_url = f"https://github.com/{args.repo}/releases/download/{args.tag}"
+        manifest = generate_manifest(args.artifacts_dir, base_url)
         outputs = (
             (args.json_output, render_json(manifest)),
             (args.bzl_output, render_bzl(manifest)),

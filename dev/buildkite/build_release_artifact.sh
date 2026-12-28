@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds and verifies release artifacts for one platform triple on Buildkite,
-# then uploads them as Buildkite job artifacts for the downstream `package`
-# step (never publishing to GitHub Releases or PyPI).
+# then uploads them as Buildkite job artifacts for the downstream
+# `verify-artifacts` step (never publishing to GitHub Releases or PyPI).
 #
 # Usage: dev/buildkite/build_release_artifact.sh TRIPLE
 set -euo pipefail
@@ -13,11 +13,6 @@ fi
 triple="$1"
 
 cd "$(dirname "$0")/../.."
-# shellcheck source=dev/buildkite/common.sh
-source dev/buildkite/common.sh
-
-tag="${BUILDKITE_TAG:-}"
-validate_buildkite_tag "$tag"
 
 # `-s` (--kernel-name): short flag for macOS/BSD compatibility.
 host_os="$(uname -s)"
@@ -61,7 +56,9 @@ case "$host_os" in
 esac
 
 # LINT.IfChange(release_build_steps)
-(set -x; dev/release_artifacts/build.sh --fail-on-error -- "$tag" "$triple")
+# Pass an empty embed label so PR-style builds omit stamping and preserve
+# remote cache hits.
+(set -x; dev/release_artifacts/build.sh --fail-on-error -- "" "$triple")
 (set -x; dev/release_artifacts/verify.sh "$triple")
 # LINT.ThenChange(
 #   //.github/workflows/release_build_artifacts.yaml:release_build_steps

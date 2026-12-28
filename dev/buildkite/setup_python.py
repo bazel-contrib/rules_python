@@ -36,13 +36,19 @@ import verified_download
 PYTHON_VERSION = "3.14.11"
 _PBS_RELEASE = "20261215"
 
+# LINT.IfChange(buildkite_setup_timeout_budget)
 # Conservative per-request timeout (<= 60s) and bounded retries (<= 3 attempts,
 # 2s and 4s delays <= 5s). Worst-case total across 2 sources is 6.1 minutes,
-# staying well below pipeline.py's 15-minute `package` timeout. The archive is
-# `install_only_stripped` (~15-25 MiB), the smallest standalone CPython build.
+# leaving headroom inside pipeline.py's 30-minute job timeout alongside
+# setup_bazel.py (9.2m). The archive is `install_only_stripped` (~15-25 MiB),
+# the smallest standalone CPython build.
 _DOWNLOAD_TIMEOUT_SECONDS = 60.0
 _MAX_ATTEMPTS = 3
 _INITIAL_DELAY_SECONDS = 2.0
+# LINT.ThenChange(
+#   //dev/buildkite/pipeline.py:buildkite_setup_timeout_budget,
+#   //dev/buildkite/setup_bazel.py:buildkite_setup_timeout_budget,
+# )
 
 # Maps "<os>-<arch>" to ordered (url, sha256, archive_member) tuples tried in
 # order. Archives come from astral-sh/python-build-standalone
