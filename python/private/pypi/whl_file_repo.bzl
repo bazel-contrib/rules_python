@@ -24,7 +24,7 @@ def download_whl(rctx, *, logger):
         urllib.absolute_url(
             rctx.attr.index_url,
             url,
-            envsubst = rctx.attr.envsubst,
+            envsubst = rctx.attr.index_envsubst or rctx.attr.envsubst,
             getenv = rctx.getenv,
         )
         for url in rctx.attr.urls
@@ -48,6 +48,13 @@ def download_whl(rctx, *, logger):
 whl_file_repo_attrs = {
     "envsubst": ATTRS["envsubst"],
     "filename": attr.string(doc = "The filename of the downloaded wheel."),
+    "index_envsubst": attr.string_list(
+        doc = """\
+The environment variables to substitute in `index_url` and `urls` instead of
+`envsubst`. They may have credentials that `extra_pip_args` must not use.
+INTERNAL USE ONLY.
+""",
+    ),
     "index_url": attr.string(doc = "The index URL used to resolve relative wheel URLs."),
     "integrity": attr.string(doc = "The expected SRI checksum, used when sha256 is unset."),
     "patches": attr.label_keyed_string_dict(doc = "Patch labels mapped to their strip levels."),

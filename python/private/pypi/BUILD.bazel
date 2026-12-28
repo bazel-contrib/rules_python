@@ -412,6 +412,7 @@ bzl_library(
     name = "pypi_cache",
     srcs = ["pypi_cache.bzl"],
     deps = [
+        ":urllib",
         ":version_from_filename",
         "@bazel_skylib//lib:types",
     ],
@@ -666,8 +667,10 @@ bzl_library(
         ":patch_whl",
         ":pep508_requirement",
         ":pypi_repo_utils",
+        ":urllib",
         ":whl_extract",
         ":whl_metadata",
+        "//python/private:envsubst",
         "//python/private:normalize_name",
         "//python/private:repo_utils",
     ],

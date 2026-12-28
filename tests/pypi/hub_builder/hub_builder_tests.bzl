@@ -220,12 +220,29 @@ def _test_uv_lock_only(env):
             python_version = "3.15",
             requirements_lock = None,
             uv_lock = "uv.lock",
+            envsubst = ["FOO"],
         ),
+        default_envsubst = ["INDEX"],
     )
     pypi = builder.build()
 
     pypi.exposed_packages().contains_exactly(["simple"])
     pypi.group_map().contains_exactly({})
+
+    # The URLs of the lock file are not templates, so the env vars of
+    # `pip.default` are not needed.
+    pypi.whl_libraries().contains_exactly({
+        "pypi_315_simple_py3_none_any_deadbeef": {
+            "config_load": "@pypi//:config.bzl",
+            "dep_template": "@pypi//{name}:{target}",
+            "envsubst": ["FOO"],
+            "filename": "simple-0.0.1-py3-none-any.whl",
+            "index_url": "https://pypi.org/simple/simple",
+            "integrity": "sha256-3q2+7w==",
+            "requirement": "simple==0.0.1",
+            "urls": ["https://files.pythonhosted.org/packages/simple-0.0.1-py3-none-any.whl"],
+        },
+    })
 
 _tests.append(_test_uv_lock_only)
 
@@ -1396,17 +1413,36 @@ simple==0.0.1 --hash=sha256:deadb00f
             expect_extra_index_urls = [],
             expect_url = "pypi.org/simple/",
         ),
-        # When the env var is set, the resolved value drives the
-        # experimental index-url path.
+        # When the env var is set, the experimental index-url path is
+        # used, but the unresolved template is passed on, because the
+        # resolved value may contain credentials.
         struct(
             requirements_txt = "simple==0.0.1 --hash=sha256:deadb00f",
             experimental_index_url = "${RULES_PYTHON_PIP_INDEX_URL:-}",
             experimental_extra_index_urls = [],
             envsubst = ["RULES_PYTHON_PIP_INDEX_URL"],
             environ = {"RULES_PYTHON_PIP_INDEX_URL": "https://from-env.example.com/simple"},
-            expect_index_url = "https://from-env.example.com/simple",
+            expect_index_url = "${RULES_PYTHON_PIP_INDEX_URL:-}",
             expect_extra_index_urls = [],
             expect_url = "from-env.example.com/simple/",
+        ),
+        # The templates of a requirements file are not resolved either.
+        struct(
+            requirements_txt = """\
+--index-url=$INDEX
+--extra-index-url=${EXTRA}
+simple==0.0.1 --hash=sha256:deadb00f
+""",
+            experimental_index_url = "",
+            experimental_extra_index_urls = [],
+            envsubst = ["INDEX", "EXTRA"],
+            environ = {
+                "EXTRA": "https://user:secret@extra.example.com/simple",
+                "INDEX": "https://user:secret@index.example.com/simple",
+            },
+            expect_index_url = "$INDEX",
+            expect_extra_index_urls = ["${EXTRA}"],
+            expect_url = "../../files/simple-0.0.1-py3-none-any.whl",
         ),
     ]:
         got_kwargs = {}
@@ -1499,6 +1535,115 @@ simple==0.0.1 --hash=sha256:deadb00f
         })
 
 _tests.append(_test_index_url_precedence)
+
+def _test_index_url_env_vars_scope(env):
+    """Only the URLs of the index files can use the env vars of `pip.default`.
+
+    A requirements file could send them to another host with a direct URL or a
+    `pip` option otherwise, also if another platform uses the index for the
+    package.
+    """
+    filename = "simple-0.0.1-py3-none-any.whl"
+    direct_url = "https://other.example/$INDEX/" + filename
+
+    def _dist(name, digest):
+        return {
+            digest: struct(
+                yanked = None,
+                filename = name,
+                digest = digest,
+                url = "../../files/" + name,
+            ),
+        }
+
+    def mock_simpleapi_download(*_, **__):
+        return {
+            "sdist": struct(
+                whls = {},
+                sdists = _dist("sdist-0.0.1.tar.gz", "sha256:deadbeef"),
+                hashes_by_version = {},
+                index_url = "$INDEX/sdist/",
+            ),
+            "simple": struct(
+                whls = _dist(filename, "sha256:deadb00f"),
+                sdists = {},
+                hashes_by_version = {},
+                index_url = "$INDEX/simple/",
+            ),
+        }
+
+    builder = hub_builder(
+        env,
+        simpleapi_download_fn = mock_simpleapi_download,
+    )
+    builder.pip_parse(
+        _mock_mctx(
+            environ = {"INDEX": "https://user:secret@index.example/simple"},
+            mock_files = {
+                "darwin.txt": """\
+--find-links=https://other.example/$INDEX/
+sdist==0.0.1 --hash=sha256:deadbeef
+simple==0.0.1 --hash=sha256:deadb00f
+""",
+                "linux.txt": """\
+from_pip==0.0.1
+simple @ {} --hash=sha256:deadbaaf
+""".format(direct_url),
+            },
+        ),
+        _parse(
+            hub_name = "pypi",
+            python_version = "3.15",
+            experimental_index_url = "$INDEX",
+            envsubst = ["FOO"],
+            requirements_darwin = "darwin.txt",
+            requirements_linux = "linux.txt",
+            target_platforms = [
+                "linux_x86_64",
+                "osx_aarch64",
+            ],
+        ),
+        default_envsubst = ["INDEX"],
+    )
+
+    common = {
+        "config_load": "@pypi//:config.bzl",
+        "dep_template": "@pypi//{name}:{target}",
+        # The env vars for the `pip` args.
+        "envsubst": ["FOO"],
+    }
+    builder.build().whl_libraries().contains_exactly({
+        "pypi_315_from_pip": common | {
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "from_pip==0.0.1",
+        },
+        "pypi_315_sdist_sdist_deadbeef": common | {
+            "extra_pip_args": ["--find-links=https://other.example/$INDEX/"],
+            "filename": "sdist-0.0.1.tar.gz",
+            "index_envsubst": ["INDEX", "FOO"],
+            "index_url": "$INDEX/sdist/",
+            "integrity": "sha256-3q2+7w==",
+            "python_interpreter_target": "unit_test_interpreter_target",
+            "requirement": "sdist==0.0.1",
+            "urls": ["../../files/sdist-0.0.1.tar.gz"],
+        },
+        "pypi_315_simple_py3_none_any_deadb00f_osx_aarch64": common | {
+            "filename": filename,
+            "index_envsubst": ["INDEX", "FOO"],
+            "index_url": "$INDEX/simple/",
+            "integrity": "sha256-3q2wDw==",
+            "requirement": "simple==0.0.1",
+            "urls": ["../../files/" + filename],
+        },
+        "pypi_315_simple_py3_none_any_deadbaaf_linux_x86_64": common | {
+            "filename": filename,
+            "integrity": "sha256-3q26rw==",
+            "requirement": "simple",
+            "urls": [direct_url],
+        },
+    })
+
+_tests.append(_test_index_url_env_vars_scope)
 
 def _test_download_only_multiple(env):
     builder = hub_builder(env)

@@ -258,7 +258,7 @@ def _pip_archive_impl(rctx):
             urllib.absolute_url(
                 rctx.attr.index_url,
                 url,
-                envsubst = rctx.attr.envsubst,
+                envsubst = rctx.attr.index_envsubst or rctx.attr.envsubst,
                 getenv = rctx.getenv,
             )
             for url in urls

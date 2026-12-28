@@ -6,7 +6,7 @@ load("//python/private:repo_utils.bzl", "repo_utils")
 load(":attrs.bzl", "ATTRS")
 load(":patch_and_extract_whl.bzl", "patch_and_extract_whl")
 load(":whl_deps_repo.bzl", "whl_deps_attrs")
-load(":whl_file_repo.bzl", "download_whl")
+load(":whl_file_repo.bzl", "download_whl", "whl_file_repo_attrs")
 
 def _whl_archive_impl(rctx):
     logger = repo_utils.logger(rctx)
@@ -41,6 +41,7 @@ whl_archive_attrs = whl_deps_attrs | {
     "filename": attr.string(
         doc = "Download the whl file to this filename. Only used when the `urls` is passed. If not specified, will be auto-detected from the `urls`.",
     ),
+    "index_envsubst": whl_file_repo_attrs["index_envsubst"],
     "index_url": attr.string(
         doc = "The index_url that the package will be downloaded from.",
     ),
