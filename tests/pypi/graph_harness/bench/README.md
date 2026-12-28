@@ -50,8 +50,8 @@ steps of the whl repositories. A build has a single Python version, so the
 analysis is only measured for the first one, 3.13.
 
 The `lerobot`, `litellm` and `pydantic_ai` locks are the uv.lock files of
-these projects at a pinned commit. The root `MODULE.bazel` downloads only
-the uv.lock file with `http_file` and its `sha256`, see
+these projects at a pinned commit. `python/private/internal_dev_deps.bzl`
+downloads only the uv.lock file with `http_file` and its `sha256`, see
 `pypi_bench_<fixture>_uv_lock`. To update one, change the commit in the URL
 and the `sha256`.
 

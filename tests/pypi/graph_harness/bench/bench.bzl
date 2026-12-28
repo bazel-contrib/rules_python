@@ -24,7 +24,7 @@ _CACHE_ENV = [
 
 # dict[str fixture, Label uv.lock]: the uv.lock file of each fixture, see
 # README.md. The `pypi_bench_*` files are downloaded at a pinned commit of
-# their project, see MODULE.bazel.
+# their project, see //python/private:internal_dev_deps.bzl.
 _FIXTURES = {
     # keep-sorted start
     "dev": Label("//dev:uv.lock"),

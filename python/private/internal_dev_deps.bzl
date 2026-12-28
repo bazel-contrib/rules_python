@@ -14,6 +14,7 @@
 """Module extension for internal dev_dependency=True setup."""
 
 load("@bazel_ci_rules//:rbe_repo.bzl", "rbe_preconfig")
+load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 load("//python/private/pypi:whl_library.bzl", "whl_library")
 load("//tests/support/whl_from_dir:whl_from_dir_repo.bzl", "whl_from_dir_repo")
 load(":runtime_env_repo.bzl", "runtime_env_repo")
@@ -138,6 +139,25 @@ def _internal_dev_deps_impl(mctx):
                 "whls": ["pkg-1.0-any-none-any.whl"],
             }),
         },
+    )
+
+    # Setup for //tests/pypi/graph_harness/bench. The uv.lock files of open
+    # source projects at a pinned commit, see README.md there. Only the uv.lock
+    # file is downloaded, not the archive of the repository.
+    http_file(
+        name = "pypi_bench_lerobot_uv_lock",
+        sha256 = "dba159e7db75dd9ce4692921ef305a4acf80387e5e3e5b230c5e2738906dabfe",
+        urls = ["https://raw.githubusercontent.com/huggingface/lerobot/caf8e96a1fdb765b0af1ea99a17818788ce79bfa/uv.lock"],
+    )
+    http_file(
+        name = "pypi_bench_litellm_uv_lock",
+        sha256 = "4d1012e5825b3760fc4b87063f92d7481c7537c1e97332e59dd6cad8fa32a69c",
+        urls = ["https://raw.githubusercontent.com/BerriAI/litellm/0be643d575a22874e49ea7a9778135d7d5886d3c/uv.lock"],
+    )
+    http_file(
+        name = "pypi_bench_pydantic_ai_uv_lock",
+        sha256 = "92935cd09669e7faa03f24771bcf9c44f47b5476a2ae89066ad497f39cda47b9",
+        urls = ["https://raw.githubusercontent.com/pydantic/pydantic-ai/9136fe90a8ba7cafcfe7146799583ab571101c99/uv.lock"],
     )
 
 def _whl_library_from_dir(*, name, output, root, **kwargs):
