@@ -4,7 +4,8 @@ load("@rules_testing//lib:test_suite.bzl", "test_suite")
 load("//python/private:envvars.bzl", "envvars")  # buildifier: disable=bzl-visibility
 load("//python/private:repo_utils.bzl", "repo_utils")  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:default_platforms.bzl", "default_platforms")  # buildifier: disable=bzl-visibility
-load("//python/private/pypi:select_whl.bzl", "select_whl")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:platform_tags.bzl", "expand_platform_tag")  # buildifier: disable=bzl-visibility
+load("//python/private/pypi:select_whl.bzl", "select_whl", "whl_platform_priorities")  # buildifier: disable=bzl-visibility
 
 WHL_LIST = [
     "pkg-0.0.1-cp311-cp311-macosx_10_9_universal2.whl",
@@ -87,8 +88,16 @@ def _match(env, got, *want_filenames):
         # Check that we pass the original structs
         env.expect.that_str(got[0].other).equals("dummy")
 
-def _select_whl(whls, debug = False, **kwargs):
+def _select_whl(
+        whls,
+        whl_platform_tags,
+        debug = False,
+        **kwargs):
     return select_whl(
+        platform_priorities = whl_platform_priorities(
+            whl_platform_tags = whl_platform_tags,
+            expand_platform_tag = expand_platform_tag,
+        ),
         whls = [
             struct(
                 filename = f,
@@ -548,12 +557,13 @@ def _test_multiple_mvs_match_override_less_specific(env):
 _tests.append(_test_multiple_mvs_match_override_less_specific)
 
 def _test_android(env):
+    # Like pip, only the API levels 16 and above are supported.
     got = _select_whl(
         whls = [
-            "pkg-0.0.1-py3-none-android_4_x86_64.whl",
-            "pkg-0.0.1-py3-none-android_8_x86_64.whl",
+            "pkg-0.0.1-py3-none-android_21_x86_64.whl",
+            "pkg-0.0.1-py3-none-android_24_x86_64.whl",
         ],
-        whl_platform_tags = ["android_5_x86_64"],
+        whl_platform_tags = ["android_23_x86_64"],
         whl_abi_tags = ["none"],
         python_version = "3.12",
         limit = 2,
@@ -562,7 +572,7 @@ def _test_android(env):
         env,
         got,
         # select the one with the highest version that is matching
-        "pkg-0.0.1-py3-none-android_4_x86_64.whl",
+        "pkg-0.0.1-py3-none-android_21_x86_64.whl",
     )
 
 _tests.append(_test_android)
@@ -711,6 +721,53 @@ def _test_abi3_abi3t_compressed_tag(env):
         )
 
 _tests.append(_test_abi3_abi3t_compressed_tag)
+
+def _test_oldest_compatible_platform_version(env):
+    got = _select_whl(
+        whls = [
+            "pkg-0.0.1-py3-none-musllinux_1_2_x86_64.whl",
+            "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl",
+        ],
+        whl_platform_tags = ["musllinux_*_x86_64"],
+        whl_abi_tags = ["none"],
+        python_version = "3.12",
+    )
+    _match(env, [got], "pkg-0.0.1-py3-none-musllinux_1_1_x86_64.whl")
+
+_tests.append(_test_oldest_compatible_platform_version)
+
+def _test_oldest_compatible_platform_version_macos(env):
+    # The version in the matcher is an upper limit and the oldest compatible
+    # wheel is selected.
+    got = _select_whl(
+        whls = [
+            "numpy-2.5.5-cp314-cp314-macosx_10_13_universal2.whl",
+            "numpy-2.5.5-cp314-cp314-macosx_11_0_arm64.whl",
+            "numpy-2.5.5-cp314-cp314-macosx_14_0_arm64.whl",
+            "numpy-2.5.5-cp314-cp314-macosx_15_0_arm64.whl",
+        ],
+        whl_platform_tags = ["macosx_*_universal2", "macosx_14_0_arm64"],
+        whl_abi_tags = ["none", "abi3", "cp314"],
+        python_version = "3.14",
+    )
+    _match(env, [got], "numpy-2.5.5-cp314-cp314-macosx_11_0_arm64.whl")
+
+_tests.append(_test_oldest_compatible_platform_version_macos)
+
+def _test_legacy_manylinux_alias_in_whl(env):
+    # Wheels that only have the legacy `manylinux2014` platform tag.
+    got = _select_whl(
+        whls = [
+            "pkg-0.0.1-py3-none-any.whl",
+            "pkg-0.0.1-py3-none-manylinux2014_x86_64.whl",
+        ],
+        whl_platform_tags = ["any", "manylinux_*_x86_64"],
+        whl_abi_tags = ["none"],
+        python_version = "3.12",
+    )
+    _match(env, [got], "pkg-0.0.1-py3-none-manylinux2014_x86_64.whl")
+
+_tests.append(_test_legacy_manylinux_alias_in_whl)
 
 def select_whl_test_suite(name):
     """Create the test suite.
