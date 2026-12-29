@@ -119,6 +119,10 @@ def simpleapi_download(
     locked = {}
     unlocked = {}
     hashes = {}
+
+    # The skipped hashes are keyed by the configured indexes, which
+    # `_find_indexes` may reduce to the ones that list the package.
+    skip_scopes = {}
     for pkg, versions in sources.items():
         indexes = index_urls
         if single_index:
@@ -135,12 +139,9 @@ def simpleapi_download(
             indexes,
             fact_url = fact_url,
         )
+        skip_scopes[pkg] = [fact_url(i) for i in indexes]
         skipped = [d for d in hashes[pkg] if d not in found]
-        if skipped and not cache.is_skipped(
-            pkg,
-            skipped,
-            [fact_url(i) for i in indexes],
-        ):
+        if skipped and not cache.is_skipped(pkg, skipped, skip_scopes[pkg]):
             locked[pkg] = indexes
             continue
 
@@ -150,6 +151,7 @@ def simpleapi_download(
             indexes,
             found,
             skipped = skipped,
+            skip_scope = skip_scopes[pkg],
             cache = cache,
             resolve_url = resolve_url,
             fact_url = fact_url,
@@ -187,6 +189,7 @@ def simpleapi_download(
             locked[pkg],
             dists,
             skipped = [],
+            skip_scope = skip_scopes[pkg],
             cache = cache,
             resolve_url = resolve_url,
             fact_url = fact_url,
@@ -493,6 +496,7 @@ def _locked_result(
         found,
         *,
         skipped,
+        skip_scope,
         cache,
         resolve_url,
         fact_url):
@@ -512,6 +516,8 @@ def _locked_result(
             the `yanked` reason or `None`.
         skipped: {type}`list[str]` the hashes of the unselectable wheels from
             the facts.
+        skip_scope: {type}`list[str]` the fact URLs of the configured indexes
+            of the package, which key its skipped hashes.
         cache: {type}`struct` the `pypi_cache` instance.
         resolve_url: the function to substitute the environment variables in
             an index URL.
@@ -536,11 +542,7 @@ def _locked_result(
                 unselectable[digest] = True
         elif digest in skipped:
             unselectable[digest] = True
-    cache.set_skipped(
-        pkg,
-        unselectable.keys(),
-        [fact_url(i) for i in indexes],
-    )
+    cache.set_skipped(pkg, unselectable.keys(), skip_scope)
     found = {d: v for d, v in found.items() if d not in unselectable}
 
     primary = indexes[0]

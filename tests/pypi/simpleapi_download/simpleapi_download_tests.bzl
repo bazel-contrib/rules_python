@@ -1411,6 +1411,21 @@ def _test_locked_skipped_hashes_per_indexes(env):
 
 _tests.append(_test_locked_skipped_hashes_per_indexes)
 
+def _test_locked_skipped_hashes_index_without_package(env):
+    """The skipped hashes use the configured indexes, also those without the package."""
+    pages = dict(_BAZ_PAGES)
+    pages[_MAIN + "/"] = '<a href="/simple/baz/">baz</a>'
+    pages[_EXTRA + "/"] = ""
+    facts = {}
+    for downloads in [pages, {"*": _no_network}]:
+        mctx = mocks.mctx(facts = facts, mock_downloads = downloads)
+        cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+        got = _download(mctx, _BAZ_SOURCES, cache)
+        env.expect.that_dict(got).contains_exactly({"baz": _BAZ_LINUX_SOURCES})
+        facts = cache.get_facts()
+
+_tests.append(_test_locked_skipped_hashes_index_without_package)
+
 def simpleapi_download_test_suite(name):
     """Create the test suite.
 
