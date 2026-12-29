@@ -7,6 +7,7 @@ filegroup(
     srcs = [
         "build_release_artifact.sh",
         "pipeline.py",
+        "release_build.py",
         "setup_bazel.py",
         "setup_python.py",
         "verify_release_artifacts.py",
@@ -18,6 +19,15 @@ py_library(
     name = "pipeline",
     srcs = ["pipeline.py"],
     imports = ["."],
+)
+
+py_library(
+    name = "release_build",
+    srcs = ["release_build.py"],
+    imports = ["."],
+    deps = [
+        ":pipeline",
+    ],
 )
 
 py_library(

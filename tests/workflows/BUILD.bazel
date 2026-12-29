@@ -104,7 +104,6 @@ pytest_test(
     srcs = ["release_build_artifacts_test.py"],
     data = [
         "//.github/workflows:all_files",
-        "//dev/platforms:build_file",
     ],
     target_compatible_with = ["@platforms//os:linux"],
     deps = [

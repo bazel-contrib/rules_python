@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import shlex
 import subprocess
 import tarfile
@@ -19,33 +18,47 @@ def _load_workflow(filename: str = "release_build_artifacts.yaml") -> dict:
     return yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
 
 
-def test_matrix_matches_dev_platforms():
-    """Each platform in dev/platforms has one matrix job, and vice versa.
-
-    Otherwise, a platform isn't built or is built twice, or a job fails because
-    its platform is missing.
-    """
-    root = bazel_runfiles.CreateOrRaise().root() / "rules_python"
+def test_build_job_delegates_to_buildkite():
+    """Verifies the release build job triggers, waits for, and downloads from Buildkite."""
     workflow = _load_workflow()
-    triples = [
-        entry["triple"]
-        for entry in workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
-    ]
-    build_file = (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
-    platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', build_file, re.MULTILINE)
 
-    assert platforms, "No platforms found in dev/platforms/BUILD.bazel"
-    # Fail instead of missing a platform whose call doesn't start with its name,
-    # e.g. because of a comment.
-    calls = re.findall(r"^platform\(", build_file, re.MULTILINE)
-    assert len(platforms) == len(calls), "Couldn't parse every platform's name"
-    expected = {
-        "linux" if "-linux-" in platform else platform for platform in platforms
-    }
-    # Sets, so that failures list the triples that differ.
-    assert set(triples) == expected, "Matrix (left) vs. dev/platforms (right)"
-    duplicates = sorted({triple for triple in triples if triples.count(triple) > 1})
-    assert not duplicates, f"Triples with more than one job: {duplicates}"
+    build_job = workflow["jobs"]["build"]
+    assert "strategy" not in build_job, (
+        "Binary builds should run on Buildkite, not GHA matrix"
+    )
+    assert build_job["runs-on"] == "ubuntu-latest"
+    assert "if" not in build_job
+    assert "PYTHONPATH" not in build_job.get("env", {})
+
+    steps_by_id = {step["id"]: step for step in build_job["steps"] if "id" in step}
+    bk_step = steps_by_id["bk"]
+    assert bk_step["uses"] == "./.github/actions/download-tool"
+    assert bk_step["with"]["name"] == "bk"
+    assert bk_step["with"]["archive-member"].endswith("/bk")
+    assert len(bk_step["with"]["sha256"]) == 64
+
+    assert "if" not in steps_by_id["trigger"]
+    for step_id, subcmd in (
+        ("trigger", "trigger"),
+        ("wait", "wait"),
+        ("download", "download"),
+    ):
+        step = steps_by_id[step_id]
+        run_cmd = step["run"]
+        assert f"dev/buildkite/release_build.py {subcmd}" in run_cmd
+        assert '--bk-bin="$BK_BIN"' in run_cmd
+        assert "--warn-on-error" in run_cmd
+        assert "BUILDKITE_API_TOKEN" not in run_cmd
+        assert step["env"]["BK_BIN"] == "${{ steps.bk.outputs.path }}"
+        assert (
+            step["env"]["BUILDKITE_API_TOKEN"] == "${{ secrets.BUILDKITE_API_TOKEN }}"
+        )
+
+    assert steps_by_id["download"]["if"] == "steps.wait.outputs.completed == 'true'"
+    assert "--output-dir=release-artifacts" in steps_by_id["download"]["run"]
+
+    package_job = workflow["jobs"]["package"]
+    assert "if" not in package_job
 
 
 def test_workflow_is_release_only_and_read_only():
@@ -113,17 +126,16 @@ def test_workflow_is_release_only_and_read_only():
 
 
 def test_build_jobs_use_buildbuddy_rbe():
-    """Verifies that release build jobs pass the read-write BuildBuddy key."""
+    """Verifies that GHA Bazel release jobs pass the read-write BuildBuddy key."""
     workflow = _load_workflow()
 
-    for job_name in ("build", "build_wheel"):
-        job = workflow["jobs"][job_name]
-        steps = job["steps"]
-        setup_steps = [s for s in steps if s.get("name") == "Setup Bazel"]
-        assert len(setup_steps) == 1, f"Missing Setup Bazel in {job_name}"
-        assert setup_steps[0]["uses"] == "./.github/actions/setup-bazel"
-        api_key = setup_steps[0]["with"]["buildbuddy_api_key"]
-        assert api_key == "${{ secrets.BUILDBUDDY_READ_WRITE_KEY }}"
+    job = workflow["jobs"]["build_wheel"]
+    steps = job["steps"]
+    setup_steps = [s for s in steps if s.get("name") == "Setup Bazel"]
+    assert len(setup_steps) == 1, "Missing Setup Bazel in build_wheel"
+    assert setup_steps[0]["uses"] == "./.github/actions/setup-bazel"
+    api_key = setup_steps[0]["with"]["buildbuddy_api_key"]
+    assert api_key == "${{ secrets.BUILDBUDDY_READ_WRITE_KEY }}"
 
 
 def test_artifacts_manifest_json_built_and_published():
@@ -276,3 +288,22 @@ def test_create_archive_and_notes_fetches_and_expands_tag(tmp_path: Path):
         assert f'_COMMIT_PRIVATE = "{release_sha}"' in features_content
         if supports_describe_tags:
             assert '_VERSION_PRIVATE = "2.5.0"' in features_content
+
+    # Release/CI run without artifacts_manifest.bzl keeps the committed empty manifest.
+    git(clone, "checkout", "--", "MODULE.bazel")
+    (clone / "artifacts_manifest.bzl").unlink()
+    archive.unlink()
+    subprocess.run([str(script), "2.5.0"], cwd=clone, check=True)
+    assert archive.is_file()
+    with tarfile.open(archive, "r:gz") as tar:
+        names = tar.getnames()
+        assert (
+            names.count("rules_python-2.5.0/python/private/artifacts_manifest.bzl") == 1
+        )
+        manifest_member = tar.extractfile(
+            "rules_python-2.5.0/python/private/artifacts_manifest.bzl"
+        )
+        assert manifest_member is not None  # type assert
+        assert (
+            manifest_member.read().decode("utf-8") == 'ARTIFACTS_MANIFEST_JSON = ""\n'
+        )

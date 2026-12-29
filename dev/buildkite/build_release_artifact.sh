@@ -3,11 +3,37 @@
 # then uploads them as Buildkite job artifacts for the downstream
 # `verify-artifacts` step (never publishing to GitHub Releases or PyPI).
 #
-# Usage: dev/buildkite/build_release_artifact.sh TRIPLE
+# Usage: dev/buildkite/build_release_artifact.sh [--embed-label=LABEL] [--] TRIPLE
 set -euo pipefail
 
+# Parse options manually instead of using GNU `getopt` because this script runs
+# on macOS, whose system BSD `getopt` does not support GNU long options.
+embed_label=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --embed-label=*)
+      embed_label="${1#--embed-label=}"
+      shift
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      # Remove all non-printable characters (such as newlines and control
+      # characters) so an untrusted argument cannot forge log lines.
+      safe_opt="${1//[^[:print:]]/}"
+      printf 'error: unknown option: %s\n' "$safe_opt" >&2
+      exit 1
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
 if (( $# != 1 )) || [[ -z "$1" ]]; then
-  echo "Usage: $0 TRIPLE" >&2
+  echo "Usage: $0 [--embed-label=LABEL] [--] TRIPLE" >&2
   exit 1
 fi
 triple="$1"
@@ -55,17 +81,18 @@ case "$host_os" in
     ;;
 esac
 
-# LINT.IfChange(release_build_steps)
-# Pass an empty embed label so PR-style builds omit stamping and preserve
-# remote cache hits.
-(set -x; dev/release_artifacts/build.sh --fail-on-error -- "" "$triple")
+# Pass --embed-label when building for a release; PR-style builds pass an empty
+# embed label to omit stamping and preserve remote cache hits.
+(set -x; dev/release_artifacts/build.sh --fail-on-error -- "$embed_label" "$triple")
 (set -x; dev/release_artifacts/verify.sh "$triple")
-# LINT.ThenChange(
-#   //.github/workflows/release_build_artifacts.yaml:release_build_steps
-# )
 
 shopt -s nullglob
+# LINT.IfChange(release_artifacts_dir)
 staged=(release-artifacts/*)
+# LINT.ThenChange(
+#   //dev/buildkite/release_build.py:release_artifacts_dir,
+#   //dev/buildkite/verify_release_artifacts.sh:release_artifacts_dir,
+# )
 if (( ${#staged[@]} == 0 )); then
   echo "error: no staged release artifacts found in release-artifacts/" >&2
   exit 1

@@ -20,7 +20,12 @@ rm --recursive --force release-artifacts
 mkdir --parents release-artifacts
 # Buildkite preserves the `release-artifacts/` path prefix from upload, so
 # downloading to `.` extracts files into `release-artifacts/`.
+# LINT.IfChange(release_artifacts_dir)
 (set -x; buildkite-agent artifact download "release-artifacts/*" .)
+# LINT.ThenChange(
+#   //dev/buildkite/build_release_artifact.sh:release_artifacts_dir,
+#   //dev/buildkite/release_build.py:release_artifacts_dir,
+# )
 
 shopt -s nullglob
 artifacts=(release-artifacts/*)

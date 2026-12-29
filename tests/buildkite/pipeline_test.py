@@ -19,7 +19,6 @@ import setup_bazel
 import setup_python
 import test_helpers
 import verified_download
-import yaml
 
 pytest_plugins = ["test_helpers"]
 
@@ -79,12 +78,66 @@ def test_executable_emits_json():
         assert step["timeout_in_minutes"] > 0
 
 
+def test_release_embed_label_from_env():
+    """pipeline.py emits stamped commands when RULES_PYTHON_RELEASE_REF is set."""
+    root = test_helpers.repo_root()
+    env_clean = {k: v for k, v in os.environ.items() if k != pipeline.RELEASE_REF_ENV}
+
+    env_res = subprocess.run(
+        [str(root / "dev/buildkite/pipeline.py")],
+        env={**env_clean, pipeline.RELEASE_REF_ENV: "2.6.0-rc0"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    steps = json.loads(env_res.stdout)["steps"]
+    by_key = {step["key"]: step for step in steps}
+    assert by_key["build-linux"]["command"] == (
+        "dev/buildkite/build_release_artifact.sh --embed-label=2.6.0-rc0 -- linux"
+    )
+    assert by_key["build-x86_64-pc-windows-msvc"]["command"] == (
+        r'"%ProgramFiles%\Git\bin\bash.exe"'
+        " dev/buildkite/build_release_artifact.sh --embed-label=2.6.0-rc0"
+        " -- x86_64-pc-windows-msvc"
+    )
+    assert by_key["verify-artifacts"]["command"] == (
+        "dev/buildkite/verify_release_artifacts.sh"
+    )
+
+    # Unsafe embed labels in RULES_PYTHON_RELEASE_REF fail closed.
+    for bad_label in (
+        "-bad",
+        "2.6.0;echo",
+        "a..b",
+        "2.6.0\nforged",
+        "%PATH%",
+        ".",
+        "release/./1.0",
+        "release/.",
+        "release//1.0",
+        "release/",
+    ):
+        bad_res = subprocess.run(
+            [str(root / "dev/buildkite/pipeline.py")],
+            env={**env_clean, pipeline.RELEASE_REF_ENV: bad_label},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad_res.returncode == 1
+        assert "Invalid release embed label" in bad_res.stderr
+
+    with pytest.raises(ValueError, match="Invalid release embed label"):
+        pipeline.validate_embed_label("")
+
+
 def test_scripts_are_safe_for_presubmit():
     """Verifies Buildkite scripts never publish to PyPI, GitHub Releases, or BCR."""
     root = test_helpers.repo_root() / "dev/buildkite"
     script_names = (
         "build_release_artifact.sh",
         "pipeline.py",
+        "release_build.py",
         "setup_bazel.py",
         "setup_python.py",
         "verify_release_artifacts.py",
@@ -105,8 +158,8 @@ def test_scripts_are_safe_for_presubmit():
             assert token not in text, f"{name} must not reference {token!r}"
 
 
-def test_matrix_matches_dev_platforms_and_gha_workflow():
-    """Buildkite build triples match dev/platforms and GHA release_build_artifacts."""
+def test_matrix_matches_dev_platforms():
+    """Buildkite PR and release pipeline build triples match dev/platforms."""
     root = test_helpers.repo_root()
     build_file = (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
     platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', build_file, re.MULTILINE)
@@ -117,22 +170,17 @@ def test_matrix_matches_dev_platforms_and_gha_workflow():
         "linux" if "-linux-" in platform else platform for platform in platforms
     }
 
-    workflow_path = root / ".github/workflows/release_build_artifacts.yaml"
-    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-    gha_triples = [
-        entry["triple"]
-        for entry in workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
-    ]
-
-    steps = pipeline.pipeline()["steps"]
-    bk_triples = [
-        step["key"].removeprefix("build-")
-        for step in steps
-        if step["key"].startswith("build-")
-    ]
-    assert set(bk_triples) == expected_from_platforms
-    assert len(bk_triples) == len(set(bk_triples))
-    assert set(bk_triples) == set(gha_triples)
+    for steps in (
+        pipeline.pipeline()["steps"],
+        pipeline.pipeline(embed_label="2.6.0")["steps"],
+    ):
+        bk_triples = [
+            step["key"].removeprefix("build-")
+            for step in steps
+            if step["key"].startswith("build-")
+        ]
+        assert set(bk_triples) == expected_from_platforms
+        assert len(bk_triples) == len(set(bk_triples))
 
 
 def test_setup_bazel_delegates_to_download_bazel_when_missing(
@@ -433,6 +481,56 @@ printf '%s\\n' "$*" >> "{bk_log}"
     )
     assert "build --notrack_incremental_state" in user_rc
     assert "build --nokeep_state_after_build" in user_rc
+
+    # With --embed-label, stamps the Bazel release build.
+    bazel_log.unlink()
+    subprocess.run(
+        [
+            "dev/buildkite/build_release_artifact.sh",
+            "--embed-label=2.6.0",
+            "--",
+            "aarch64-apple-darwin",
+        ],
+        cwd=repo,
+        env=test_helpers.base_env(fake_bin, tmp_path),
+        check=True,
+    )
+    bazel_lines = bazel_log.read_text(encoding="utf-8").splitlines()
+    assert "--stamp" in bazel_lines[1]
+    assert "--embed_label=2.6.0" in bazel_lines[1]
+
+    # Unknown option (and unsupported two-arg --embed-label form) sanitizes
+    # control characters and exits non-zero.
+    bad_opt_res = subprocess.run(
+        [
+            "dev/buildkite/build_release_artifact.sh",
+            "--bogus\nforged",
+            "aarch64-apple-darwin",
+        ],
+        cwd=repo,
+        env=test_helpers.base_env(fake_bin, tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_opt_res.returncode == 1
+    assert bad_opt_res.stderr.splitlines() == ["error: unknown option: --bogusforged"]
+
+    two_arg_res = subprocess.run(
+        [
+            "dev/buildkite/build_release_artifact.sh",
+            "--embed-label",
+            "2.6.0",
+            "aarch64-apple-darwin",
+        ],
+        cwd=repo,
+        env=test_helpers.base_env(fake_bin, tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert two_arg_res.returncode == 1
+    assert two_arg_res.stderr.splitlines() == ["error: unknown option: --embed-label"]
 
 
 @pytest.mark.parametrize("exit_code", [1, 3, 37])
