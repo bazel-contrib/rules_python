@@ -93,22 +93,40 @@ _tests.append(_test_direct_requirement)
 
 def _test_dist_requirement(env):
     """The direct reference is used for a wheel and for an sdist."""
-    for dists in [
-        {"sdist": "foo-1.0.tar.gz"},
-        {"wheels": "foo-1.0-py3-none-any.whl"},
-    ]:
-        kind, filename = dists.items()[0]
-        dist = _dist(filename, requirement = "https://example.org/foo")
-        got = _requirements([
+    sdist_name = "foo-1.0.tar.gz"
+    wheel_name = "foo-1.0-py3-none-any.whl"
+    cases = [
+        (
+            sdist_name,
             lock_entry(
                 name = "foo",
                 version = "1.0",
                 target_platforms = ["linux_x86_64", "osx_aarch64"],
                 extras = ["bar"],
-                **{kind: [dist] if kind == "wheels" else dist}
+                sdist = _dist(
+                    sdist_name,
+                    requirement = "https://example.org/foo",
+                ),
             ),
-        ])
-
+        ),
+        (
+            wheel_name,
+            lock_entry(
+                name = "foo",
+                version = "1.0",
+                target_platforms = ["linux_x86_64", "osx_aarch64"],
+                extras = ["bar"],
+                wheels = [
+                    _dist(
+                        wheel_name,
+                        requirement = "https://example.org/foo",
+                    ),
+                ],
+            ),
+        ),
+    ]
+    for filename, entry in cases:
+        got = _requirements([entry])
         env.expect.that_collection(_srcs(got)).contains_exactly([
             (
                 "foo[bar] @ https://example.org/foo",

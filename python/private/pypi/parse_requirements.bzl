@@ -89,7 +89,9 @@ def parse_requirements(
            `target_platforms`, `filename`, `digest`, `url`, `yanked`. The `digest`
            is a `<algo>:<digest>` string or empty if the artifact digest is unknown.
     """
-    lock = toml_decode(ctx.read(uv_lock)) if uv_lock and toml_decode else None
+    lock = None
+    if uv_lock and toml_decode:
+        lock = toml_decode(ctx.read(uv_lock))
 
     # NOTE: an empty uv.lock falls back to the requirements files.
     if lock:
@@ -295,6 +297,7 @@ def _parse_requirements_from_req_files(
             logger = logger,
         )
 
+        # LINT.IfChange(parse_requirements_package)
         item = struct(
             name = normalize_name(name),
             is_exposed = len(requirement_target_platforms) == len(requirements),
@@ -302,6 +305,10 @@ def _parse_requirements_from_req_files(
             index_url = pkg_sources.index_url if pkg_sources else "",
             srcs = package_srcs,
         )
+
+        # LINT.ThenChange(
+        #   //python/private/pypi/lock_model.bzl:parse_requirements_package
+        # )
         ret.append(item)
         if not item.is_exposed and logger:
             logger.trace(lambda: "Package '{}' will not be exposed because it is only present on a subset of platforms: {} out of {}".format(
@@ -360,6 +367,8 @@ def _package_srcs(
                 req_line,
                 extra_pip_args,
             )
+
+            # LINT.IfChange(parse_requirements_src)
             entry = srcs.setdefault(
                 key,
                 struct(
@@ -373,6 +382,9 @@ def _package_srcs(
                     yanked = dist.yanked,
                 ),
             )
+            # LINT.ThenChange(
+            #   //python/private/pypi/lock_model.bzl:parse_requirements_src
+            # )
 
             if target_platform not in entry.target_platforms:
                 entry.target_platforms.append(target_platform)

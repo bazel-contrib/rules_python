@@ -503,7 +503,7 @@ bzl_library(
         ":lock_model",
         ":pep508_evaluate",
         "//python/private:normalize_name",
-        "//python/uv/private:uv_lock_to_requirements",
+        "@bazel_skylib//lib:types",
     ],
 )
 
