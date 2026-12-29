@@ -135,7 +135,8 @@ def simpleapi_download(
             indexes,
             fact_url = fact_url,
         )
-        if len(found) < len(hashes[pkg]):
+        skipped = [d for d in hashes[pkg] if d not in found]
+        if skipped and not cache.is_skipped(pkg, skipped):
             locked[pkg] = indexes
             continue
 
@@ -144,6 +145,7 @@ def simpleapi_download(
             hashes[pkg],
             indexes,
             found,
+            skipped = skipped,
             cache = cache,
             resolve_url = resolve_url,
             fact_url = fact_url,
@@ -180,6 +182,7 @@ def simpleapi_download(
             hashes[pkg],
             locked[pkg],
             dists,
+            skipped = [],
             cache = cache,
             resolve_url = resolve_url,
             fact_url = fact_url,
@@ -485,10 +488,15 @@ def _locked_result(
         indexes,
         found,
         *,
+        skipped,
         cache,
         resolve_url,
         fact_url):
     """Store the found locked hashes as facts and return the package sources.
+
+    The wheels that no configured platform can select are left out of the
+    facts and of the result. Only their hashes are stored, so that the next
+    evaluation knows that they are not missing.
 
     Args:
         pkg: {type}`str` the normalized package name.
@@ -498,6 +506,8 @@ def _locked_result(
             with the `index_url` that serves it, the `url` that may be
             relative to the package page on that index, the `filename` and
             the `yanked` reason or `None`.
+        skipped: {type}`list[str]` the hashes of the unselectable wheels from
+            the facts.
         cache: {type}`struct` the `pypi_cache` instance.
         resolve_url: the function to substitute the environment variables in
             an index URL.
@@ -510,7 +520,18 @@ def _locked_result(
         absolute, or joined with their index URL template. The URLs of the
         primary index stay relative, so that the repositories resolve an
         index URL template and its credentials when they download the files.
+        The `unselectable` dict has the hashes of the left out wheels.
     """
+    unselectable = {}
+    for digest in hashes:
+        if digest in found:
+            if not cache.is_selectable(found[digest].filename):
+                unselectable[digest] = True
+        elif digest in skipped:
+            unselectable[digest] = True
+    cache.set_skipped(pkg, unselectable.keys())
+    found = {d: v for d, v in found.items() if d not in unselectable}
+
     primary = indexes[0]
     used = {dist.index_url: True for dist in found.values()}
     for index_url in indexes:
@@ -572,6 +593,9 @@ def _locked_result(
         },
         # str: package page URL on the primary index serving this package.
         index_url = _page_url(primary, pkg),
+        # dict[str, bool]: the hashes of the locked wheels that no
+        # configured platform can select.
+        unselectable = unselectable,
     )
 
 def _normalize_url(url):

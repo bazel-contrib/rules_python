@@ -459,7 +459,7 @@ def _download(
         get_auth = lambda ctx, urls, ctx_attr: {},
     )
 
-def _run(env, sources, want, want_facts, pages = _PAGES, facts = {}, **kwargs):
+def _run(env, sources, want, want_facts, pages = _PAGES, facts = {}, wheel_platforms = None, **kwargs):
     """Check a cold evaluation and then a warm one that makes no index calls."""
     for downloads in [pages, {"*": _no_network}]:
         mctx = mocks.mctx(
@@ -467,7 +467,7 @@ def _run(env, sources, want, want_facts, pages = _PAGES, facts = {}, **kwargs):
             environ = {"MIRROR": _MIRROR},
             mock_downloads = downloads,
         )
-        cache = pypi_cache(mctx = mctx)
+        cache = pypi_cache(mctx = mctx, wheel_platforms = wheel_platforms)
         got = _download(mctx, sources, cache, **kwargs)
         env.expect.that_dict(got).contains_exactly(want)
         env.expect.that_dict(cache.get_facts()).contains_exactly(want_facts)
@@ -491,7 +491,18 @@ def _dist(digest, url, version = "1.0"):
         yanked = None,
     )
 
-def _sources(index_url, *dists):
+def _sources(index_url, *dists, unselectable = []):
+    """Return the expected sources of a package.
+
+    Args:
+        index_url: the package page URL on the primary index.
+        *dists: the expected distributions.
+        unselectable: the hashes of the unselectable locked wheels, or `None`
+            for the sources of an unlocked package, which have no such field.
+
+    Returns:
+        The same as the values of `simpleapi_download`.
+    """
     whls = {}
     sdists = {}
     hashes_by_version = {}
@@ -502,6 +513,10 @@ def _sources(index_url, *dists):
             sdists[d.digest] = d
         hashes_by_version.setdefault(d.version, []).append(d.digest)
 
+    locked = {} if unselectable == None else {
+        # dict[str, bool]: the hashes of the unselectable locked wheels.
+        "unselectable": {d: True for d in unselectable},
+    }
     return struct(
         # str: package page URL on the primary index.
         index_url = index_url,
@@ -514,6 +529,7 @@ def _sources(index_url, *dists):
             v: sorted(digests)
             for v, digests in hashes_by_version.items()
         },
+        **locked
     )
 
 def _cpu_dist():
@@ -1060,10 +1076,11 @@ def _test_unlocked_partial_extra_index_reads_only_facts(env):
                 _BAR_WHL,
                 "https://files.example/bar-2.0-py3-none-any.whl",
                 version = "2.0",
-            )),
+            ), unselectable = None),
             "foo": _sources(
                 _EXTRA + "/foo/",
                 _dist(_FOO_CPU_WHL, _CPU_URL, version = "1.0+cpu"),
+                unselectable = None,
             ),
         },
         want_facts = {
@@ -1082,6 +1099,288 @@ def _test_unlocked_partial_extra_index_reads_only_facts(env):
     )
 
 _tests.append(_test_unlocked_partial_extra_index_reads_only_facts)
+
+_BAZ_LINUX_WHL = "sha256:" + "1" * 64
+_BAZ_WIN_WHL = "sha256:" + "2" * 64
+_BAZ_SDIST = "sha256:" + "3" * 64
+_BAZ_MAC_WHL = "sha256:" + "4" * 64
+_BAZ_FILES = "https://files.example/"
+_BAZ_LINUX_URL = _BAZ_FILES + "baz-1.0-cp313-cp313-manylinux_2_17_x86_64.whl"
+_BAZ_WIN_URL = _BAZ_FILES + "baz-1.0-cp313-cp313-win_amd64.whl"
+_BAZ_MAC_URL = _BAZ_FILES + "baz-1.0-cp313-cp313-macosx_11_0_arm64.whl"
+_BAZ_SDIST_URL = _BAZ_FILES + "baz-1.0.tar.gz"
+
+def _baz_page(*files):
+    return "\n".join([
+        '<a href="{}#{}">{}</a>'.format(url, digest.replace(":", "="), url.rpartition("/")[2])
+        for url, digest in files
+    ])
+
+_BAZ_PAGES = {
+    _MAIN + "/baz/": _baz_page(
+        (_BAZ_LINUX_URL, _BAZ_LINUX_WHL),
+        (_BAZ_WIN_URL, _BAZ_WIN_WHL),
+        (_BAZ_MAC_URL, _BAZ_MAC_WHL),
+        (_BAZ_SDIST_URL, _BAZ_SDIST),
+    ),
+}
+
+_BAZ_SOURCES = {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_SDIST, _BAZ_WIN_WHL])}}
+
+def _platform(platform_tag, python_version = "3.13.1", abi = "cp313"):
+    return struct(
+        env = {
+            "implementation_name": "cpython",
+            "python_full_version": python_version,
+        },
+        whl_abi_tags = ["none", "abi3", abi],
+        whl_platform_tags = ["any", platform_tag],
+    )
+
+_LINUX = _platform("manylinux_*_x86_64")
+_WINDOWS = _platform("win_amd64")
+_LINUX_FILTER = ["cpython|3.13|none,abi3,cp313|any,manylinux_*_x86_64"]
+
+# The ids of sets of skipped hashes, which are the XOR of their digests.
+_WIN_ID = "2" * 64
+_MAC_ID = "4" * 64
+_MAC_WIN_ID = "6" * 64
+
+def _baz_fact(digest, url):
+    return {"baz@{}@{}".format(digest, _MAIN): url}
+
+_BAZ_LINUX_FACTS = _facts(
+    _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
+    _baz_fact(_BAZ_SDIST, _BAZ_SDIST_URL),
+    {
+        "baz@unselectable": [_WIN_ID],
+        "wheel_filter": _LINUX_FILTER,
+    },
+)
+
+# The facts that `main` without the filter stores for the same lock.
+_BAZ_ALL_FACTS = _facts(
+    _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
+    _baz_fact(_BAZ_SDIST, _BAZ_SDIST_URL),
+    _baz_fact(_BAZ_WIN_WHL, _BAZ_WIN_URL),
+)
+
+_BAZ_LINUX_SOURCES = _sources(
+    _MAIN + "/baz/",
+    _dist(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
+    _dist(_BAZ_SDIST, _BAZ_SDIST_URL),
+    unselectable = [_BAZ_WIN_WHL],
+)
+
+def _recording(calls, pages):
+    """Serve the pages and record the downloaded URLs."""
+
+    def download(mctx, url, output, *_args):
+        calls.append(url)
+        mctx.mock_files[output._path] = pages[url]
+        return struct(success = True, wait = lambda: struct(success = True))
+
+    return {url: download for url in pages}
+
+def _download_baz(facts, wheel_platforms, sources = _BAZ_SOURCES, pages = _BAZ_PAGES):
+    """Evaluate the locked `baz` sources and return the calls and the result."""
+    calls = []
+    mctx = mocks.mctx(facts = facts, mock_downloads = _recording(calls, pages))
+    cache = pypi_cache(mctx = mctx, wheel_platforms = wheel_platforms)
+    got = _download(mctx, sources, cache, extra = [])
+    return struct(calls = calls, got = got, facts = cache.get_facts())
+
+def _test_locked_skips_unselectable_wheels(env):
+    """Only the locked wheels that a configured platform can select are stored.
+
+    The other locked wheels are listed by hash, so that the next evaluation
+    makes no index calls and returns the same sources. The sdist is kept.
+    """
+    _run(
+        env,
+        _BAZ_SOURCES,
+        pages = _BAZ_PAGES,
+        extra = [],
+        wheel_platforms = [_LINUX],
+        want = {"baz": _BAZ_LINUX_SOURCES},
+        want_facts = _BAZ_LINUX_FACTS,
+    )
+
+_tests.append(_test_locked_skips_unselectable_wheels)
+
+def _test_locked_wheel_filter_change_refetches(env):
+    """A new platform refetches the wheels skipped for the old platforms."""
+    result = _download_baz(_BAZ_LINUX_FACTS, [_LINUX, _WINDOWS])
+
+    env.expect.that_collection(result.calls).contains_exactly([_MAIN + "/baz/"])
+    env.expect.that_dict(result.got).contains_exactly({"baz": _sources(
+        _MAIN + "/baz/",
+        _dist(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
+        _dist(_BAZ_SDIST, _BAZ_SDIST_URL),
+        _dist(_BAZ_WIN_WHL, _BAZ_WIN_URL),
+    )})
+    env.expect.that_dict(result.facts).contains_exactly(_BAZ_ALL_FACTS)
+
+_tests.append(_test_locked_wheel_filter_change_refetches)
+
+def _test_locked_stored_wheel_becomes_unselectable(env):
+    """The facts of `main` are used without index calls and shrink.
+
+    This is the upgrade from the facts that store every locked hash, and also
+    a platform that is removed from the configuration.
+    """
+    result = _download_baz(_BAZ_ALL_FACTS, [_LINUX])
+
+    env.expect.that_collection(result.calls).contains_exactly([])
+    env.expect.that_dict(result.got).contains_exactly({"baz": _BAZ_LINUX_SOURCES})
+    env.expect.that_dict(result.facts).contains_exactly(_BAZ_LINUX_FACTS)
+
+_tests.append(_test_locked_stored_wheel_becomes_unselectable)
+
+def _test_locked_fewer_platforms_reads_only_facts(env):
+    """The hashes skipped for more platforms stay skipped for fewer of them."""
+    facts = _facts(
+        _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
+        _baz_fact(_BAZ_SDIST, _BAZ_SDIST_URL),
+        _baz_fact(_BAZ_WIN_WHL, _BAZ_WIN_URL),
+        {
+            "baz@unselectable": [_MAC_ID],
+            "wheel_filter": sorted(_LINUX_FILTER + [
+                "cpython|3.13|none,abi3,cp313|any,win_amd64",
+            ]),
+        },
+    )
+    sources = {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_MAC_WHL, _BAZ_SDIST, _BAZ_WIN_WHL])}}
+    result = _download_baz(facts, [_LINUX], sources = sources)
+
+    env.expect.that_collection(result.calls).contains_exactly([])
+    env.expect.that_dict(result.facts).contains_exactly(_facts(
+        _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
+        _baz_fact(_BAZ_SDIST, _BAZ_SDIST_URL),
+        {
+            "baz@unselectable": [_MAC_WIN_ID],
+            "wheel_filter": _LINUX_FILTER,
+        },
+    ))
+
+_tests.append(_test_locked_fewer_platforms_reads_only_facts)
+
+def _test_locked_wheel_filter_python_version(env):
+    """A patch version reads only the facts, another minor version refetches."""
+    patch = _download_baz(_BAZ_LINUX_FACTS, [_platform("manylinux_*_x86_64", "3.13.9")])
+    env.expect.that_collection(patch.calls).contains_exactly([])
+    env.expect.that_dict(patch.facts).contains_exactly(_BAZ_LINUX_FACTS)
+
+    for platform in [
+        _platform("manylinux_*_x86_64", "3.12.1", "cp312"),
+        # The same Python version with another ABI, e.g. free-threaded.
+        _platform("manylinux_*_x86_64", abi = "cp313t"),
+    ]:
+        result = _download_baz(_BAZ_LINUX_FACTS, [platform])
+        env.expect.that_collection(result.calls).contains_exactly([_MAIN + "/baz/"])
+
+_tests.append(_test_locked_wheel_filter_python_version)
+
+def _test_locked_missing_hash_is_not_skipped(env):
+    """A hash that the index does not serve is retried, a skipped one is not."""
+    pages = {_MAIN + "/baz/": _baz_page(
+        (_BAZ_LINUX_URL, _BAZ_LINUX_WHL),
+        (_BAZ_WIN_URL, _BAZ_WIN_WHL),
+    )}
+    result = _download_baz({}, [_LINUX], pages = pages)
+    env.expect.that_dict(result.facts).contains_exactly(_facts(
+        _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
+        {
+            "baz@unselectable": [_WIN_ID],
+            "wheel_filter": _LINUX_FILTER,
+        },
+    ))
+
+    # The sdist is still missing, so the next evaluation reads the index.
+    result = _download_baz(result.facts, [_LINUX], pages = _BAZ_PAGES)
+    env.expect.that_collection(result.calls).contains_exactly([_MAIN + "/baz/"])
+    env.expect.that_dict(result.facts).contains_exactly(_BAZ_LINUX_FACTS)
+
+_tests.append(_test_locked_missing_hash_is_not_skipped)
+
+def _test_locked_hubs_merge_skipped_hashes(env):
+    """Hubs with overlapping locks keep the ids of their skipped hashes."""
+    hubs = [
+        {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_WIN_WHL])}},
+        {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_MAC_WHL])}},
+    ]
+    want = _facts(_baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL), {
+        "baz@unselectable": sorted([_MAC_ID, _WIN_ID]),
+        "wheel_filter": _LINUX_FILTER,
+    })
+    facts = {}
+    for downloads in [_BAZ_PAGES, {"*": _no_network}]:
+        mctx = mocks.mctx(facts = facts, mock_downloads = downloads)
+        cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+        for sources in hubs:
+            _download(mctx, sources, cache, extra = [])
+        env.expect.that_dict(cache.get_facts()).contains_exactly(want)
+        facts = want
+
+_tests.append(_test_locked_hubs_merge_skipped_hashes)
+
+def _test_locked_skips_across_indexes(env):
+    """The filter keeps the per-hash index resolution and the template keys.
+
+    The skip ids come only from hashes, so no index URL or credential is in
+    them.
+    """
+    pages = dict(_PAGES)
+    pages[_EXTRA + "/foo/"] = _baz_page(
+        (_BAZ_FILES + "foo-1.0-cp313-cp313-win_amd64.whl", _FOO_CPU_WHL),
+    )
+    _run(
+        env,
+        {"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_SDIST, _FOO_WHL])}},
+        pages = pages,
+        extra = ["$MIRROR", _EXTRA],
+        wheel_platforms = [_LINUX],
+        want = {"foo": _sources(
+            "$MIRROR/foo/",
+            _sdist(),
+            _dist(_FOO_WHL, "../../files/" + _WHL_FILENAME),
+            unselectable = [_FOO_CPU_WHL],
+        )},
+        want_facts = _facts(
+            _SDIST_FACT,
+            {
+                "foo@{}@$MIRROR".format(_FOO_WHL): _WHL_URL,
+                "foo@unselectable": ["c" * 64],
+                "wheel_filter": _LINUX_FILTER,
+            },
+        ),
+    )
+
+_tests.append(_test_locked_skips_across_indexes)
+
+def _test_locked_yanked_wheels(env):
+    """A yanked wheel keeps its reason if it is selectable, else it is skipped."""
+    pages = {_MAIN + "/baz/": "\n".join([
+        '<a href="{}#{}" data-yanked="bad">{}</a>'.format(
+            url,
+            digest.replace(":", "="),
+            url.rpartition("/")[2],
+        )
+        for url, digest in [(_BAZ_LINUX_URL, _BAZ_LINUX_WHL), (_BAZ_WIN_URL, _BAZ_WIN_WHL)]
+    ])}
+    sources = {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_WIN_WHL])}}
+    want_facts = _facts(_baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL + "||bad"), {
+        "baz@unselectable": [_WIN_ID],
+        "wheel_filter": _LINUX_FILTER,
+    })
+    for facts, downloads in [({}, pages), (want_facts, {"*": _no_network})]:
+        mctx = mocks.mctx(facts = facts, mock_downloads = downloads)
+        cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+        got = _download(mctx, sources, cache, extra = [])
+        env.expect.that_str(got["baz"].whls[_BAZ_LINUX_WHL].yanked).equals("bad")
+        env.expect.that_dict(cache.get_facts()).contains_exactly(want_facts)
+
+_tests.append(_test_locked_yanked_wheels)
 
 def simpleapi_download_test_suite(name):
     """Create the test suite.
