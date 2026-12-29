@@ -1,5 +1,7 @@
 """The OS and CPU of a configuration, for building wheels from sdists."""
 
+load("//python/private:common_labels.bzl", "labels")
+
 SdistPlatformInfo = provider(
     doc = "The OS and CPU of the platform that a target is configured for.",
     fields = {
@@ -17,6 +19,7 @@ The OS name that `sdist_wheel_builder.py` uses, or `""` if it is unknown.
 )
 
 _PLATFORM_CONSTRAINTS = {
+    # keep-sorted start
     Label("@platforms//cpu:aarch32"): "cpu=arm",
     Label("@platforms//cpu:aarch64"): "cpu=aarch64",
     Label("@platforms//cpu:arm64e"): "cpu=aarch64",
@@ -31,8 +34,9 @@ _PLATFORM_CONSTRAINTS = {
     Label("@platforms//cpu:x86_32"): "cpu=x86_32",
     Label("@platforms//cpu:x86_64"): "cpu=x86_64",
     Label("@platforms//os:linux"): "os=linux",
-    Label("@platforms//os:macos"): "os=macos",
-    Label("@platforms//os:windows"): "os=windows",
+    Label(labels.PLATFORMS_OS_MACOS): "os=macos",
+    Label(labels.PLATFORMS_OS_WINDOWS): "os=windows",
+    # keep-sorted end
 }
 
 def _sdist_platform_impl(ctx):

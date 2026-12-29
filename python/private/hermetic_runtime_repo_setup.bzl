@@ -19,6 +19,7 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("//python:py_runtime.bzl", "py_runtime")
 load("//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("//python/cc:py_cc_toolchain.bzl", "py_cc_toolchain")
+load(":common_labels.bzl", "labels")
 load(":py_exec_tools_toolchain.bzl", "py_exec_tools_toolchain")
 
 _IS_FREETHREADED_YES = Label("//python/config_settings:_is_py_freethreaded_yes")
@@ -150,7 +151,7 @@ def define_hermetic_runtime_toolchain_impl(
     native.config_setting(
         name = "is_freethreaded_linux",
         flag_values = {
-            Label("//python/config_settings:py_freethreaded"): "yes",
+            labels.PY_FREETHREADED: "yes",
         },
         constraint_values = [
             "@platforms//os:linux",
@@ -160,20 +161,20 @@ def define_hermetic_runtime_toolchain_impl(
     native.config_setting(
         name = "is_freethreaded_osx",
         flag_values = {
-            Label("//python/config_settings:py_freethreaded"): "yes",
+            labels.PY_FREETHREADED: "yes",
         },
         constraint_values = [
-            "@platforms//os:osx",
+            labels.PLATFORMS_OS_MACOS,
         ],
         visibility = ["//visibility:private"],
     )
     native.config_setting(
         name = "is_freethreaded_windows",
         flag_values = {
-            Label("//python/config_settings:py_freethreaded"): "yes",
+            labels.PY_FREETHREADED: "yes",
         },
         constraint_values = [
-            "@platforms//os:windows",
+            labels.PLATFORMS_OS_WINDOWS,
         ],
         visibility = ["//visibility:private"],
     )
@@ -195,10 +196,10 @@ def define_hermetic_runtime_toolchain_impl(
                 "libs/python{major}{minor}t.lib".format(**version_dict),
                 "libs/python3t.lib",
             ],
-            "@platforms//os:macos": [
+            labels.PLATFORMS_OS_MACOS: [
                 "lib/libpython{major}.{minor}{d}.dylib".format(**version_dict),
             ],
-            "@platforms//os:windows": [
+            labels.PLATFORMS_OS_WINDOWS: [
                 "python3.dll",
                 "python{major}{minor}.dll".format(**version_dict),
                 "libs/python{major}{minor}.lib".format(**version_dict),
@@ -263,7 +264,7 @@ def define_hermetic_runtime_toolchain_impl(
         }),
         # On Windows, a symlink-style venv requires supporting .dll files.
         venv_bin_files = select({
-            "@platforms//os:windows": native.glob(
+            labels.PLATFORMS_OS_WINDOWS: native.glob(
                 include = [
                     "*.dll",
                 ],

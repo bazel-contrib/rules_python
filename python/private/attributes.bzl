@@ -565,7 +565,7 @@ environment when the test is executed by bazel test.
         "_apple_constraints": lambda: attrb.LabelList(
             default = [
                 "@platforms//os:ios",
-                "@platforms//os:macos",
+                labels.PLATFORMS_OS_MACOS,
                 "@platforms//os:tvos",
                 "@platforms//os:visionos",
                 "@platforms//os:watchos",
@@ -594,7 +594,7 @@ AGNOSTIC_BINARY_ATTRS = dicts.add(AGNOSTIC_EXECUTABLE_ATTRS)
 WINDOWS_CONSTRAINTS_PLAIN_ATTRS = {
     "_windows_constraints": attr.label_list(
         default = [
-            "@platforms//os:windows",
+            labels.PLATFORMS_OS_WINDOWS,
         ],
     ),
 }
@@ -602,7 +602,7 @@ WINDOWS_CONSTRAINTS_PLAIN_ATTRS = {
 WINDOWS_CONSTRAINTS_ATTRS = {
     "_windows_constraints": lambda: attrb.LabelList(
         default = [
-            "@platforms//os:windows",
+            labels.PLATFORMS_OS_WINDOWS,
         ],
     ),
 }

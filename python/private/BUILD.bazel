@@ -427,6 +427,7 @@ bzl_library(
     name = "hermetic_runtime_repo_setup",
     srcs = ["hermetic_runtime_repo_setup.bzl"],
     deps = [
+        ":common_labels",
         ":py_exec_tools_toolchain",
         "//python:py_runtime",
         "//python:py_runtime_pair",
@@ -483,6 +484,7 @@ bzl_library(
         "@rules_python//python:py_runtime",
         "@rules_python//python:py_runtime_pair",
         "@rules_python//python/cc:py_cc_toolchain",
+        "@rules_python//python/private:common_labels",
         "@rules_python//python/private:py_exec_tools_toolchain",
     ],
 )
@@ -913,6 +915,7 @@ bzl_library(
     name = "runtime_env_toolchain",
     srcs = ["runtime_env_toolchain.bzl"],
     deps = [
+        ":common_labels",
         ":config_settings",
         ":py_exec_tools_toolchain",
         ":toolchain_types",
@@ -936,6 +939,7 @@ bzl_library(
     name = "toolchains_repo",
     srcs = ["toolchains_repo.bzl"],
     deps = [
+        ":common_labels",
         ":envvars",
         ":host_python_unavailable",
         ":pbs_manifest",

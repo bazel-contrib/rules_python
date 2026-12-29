@@ -24,6 +24,7 @@ our composite config_setting targets.
 """
 
 load("@bazel_skylib//lib:selects.bzl", "selects")
+load("//python/private:common_labels.bzl", "labels")
 
 def config_settings(
         *,
@@ -72,7 +73,7 @@ def config_settings(
             _dist_config_setting(
                 name = prefix + suffix,
                 flag_values = {
-                    Label("//python/config_settings:python_version_major_minor"): python_version,
+                    labels.PYTHON_VERSION_MAJOR_MINOR: python_version,
                 },
                 config_settings = config_settings,
                 constraint_values = constraint_values,

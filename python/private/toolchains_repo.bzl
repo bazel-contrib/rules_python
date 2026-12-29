@@ -30,6 +30,7 @@ load(
     "PLATFORMS",
     "WINDOWS_NAME",
 )
+load(":common_labels.bzl", "labels")
 load(":envvars.bzl", "envvars")
 load(":host_python_unavailable.bzl", "NO_HOST_RUNTIME_FILE")
 load(":pbs_manifest.bzl", "split_pbs_distribution")
@@ -256,11 +257,15 @@ def toolchain_suites_content(suites):
         if suite.set_python_version_constraint == "False":
             versions.append("")
         values_list = []
+        base_flag_values = {
+            str(label): value
+            for label, value in suite.flag_values.items()
+        }
         for version in versions:
-            values = suite.flag_values | {
-                Label("//python/config_settings:python_version"): version,
+            values = base_flag_values | {
+                labels.PYTHON_VERSION: version,
             }
-            values_list.append(tuple(sorted([(str(label), value) for label, value in values.items()])))
+            values_list.append(tuple(sorted(values.items())))
         suite_settings.append(values_list)
 
     # Assign names before rendering either the predicates or their consumers.

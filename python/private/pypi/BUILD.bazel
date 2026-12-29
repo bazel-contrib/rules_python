@@ -146,7 +146,10 @@ filegroup(
 bzl_library(
     name = "config_settings",
     srcs = ["config_settings.bzl"],
-    deps = ["@bazel_skylib//lib:selects"],
+    deps = [
+        "//python/private:common_labels",
+        "@bazel_skylib//lib:selects",
+    ],
 )
 
 bzl_library(
@@ -506,6 +509,7 @@ bzl_library(
     name = "unified_hub_setup",
     srcs = ["unified_hub_setup.bzl"],
     deps = [
+        "@rules_python//python/private:common_labels",
         "@rules_python//python/private/pypi:labels",
         "@rules_python//python/private/pypi:missing_package",
     ],
@@ -723,6 +727,7 @@ bzl_library(
         ":venv_entry_point",
         ":venv_rewrite_shebang",
         "//python:py_library",
+        "//python/private:common_labels",
         "@bazel_skylib//rules:copy_file",
     ],
 )
@@ -829,6 +834,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "sdist_platform",
+    srcs = ["sdist_platform.bzl"],
+    deps = ["//python/private:common_labels"],
+)
+
+bzl_library(
     name = "argparse",
     srcs = ["argparse.bzl"],
 )
@@ -881,11 +892,6 @@ bzl_library(
 bzl_library(
     name = "python_tag",
     srcs = ["python_tag.bzl"],
-)
-
-bzl_library(
-    name = "sdist_platform",
-    srcs = ["sdist_platform.bzl"],
 )
 
 bzl_library(
