@@ -1,8 +1,6 @@
 name: "Release: Prepare: Complete"
 
 on:
-  pull_request:
-    types: [closed]
   workflow_dispatch:
     inputs:
       pr:
@@ -31,12 +29,6 @@ permissions:
 
 jobs:
   complete_prepare:
-    # Run if triggered manually or if the release-prepared PR was merged
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'workflow_call' ||
-      (github.event.pull_request.merged == true &&
-       contains(github.event.pull_request.labels.*.name, 'release-prepared'))
     runs-on: ubuntu-latest
     outputs:
       issue: ${{ steps.complete_prepare.outputs.issue }}
@@ -53,7 +45,7 @@ jobs:
         id: complete_prepare
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ inputs.pr || github.event.pull_request.number }}
+          PR_NUMBER: ${{ inputs.pr }}
           ISSUE: ${{ inputs.issue }}
         run: |
           ARGS=()
