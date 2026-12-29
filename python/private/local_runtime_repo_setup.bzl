@@ -19,9 +19,8 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_python//python:py_runtime.bzl", "py_runtime")
 load("@rules_python//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("@rules_python//python/cc:py_cc_toolchain.bzl", "py_cc_toolchain")
+load("@rules_python//python/private:common_labels.bzl", "labels")
 load("@rules_python//python/private:py_exec_tools_toolchain.bzl", "py_exec_tools_toolchain")
-
-_PYTHON_VERSION_FLAG = Label("@rules_python//python/config_settings:python_version")
 
 def define_local_runtime_toolchain_impl(
         name,
@@ -170,7 +169,7 @@ def define_local_runtime_toolchain_impl(
         abi_flags = abi_flags,
         pyc_tag = "{}-{}{}{}".format(implementation_name, major, minor, abi_flags),
         venv_bin_files = select({
-            "@platforms//os:windows": native.glob(
+            labels.PLATFORMS_OS_WINDOWS: native.glob(
                 include = [
                     "lib/*.dll",
                     # The pdb files just provide debugging information
@@ -223,13 +222,13 @@ def define_local_runtime_toolchain_impl(
     native.config_setting(
         name = "_is_major_minor",
         flag_values = {
-            _PYTHON_VERSION_FLAG: major_minor,
+            labels.PYTHON_VERSION: major_minor,
         },
     )
     native.config_setting(
         name = "_is_major_minor_micro",
         flag_values = {
-            _PYTHON_VERSION_FLAG: major_minor_micro,
+            labels.PYTHON_VERSION: major_minor_micro,
         },
     )
     selects.config_setting_group(

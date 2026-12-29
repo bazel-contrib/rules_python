@@ -27,7 +27,7 @@ _HAS_COVERAGE_FLAG = "//python/private:has_coverage_flag"
 _UNSET_COVERAGE_LABELS = (
     # keep-sorted start
     Label("//python/private:sentinel"),
-    Label("//python:none"),
+    Label(labels.NONE),
     # keep-sorted end
 )
 

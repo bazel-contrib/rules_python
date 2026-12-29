@@ -61,10 +61,9 @@ def _resolve_python_interpreter(mrctx, *, python_interpreter = None, python_inte
         # hence we add the root BUILD.bazel file and get the directory of that
         # and construct the path differently. At the end of the day we don't
         # want the hash of the interpreter to end up in the lock file.
-        if hasattr(python_interpreter_target, "same_package_label"):
-            root_build_bazel = python_interpreter_target.same_package_label("BUILD.bazel")
-        else:
-            root_build_bazel = python_interpreter_target.relative(":BUILD.bazel")
+        root_build_bazel = python_interpreter_target.same_package_label(
+            "BUILD.bazel",
+        )
 
         root = mrctx.path(root_build_bazel).dirname
 
