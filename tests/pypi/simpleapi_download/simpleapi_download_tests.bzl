@@ -1145,6 +1145,7 @@ _LINUX_FILTER = ["cpython|3.13|none,abi3,cp313|any,manylinux_*_x86_64"]
 _WIN_ID = "2" * 64
 _MAC_ID = "4" * 64
 _MAC_WIN_ID = "6" * 64
+_BAZ_SKIPPED = "baz@unselectable@" + _MAIN
 
 def _baz_fact(digest, url):
     return {"baz@{}@{}".format(digest, _MAIN): url}
@@ -1153,7 +1154,7 @@ _BAZ_LINUX_FACTS = _facts(
     _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
     _baz_fact(_BAZ_SDIST, _BAZ_SDIST_URL),
     {
-        "baz@unselectable": [_WIN_ID],
+        _BAZ_SKIPPED: [_WIN_ID],
         "wheel_filter": _LINUX_FILTER,
     },
 )
@@ -1244,7 +1245,7 @@ def _test_locked_fewer_platforms_reads_only_facts(env):
         _baz_fact(_BAZ_SDIST, _BAZ_SDIST_URL),
         _baz_fact(_BAZ_WIN_WHL, _BAZ_WIN_URL),
         {
-            "baz@unselectable": [_MAC_ID],
+            _BAZ_SKIPPED: [_MAC_ID],
             "wheel_filter": sorted(_LINUX_FILTER + [
                 "cpython|3.13|none,abi3,cp313|any,win_amd64",
             ]),
@@ -1258,7 +1259,7 @@ def _test_locked_fewer_platforms_reads_only_facts(env):
         _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
         _baz_fact(_BAZ_SDIST, _BAZ_SDIST_URL),
         {
-            "baz@unselectable": [_MAC_WIN_ID],
+            _BAZ_SKIPPED: [_MAC_WIN_ID],
             "wheel_filter": _LINUX_FILTER,
         },
     ))
@@ -1291,7 +1292,7 @@ def _test_locked_missing_hash_is_not_skipped(env):
     env.expect.that_dict(result.facts).contains_exactly(_facts(
         _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL),
         {
-            "baz@unselectable": [_WIN_ID],
+            _BAZ_SKIPPED: [_WIN_ID],
             "wheel_filter": _LINUX_FILTER,
         },
     ))
@@ -1310,7 +1311,7 @@ def _test_locked_hubs_merge_skipped_hashes(env):
         {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_MAC_WHL])}},
     ]
     want = _facts(_baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL), {
-        "baz@unselectable": sorted([_MAC_ID, _WIN_ID]),
+        _BAZ_SKIPPED: sorted([_MAC_ID, _WIN_ID]),
         "wheel_filter": _LINUX_FILTER,
     })
     facts = {}
@@ -1327,8 +1328,8 @@ _tests.append(_test_locked_hubs_merge_skipped_hashes)
 def _test_locked_skips_across_indexes(env):
     """The filter keeps the per-hash index resolution and the template keys.
 
-    The skip ids come only from hashes, so no index URL or credential is in
-    them.
+    The skip ids come only from hashes, and the skip key has the index URL
+    templates, so no credential is in them.
     """
     pages = dict(_PAGES)
     pages[_EXTRA + "/foo/"] = _baz_page(
@@ -1350,7 +1351,7 @@ def _test_locked_skips_across_indexes(env):
             _SDIST_FACT,
             {
                 "foo@{}@$MIRROR".format(_FOO_WHL): _WHL_URL,
-                "foo@unselectable": ["c" * 64],
+                "foo@unselectable@$MIRROR,{},{}".format(_EXTRA, _MAIN): ["c" * 64],
                 "wheel_filter": _LINUX_FILTER,
             },
         ),
@@ -1387,6 +1388,28 @@ def _test_locked_yanked_wheels(env):
         env.expect.that_dict(cache.get_facts()).contains_exactly(want_facts)
 
 _tests.append(_test_locked_yanked_wheels)
+
+def _test_locked_skipped_hashes_per_indexes(env):
+    """A hub with other indexes reads them, as they can yank a skipped wheel."""
+    pages = dict(_BAZ_PAGES)
+    pages[_MAIN + "/"] = '<a href="/simple/baz/">baz</a>'
+    pages[_EXTRA + "/"] = '<a href="/simple/baz/">baz</a>'
+    pages[_EXTRA + "/baz/"] = '<a href="{}#{}" data-yanked="bad">{}</a>'.format(
+        _BAZ_WIN_URL,
+        _BAZ_WIN_WHL.replace(":", "="),
+        _BAZ_WIN_URL.rpartition("/")[2],
+    )
+    sources = {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_WIN_WHL])}}
+    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
+    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+    main_only = _download(mctx, sources, cache, extra = [])
+    env.expect.that_dict(main_only["baz"].unselectable).contains_exactly({_BAZ_WIN_WHL: True})
+
+    got = _download(mctx, sources, cache)
+    env.expect.that_str(got["baz"].whls[_BAZ_WIN_WHL].yanked).equals("bad")
+    env.expect.that_dict(got["baz"].unselectable).contains_exactly({})
+
+_tests.append(_test_locked_skipped_hashes_per_indexes)
 
 def simpleapi_download_test_suite(name):
     """Create the test suite.

@@ -136,7 +136,11 @@ def simpleapi_download(
             fact_url = fact_url,
         )
         skipped = [d for d in hashes[pkg] if d not in found]
-        if skipped and not cache.is_skipped(pkg, skipped):
+        if skipped and not cache.is_skipped(
+            pkg,
+            skipped,
+            [fact_url(i) for i in indexes],
+        ):
             locked[pkg] = indexes
             continue
 
@@ -532,7 +536,11 @@ def _locked_result(
                 unselectable[digest] = True
         elif digest in skipped:
             unselectable[digest] = True
-    cache.set_skipped(pkg, unselectable.keys())
+    cache.set_skipped(
+        pkg,
+        unselectable.keys(),
+        [fact_url(i) for i in indexes],
+    )
     found = {d: v for d, v in found.items() if d not in unselectable}
 
     primary = indexes[0]

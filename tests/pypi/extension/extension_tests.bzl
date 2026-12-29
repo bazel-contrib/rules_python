@@ -1121,7 +1121,7 @@ def _test_wheel_filter(env):
 
     def mock_simpleapi_download(_ctx, *, attr, cache, **_kwargs):
         # Store a skipped wheel, so that the facts have the filter.
-        cache.set_skipped("simple", ["sha256:deadbaaf"])
+        cache.set_skipped("simple", ["sha256:deadbaaf"], [attr.index_url])
         return {"simple": struct(
             whls = {"sha256:deadbeef": struct(
                 yanked = None,
@@ -1221,7 +1221,7 @@ def _test_wheel_filter_pinned_patches(env):
     """
 
     def mock_simpleapi_download(_ctx, *, attr, cache, **_kwargs):
-        cache.set_skipped("simple", ["sha256:deadbaaf"])
+        cache.set_skipped("simple", ["sha256:deadbaaf"], [attr.index_url])
         return {"simple": struct(
             whls = {},
             sdists = {},

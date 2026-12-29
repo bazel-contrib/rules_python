@@ -941,11 +941,11 @@ def _test_pypi_cache_skipped_needs_same_wheel_filter(env):
     ).equals(True)
     env.expect.that_bool(cache.is_selectable("pkg-1.0.0.tar.gz")).equals(True)
 
-    cache.set_skipped("pkg", [_WIN_A])
+    cache.set_skipped("pkg", [_WIN_A], ["i"])
     facts = cache.get_facts()
     env.expect.that_dict(facts).contains_exactly({
         "fact_version": "v5",
-        "pkg@unselectable": ["a" * 64],
+        "pkg@unselectable@i": ["a" * 64],
         "wheel_filter": _LINUX_FILTER,
     })
 
@@ -965,14 +965,14 @@ def _test_pypi_cache_skipped_needs_same_wheel_filter(env):
             mctx = mocks.mctx(facts = facts),
             wheel_platforms = platforms,
         )
-        env.expect.that_bool(other.is_skipped("pkg", [_WIN_A])).equals(want)
+        env.expect.that_bool(other.is_skipped("pkg", [_WIN_A], ["i"])).equals(want)
 
     # Without a filter, every wheel is selectable and none is skipped.
     cache = pypi_cache(mctx = mocks.mctx(facts = facts))
     env.expect.that_bool(
         cache.is_selectable("pkg-1.0.0-cp313-cp313-win_amd64.whl"),
     ).equals(True)
-    env.expect.that_bool(cache.is_skipped("pkg", [_WIN_A])).equals(False)
+    env.expect.that_bool(cache.is_skipped("pkg", [_WIN_A], ["i"])).equals(False)
 
 _tests.append(_test_pypi_cache_skipped_needs_same_wheel_filter)
 
@@ -983,20 +983,20 @@ def _test_pypi_cache_skipped_merges_locks(env):
     configured platform can select.
     """
     cache = pypi_cache(mctx = mocks.mctx(facts = {}), wheel_platforms = [_LINUX])
-    cache.set_skipped("pkg", [_WIN_A])
-    cache.set_skipped("pkg", [_WIN_B, _WIN_A])
+    cache.set_skipped("pkg", [_WIN_A], ["i"])
+    cache.set_skipped("pkg", [_WIN_B, _WIN_A], ["i"])
     facts = cache.get_facts()
     env.expect.that_dict(facts).contains_exactly({
         "fact_version": "v5",
         # The ids are the XOR of the digests.
-        "pkg@unselectable": ["1" * 64, "a" * 64],
+        "pkg@unselectable@i": ["1" * 64, "a" * 64],
         "wheel_filter": _LINUX_FILTER,
     })
 
     # The next evaluation knows the sets of both locks, in any order, even
     # after the first hub stored its own set again.
     cache = pypi_cache(mctx = mocks.mctx(facts = facts), wheel_platforms = [_LINUX])
-    cache.set_skipped("pkg", [_WIN_A])
+    cache.set_skipped("pkg", [_WIN_A], ["i"])
     for digests, want in [
         ([_WIN_A], True),
         ([_WIN_A, _WIN_B], True),
@@ -1006,19 +1006,23 @@ def _test_pypi_cache_skipped_merges_locks(env):
         ([_WIN_B], False),
         ([], False),
     ]:
-        env.expect.that_bool(cache.is_skipped("pkg", digests)).equals(want)
+        env.expect.that_bool(cache.is_skipped("pkg", digests, ["i"])).equals(want)
+
+    # Another index can yank a skipped wheel, so other indexes do not use it.
+    env.expect.that_bool(cache.is_skipped("pkg", [_WIN_A], ["j"])).equals(False)
+    env.expect.that_bool(cache.is_skipped("pkg", [_WIN_A], ["i", "j"])).equals(False)
 
     # The sets that no lock requests any more are not stored.
     env.expect.that_dict(cache.get_facts()).contains_exactly({
         "fact_version": "v5",
-        "pkg@unselectable": ["a" * 64],
+        "pkg@unselectable@i": ["a" * 64],
         "wheel_filter": _LINUX_FILTER,
     })
 
     # A hash that is not hex still gets an id.
-    cache.set_skipped("other", ["sha256:not-hex", _WIN_A])
-    env.expect.that_bool(cache.is_skipped("other", [_WIN_A, "sha256:not-hex"])).equals(True)
-    env.expect.that_bool(cache.is_skipped("other", [_WIN_A])).equals(False)
+    cache.set_skipped("other", ["sha256:not-hex", _WIN_A], ["i"])
+    env.expect.that_bool(cache.is_skipped("other", [_WIN_A, "sha256:not-hex"], ["i"])).equals(True)
+    env.expect.that_bool(cache.is_skipped("other", [_WIN_A], ["i"])).equals(False)
 
 _tests.append(_test_pypi_cache_skipped_merges_locks)
 
