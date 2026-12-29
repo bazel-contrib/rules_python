@@ -494,8 +494,8 @@ def _locked_result(
         fact_url):
     """Store the found locked hashes as facts and return the package sources.
 
-    The wheels that no configured platform can select are left out of the
-    facts and of the result. Only their hashes are stored, so that the next
+    The wheels that no configured platform can select and that are not
+    yanked are left out of the facts and of the result. Only their hashes are stored, so that the next
     evaluation knows that they are not missing.
 
     Args:
@@ -525,7 +525,10 @@ def _locked_result(
     unselectable = {}
     for digest in hashes:
         if digest in found:
-            if not cache.is_selectable(found[digest].filename):
+            # A yanked wheel is kept, so that `parse_requirements` still
+            # falls back to pip as it does without the filter.
+            dist = found[digest]
+            if dist.yanked == None and not cache.is_selectable(dist.filename):
                 unselectable[digest] = True
         elif digest in skipped:
             unselectable[digest] = True

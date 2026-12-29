@@ -1359,7 +1359,11 @@ def _test_locked_skips_across_indexes(env):
 _tests.append(_test_locked_skips_across_indexes)
 
 def _test_locked_yanked_wheels(env):
-    """A yanked wheel keeps its reason if it is selectable, else it is skipped."""
+    """A yanked wheel is kept with its reason, also if it is unselectable.
+
+    `parse_requirements` ignores yanked wheels and falls back to pip for a
+    missing hash. A skipped hash would stop that fallback.
+    """
     pages = {_MAIN + "/baz/": "\n".join([
         '<a href="{}#{}" data-yanked="bad">{}</a>'.format(
             url,
@@ -1369,15 +1373,17 @@ def _test_locked_yanked_wheels(env):
         for url, digest in [(_BAZ_LINUX_URL, _BAZ_LINUX_WHL), (_BAZ_WIN_URL, _BAZ_WIN_WHL)]
     ])}
     sources = {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_WIN_WHL])}}
-    want_facts = _facts(_baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL + "||bad"), {
-        "baz@unselectable": [_WIN_ID],
-        "wheel_filter": _LINUX_FILTER,
-    })
+    want_facts = _facts(
+        _baz_fact(_BAZ_LINUX_WHL, _BAZ_LINUX_URL + "||bad"),
+        _baz_fact(_BAZ_WIN_WHL, _BAZ_WIN_URL + "||bad"),
+    )
     for facts, downloads in [({}, pages), (want_facts, {"*": _no_network})]:
         mctx = mocks.mctx(facts = facts, mock_downloads = downloads)
         cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
         got = _download(mctx, sources, cache, extra = [])
         env.expect.that_str(got["baz"].whls[_BAZ_LINUX_WHL].yanked).equals("bad")
+        env.expect.that_str(got["baz"].whls[_BAZ_WIN_WHL].yanked).equals("bad")
+        env.expect.that_dict(got["baz"].unselectable).contains_exactly({})
         env.expect.that_dict(cache.get_facts()).contains_exactly(want_facts)
 
 _tests.append(_test_locked_yanked_wheels)
