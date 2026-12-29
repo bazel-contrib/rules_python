@@ -208,7 +208,7 @@ def _python_version(module_ctx, pip_attr, config):
             python_version = version_from_requires_python(pyproject.requires_python)
     return python_version or config.python_version
 
-def _wheel_platforms(module_ctx, *, config, minor_mapping):
+def _wheel_platforms(module_ctx, *, config, minor_mapping, interpreters):
     """Return the platforms that can select the locked wheels in the facts.
 
     These are all of the configured platforms, not only the host or the
@@ -220,6 +220,8 @@ def _wheel_platforms(module_ctx, *, config, minor_mapping):
         module_ctx: {type}`module_ctx` the module context.
         config: the platform configuration.
         minor_mapping: {type}`dict[str, str]` the full Python versions.
+        interpreters: {type}`list[str]` the interpreter repository names of
+            all toolchains.
 
     Returns:
         {type}`list[struct]` the platforms for the Python versions of the hubs
@@ -231,16 +233,19 @@ def _wheel_platforms(module_ctx, *, config, minor_mapping):
             if pip_attr.uv_lock:
                 continue
 
+            python_version = _python_version(module_ctx, pip_attr, config) or ""
             full_python_version = full_version(
-                version = _python_version(module_ctx, pip_attr, config) or "",
+                version = python_version,
                 minor_mapping = minor_mapping,
                 fail_on_err = False,
             )
             if full_python_version:
                 platforms.update(hub_platforms(
                     module_ctx,
-                    python_version = full_python_version,
+                    python_version = python_version,
+                    full_python_version = full_python_version,
                     config = config,
+                    interpreters = interpreters,
                 ))
 
     return platforms.values()
@@ -346,6 +351,7 @@ You cannot use both the additive_build_content and additive_build_content_file a
             module_ctx,
             config = config,
             minor_mapping = kwargs.get("minor_mapping", MINOR_MAPPING),
+            interpreters = kwargs.get("available_interpreters", INTERPRETER_LABELS).keys(),
         ),
     )
     available_interpreters = host_interpreters(
