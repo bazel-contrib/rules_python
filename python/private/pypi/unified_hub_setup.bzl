@@ -1,5 +1,6 @@
 """Helper functions for setting up targets within the Unified PyPI Hub repository."""
 
+load("@rules_python//python/private:common_labels.bzl", "labels")
 load(
     "@rules_python//python/private/pypi:labels.bzl",
     "DATA_LABEL",
@@ -20,7 +21,7 @@ def define_venv_flag_config_settings(name, hubs):
     for hub in hubs:
         native.config_setting(
             name = "_is_venv_" + hub,
-            flag_values = {"@rules_python//python/config_settings:venv": hub},
+            flag_values = {labels.VENV: hub},
         )
 
 _STANDARD_ALIASES = [

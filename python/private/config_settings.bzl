@@ -22,9 +22,6 @@ load(":common_labels.bzl", "labels")
 load(":text_util.bzl", "render")
 load(":visibility.bzl", "NOT_ACTUALLY_PUBLIC")
 
-_PYTHON_VERSION_FLAG = Label("//python/config_settings:python_version")
-_PYTHON_VERSION_MAJOR_MINOR_FLAG = Label("//python/config_settings:python_version_major_minor")
-
 _DEBUG_ENV_MESSAGE_TEMPLATE = """\
 The current configuration rules_python config flags is:
     {flags}
@@ -58,7 +55,7 @@ def construct_config_settings(
     """
     _ = name  # @unused
     _python_version_flag(
-        name = _PYTHON_VERSION_FLAG.name,
+        name = Label(labels.PYTHON_VERSION).name,
         build_setting_default = default_version,
         # Propagate the flag into exec configurations so exec tools (e.g. the
         # precompiler) use the target's Python version. Bazel 10 resets
@@ -72,14 +69,14 @@ def construct_config_settings(
     )
 
     _python_version_major_minor_flag(
-        name = _PYTHON_VERSION_MAJOR_MINOR_FLAG.name,
+        name = Label(labels.PYTHON_VERSION_MAJOR_MINOR).name,
         build_setting_default = "",
         visibility = ["//visibility:public"],
     )
 
     native.config_setting(
         name = "is_python_version_unset",
-        flag_values = {_PYTHON_VERSION_FLAG: ""},
+        flag_values = {labels.PYTHON_VERSION: ""},
         visibility = ["//visibility:public"],
     )
 
@@ -89,7 +86,7 @@ def construct_config_settings(
         if not minor_version:
             native.config_setting(
                 name = "is_python_{}".format(ver),
-                flag_values = {":python_version": ver},
+                flag_values = {labels.PYTHON_VERSION: ver},
                 visibility = ["//visibility:public"],
             )
             continue
@@ -98,7 +95,7 @@ def construct_config_settings(
         name = "is_python_{}".format(ver)
         native.config_setting(
             name = "_" + name,
-            flag_values = {":python_version": ver},
+            flag_values = {labels.PYTHON_VERSION: ver},
             visibility = NOT_ACTUALLY_PUBLIC,
         )
 
@@ -132,7 +129,7 @@ def construct_config_settings(
 
         native.config_setting(
             name = "is_python_{}".format(minor),
-            flag_values = {_PYTHON_VERSION_MAJOR_MINOR_FLAG: minor},
+            flag_values = {labels.PYTHON_VERSION_MAJOR_MINOR: minor},
             visibility = ["//visibility:public"],
         )
 
@@ -149,7 +146,7 @@ def construct_config_settings(
     _current_config(
         name = "current_config",
         build_setting_default = "",
-        settings = documented_flags + [_PYTHON_VERSION_FLAG.name],
+        settings = documented_flags + [labels.PYTHON_VERSION],
         visibility = ["//visibility:private"],
     )
     native.config_setting(
@@ -165,26 +162,24 @@ def construct_config_settings(
         visibility = NOT_ACTUALLY_PUBLIC,
     )
 
-    libc = Label("//python/config_settings:py_linux_libc")
     native.config_setting(
         name = "_is_py_linux_libc_glibc",
-        flag_values = {libc: "glibc"},
+        flag_values = {labels.PY_LINUX_LIBC: "glibc"},
         visibility = NOT_ACTUALLY_PUBLIC,
     )
     native.config_setting(
         name = "_is_py_linux_libc_musl",
-        flag_values = {libc: "musl"},
+        flag_values = {labels.PY_LINUX_LIBC: "musl"},
         visibility = NOT_ACTUALLY_PUBLIC,
     )
-    freethreaded = Label("//python/config_settings:py_freethreaded")
     native.config_setting(
         name = "_is_py_freethreaded_yes",
-        flag_values = {freethreaded: "yes"},
+        flag_values = {labels.PY_FREETHREADED: "yes"},
         visibility = NOT_ACTUALLY_PUBLIC,
     )
     native.config_setting(
         name = "_is_py_freethreaded_no",
-        flag_values = {freethreaded: "no"},
+        flag_values = {labels.PY_FREETHREADED: "no"},
         visibility = NOT_ACTUALLY_PUBLIC,
     )
 
@@ -237,7 +232,7 @@ _python_version_major_minor_flag = rule(
     build_setting = config.string(flag = False),
     attrs = {
         "_python_version_flag": attr.label(
-            default = _PYTHON_VERSION_FLAG,
+            default = labels.PYTHON_VERSION,
         ),
     },
 )
@@ -316,6 +311,8 @@ _python_version_at_least = rule(
     implementation = _python_version_at_least_impl,
     attrs = {
         "at_least": attr.string(mandatory = True),
-        "_major_minor": attr.label(default = _PYTHON_VERSION_MAJOR_MINOR_FLAG),
+        "_major_minor": attr.label(
+            default = labels.PYTHON_VERSION_MAJOR_MINOR,
+        ),
     },
 )

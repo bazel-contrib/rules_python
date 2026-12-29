@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("//python:py_library.bzl", "py_library")
+load("//python/private:common_labels.bzl", "labels")
 load(":gen_wheel_record.bzl", "gen_wheel_record")
 load(
     ":labels.bzl",
@@ -26,7 +27,6 @@ _BAZEL_REPO_FILE_GLOBS = [
 ]
 
 _IS_VENV_SITE_PACKAGES_YES = Label("//python/config_settings:_is_venvs_site_packages_yes")
-_VENV_SITE_PACKAGES_FLAG = Label("//python/config_settings:venvs_site_packages")
 
 def whl_library_srcs(
         *,
@@ -244,6 +244,6 @@ def whl_library_srcs(
             imports = ["site-packages"],
             tags = tags,
             visibility = visibility,
-            experimental_venvs_site_packages = _VENV_SITE_PACKAGES_FLAG,
+            experimental_venvs_site_packages = labels.VENVS_SITE_PACKAGES,
             namespace_package_files = namespace_package_files,
         )
