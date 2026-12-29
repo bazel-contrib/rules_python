@@ -164,7 +164,10 @@ The {obj}`features.headers_abi3` attribute can be used to detect if this
 attribute is available or not.
 :::
 """,
-            default = labels.NONE,
+            # Keep relative to this repo (not `labels.NONE`): in WORKSPACE mode
+            # `labels.NONE` resolves to the main repo's sentinel, mismatching
+            # `@@rules_python`'s `SentinelInfo` provider identity.
+            default = "//python:none",
             providers = [[SentinelInfo], [CcInfo]],
         ),
         "libc": attr.string(

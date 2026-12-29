@@ -15,7 +15,6 @@
 """Internal only bootstrap level binary-like rule."""
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("//python/private:common_labels.bzl", "labels")
 load("//python/private:sentinel_impl.bzl", "SentinelInfo")
 
 PyInterpreterProgramInfo = provider(
@@ -93,7 +92,10 @@ ctx.actions.run(
             doc = "Environment variables that should set prior to running.",
         ),
         "execution_requirements": attr.label(
-            default = labels.NONE,
+            # Keep relative to this repo (not `labels.NONE`): in WORKSPACE mode
+            # `labels.NONE` resolves to the main repo's sentinel, mismatching
+            # `@@rules_python`'s `SentinelInfo` provider identity.
+            default = "//python:none",
             doc = "Execution requirements to set when running it as an action",
             providers = [[BuildSettingInfo], [SentinelInfo]],
         ),

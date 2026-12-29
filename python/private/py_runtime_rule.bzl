@@ -27,7 +27,9 @@ _HAS_COVERAGE_FLAG = "//python/private:has_coverage_flag"
 _UNSET_COVERAGE_LABELS = (
     # keep-sorted start
     Label("//python/private:sentinel"),
-    Label(labels.NONE),
+    # Keep relative to this repo (not `labels.NONE`): in WORKSPACE mode
+    # `labels.NONE` resolves to the main repo instead of `@@rules_python`.
+    Label("//python:none"),
     # keep-sorted end
 )
 
