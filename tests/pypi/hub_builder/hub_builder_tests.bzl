@@ -1120,6 +1120,243 @@ def _test_uv_lock_multiple_python_versions_sdist(env):
 
 _tests.append(_test_uv_lock_multiple_python_versions_sdist)
 
+def _test_uv_lock_multiple_python_versions_multiple_platforms(env):
+    target_platforms = [
+        "linux_x86_64",
+        "linux_x86_64_freethreaded",
+        "osx_aarch64",
+    ]
+    pypi = _multiple_python_versions_hub(
+        env,
+        {
+            "3.15": {"target_platforms": target_platforms},
+            "3.16": {"target_platforms": target_platforms},
+        },
+        uv_lock = json.encode({"package": [
+            {
+                "name": "plat",
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "0.0.1",
+                "wheels": [
+                    {
+                        "hash": "sha256:deadb001",
+                        "url": "https://files.pythonhosted.org/packages/plat-0.0.1-cp312-abi3-manylinux_2_17_x86_64.whl",
+                    },
+                    {
+                        "hash": "sha256:deadb002",
+                        "url": "https://files.pythonhosted.org/packages/plat-0.0.1-cp315-cp315t-manylinux_2_17_x86_64.whl",
+                    },
+                    {
+                        "hash": "sha256:deadb003",
+                        "url": "https://files.pythonhosted.org/packages/plat-0.0.1-cp316-cp316t-manylinux_2_17_x86_64.whl",
+                    },
+                    {
+                        "hash": "sha256:deadb004",
+                        "url": "https://files.pythonhosted.org/packages/plat-0.0.1-py3-none-any.whl",
+                    },
+                ],
+            },
+            {
+                "name": "split",
+                "resolution-markers": ["sys_platform == 'linux'"],
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "1.0.0",
+                "wheels": [{
+                    "hash": "sha256:deadc001",
+                    "url": "https://files.pythonhosted.org/packages/split-1.0.0-py3-none-any.whl",
+                }],
+            },
+            {
+                "name": "split",
+                "resolution-markers": ["sys_platform == 'darwin'"],
+                "source": {"registry": "https://pypi.org/simple"},
+                "version": "2.0.0",
+                "wheels": [{
+                    "hash": "sha256:deadc002",
+                    "url": "https://files.pythonhosted.org/packages/split-2.0.0-py3-none-any.whl",
+                }],
+            },
+        ]}),
+    )
+
+    # Identical abi3/py3 wheels are shared across Python versions while
+    # version- and platform-specific wheels remain separate.
+    pypi.whl_map().contains_exactly({
+        "plat": {
+            "pypi__plat_cp312_abi3_manylinux_2_17_x86_64_deadb001": [
+                whl_config_setting(
+                    target_platforms = ["cp315_linux_x86_64"],
+                    version = "3.15",
+                ),
+                whl_config_setting(
+                    target_platforms = ["cp316_linux_x86_64"],
+                    version = "3.16",
+                ),
+            ],
+            "pypi__plat_cp315_cp315t_manylinux_2_17_x86_64_deadb002": [
+                whl_config_setting(
+                    target_platforms = ["cp315_linux_x86_64_freethreaded"],
+                    version = "3.15",
+                ),
+            ],
+            "pypi__plat_cp316_cp316t_manylinux_2_17_x86_64_deadb003": [
+                whl_config_setting(
+                    target_platforms = ["cp316_linux_x86_64_freethreaded"],
+                    version = "3.16",
+                ),
+            ],
+            "pypi__plat_py3_none_any_deadb004": [
+                whl_config_setting(
+                    target_platforms = ["cp315_osx_aarch64"],
+                    version = "3.15",
+                ),
+                whl_config_setting(
+                    target_platforms = ["cp316_osx_aarch64"],
+                    version = "3.16",
+                ),
+            ],
+        },
+        "split": {
+            "pypi__split_py3_none_any_deadc001_linux_x86_64_linux_x86_64_freethreaded": [
+                whl_config_setting(
+                    target_platforms = [
+                        "cp315_linux_x86_64",
+                        "cp315_linux_x86_64_freethreaded",
+                    ],
+                    version = "3.15",
+                ),
+                whl_config_setting(
+                    target_platforms = [
+                        "cp316_linux_x86_64",
+                        "cp316_linux_x86_64_freethreaded",
+                    ],
+                    version = "3.16",
+                ),
+            ],
+            "pypi__split_py3_none_any_deadc002_osx_aarch64": [
+                whl_config_setting(
+                    target_platforms = ["cp315_osx_aarch64"],
+                    version = "3.15",
+                ),
+                whl_config_setting(
+                    target_platforms = ["cp316_osx_aarch64"],
+                    version = "3.16",
+                ),
+            ],
+        },
+    })
+
+_tests.append(_test_uv_lock_multiple_python_versions_multiple_platforms)
+
+def _test_uv_lock_custom_platform_double_underscore_no_collision(env):
+    # A custom platform containing `__` (such as `linux__316`) must not collide
+    # with the `__316` suffix generated for a differing Python 3.16 variant of
+    # platform `linux` and overwrite its repository args.
+    config = struct(
+        auth_patterns = None,
+        enable_pipstar_extract = True,
+        index_url = "https://pypi.org/simple",
+        netrc = None,
+        platforms = {
+            "linux": _plat(
+                arch_name = "x86_64",
+                config_settings = [
+                    "@platforms//os:linux",
+                    "@platforms//cpu:x86_64",
+                ],
+                name = "linux",
+                os_name = "linux",
+                whl_abi_tags = ["abi3", "cp{major}{minor}"],
+                whl_platform_tags = ["linux_x86_64"],
+            ),
+            "linux__316": _plat(
+                arch_name = "aarch64",
+                config_settings = [
+                    "@platforms//os:linux",
+                    "@platforms//cpu:aarch64",
+                ],
+                name = "linux__316",
+                os_name = "linux",
+                whl_abi_tags = ["abi3", "cp{major}{minor}"],
+                whl_platform_tags = ["linux_aarch64"],
+            ),
+        },
+        toml_decode = json.decode,
+    )
+    uv_lock = json.encode({"package": [
+        {
+            "name": "simple",
+            "resolution-markers": ["platform_machine == 'x86_64'"],
+            "source": {"registry": "https://pypi.org/simple"},
+            "version": "0.0.1",
+            "wheels": [{
+                "hash": "sha256:deadbeef",
+                "url": "https://files.pythonhosted.org/packages/simple-0.0.1-py3-none-any.whl",
+            }],
+        },
+        {
+            "name": "simple",
+            "resolution-markers": ["platform_machine == 'aarch64'"],
+            "source": {"registry": "https://pypi.org/simple"},
+            "version": "0.0.2",
+            "wheels": [{
+                "hash": "sha256:deadbeef",
+                "url": "https://files.pythonhosted.org/packages/simple-0.0.2-py3-none-any.whl",
+            }],
+        },
+    ]})
+    builder = hub_builder(
+        env,
+        available_interpreters = {
+            "python_3_15_host": "interpreter_3.15",
+            "python_3_16_host": "interpreter_3.16",
+        },
+        config = config,
+        minor_mapping = {"3.15": "3.15.0", "3.16": "3.16.0"},
+    )
+    for python_version, exclude in [
+        ("3.15", []),
+        ("3.16", ["**/*.txt"]),
+    ]:
+        builder.pip_parse(
+            _mock_mctx(
+                arch_name = "x86_64",
+                mock_files = {"uv.lock": uv_lock},
+                os_name = "linux",
+            ),
+            _parse(
+                hub_name = "pypi",
+                pip_data_exclude = exclude,
+                python_version = python_version,
+                requirements_lock = None,
+                target_platforms = ["linux", "linux__316"],
+                uv_lock = "uv.lock",
+            ),
+        )
+    pypi = builder.build()
+
+    pypi.whl_libraries().keys().contains_exactly([
+        "pypi_315_simple_py3_none_any_deadbeef_linux__316",
+        "pypi_316_simple_py3_none_any_deadbeef_linux__316",
+        "pypi__simple_py3_none_any_deadbeef_linux",
+        "pypi__simple_py3_none_any_deadbeef_linux__316",
+    ])
+    pypi.whl_libraries().get(
+        "pypi_315_simple_py3_none_any_deadbeef_linux__316",
+        factory = subjects.dict,
+    ).contains_at_least({
+        "requirement": "simple==0.0.2",
+    })
+    pypi.whl_libraries().get(
+        "pypi__simple_py3_none_any_deadbeef_linux__316",
+        factory = subjects.dict,
+    ).contains_at_least({
+        "pip_data_exclude": ["**/*.txt"],
+        "requirement": "simple==0.0.1",
+    })
+
+_tests.append(_test_uv_lock_custom_platform_double_underscore_no_collision)
+
 def _test_skip_python_version_without_host_interpreter(env):
     # A module can ask for a Python version that has a toolchain but no
     # interpreter for this host, e.g. a dependency listing 3.9 when rules_python

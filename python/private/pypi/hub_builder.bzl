@@ -412,24 +412,67 @@ def _describe_conflicting_whl_libraries(
 
     return first_repo, second_repo
 
-def _is_shareable(args):
+def _is_shareable(repo):
     """Return whether the Python versions of a hub can share a repo.
 
     The repos of the sdists use the interpreter of their Python version, so
-    they always have the version in their name.
+    they always have the version in their name. Repos whose base name contains
+    `__` also stay versioned so shared names cannot collide with the `__`
+    separator used between hub names, base names, and Python version suffixes.
 
     Args:
-        args: {type}`dict[str, object]` the args of the repo.
+        repo: struct from `_whl_repo`.
 
     Returns:
-        {type}`bool` `True` if Bazel downloads the file and no interpreter is
-        needed to extract it.
+        {type}`bool` `True` if Bazel downloads the file, no interpreter is
+        needed to extract it, and `repo.repo_name` has no `__`.
     """
-    return (
-        "urls" in args and
-        "python_interpreter" not in args and
-        "python_interpreter_target" not in args
-    )
+    if "urls" not in repo.args:
+        return False
+    if "python_interpreter" in repo.args:
+        return False
+    if "python_interpreter_target" in repo.args:
+        return False
+    if "__" in repo.repo_name:
+        return False
+    return True
+
+def _has_conflicting_whl_library_args(
+        self,
+        *,
+        existing_args,
+        new_args,
+        repo_name,
+        whl_name):
+    """Check whether a duplicate wheel repository has different arguments.
+
+    Logs a failure through `self._logger` when the two argument dicts differ.
+
+    Args:
+        self: the hub builder state.
+        existing_args: {type}`dict[str, object]` already recorded kwargs.
+        new_args: {type}`dict[str, object]` incoming kwargs.
+        repo_name: {type}`str` repository name for the error message.
+        whl_name: {type}`str` normalized package name for the error message.
+
+    Returns:
+        {type}`bool` `True` if `existing_args` and `new_args` differ.
+    """
+    diff = _diff_dict(existing_args, new_args)
+    if not diff:
+        return False
+
+    self._logger.fail(lambda: (
+        "Attempting to create a duplicate library {repo_name} for {whl_name} with different arguments. Already existing declaration has:\n".format(
+            repo_name = repo_name,
+            whl_name = whl_name,
+        ) + "\n".join([
+            "    {}: {}".format(key, render.indent(render.dict(value)).lstrip())
+            for key, value in diff.items()
+            if value
+        ])
+    ))
+    return True
 
 def _shared_repo_name(self, *, python_version, repo):
     """Return the name of the repo of a wheel that Bazel downloads.
@@ -437,9 +480,10 @@ def _shared_repo_name(self, *, python_version, repo):
     The contents of such a repo depend only on its args, so the Python
     versions with the same args share it. The first repo has no Python version
     in its name, e.g. `pip__foo`. One with other args ends with the first
-    version that uses it, e.g. `pip__foo__312`. The `repo.repo_name` never has
-    a `__`, so the names are different from those of other hubs, e.g.
-    `pip_312` or `pip__312`.
+    version that uses it, e.g. `pip__foo__312`. Callers only pass repos whose
+    `repo.repo_name` has no `__` (enforced by `_is_shareable`), so these names
+    stay distinct within a hub and from other hubs such as `pip_312` or
+    `pip__312`.
 
     Args:
         self: implicitly added
@@ -482,25 +526,17 @@ def _add_whl_library(self, *, python_version, whl, repo):
         repo.repo_name,
     )
     if versioned_name in self._args_by_versioned_name:
-        diff = _diff_dict(
-            self._args_by_versioned_name[versioned_name],
-            repo.args,
-        )
-        if diff:
-            self._logger.fail(lambda: (
-                "Attempting to create a duplicate library {repo_name} for {whl_name} with different arguments. Already existing declaration has:\n".format(
-                    repo_name = versioned_name,
-                    whl_name = whl.name,
-                ) + "\n".join([
-                    "    {}: {}".format(key, render.indent(render.dict(value)).lstrip())
-                    for key, value in diff.items()
-                    if value
-                ])
-            ))
+        if _has_conflicting_whl_library_args(
+            self,
+            existing_args = self._args_by_versioned_name[versioned_name],
+            new_args = repo.args,
+            repo_name = versioned_name,
+            whl_name = whl.name,
+        ):
             return
     self._args_by_versioned_name[versioned_name] = repo.args
 
-    if _is_shareable(repo.args):
+    if _is_shareable(repo):
         repo_name = _shared_repo_name(
             self,
             python_version = python_version,
@@ -508,6 +544,15 @@ def _add_whl_library(self, *, python_version, whl, repo):
         )
     else:
         repo_name = versioned_name
+    if repo_name in self._whl_libraries:
+        if _has_conflicting_whl_library_args(
+            self,
+            existing_args = self._whl_libraries[repo_name],
+            new_args = repo.args,
+            repo_name = repo_name,
+            whl_name = whl.name,
+        ):
+            return
     self._whl_libraries[repo_name] = repo.args
 
     mapping = self._whl_map.setdefault(whl.name, {})
