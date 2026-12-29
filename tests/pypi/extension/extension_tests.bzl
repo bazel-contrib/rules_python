@@ -47,6 +47,16 @@ dev = ["other-pkg"]
 test = ["simple"]
 """
 
+_SIMPLE_UV_LOCK = """\
+[[package]]
+name = "simple"
+version = "0.0.1"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/simple-0.0.1-py3-none-any.whl", hash = "sha256:deadbeef" },
+]
+"""
+
 def _pypi_mock_mctx(*modules, os_name = "unittest", arch_name = "exotic", environ = {}, read = None, mock_files = {}):
     _ = read  # @unused
     return mocks.mctx(
@@ -904,10 +914,55 @@ simple==0.0.1 \
             # URL template in the repository rules.
             want_whl_library["index_envsubst"] = test.want_index_envsubst
         pypi.whl_libraries().contains_exactly({
-            "pypi_a_315_simple_py3_none_any_deadbeef": want_whl_library,
+            "pypi_a__simple_py3_none_any_deadbeef": want_whl_library,
         })
 
 _tests.append(_test_default_index_setting)
+
+def _test_shared_whl_repo_names_unambiguous(env):
+    # The names of the second repo of `pip`, which has other args, and of the
+    # first repos of the other hubs must not be the same.
+    parse = []
+    for hub_name, python_version, exclude in [
+        ("pip", "3.11", []),
+        ("pip", "3.12", ["**/*.txt"]),
+        ("pip_312", "3.12", []),
+        ("pip__312", "3.12", []),
+    ]:
+        parse.append(_parse(
+            hub_name = hub_name,
+            python_version = python_version,
+            requirements_lock = None,
+            uv_lock = "uv.lock",
+            pip_data_exclude = exclude,
+        ))
+    pypi = _parse_modules(
+        env,
+        module_ctx = _pypi_mock_mctx(
+            _mod(name = "rules_python", parse = parse),
+            os_name = "linux",
+            arch_name = "x86_64",
+            mock_files = {"uv.lock": _SIMPLE_UV_LOCK},
+        ),
+        available_interpreters = {
+            "python_3_11_host": "unit_test_interpreter_target",
+            "python_3_12_host": "unit_test_interpreter_target",
+        },
+        interpreter_platforms = {
+            "python_3_11_host": ["linux_x86_64"],
+            "python_3_12_host": ["linux_x86_64"],
+        },
+        minor_mapping = {"3.11": "3.11.9", "3.12": "3.12.9"},
+    )
+
+    pypi.whl_libraries().keys().contains_exactly([
+        "pip__312__simple_py3_none_any_deadbeef",
+        "pip__simple_py3_none_any_deadbeef",
+        "pip__simple_py3_none_any_deadbeef__312",
+        "pip_312__simple_py3_none_any_deadbeef",
+    ])
+
+_tests.append(_test_shared_whl_repo_names_unambiguous)
 
 def _test_default_slash_only_index_url_fails(env):
     for index_url in ["/", "//"]:

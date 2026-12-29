@@ -564,12 +564,18 @@ def _pip_impl(module_ctx):
     and its dependencies.
 
     We also need repositories for the wheels that the different pip spokes contain.
-    For each Python version a different wheel repository is created. In our example
-    each pip spoke had a requirements file that contained websockets. We
-    then create two different wheel repositories that are named the following.
+    In our example each pip spoke had a requirements file that contained
+    websockets. If pip downloads the wheels, a different wheel repository is
+    created for each Python version. We then create two repositories that are
+    named the following.
 
     - @@rules_python~override~pip~pip_310_websockets
     - @@rules_python~override~pip~pip_311_websockets
+
+    If the Bazel downloader downloads them, the Python versions share the
+    repository of a wheel that they configure in the same way.
+
+    - @@rules_python~override~pip~pip__websockets_py3_none_any_<sha256 prefix>
 
     And if the wheel has any other dependencies subsequent wheels are created in the same fashion.
 
