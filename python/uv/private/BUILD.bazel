@@ -150,10 +150,8 @@ bzl_library(
 bzl_library(
     name = "uv_lock_to_requirements",
     srcs = ["uv_lock_to_requirements.bzl"],
-    visibility = [
-        "//python/private:__subpackages__",
-        "//python/uv:__subpackages__",
-    ],
+    visibility = ["//python/uv:__subpackages__"],
+    deps = ["//python/private/pypi:uv_lock"],
 )
 
 bzl_library(
