@@ -911,6 +911,117 @@ def _test_pypi_cache_locked_round_trip(env):
 
 _tests.append(_test_pypi_cache_locked_round_trip)
 
+_LINUX = struct(
+    env = {
+        "implementation_name": "cpython",
+        "python_full_version": "3.13.1",
+    },
+    whl_abi_tags = ["none", "abi3", "cp313"],
+    whl_platform_tags = ["any", "manylinux_*_x86_64"],
+)
+_LINUX_FILTER = ["cpython|3.13|none,abi3,cp313|any,manylinux_*_x86_64"]
+_WIN_A = "sha256:" + "a" * 64
+_WIN_B = "sha256:" + "b" * 64
+_MISSING = "sha256:" + "c" * 64
+
+def _test_pypi_cache_skipped_needs_same_wheel_filter(env):
+    """Verifies that the skipped wheels are used only for the same platforms or fewer."""
+    cache = pypi_cache(mctx = mocks.mctx(facts = {}), wheel_platforms = [_LINUX])
+    env.expect.that_bool(
+        cache.is_selectable("pkg-1.0.0-cp313-cp313-win_amd64.whl"),
+    ).equals(False)
+    env.expect.that_bool(
+        cache.is_selectable("pkg-1.0.0-cp313-cp313-manylinux_2_17_x86_64.whl"),
+    ).equals(True)
+    env.expect.that_bool(
+        cache.is_selectable("pkg-1.0.0-cp313-cp313t-manylinux_2_17_x86_64.whl"),
+    ).equals(False)
+    env.expect.that_bool(
+        cache.is_selectable("pkg-1.0.0-cp311-abi3-manylinux_2_17_x86_64.whl"),
+    ).equals(True)
+    env.expect.that_bool(cache.is_selectable("pkg-1.0.0.tar.gz")).equals(True)
+
+    cache.set_skipped("pkg", [_WIN_A])
+    facts = cache.get_facts()
+    env.expect.that_dict(facts).contains_exactly({
+        "fact_version": "v5",
+        "pkg@unselectable": ["a" * 64],
+        "wheel_filter": _LINUX_FILTER,
+    })
+
+    windows = struct(
+        env = _LINUX.env,
+        whl_abi_tags = _LINUX.whl_abi_tags,
+        whl_platform_tags = ["any", "win_amd64"],
+    )
+    for platforms, want in [
+        # The same platforms use the skipped wheels.
+        ([_LINUX], True),
+        # More platforms, or other ones, do not.
+        ([_LINUX, windows], False),
+        ([windows], False),
+    ]:
+        other = pypi_cache(
+            mctx = mocks.mctx(facts = facts),
+            wheel_platforms = platforms,
+        )
+        env.expect.that_bool(other.is_skipped("pkg", [_WIN_A])).equals(want)
+
+    # Without a filter, every wheel is selectable and none is skipped.
+    cache = pypi_cache(mctx = mocks.mctx(facts = facts))
+    env.expect.that_bool(
+        cache.is_selectable("pkg-1.0.0-cp313-cp313-win_amd64.whl"),
+    ).equals(True)
+    env.expect.that_bool(cache.is_skipped("pkg", [_WIN_A])).equals(False)
+
+_tests.append(_test_pypi_cache_skipped_needs_same_wheel_filter)
+
+def _test_pypi_cache_skipped_merges_locks(env):
+    """Verifies that the skipped wheels of several locks are all kept.
+
+    Two hubs may lock the same package with different wheels that no
+    configured platform can select.
+    """
+    cache = pypi_cache(mctx = mocks.mctx(facts = {}), wheel_platforms = [_LINUX])
+    cache.set_skipped("pkg", [_WIN_A])
+    cache.set_skipped("pkg", [_WIN_B, _WIN_A])
+    facts = cache.get_facts()
+    env.expect.that_dict(facts).contains_exactly({
+        "fact_version": "v5",
+        # The ids are the XOR of the digests.
+        "pkg@unselectable": ["1" * 64, "a" * 64],
+        "wheel_filter": _LINUX_FILTER,
+    })
+
+    # The next evaluation knows the sets of both locks, in any order, even
+    # after the first hub stored its own set again.
+    cache = pypi_cache(mctx = mocks.mctx(facts = facts), wheel_platforms = [_LINUX])
+    cache.set_skipped("pkg", [_WIN_A])
+    for digests, want in [
+        ([_WIN_A], True),
+        ([_WIN_A, _WIN_B], True),
+        ([_WIN_B, _WIN_A], True),
+        # A set with a missing hash, or a part of a set, is not skipped.
+        ([_WIN_A, _MISSING], False),
+        ([_WIN_B], False),
+        ([], False),
+    ]:
+        env.expect.that_bool(cache.is_skipped("pkg", digests)).equals(want)
+
+    # The sets that no lock requests any more are not stored.
+    env.expect.that_dict(cache.get_facts()).contains_exactly({
+        "fact_version": "v5",
+        "pkg@unselectable": ["a" * 64],
+        "wheel_filter": _LINUX_FILTER,
+    })
+
+    # A hash that is not hex still gets an id.
+    cache.set_skipped("other", ["sha256:not-hex", _WIN_A])
+    env.expect.that_bool(cache.is_skipped("other", [_WIN_A, "sha256:not-hex"])).equals(True)
+    env.expect.that_bool(cache.is_skipped("other", [_WIN_A])).equals(False)
+
+_tests.append(_test_pypi_cache_skipped_merges_locks)
+
 def pypi_cache_test_suite(name):
     test_suite(
         name = name,
