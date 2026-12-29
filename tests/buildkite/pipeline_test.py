@@ -25,6 +25,15 @@ pytest_plugins = ["test_helpers"]
 
 
 def test_executable_emits_json():
+    expected_build_keys = [
+        "build-aarch64-apple-darwin",
+        "build-aarch64-pc-windows-msvc",
+        "build-i686-pc-windows-msvc",
+        "build-linux",
+        "build-x86_64-apple-darwin",
+        "build-x86_64-pc-windows-msvc",
+    ]
+
     result = subprocess.run(
         [str(test_helpers.repo_root() / "dev/buildkite/pipeline.py")],
         capture_output=True,
@@ -32,20 +41,12 @@ def test_executable_emits_json():
         check=True,
     )
     steps = json.loads(result.stdout)["steps"]
-
     assert [step["key"] for step in steps] == [
-        "build-aarch64-apple-darwin",
-        "build-aarch64-pc-windows-msvc",
-        "build-i686-pc-windows-msvc",
-        "build-linux",
-        "build-x86_64-apple-darwin",
-        "build-x86_64-pc-windows-msvc",
-        "build-wheel",
-        "package",
+        *expected_build_keys,
+        "verify-artifacts",
     ]
 
     by_key = {step["key"]: step for step in steps}
-
     assert by_key["build-linux"]["agents"] == {"queue": "linux-medium"}
     assert by_key["build-aarch64-apple-darwin"]["agents"] == {"queue": "macos-medium"}
     assert by_key["build-x86_64-apple-darwin"]["agents"] == {"queue": "macos-medium"}
@@ -67,22 +68,11 @@ def test_executable_emits_json():
     assert by_key["build-aarch64-apple-darwin"]["command"] == (
         "dev/buildkite/build_release_artifact.sh aarch64-apple-darwin"
     )
-    assert by_key["build-wheel"]["agents"] == {"queue": "linux-medium"}
-    assert by_key["build-wheel"]["command"] == "dev/buildkite/build_wheel.sh"
-    assert by_key["build-wheel"]["timeout_in_minutes"] == 30
-
-    package_step = by_key["package"]
-    assert package_step["agents"] == {"queue": "linux-small"}
-    assert package_step["timeout_in_minutes"] == 15
-    assert package_step["command"] == "dev/buildkite/package_release.sh"
-    assert package_step["depends_on"] == [
-        "build-aarch64-apple-darwin",
-        "build-aarch64-pc-windows-msvc",
-        "build-i686-pc-windows-msvc",
-        "build-linux",
-        "build-x86_64-apple-darwin",
-        "build-x86_64-pc-windows-msvc",
-    ]
+    verify_step = by_key["verify-artifacts"]
+    assert verify_step["agents"] == {"queue": "linux-small"}
+    assert verify_step["timeout_in_minutes"] == 30
+    assert verify_step["command"] == "dev/buildkite/verify_release_artifacts.sh"
+    assert verify_step["depends_on"] == expected_build_keys
 
     for step in steps:
         assert "publish" not in step["command"]
@@ -94,12 +84,11 @@ def test_scripts_are_safe_for_presubmit():
     root = test_helpers.repo_root() / "dev/buildkite"
     script_names = (
         "build_release_artifact.sh",
-        "build_wheel.sh",
-        "common.sh",
-        "package_release.sh",
         "pipeline.py",
         "setup_bazel.py",
         "setup_python.py",
+        "verify_release_artifacts.py",
+        "verify_release_artifacts.sh",
     )
     forbidden = (
         "twine upload",
@@ -114,22 +103,11 @@ def test_scripts_are_safe_for_presubmit():
         text = (root / name).read_text(encoding="utf-8")
         for token in forbidden:
             assert token not in text, f"{name} must not reference {token!r}"
-        if "wheel.publish" in text:
-            assert "bazel" in text and "build" in text, (
-                f"{name} must only build wheel.publish, never execute it"
-            )
 
 
 def test_matrix_matches_dev_platforms_and_gha_workflow():
     """Buildkite build triples match dev/platforms and GHA release_build_artifacts."""
     root = test_helpers.repo_root()
-    steps = pipeline.pipeline()["steps"]
-    bk_triples = [
-        step["key"].removeprefix("build-")
-        for step in steps
-        if step["key"].startswith("build-") and step["key"] != "build-wheel"
-    ]
-
     build_file = (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
     platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', build_file, re.MULTILINE)
     calls = re.findall(r"^platform\(", build_file, re.MULTILINE)
@@ -138,8 +116,6 @@ def test_matrix_matches_dev_platforms_and_gha_workflow():
     expected_from_platforms = {
         "linux" if "-linux-" in platform else platform for platform in platforms
     }
-    assert set(bk_triples) == expected_from_platforms
-    assert len(bk_triples) == len(set(bk_triples))
 
     workflow_path = root / ".github/workflows/release_build_artifacts.yaml"
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
@@ -147,6 +123,15 @@ def test_matrix_matches_dev_platforms_and_gha_workflow():
         entry["triple"]
         for entry in workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
     ]
+
+    steps = pipeline.pipeline()["steps"]
+    bk_triples = [
+        step["key"].removeprefix("build-")
+        for step in steps
+        if step["key"].startswith("build-")
+    ]
+    assert set(bk_triples) == expected_from_platforms
+    assert len(bk_triples) == len(set(bk_triples))
     assert set(bk_triples) == set(gha_triples)
 
 
@@ -403,8 +388,8 @@ printf '%s\\n' "$*" >> "{bk_log}"
 """,
     )
 
-    # Without BUILDKITE/BUILDKITE_TAG set, user.bazelrc is not created and PR
-    # builds omit --stamp/--embed_label to preserve remote cache hits.
+    # Without BUILDKITE set, user.bazelrc is not created and PR-style builds
+    # omit --stamp/--embed_label to preserve remote cache hits.
     subprocess.run(
         ["dev/buildkite/build_release_artifact.sh", "aarch64-apple-darwin"],
         cwd=repo,
@@ -424,7 +409,8 @@ printf '%s\\n' "$*" >> "{bk_log}"
         "artifact upload release-artifacts/shrubbery-aarch64-apple-darwin"
     ]
 
-    # With BUILDKITE=true and BUILDKITE_TAG set, writes user.bazelrc and stamps tag.
+    # With BUILDKITE=true, writes user.bazelrc while still omitting
+    # --stamp/--embed_label (PR semantics).
     bazel_log.unlink()
     subprocess.run(
         ["dev/buildkite/build_release_artifact.sh", "aarch64-apple-darwin"],
@@ -433,13 +419,12 @@ printf '%s\\n' "$*" >> "{bk_log}"
             fake_bin,
             tmp_path,
             BUILDKITE="true",
-            BUILDKITE_TAG="2.5.0",
         ),
         check=True,
     )
     bazel_lines = bazel_log.read_text(encoding="utf-8").splitlines()
-    assert "--stamp" in bazel_lines[1]
-    assert "--embed_label=2.5.0" in bazel_lines[1]
+    assert "--stamp" not in bazel_lines[1]
+    assert "--embed_label" not in bazel_lines[1]
     user_rc = (repo / "user.bazelrc").read_text(encoding="utf-8")
     assert "build --output_groups=-pyrefly" in user_rc
     assert (
@@ -448,44 +433,6 @@ printf '%s\\n' "$*" >> "{bk_log}"
     )
     assert "build --notrack_incremental_state" in user_rc
     assert "build --nokeep_state_after_build" in user_rc
-
-
-@pytest.mark.parametrize(
-    "bad_tag",
-    [
-        "-leading-dash",
-        "..",
-        "1..2",
-        "refs/tags/1.0",
-        "1.0:2.0",
-        "1.0;evil",
-        "1.0\n2.0",
-        "1.0é",
-    ],
-)
-def test_build_scripts_reject_invalid_buildkite_tag(fake_repo, tmp_path, bad_tag):
-    repo, _ = fake_repo
-    fake_bin = tmp_path / "bin"
-    bazel_log = tmp_path / "bazel.log"
-    test_helpers.write_executable(
-        fake_bin / "bazel",
-        f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{bazel_log}"\n',
-    )
-
-    for cmd in (
-        ["dev/buildkite/build_release_artifact.sh", "linux"],
-        ["dev/buildkite/build_wheel.sh"],
-    ):
-        res = subprocess.run(
-            cmd,
-            cwd=repo,
-            env=test_helpers.base_env(fake_bin, tmp_path, BUILDKITE_TAG=bad_tag),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert res.returncode == 1
-        assert not bazel_log.exists()
 
 
 @pytest.mark.parametrize("exit_code", [1, 3, 37])
@@ -569,91 +516,6 @@ printf 'bazel-bin/dev/release_artifacts/shrubbery-x86_64-unknown-linux-musl\\n' 
     )
 
     assert result.returncode == 1
-    assert not bk_log.exists()
-
-
-def test_build_wheel_success_and_failure_propagation(fake_repo, tmp_path):
-    repo, _ = fake_repo
-    fake_bin = tmp_path / "bin"
-    bazel_log = tmp_path / "bazel.log"
-    twine_log = tmp_path / "twine.log"
-    bk_log = tmp_path / "bk.log"
-
-    test_helpers.write_executable(
-        fake_bin / "bazel",
-        f"""#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\\n' "$*" >> "{bazel_log}"
-if [[ "$1" == "--version" ]]; then
-  echo "bazel 9.1.1"
-  exit 0
-fi
-if [[ "${{FAKE_BAZEL_EXIT:-0}}" != "0" ]]; then
-  exit "$FAKE_BAZEL_EXIT"
-fi
-# -p: --parents (short flag for macOS/BSD compatibility).
-mkdir -p bazel-bin/python/runfiles/dist bazel-bin/tools/publish
-printf 'wheel-bytes' > bazel-bin/python/runfiles/dist/bazel_runfiles-0.0.0-py3-none-any.whl
-cat > bazel-bin/tools/publish/twine <<'TWINE'
-#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "{twine_log}"
-exit "${{FAKE_TWINE_EXIT:-0}}"
-TWINE
-chmod +x bazel-bin/tools/publish/twine
-""",
-    )
-    test_helpers.write_executable(
-        fake_bin / "buildkite-agent",
-        f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{bk_log}"\n',
-    )
-
-    # PR build (no BUILDKITE_TAG): no --stamp/--embed_label.
-    subprocess.run(
-        ["dev/buildkite/build_wheel.sh"],
-        cwd=repo,
-        env=test_helpers.base_env(fake_bin, tmp_path),
-        check=True,
-    )
-    bazel_lines = bazel_log.read_text(encoding="utf-8").splitlines()
-    assert bazel_lines[1] == (
-        "build //python/runfiles:wheel.dist //python/runfiles:wheel.publish"
-        " //tools/publish:twine"
-    )
-    assert twine_log.read_text(encoding="utf-8").splitlines() == [
-        "check bazel-bin/python/runfiles/dist/bazel_runfiles-0.0.0-py3-none-any.whl"
-    ]
-    assert not bk_log.exists()
-    assert not (repo / "release-wheel").exists()
-
-    # Tagged build passes --stamp --embed_label=$BUILDKITE_TAG.
-    bazel_log.unlink()
-    subprocess.run(
-        ["dev/buildkite/build_wheel.sh"],
-        cwd=repo,
-        env=test_helpers.base_env(
-            fake_bin,
-            tmp_path,
-            BUILDKITE_TAG="2.5.0",
-        ),
-        check=True,
-    )
-    assert "--stamp --embed_label=2.5.0" in bazel_log.read_text(encoding="utf-8")
-    assert not bk_log.exists()
-
-    # Twine failure propagates non-zero exit status.
-    twine_fail = subprocess.run(
-        ["dev/buildkite/build_wheel.sh"],
-        cwd=repo,
-        env=test_helpers.base_env(
-            fake_bin,
-            tmp_path,
-            FAKE_TWINE_EXIT="1",
-        ),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert twine_fail.returncode == 1
     assert not bk_log.exists()
 
 

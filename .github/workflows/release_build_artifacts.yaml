@@ -15,8 +15,8 @@ on:
   workflow_call:
     inputs:
       ref:
-        description: "The git ref (e.g. release tag) to build. Defaults to the selected ref."
-        required: false
+        description: "The git ref (e.g. release tag) to build"
+        required: true
         type: string
 
 permissions:
@@ -72,17 +72,15 @@ jobs:
       - name: Setup Bazel
         uses: ./.github/actions/setup-bazel
         with:
-          buildbuddy_api_key: >-
-            ${{ github.event_name == 'pull_request'
-            && secrets.BUILDBUDDY_CAS_ONLY_KEY
-            || (github.event_name != 'pull_request' && secrets.BUILDBUDDY_READ_WRITE_KEY)
-            || '' }}
+          buildbuddy_api_key: ${{ secrets.BUILDBUDDY_READ_WRITE_KEY }}
 
       # Release commands run main's workflows, even for patch releases of older
       # release branches. Skip refs without dev/platforms, since their scripts
       # don't build for the job's platform, or don't exist. If a ref's
       # dev/platforms lacks the job's platform, build.sh fails.
       # LINT.IfChange(release_build_steps)
+      # Release workflows pass INPUT_REF for stamping; Buildkite PR checks pass
+      # an empty embed label to preserve remote cache hits.
       - name: Build artifacts
         id: build
         if: hashFiles('dev/platforms/BUILD.bazel') != ''
@@ -123,30 +121,20 @@ jobs:
       - name: Setup Bazel
         uses: ./.github/actions/setup-bazel
         with:
-          buildbuddy_api_key: >-
-            ${{ github.event_name == 'pull_request'
-            && secrets.BUILDBUDDY_CAS_ONLY_KEY
-            || (github.event_name != 'pull_request' && secrets.BUILDBUDDY_READ_WRITE_KEY)
-            || '' }}
+          buildbuddy_api_key: ${{ secrets.BUILDBUDDY_READ_WRITE_KEY }}
 
-      # LINT.IfChange(release_build_wheel)
       - name: Build runfiles wheel
         env:
           INPUT_REF: ${{ inputs.ref }}
-        # ${INPUT_REF:+...} expands to the --stamp and --embed_label flags only
-        # when INPUT_REF is non-empty (release builds, not CI builds).
         run: >-
           bazel build
-          ${INPUT_REF:+--stamp "--embed_label=$INPUT_REF"}
+          --stamp "--embed_label=$INPUT_REF"
           //python/runfiles:wheel.dist
           //python/runfiles:wheel.publish
           //tools/publish:twine
 
       - name: Check runfiles wheel
         run: bazel-bin/tools/publish/twine check bazel-bin/python/runfiles/dist/*.whl
-      # LINT.ThenChange(
-      #   //dev/buildkite/build_wheel.sh:release_build_wheel
-      # )
 
       - name: Upload runfiles wheel
         uses: actions/upload-artifact@v7
@@ -163,7 +151,7 @@ jobs:
       contents: read
     timeout-minutes: 15
     env:
-      REF: ${{ inputs.ref || github.sha }}
+      INPUT_REF: ${{ inputs.ref }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -182,7 +170,6 @@ jobs:
       # patch releases of older release branches that predate these scripts and
       # artifacts (and while artifact build failures are non-fatal). They can be
       # removed once older release branches are no longer supported.
-      # LINT.IfChange(release_package_steps)
       - name: Generate SHA256SUMS
         if: hashFiles('release-artifacts/*') != ''
         working-directory: release-artifacts
@@ -196,7 +183,7 @@ jobs:
           dev/release_artifacts/generate_artifacts_manifest.py
           --bzl-output=artifacts_manifest.bzl
           --json-output=artifacts_manifest.json
-          -- "$REF" release-artifacts
+          -- "$INPUT_REF" release-artifacts
 
       - name: Upload artifacts manifest
         if: hashFiles('artifacts_manifest.json') != ''
@@ -207,8 +194,6 @@ jobs:
           if-no-files-found: error
 
       - name: Create release archive and notes
-        env:
-          INPUT_REF: ${{ inputs.ref }}
         run: .github/workflows/create_archive_and_notes.sh "$INPUT_REF"
 
       - name: Upload release archive and notes
@@ -220,6 +205,3 @@ jobs:
             release_notes.txt
             SHA256SUMS
           if-no-files-found: error
-      # LINT.ThenChange(
-      #   //dev/buildkite/package_release.sh:release_package_steps
-      # )

@@ -18,8 +18,10 @@ from dev.release.shell import run_cmd
 # GitHub label types
 RELEASE_LABEL = "type: release"
 BACKPORT_LABEL = "type: backport-pr"
+# LINT.IfChange(pr_closed_labels)
 RELEASE_PREPARED_LABEL = "release-prepared"
 SYNC_CHANGELOG_LABEL = "type: sync-changelog"
+# LINT.ThenChange(//.github/workflows/on_pr_closed.py:pr_closed_labels)
 
 # GitHub reaction types
 # See: https://docs.github.com/en/rest/reactions/reactions?apiVersion=2022-11-28#about-reactions

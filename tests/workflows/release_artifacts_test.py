@@ -13,6 +13,7 @@ import tarfile
 from pathlib import Path
 
 import bazel_runfiles
+import generate_artifacts_manifest
 import pytest
 import verify_elf
 
@@ -94,6 +95,19 @@ def test_generate_artifacts_manifest(tmp_path: Path):
     }
     assert json_manifest == expected_manifest
     assert bzl_manifest == expected_manifest
+
+    # Direct library call supports custom base URLs (e.g. file://) and rejects
+    # empty or slash-only prefixes.
+    local_manifest = generate_artifacts_manifest.generate_manifest(
+        artifacts_dir,
+        f"{artifacts_dir.resolve().as_uri()}/",
+    )
+    assert local_manifest["artifacts"]["shrubbery"][0]["urls"] == [
+        f"{artifacts_dir.resolve().as_uri()}/shrubbery-aarch64-apple-darwin"
+    ]
+    for empty_base in ("", "/"):
+        with pytest.raises(ValueError, match="base_url"):
+            generate_artifacts_manifest.generate_manifest(artifacts_dir, empty_base)
 
 
 def test_create_archive_and_notes_with_manifest(tmp_path: Path):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shlex
 import subprocess
 import tarfile
 from pathlib import Path
@@ -47,26 +48,51 @@ def test_matrix_matches_dev_platforms():
     assert not duplicates, f"Triples with more than one job: {duplicates}"
 
 
-def test_workflow_is_safe_for_presubmit():
-    """Verifies that release_build_artifacts.yaml is read-only, never publishes,
-    and is called by ci.yaml.
+def test_workflow_is_release_only_and_read_only():
+    """Verifies release_build_artifacts.yaml is release-only, read-only,
+    never publishes, and is not invoked by ci.yaml.
     """
     workflow = _load_workflow()
 
     # PyYAML parses unquoted `on:` as boolean True in YAML 1.1.
     triggers = workflow.get("on") or workflow.get(True, {})
     assert set(triggers.keys()) == {"workflow_call"}
-    assert not triggers["workflow_call"]["inputs"]["ref"].get("required", False)
+    assert triggers["workflow_call"]["inputs"]["ref"].get("required") is True
 
-    ci_workflow = _load_workflow("ci.yaml")
-    ci_triggers = ci_workflow.get("on") or ci_workflow.get(True, {})
-    assert "pull_request" in ci_triggers
-    assert "push" in ci_triggers
-    ci_job = ci_workflow["jobs"]["build_release_artifacts"]
-    assert ci_job["uses"] == "./.github/workflows/release_build_artifacts.yaml"
-    assert ci_job.get("secrets") == "inherit"
+    root = bazel_runfiles.CreateOrRaise().root() / "rules_python"
+    workflows_dir = root / ".github/workflows"
+    callers = []
+    for wf_path in sorted(
+        [*workflows_dir.glob("*.yaml"), *workflows_dir.glob("*.yml")]
+    ):
+        wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+        if not isinstance(wf, dict):
+            continue
+        for job_name, job in wf.get("jobs", {}).items():
+            if not isinstance(job, dict):
+                continue
+            if "release_build_artifacts" in job.get("uses", ""):
+                callers.append((wf_path.name, job_name))
+    assert callers == [("release_publish.yaml", "build_artifacts")]
+
+    publish_workflow = _load_workflow("release_publish.yaml")
+    publish_job = publish_workflow["jobs"]["build_artifacts"]
+    assert publish_job["uses"] == "./.github/workflows/release_build_artifacts.yaml"
+    assert publish_job.get("secrets") == "inherit"
+    assert "ref" in publish_job.get("with", {})
 
     assert workflow.get("permissions") == {"contents": "read"}
+    assert workflow["jobs"]["package"]["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+
+    wheel_steps = workflow["jobs"]["build_wheel"]["steps"]
+    build_wheel_steps = [
+        s for s in wheel_steps if s.get("name") == "Build runfiles wheel"
+    ]
+    assert len(build_wheel_steps) == 1
+    assert build_wheel_steps[0]["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+    wheel_cmd_tokens = shlex.split(build_wheel_steps[0]["run"])
+    assert "--stamp" in wheel_cmd_tokens
+    assert "--embed_label=$INPUT_REF" in wheel_cmd_tokens
 
     for job_name, job in workflow["jobs"].items():
         if "permissions" in job:
@@ -87,7 +113,7 @@ def test_workflow_is_safe_for_presubmit():
 
 
 def test_build_jobs_use_buildbuddy_rbe():
-    """Verifies that build jobs pass BuildBuddy keys to setup-bazel."""
+    """Verifies that release build jobs pass the read-write BuildBuddy key."""
     workflow = _load_workflow()
 
     for job_name in ("build", "build_wheel"):
@@ -97,8 +123,7 @@ def test_build_jobs_use_buildbuddy_rbe():
         assert len(setup_steps) == 1, f"Missing Setup Bazel in {job_name}"
         assert setup_steps[0]["uses"] == "./.github/actions/setup-bazel"
         api_key = setup_steps[0]["with"]["buildbuddy_api_key"]
-        assert "secrets.BUILDBUDDY_CAS_ONLY_KEY" in api_key
-        assert "secrets.BUILDBUDDY_READ_WRITE_KEY" in api_key
+        assert api_key == "${{ secrets.BUILDBUDDY_READ_WRITE_KEY }}"
 
 
 def test_artifacts_manifest_json_built_and_published():
@@ -218,25 +243,19 @@ def test_create_archive_and_notes_fetches_and_expands_tag(tmp_path: Path):
         != "%(describe:tags=true)"
     )
 
-    # Presubmit run with no tag argument on an untagged commit uses HEAD SHA
-    head_sha = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=clone, text=True
-    ).strip()
-    subprocess.run([str(script)], cwd=clone, check=True)
-    presubmit_archive = clone / f"rules_python-{head_sha}.tar.gz"
-    assert presubmit_archive.is_file()
-    with tarfile.open(presubmit_archive, "r:gz") as tar:
-        features_member = tar.extractfile(
-            f"rules_python-{head_sha}/python/features.bzl"
+    # Invoking without a tag argument fails fast instead of falling back to HEAD
+    for missing_tag_args in ([], [""]):
+        result = subprocess.run(
+            [str(script), *missing_tag_args],
+            cwd=clone,
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        assert features_member is not None  # type assert
-        features_content = features_member.read().decode("utf-8")
-        assert f'_COMMIT_PRIVATE = "{head_sha}"' in features_content
-        if supports_describe_tags:
-            assert '_VERSION_PRIVATE = ""' in features_content
+        assert result.returncode != 0
+        assert "::error::" in result.stdout
 
     # Release run fetches and checks out the tag from origin
-    git(clone, "checkout", "--", "MODULE.bazel")
     subprocess.run([str(script), "2.5.0"], cwd=clone, check=True)
     archive = clone / "rules_python-2.5.0.tar.gz"
     notes = clone / "release_notes.txt"

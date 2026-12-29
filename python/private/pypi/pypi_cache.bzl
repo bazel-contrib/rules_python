@@ -9,6 +9,7 @@ In the future the same will be used to:
 """
 
 load("@bazel_skylib//lib:types.bzl", "types")
+load(":urllib.bzl", "urllib")
 load(":version_from_filename.bzl", "version_from_filename")
 
 # This value should be changed whenever the storage format changes.
@@ -27,7 +28,9 @@ load(":version_from_filename.bzl", "version_from_filename")
 #      `<url>[|<filename>[|<yanked>]]`, where `<url>` may be relative to the
 #      package page on `<index_url>` or its host origin. Packages that are not
 #      on an index map to `""` in the index URL facts.
-_FACT_VERSION = "v4"
+# v5: the facts of an index URL template that uses its env vars are keyed by
+#      the template, and their URLs on the same host are relative to the page.
+_FACT_VERSION = "v5"
 
 def pypi_cache(mctx = None, store = None):
     """The cache for PyPI index queries.
@@ -54,19 +57,25 @@ def pypi_cache(mctx = None, store = None):
         get_facts = lambda: _pypi_cache_get_facts(self),
         # Callable[[str, list[str], list[str]], dict[str, struct]]: read
         # stored locked-hash distribution facts for a package.
-        get_locked = lambda pkg, digests, indexes: _pypi_cache_get_locked(
-            self,
-            pkg,
-            digests,
-            indexes,
+        get_locked = lambda pkg, digests, indexes, fact_url = None: (
+            _pypi_cache_get_locked(
+                self,
+                pkg,
+                digests,
+                indexes,
+                fact_url = fact_url,
+            )
         ),
         # Callable[[str, str, struct], None]: persist a locked-hash
         # distribution fact for a package.
-        set_locked = lambda pkg, digest, dist: _pypi_cache_set_locked(
-            self,
-            pkg,
-            digest,
-            dist,
+        set_locked = lambda pkg, digest, dist, fact_url = None: (
+            _pypi_cache_set_locked(
+                self,
+                pkg,
+                digest,
+                dist,
+                fact_url = fact_url,
+            )
         ),
     )
 
@@ -128,7 +137,7 @@ def _pypi_cache_get(self, key):
 
     return cached
 
-def _pypi_cache_get_locked(self, pkg, digests, indexes):
+def _pypi_cache_get_locked(self, pkg, digests, indexes, *, fact_url = None):
     """Return the facts of the locked hashes that are stored.
 
     Args:
@@ -137,6 +146,8 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
         digests: {type}`list[str]` The locked `<algo>:<digest>` hashes.
         indexes: {type}`list[str]` The configured indexes. The facts of the
             first index that has a hash are used.
+        fact_url: {type}`callable | None` returns the URL that keys the facts
+            of an index, e.g. the resolved URL without the userinfo.
 
     Returns:
         {type}`dict[str, struct]` mapping each stored digest to a struct with
@@ -153,7 +164,11 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
     found = {}
     for digest in digests:
         for index_url in indexes:
-            key = _locked_fact_key(pkg, digest, index_url)
+            key = _locked_fact_key(
+                pkg,
+                digest,
+                fact_url(index_url) if fact_url else index_url,
+            )
             entry = self._facts.facts.get(key) or known.get(key)
             if not entry or not types.is_string(entry):
                 continue
@@ -164,7 +179,7 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
                 index_url = index_url,
                 # str: file URL, absolute or relative to the package page on
                 # `index_url` or its host origin.
-                url = url,
+                url = _encode_url(url),
                 # str: distribution filename.
                 filename = filename,
                 # str | None: yank reason if yanked, else None.
@@ -174,7 +189,7 @@ def _pypi_cache_get_locked(self, pkg, digests, indexes):
 
     return found
 
-def _pypi_cache_set_locked(self, pkg, digest, dist):
+def _pypi_cache_set_locked(self, pkg, digest, dist, *, fact_url = None):
     """Store the facts of a locked hash.
 
     Args:
@@ -184,12 +199,19 @@ def _pypi_cache_set_locked(self, pkg, digest, dist):
         dist: {type}`struct` Distribution details with `index_url` (index URL
             template), `url` (absolute, or relative to the package page on
             `index_url` or its host origin), `filename`, and `yanked`.
+        fact_url: {type}`callable | None` returns the URL that keys the facts
+            of an index, e.g. the resolved URL without the userinfo.
     """
-    if not self._facts:
+    if not self._facts or _has_credentials(dist.url):
         return
 
     self._facts.facts["fact_version"] = _FACT_VERSION
-    key = _locked_fact_key(pkg, digest, dist.index_url)
+    index_url = dist.index_url
+    key = _locked_fact_key(
+        pkg,
+        digest,
+        fact_url(index_url) if fact_url else index_url,
+    )
 
     # The URL takes the place of the digest, which is in the key.
     self._facts.facts[key] = _encode_dist_entry(dist.url, dist)
@@ -294,6 +316,21 @@ def facts_cache(known_facts, facts_version = _FACT_VERSION):
         facts = facts,
     )
 
+def _has_credentials(url):
+    """Whether the URL has user info, which must not be in the lock file.
+
+    The files may only be downloadable with it, so their facts are not stored
+    and the index is read again by the next evaluation.
+    """
+    return urllib.redact_userinfo(url) != url
+
+def _encode_url(url):
+    """Encode the `$`, because the URLs in the lock file are not templates.
+
+    The URLs of the simple API pages are encoded by `parse_simpleapi_html`.
+    """
+    return url.replace("$", "%24")
+
 def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_version):
     if known_facts.get("fact_version") != facts_version:
         # cannot trust known facts, different version that we know how to parse
@@ -352,7 +389,7 @@ def _get_from_facts(facts, known_facts, index_url, requested_versions, facts_ver
             version = version,
             metadata_url = "",
             metadata_sha256 = "",
-            url = url,
+            url = _encode_url(url),
             yanked = yanked,
         ))
 
@@ -414,6 +451,13 @@ def _store_facts(facts, fact_version, index_url, value):
     Adding a new field to the encoded entry requires bumping `_FACT_VERSION`.
     """
     if not value:
+        return value
+
+    if type(value) == "dict":
+        urls = value.values()
+    else:
+        urls = [d.url for d in value.sdists.values() + value.whls.values()]
+    if any([_has_credentials(url) for url in urls]):
         return value
 
     facts["fact_version"] = fact_version

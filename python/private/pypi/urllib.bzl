@@ -43,16 +43,7 @@ def _absolute_url(index_url, candidate):
         root_directory = _get_root_directory(index_url)
         return "{}{}".format(root_directory, candidate)
 
-    if candidate.startswith(".."):
-        # relative path with up references
-        candidate_parts = candidate.split("..")
-        last = candidate_parts[-1]
-        for _ in range(len(candidate_parts) - 1):
-            index_url, _, _ = index_url.rstrip("/").rpartition("/")
-
-        return "{}/{}".format(index_url, last.strip("/"))
-
-    # relative path without up-references
+    # The up-references are removed by the caller
     return "{}/{}".format(index_url.rstrip("/"), candidate)
 
 def _with_envsubst(url, envsubst = None, getenv = None):
@@ -60,6 +51,18 @@ def _with_envsubst(url, envsubst = None, getenv = None):
         return url
 
     return _envsubst(url, envsubst, getenv)
+
+def _split_path(url):
+    """Split a URL before its query or fragment.
+
+    Args:
+        url: {type}`str` the URL.
+
+    Returns:
+        A tuple of the URL up to the end of the path and the rest.
+    """
+    path = url.partition("#")[0].partition("?")[0]
+    return path, url[len(path):]
 
 def _strip_empty_path_segments(url):
     """Removes empty path segments from a URL. Does nothing for urls with no scheme.
@@ -71,8 +74,10 @@ def _strip_empty_path_segments(url):
 
     Returns:
         The url with empty path segments removed and any trailing slash preserved.
-        If the url had no scheme it is returned unchanged.
+        If the url had no scheme it is returned unchanged. The query and the
+        fragment are kept as is.
     """
+    url, suffix = _split_path(url)
     sep = "://"
     scheme, _, rest = url.partition(sep)
     if scheme.lower() == "file" and rest.startswith("/"):
@@ -80,12 +85,65 @@ def _strip_empty_path_segments(url):
         rest = rest[1:]
 
     if rest == "":
-        return url
+        return url + suffix
     stripped = "/".join([p for p in rest.split("/") if p])
     if url.endswith("/"):
-        return "{}{}{}/".format(scheme, sep, stripped)
+        return "{}{}{}/{}".format(scheme, sep, stripped, suffix)
     else:
-        return "{}{}{}".format(scheme, sep, stripped)
+        return "{}{}{}{}".format(scheme, sep, stripped, suffix)
+
+def _remove_dot_segments(url):
+    """Remove the `.` and `..` path segments of an absolute URL.
+
+    Args:
+        url: {type}`str` the URL. Its query and fragment are kept as is.
+
+    Returns:
+        {type}`str` the URL without the dot segments.
+    """
+    path, suffix = _split_path(url)
+    scheme, sep, rest = path.partition("://")
+    if not sep or "/." not in rest:
+        return url
+
+    host, slash, path = rest.partition("/")
+    segments = []
+    for segment in path.split("/"):
+        if segment == "..":
+            if segments:
+                segments.pop()
+        elif segment != ".":
+            segments.append(segment)
+    if path.endswith(("/.", "/..")) or path in (".", ".."):
+        # The last segment is a directory.
+        segments.append("")
+    return "".join([
+        scheme,
+        sep,
+        host,
+        slash,
+        "/".join(segments),
+        suffix,
+    ])
+
+def _resolved_absolute_url(
+        index_url,
+        candidate,
+        *,
+        envsubst = None,
+        getenv = None):
+    # The env vars are substituted first, because the relative candidates can
+    # only be resolved against the actual URL and not against its template,
+    # e.g. `${INDEX_URL:-https://pypi.org/simple}`.
+    url = _absolute_url(
+        _with_envsubst(index_url, envsubst, getenv),
+        _with_envsubst(candidate, envsubst, getenv),
+    )
+
+    # The URLs of a template extra index have dot segments, see
+    # `simpleapi_download`. The empty path segments are stripped first,
+    # because each `..` must remove a segment that is not empty.
+    return _remove_dot_segments(_strip_empty_path_segments(url))
 
 def _redact_userinfo(text):
     """Redact the user info, e.g. credentials, of the URLs in a string.
@@ -116,8 +174,8 @@ def _redact_userinfo(text):
 
 urllib = struct(
     is_absolute = _is_downloadable,
-    # Ensure that we strip empty path segments when making an absolute URL
-    absolute_url = lambda index_url, candidate, *, envsubst = None, getenv = None: _strip_empty_path_segments(_with_envsubst(_absolute_url(index_url, candidate), envsubst, getenv)),
+    absolute_url = _resolved_absolute_url,
     redact_userinfo = _redact_userinfo,
+    remove_dot_segments = _remove_dot_segments,
     strip_empty_path_segments = _strip_empty_path_segments,
 )

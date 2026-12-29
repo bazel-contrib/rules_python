@@ -87,8 +87,3 @@ jobs:
           IFTTT_LINT_BIN: ${{ steps.ifttt-lint.outputs.path }}
         run: >-
           "$IFTTT_LINT_BIN" --vcs git --diff "${BASE_SHA}...${HEAD_SHA}"
-
-  build_release_artifacts:
-    name: Build release artifacts
-    uses: ./.github/workflows/release_build_artifacts.yaml
-    secrets: inherit
