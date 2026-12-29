@@ -15,7 +15,7 @@ Additionally, we test that:
 + invalid values (eg `foo`) print a warning and then act as if
   the annotation was not present.
 + last annotation (highest line number) wins.
-+ the annotation has no effect on non-test files/targets.
++ `binary.py` and `library.py` can set opposite values in the same `py_library`.
 + the `include_dep` can still inject `:conftest` even when `include_pytest_conftest`
   is false.
 + `import conftest` will still add the dep even when `include_pytest_conftest` is

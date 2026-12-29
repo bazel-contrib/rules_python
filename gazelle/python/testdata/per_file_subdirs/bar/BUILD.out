@@ -26,6 +26,13 @@ py_library(
     visibility = ["//:__subpackages__"],
 )
 
+py_library(
+    name = "conftest",
+    testonly = True,
+    srcs = ["conftest.py"],
+    visibility = ["//:__subpackages__"],
+)
+
 py_test(
     name = "bar_test",
     srcs = [
@@ -33,6 +40,7 @@ py_test(
         "bar_test.py",
     ],
     main = "__test__.py",
+    deps = [":bar"],
 )
 
 py_test(
@@ -42,4 +50,5 @@ py_test(
         "foo_test.py",
     ],
     main = "__test__.py",
+    deps = [":foo"],
 )

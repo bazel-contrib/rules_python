@@ -19,9 +19,12 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/bazelbuild/bazel-gazelle/label"
 	"github.com/emirpasic/gods/sets/treeset"
 	godsutils "github.com/emirpasic/gods/utils"
 	"golang.org/x/sync/errgroup"
@@ -37,6 +40,7 @@ type python3Parser struct {
 	// The function that determines if a dependency is ignored from a Gazelle
 	// directive. It's the signature of pythonconfig.Config.IgnoresDependency.
 	ignoresDependency func(dep string) bool
+	perFileGeneration bool
 }
 
 // newPython3Parser constructs a new python3Parser.
@@ -44,25 +48,22 @@ func newPython3Parser(
 	repoRoot string,
 	relPackagePath string,
 	ignoresDependency func(dep string) bool,
+	perFileGeneration bool,
 ) *python3Parser {
 	return &python3Parser{
 		repoRoot:          repoRoot,
 		relPackagePath:    relPackagePath,
 		ignoresDependency: ignoresDependency,
+		perFileGeneration: perFileGeneration,
 	}
 }
 
-// parseSingle parses a single Python file and returns the extracted modules
-// from the import statements as well as the parsed comments.
-func (p *python3Parser) parseSingle(pyFilename string) (*treeset.Set, map[string]*treeset.Set, *annotations, error) {
-	pyFilenames := treeset.NewWith(godsutils.StringComparator)
-	pyFilenames.Add(pyFilename)
-	return p.parse(pyFilenames)
-}
-
-// parse parses multiple Python files and returns the extracted modules from
+// parse parses a target's Python files and returns the extracted modules from
 // the import statements as well as the parsed comments.
-func (p *python3Parser) parse(pyFilenames *treeset.Set) (*treeset.Set, map[string]*treeset.Set, *annotations, error) {
+func (p *python3Parser) parse(
+	targetKind, targetName string,
+	pyFilenames *treeset.Set,
+) (*treeset.Set, map[string]*treeset.Set, *annotations, error) {
 	modules := treeset.NewWith(moduleComparator)
 
 	g, ctx := errgroup.WithContext(context.Background())
@@ -92,15 +93,32 @@ func (p *python3Parser) parse(pyFilenames *treeset.Set) (*treeset.Set, map[strin
 	mainModules := make(map[string]*treeset.Set, len(chRes))
 	allAnnotations := new(annotations)
 	allAnnotations.ignore = make(map[string]struct{})
+	var includeConftestFiles, excludeConftestFiles []string
 	for res := range chRes {
-		if res.HasMain {
-			mainModules[res.FileName] = treeset.NewWith(moduleComparator)
-		}
 		annotations, err := annotationsFromComments(res.Comments)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("failed to parse annotations: %w", err)
 		}
 
+		if value := annotations.includePytestConftest; targetKind == pyTestKind && value != nil {
+			allAnnotations.includePytestConftest = value
+			filename := filepath.ToSlash(filepath.Join(p.relPackagePath, res.FileName))
+			if *value {
+				includeConftestFiles = append(includeConftestFiles, filename)
+			} else {
+				excludeConftestFiles = append(excludeConftestFiles, filename)
+			}
+		}
+
+		// A shared entry point can import sibling tests. Inheriting its
+		// dependencies would make those tests depend on each other.
+		if targetKind == pyTestKind && p.perFileGeneration && res.FileName == pyTestEntrypointFilename {
+			continue
+		}
+
+		if res.HasMain {
+			mainModules[res.FileName] = treeset.NewWith(moduleComparator)
+		}
 		for _, m := range res.Modules {
 			// Check for ignored dependencies set via an annotation to the Python
 			// module.
@@ -120,14 +138,24 @@ func (p *python3Parser) parse(pyFilenames *treeset.Set) (*treeset.Set, map[strin
 			}
 		}
 
-		// Collect all annotations from each file into a single annotations struct.
+		// Collect dependency annotations from each file.
 		for k, v := range annotations.ignore {
 			allAnnotations.ignore[k] = v
 		}
 		allAnnotations.includeDeps = append(allAnnotations.includeDeps, annotations.includeDeps...)
-		allAnnotations.includePytestConftest = annotations.includePytestConftest
 	}
 
+	if len(includeConftestFiles) > 0 && len(excludeConftestFiles) > 0 {
+		sort.Strings(excludeConftestFiles)
+		sort.Strings(includeConftestFiles)
+		return nil, nil, nil, fmt.Errorf(
+			"%s has conflicting %q annotations\n  false: %s\n  true: %s",
+			label.New("", p.relPackagePath, targetName),
+			annotationKindIncludePytestConftest,
+			strings.Join(excludeConftestFiles, ", "),
+			strings.Join(includeConftestFiles, ", "),
+		)
+	}
 	allAnnotations.includeDeps = removeDupesFromStringTreeSetSlice(allAnnotations.includeDeps)
 
 	return modules, mainModules, allAnnotations, nil

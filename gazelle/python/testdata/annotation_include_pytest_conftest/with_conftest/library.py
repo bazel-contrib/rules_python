@@ -1,1 +1,1 @@
-# gazelle:include_pytest_conftest true
+# gazelle:include_pytest_conftest false

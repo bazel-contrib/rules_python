@@ -248,7 +248,9 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		}
 	}
 
-	parser := newPython3Parser(args.Config.RepoRoot, args.Rel, cfg.IgnoresDependency)
+	parser := newPython3Parser(
+		args.Config.RepoRoot, args.Rel, cfg.IgnoresDependency, cfg.PerFileGeneration(),
+	)
 	visibility := cfg.Visibility()
 
 	var result language.GenerateResult
@@ -272,7 +274,7 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	}
 
 	appendPyLibrary := func(srcs *treeset.Set, pyLibraryTargetName string) {
-		allDeps, mainModules, annotations, err := parser.parse(srcs)
+		allDeps, mainModules, annotations, err := parser.parse(pyLibraryKind, pyLibraryTargetName, srcs)
 		for name := range mainModules {
 			validFilesMap[name] = struct{}{}
 		}
@@ -397,12 +399,12 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	}
 
 	if hasPyBinaryEntryPointFile {
-		deps, _, annotations, err := parser.parseSingle(pyBinaryEntrypointFilename)
+		pyBinaryTargetName := cfg.RenderBinaryName(packageName)
+		filenames := treeset.NewWith(godsutils.StringComparator, pyBinaryEntrypointFilename)
+		deps, _, annotations, err := parser.parse(pyBinaryKind, pyBinaryTargetName, filenames)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}
-
-		pyBinaryTargetName := cfg.RenderBinaryName(packageName)
 
 		// Check if a target with the same name we are generating already
 		// exists, and if it is of a different kind from the one we are
@@ -417,7 +419,6 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		}
 
 		// Add any sibling .pyi files to pyi_srcs
-		filenames := treeset.NewWith(godsutils.StringComparator, pyBinaryEntrypointFilename)
 		pyiSrcs, _ := getPyiFilenames(filenames, cfg.GeneratePyiSrcs(), args.Dir)
 
 		pyBinaryTarget := newTargetBuilder(pyBinaryKind, pyBinaryTargetName, pythonProjectRoot, args.Rel, pyFileNames, cfg.ResolveSiblingImports()).
@@ -438,7 +439,8 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 
 	var conftest *rule.Rule
 	if hasConftestFile {
-		deps, _, annotations, err := parser.parseSingle(conftestFilename)
+		filenames := treeset.NewWith(godsutils.StringComparator, conftestFilename)
+		deps, _, annotations, err := parser.parse(pyLibraryKind, conftestTargetname, filenames)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}
@@ -455,7 +457,6 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		}
 
 		// Add any sibling .pyi files to pyi_srcs
-		filenames := treeset.NewWith(godsutils.StringComparator, conftestFilename)
 		pyiSrcs, _ := getPyiFilenames(filenames, cfg.GeneratePyiSrcs(), args.Dir)
 
 		conftestTarget := newTargetBuilder(pyLibraryKind, conftestTargetname, pythonProjectRoot, args.Rel, pyFileNames, cfg.ResolveSiblingImports()).
@@ -476,7 +477,7 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 
 	var pyTestTargets []*targetBuilder
 	newPyTestTargetBuilder := func(srcs *treeset.Set, pyTestTargetName string) *targetBuilder {
-		deps, _, annotations, err := parser.parse(srcs)
+		deps, _, annotations, err := parser.parse(pyTestKind, pyTestTargetName, srcs)
 		if err != nil {
 			log.Fatalf("ERROR: %v\n", err)
 		}
@@ -533,6 +534,9 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		// Create one py_test target per file
 		pyTestFilenames.Each(func(index int, testFile interface{}) {
 			srcs := treeset.NewWith(godsutils.StringComparator, testFile)
+			if hasPyTestEntryPointFile {
+				srcs.Add(pyTestEntrypointFilename)
+			}
 			pyTestTargetName := strings.TrimSuffix(filepath.Base(testFile.(string)), ".py")
 			pyTestTarget := newPyTestTargetBuilder(srcs, pyTestTargetName)
 
@@ -544,7 +548,6 @@ func (py *Python) GenerateRules(args language.GenerateArgs) language.GenerateRes
 					addResolvedDependency(entrypointTarget).
 					setMain(main)
 			} else if hasPyTestEntryPointFile {
-				pyTestTarget.addSrc(pyTestEntrypointFilename)
 				pyTestTarget.setMain(pyTestEntrypointFilename)
 			}
 			pyTestTargets = append(pyTestTargets, pyTestTarget)
