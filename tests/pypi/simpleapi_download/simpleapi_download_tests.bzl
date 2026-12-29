@@ -1426,6 +1426,50 @@ def _test_locked_skipped_hashes_index_without_package(env):
 
 _tests.append(_test_locked_skipped_hashes_index_without_package)
 
+def _test_locked_skip_before_later_index_fact(env):
+    """A hash skipped on an index is not taken from a later index in the facts.
+
+    Another hub stores the same hash as a yanked wheel of the later index.
+    The warm result must match the cold one.
+    """
+    pages = {
+        _EXTRA + "/": '<a href="/simple/baz/">baz</a>',
+        _EXTRA + "/baz/": _baz_page((_BAZ_LINUX_URL, _BAZ_LINUX_WHL), (_BAZ_WIN_URL, _BAZ_WIN_WHL)),
+        _MAIN + "/": '<a href="/simple/baz/">baz</a>',
+        _MAIN + "/baz/": '<a href="{}#{}" data-yanked="bad">{}</a>'.format(
+            _BAZ_WIN_URL,
+            _BAZ_WIN_WHL.replace(":", "="),
+            _BAZ_WIN_URL.rpartition("/")[2],
+        ),
+    }
+    sources = {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_WIN_WHL])}}
+    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
+    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+    cold = _download(mctx, sources, cache)
+    env.expect.that_dict(cold["baz"].unselectable).contains_exactly({_BAZ_WIN_WHL: True})
+    main_only = _download(mctx, sources, cache, extra = [])
+    env.expect.that_str(main_only["baz"].whls[_BAZ_WIN_WHL].yanked).equals("bad")
+
+    mctx = mocks.mctx(facts = cache.get_facts(), mock_downloads = {"*": _no_network})
+    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+    warm = _download(mctx, sources, cache)
+    env.expect.that_dict(warm).contains_exactly(cold)
+
+    # Without a skip id, the yanked wheel may come from the later index, so
+    # the hub reads the indexes again.
+    pages[_EXTRA + "/baz/"] = _baz_page((_BAZ_LINUX_URL, _BAZ_LINUX_WHL))
+    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
+    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+    cold = _download(mctx, sources, cache)
+    env.expect.that_str(cold["baz"].whls[_BAZ_WIN_WHL].yanked).equals("bad")
+    calls = []
+    mctx = mocks.mctx(facts = cache.get_facts(), mock_downloads = _recording(calls, pages))
+    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+    env.expect.that_dict(_download(mctx, sources, cache)).contains_exactly(cold)
+    env.expect.that_collection(calls).contains(_MAIN + "/baz/")
+
+_tests.append(_test_locked_skip_before_later_index_fact)
+
 def simpleapi_download_test_suite(name):
     """Create the test suite.
 

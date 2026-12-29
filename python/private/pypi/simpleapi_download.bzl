@@ -141,7 +141,23 @@ def simpleapi_download(
         )
         skip_scopes[pkg] = [fact_url(i) for i in indexes]
         skipped = [d for d in hashes[pkg] if d not in found]
-        if skipped and not cache.is_skipped(pkg, skipped, skip_scopes[pkg]):
+
+        # Another hub can store a yanked wheel of a later index that this hub
+        # skipped on an earlier index. Only this hub's skip ids tell them apart:
+        # either all of these hashes were skipped, or the indexes are read.
+        later = [
+            d
+            for d, dist in found.items()
+            if dist.index_url != indexes[0] and dist.yanked != None and
+               not cache.is_selectable(dist.filename)
+        ]
+        if later:
+            if not cache.is_skipped(pkg, skipped + later, skip_scopes[pkg]):
+                locked[pkg] = indexes
+                continue
+            skipped += later
+            found = {d: v for d, v in found.items() if d not in later}
+        elif skipped and not cache.is_skipped(pkg, skipped, skip_scopes[pkg]):
             locked[pkg] = indexes
             continue
 
