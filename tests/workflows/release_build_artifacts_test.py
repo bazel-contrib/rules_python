@@ -96,14 +96,37 @@ def test_workflow_is_release_only_and_read_only():
     assert "ref" in publish_job.get("with", {})
 
     assert workflow.get("permissions") == {"contents": "read"}
-    assert workflow["jobs"]["package"]["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+    validated_ref = "${{ needs.validate_ref.outputs.ref }}"
+    validate_job = workflow["jobs"]["validate_ref"]
+    assert validate_job["permissions"] == {"contents": "read"}
+    assert len(validate_job["steps"]) == 1
+    validate_step = validate_job["steps"][0]
+    assert "uses" not in validate_step
+    assert validate_step["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+    assert "secrets." not in str(validate_job)
+    assert "${{ inputs.ref }}" not in validate_step["run"]
+    assert "git/ref/tags/" in validate_step["run"]
+
+    assert workflow["jobs"]["build"]["needs"] == "validate_ref"
+    assert workflow["jobs"]["build_wheel"]["needs"] == "validate_ref"
+    assert set(workflow["jobs"]["package"]["needs"]) == {"validate_ref", "build"}
+    assert workflow["jobs"]["package"]["env"]["INPUT_REF"] == validated_ref
+
+    for job_name in ("build", "build_wheel", "package"):
+        checkout_steps = [
+            s
+            for s in workflow["jobs"][job_name]["steps"]
+            if s.get("uses", "").startswith("actions/checkout")
+        ]
+        assert len(checkout_steps) == 1
+        assert checkout_steps[0]["with"]["ref"] == f"refs/tags/{validated_ref}"
 
     wheel_steps = workflow["jobs"]["build_wheel"]["steps"]
     build_wheel_steps = [
         s for s in wheel_steps if s.get("name") == "Build runfiles wheel"
     ]
     assert len(build_wheel_steps) == 1
-    assert build_wheel_steps[0]["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+    assert build_wheel_steps[0]["env"]["INPUT_REF"] == validated_ref
     wheel_cmd_tokens = shlex.split(build_wheel_steps[0]["run"])
     assert "--stamp" in wheel_cmd_tokens
     assert "--embed_label=$INPUT_REF" in wheel_cmd_tokens

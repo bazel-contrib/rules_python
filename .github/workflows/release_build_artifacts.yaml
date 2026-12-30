@@ -14,13 +14,13 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "The git ref (e.g. release tag) to build"
+        description: "The existing git tag (e.g. release tag) to build"
         required: true
         type: string
   workflow_call:
     inputs:
       ref:
-        description: "The git ref (e.g. release tag) to build"
+        description: "The existing git tag (e.g. release tag) to build"
         required: true
         type: string
 
@@ -32,29 +32,52 @@ defaults:
     shell: bash
 
 jobs:
+  validate_ref:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.validate.outputs.ref }}
+    steps:
+      - name: Validate release tag exists
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.ref }}
+          REPO: ${{ github.repository }}
+        run: >-
+          [[ "$INPUT_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$
+          && "$INPUT_REF" != *..* ]]
+          && [[ "$(gh api "repos/${REPO}/git/ref/tags/${INPUT_REF}" --jq '.ref // ""')" == "refs/tags/${INPUT_REF}" ]]
+          && printf 'ref=%s\n' "$INPUT_REF" >> "$GITHUB_OUTPUT"
+          || { printf '::error::inputs.ref must match an existing release tag\n'; exit 1; }
+
   build:
     name: Build binaries on Buildkite
+    needs: validate_ref
     runs-on: ubuntu-latest
     permissions:
       contents: read
     # LINT.IfChange(release_build_timeout_budget)
     # Worst-case inner step sum: 10.5m verified_download.py (`bk` CLI cache
     # miss) + 1m trigger + 72m wait (70m Buildkite watch covering 30m build +
-    # 30m verify-artifacts + 10m queue wait, plus 1m grace and 1m view) + 13m
-    # download (1m view + 1m list + 11 x 1m artifacts) = 96.5m; 100m leaves
-    # headroom above the sum.
+    # 30m verify-artifacts + 10m queue wait, plus 1m grace and 1m view) + 4m
+    # download (1m view + 1m list + 11 artifacts across 2 concurrent waves of
+    # up to 6 x 1m) = 87.5m; 100m leaves headroom above the sum.
     timeout-minutes: 100
     # LINT.ThenChange(
     #   //dev/buildkite/pipeline.py:buildkite_setup_timeout_budget,
     #   //dev/buildkite/release_build.py:release_build_timeout_budget,
     # )
     env:
-      INPUT_REF: ${{ inputs.ref }}
+      INPUT_REF: ${{ needs.validate_ref.outputs.ref }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: refs/tags/${{ needs.validate_ref.outputs.ref }}
           persist-credentials: false
 
       - name: Download bk CLI
@@ -120,6 +143,7 @@ jobs:
 
   build_wheel:
     name: Build wheel
+    needs: validate_ref
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -128,7 +152,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: refs/tags/${{ needs.validate_ref.outputs.ref }}
           persist-credentials: false
 
       - name: Setup Bazel
@@ -138,7 +162,7 @@ jobs:
 
       - name: Build runfiles wheel
         env:
-          INPUT_REF: ${{ inputs.ref }}
+          INPUT_REF: ${{ needs.validate_ref.outputs.ref }}
         run: >-
           bazel build
           --stamp "--embed_label=$INPUT_REF"
@@ -158,18 +182,20 @@ jobs:
 
   package:
     name: Package release
-    needs: build
+    needs:
+      - validate_ref
+      - build
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
     env:
-      INPUT_REF: ${{ inputs.ref }}
+      INPUT_REF: ${{ needs.validate_ref.outputs.ref }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: refs/tags/${{ needs.validate_ref.outputs.ref }}
           persist-credentials: false
 
       - name: Download built artifacts

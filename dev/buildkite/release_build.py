@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -75,6 +76,9 @@ _FAILED_JOB_STATES = frozenset(
 # `build view`, `artifacts list`) and single-binary `artifacts download` calls
 # (~5-15 MiB `shrubbery` executables).
 _BK_COMMAND_TIMEOUT_SECONDS = 60.0
+# Cap concurrent `bk artifacts download` subprocesses so all 11 platform
+# binaries finish in ~2 waves without saturating Buildkite API rate limits.
+_MAX_CONCURRENT_DOWNLOADS = 6
 # Seconds between Buildkite status polls inside `bk build watch`.
 _DEFAULT_POLL_INTERVAL_SECONDS = 15
 # Covers Buildkite's 30m build + 30m sequential `verify-artifacts` budget (60m)
@@ -101,7 +105,8 @@ def _build_parser() -> argparse.ArgumentParser:
     def add_common_flags(sub: argparse.ArgumentParser) -> None:
         sub.add_argument(
             "--bk-bin",
-            default="bk",
+            type=Path,
+            default=Path("bk"),
             help="Path or executable name for the Buildkite `bk` CLI (default: bk).",
         )
         sub.add_argument(
@@ -222,21 +227,20 @@ def _require_token() -> str:
     return token
 
 
-def _resolve_bk_bin(bk_bin: str) -> str:
-    if os.sep in bk_bin or (os.altsep and os.altsep in bk_bin):
-        path = Path(bk_bin)
-        if not path.is_file():
+def _resolve_bk_bin(bk_bin: Path) -> Path:
+    if bk_bin.is_absolute() or bk_bin.parent != Path("."):
+        if not bk_bin.is_file():
             raise ReleaseBuildError(
                 f"Buildkite CLI binary not found: {_sanitize_single_line(bk_bin)!r}"
             )
-        return str(path)
+        return bk_bin
     resolved = shutil.which(bk_bin)
     if not resolved:
         raise ReleaseBuildError(
             f"Buildkite CLI {_sanitize_single_line(bk_bin)!r} not found on PATH; "
             "pass --bk-bin."
         )
-    return resolved
+    return Path(resolved)
 
 
 def _bk_env(token: str) -> dict[str, str]:
@@ -276,8 +280,8 @@ def _format_bk_failure(
     return "\n".join(parts)
 
 
-def _run_bk(
-    bk_bin: str,
+async def _run_bk(
+    bk_bin: Path,
     args: list[str],
     *,
     token: str,
@@ -301,37 +305,59 @@ def _run_bk(
         Completed process result with an exit code in `allowed_returncodes`.
     """
     subcmd = " ".join(args[:2])
-    cmd = [_resolve_bk_bin(bk_bin), *args]
+    resolved = _resolve_bk_bin(bk_bin)
     _log(f"Running: {shlex.join(['bk', *args])}")
+    stdout_pipe = asyncio.subprocess.PIPE if capture_output else None
+    stderr_pipe = asyncio.subprocess.PIPE if capture_output else None
     try:
-        result = subprocess.run(
-            cmd,
+        proc = await asyncio.create_subprocess_exec(
+            resolved,
+            *args,
             cwd=cwd,
             env=_bk_env(token),
-            capture_output=capture_output,
-            text=True,
-            timeout=timeout,
-            check=False,
+            stdout=stdout_pipe,
+            stderr=stderr_pipe,
         )
-    except subprocess.TimeoutExpired as exc:
-        exc.add_note(f"bk {subcmd} timed out after {int(timeout)}s")
-        raise
     except OSError as exc:
         exc.add_note(f"Failed to execute bk {subcmd}")
         raise
 
-    if result.returncode not in allowed_returncodes:
-        stdout = result.stdout if capture_output and result.stdout else ""
-        stderr = result.stderr if capture_output and result.stderr else ""
-        raise ReleaseBuildError(
-            _format_bk_failure(subcmd, result.returncode, stdout=stdout, stderr=stderr)
+    try:
+        raw_stdout, raw_stderr = await asyncio.wait_for(
+            proc.communicate(), timeout=timeout
         )
-    return result
+    except asyncio.TimeoutError as exc:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        exc.add_note(f"bk {subcmd} timed out after {int(timeout)}s")
+        raise
+    except BaseException:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        raise
+
+    returncode = proc.returncode
+    assert returncode is not None  # type assert
+    stdout = raw_stdout.decode("utf-8", errors="replace") if raw_stdout else ""
+    stderr = raw_stderr.decode("utf-8", errors="replace") if raw_stderr else ""
+
+    if returncode not in allowed_returncodes:
+        raise ReleaseBuildError(
+            _format_bk_failure(subcmd, returncode, stdout=stdout, stderr=stderr)
+        )
+    return subprocess.CompletedProcess(
+        args=[str(resolved), *args],
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+    )
 
 
-def _run_bk_json(bk_bin: str, args: list[str], *, token: str) -> object:
+async def _run_bk_json(bk_bin: Path, args: list[str], *, token: str) -> object:
     """Runs a `bk` command and parses its JSON stdout."""
-    result = _run_bk(bk_bin, args, token=token, capture_output=True)
+    result = await _run_bk(bk_bin, args, token=token, capture_output=True)
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError as exc:
@@ -353,9 +379,9 @@ def _parse_created_build(stdout: str) -> tuple[int, str]:
     return int(match.group(1)), match.group(0)
 
 
-def trigger_build(
+async def trigger_build(
     *,
-    bk_bin: str,
+    bk_bin: Path,
     commit: str,
     ref: str,
     token: str,
@@ -380,7 +406,7 @@ def trigger_build(
         f"Triggering Buildkite build on {_BUILDKITE_ORG}/{_BUILDKITE_PIPELINE} "
         f"for ref={ref} (commit {commit})..."
     )
-    result = _run_bk(
+    result = await _run_bk(
         bk_bin,
         [
             "build",
@@ -404,8 +430,10 @@ def trigger_build(
     return _parse_created_build(result.stdout)
 
 
-def _view_build(*, bk_bin: str, build_number: int, token: str) -> dict[str, object]:
-    data = _run_bk_json(
+async def _view_build(
+    *, bk_bin: Path, build_number: int, token: str
+) -> dict[str, object]:
+    data = await _run_bk_json(
         bk_bin,
         [
             "build",
@@ -495,9 +523,9 @@ def _log_job_summary(build: dict[str, object]) -> None:
         _log(f"  [{state}] {name}")
 
 
-def wait_for_build(
+async def wait_for_build(
     *,
-    bk_bin: str,
+    bk_bin: Path,
     build_number: int,
     token: str,
     poll_interval: int = _DEFAULT_POLL_INTERVAL_SECONDS,
@@ -516,9 +544,10 @@ def wait_for_build(
         Build JSON dictionary from `bk build view --output=json` when passed.
 
     Raises:
-        BuildCompletedFailedError: If the build ran to completion in `failed`.
-        ReleaseBuildError: If the build ended in another non-passed state or
-            `bk` exited unexpectedly.
+        BuildCompletedFailedError: If the build ran to completion in `failed`
+            without `verify-artifacts` failing.
+        ReleaseBuildError: If the build ended in another non-passed state,
+            `verify-artifacts` failed, or `bk` exited unexpectedly.
     """
     build_number = _validate_build_number(build_number)
     if poll_interval < 1:
@@ -536,7 +565,7 @@ def wait_for_build(
     # the final build via `bk build view` so callers can distinguish a
     # completed `failed` build (which may still have passed jobs' artifacts)
     # from canceled/blocked/transport errors.
-    watch_res = _run_bk(
+    watch_res = await _run_bk(
         bk_bin,
         [
             "build",
@@ -561,7 +590,7 @@ def wait_for_build(
 
     # `bk build watch` exits 0 when a build pauses on a block step and exits 13
     # for non-passed terminal states; confirm the exact build state.
-    build = _view_build(bk_bin=bk_bin, build_number=build_number, token=token)
+    build = await _view_build(bk_bin=bk_bin, build_number=build_number, token=token)
     _log_job_summary(build)
     state = str(build.get("state", ""))
     if state != "passed":
@@ -725,15 +754,16 @@ def _verify_file_digest(
     return total, digest
 
 
-def _download_and_verify_artifact(
+async def _download_and_verify_artifact(
     *,
-    bk_bin: str,
+    bk_bin: Path,
     build_number: int,
     token: str,
     filename: str,
     artifact: dict[str, object],
-    raw_dir: Path,
+    work_dir: Path,
     flat_dir: Path,
+    semaphore: asyncio.Semaphore,
     index: int,
     total_files: int,
 ) -> None:
@@ -745,69 +775,81 @@ def _download_and_verify_artifact(
         token: Buildkite API token with `read_artifacts` scope.
         filename: Validated artifact basename.
         artifact: Artifact metadata dictionary from `bk artifacts list`.
-        raw_dir: Temporary directory where `bk` extracts `_ARTIFACTS_PREFIX`.
+        work_dir: Isolated temporary directory where `bk` extracts
+            `_ARTIFACTS_PREFIX` for this artifact.
         flat_dir: Temporary staging directory receiving verified flat files.
+        semaphore: Concurrency limiter shared across artifact download tasks.
         index: 1-based artifact index for progress logging.
         total_files: Total number of artifacts being downloaded.
     """
     artifact_id, job_id, expected_size, expected_sha1 = _parse_artifact_metadata(
         filename, artifact
     )
-    _log(
-        f"[{index}/{total_files}] Downloading {filename} "
-        f"from Buildkite build #{build_number}..."
-    )
-    _run_bk(
-        bk_bin,
-        [
-            "artifacts",
-            "download",
-            artifact_id,
-            "--no-input",
-            "--no-pager",
-            f"--pipeline={_BUILDKITE_ORG}/{_BUILDKITE_PIPELINE}",
-            f"--build={build_number}",
-            f"--job-uuid={job_id}",
-        ],
-        token=token,
-        cwd=raw_dir,
-        capture_output=True,
-    )
-
-    # `bk artifacts download <id>` writes to `<cwd>/<artifact.Path>`.
-    downloaded = (raw_dir / _ARTIFACTS_PREFIX / filename).resolve()
-    if not downloaded.is_relative_to(raw_dir.resolve()) or not downloaded.is_file():
-        raise ReleaseBuildError(
-            "`bk artifacts download` did not produce expected file "
-            f"{_ARTIFACTS_PREFIX}{filename}"
+    async with semaphore:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        _log(
+            f"[{index}/{total_files}] Downloading {filename} "
+            f"from Buildkite build #{build_number}..."
+        )
+        await _run_bk(
+            bk_bin,
+            [
+                "artifacts",
+                "download",
+                artifact_id,
+                "--no-input",
+                "--no-pager",
+                f"--pipeline={_BUILDKITE_ORG}/{_BUILDKITE_PIPELINE}",
+                f"--build={build_number}",
+                f"--job-uuid={job_id}",
+            ],
+            token=token,
+            cwd=work_dir,
+            capture_output=True,
         )
 
-    size_bytes, verified_sha1 = _verify_file_digest(
-        downloaded,
-        expected_size=expected_size,
-        expected_sha1=expected_sha1,
-        artifact_name=filename,
-    )
-    _log(
-        f"[{index}/{total_files}] Verified {filename} "
-        f"({size_bytes} bytes, sha1={verified_sha1[:12]}...)"
-    )
-    dest = (flat_dir / filename).resolve()
-    if dest.parent != flat_dir.resolve():
-        raise ReleaseBuildError(
-            f"Artifact path escaped staging directory: {filename!r}"
+        # `bk artifacts download <id>` writes to `<cwd>/<artifact.Path>`.
+        downloaded = (work_dir / _ARTIFACTS_PREFIX / filename).resolve()
+        if (
+            not downloaded.is_relative_to(work_dir.resolve())
+            or not downloaded.is_file()
+        ):
+            raise ReleaseBuildError(
+                "`bk artifacts download` did not produce expected file "
+                f"{_ARTIFACTS_PREFIX}{filename}"
+            )
+
+        size_bytes, verified_sha1 = await asyncio.to_thread(
+            _verify_file_digest,
+            downloaded,
+            expected_size=expected_size,
+            expected_sha1=expected_sha1,
+            artifact_name=filename,
         )
-    downloaded.rename(dest)
+        _log(
+            f"[{index}/{total_files}] Verified {filename} "
+            f"({size_bytes} bytes, sha1={verified_sha1[:12]}...)"
+        )
+        dest = (flat_dir / filename).resolve()
+        if dest.parent != flat_dir.resolve():
+            raise ReleaseBuildError(
+                f"Artifact path escaped staging directory: {filename!r}"
+            )
+        downloaded.rename(dest)
 
 
-def download_artifacts(
+async def download_artifacts(
     *,
-    bk_bin: str,
+    bk_bin: Path,
     build_number: int,
     output_dir: Path,
     token: str,
 ) -> list[Path]:
     """Downloads and verifies artifacts from passed jobs of a finished build.
+
+    Artifacts are downloaded concurrently (bounded by
+    `_MAX_CONCURRENT_DOWNLOADS`) into isolated temporary directories before
+    being moved atomically into `output_dir`.
 
     Args:
         bk_bin: Path or executable name for the `bk` CLI.
@@ -826,7 +868,7 @@ def download_artifacts(
         f"Inspecting Buildkite build #{build_number} on "
         f"{_BUILDKITE_ORG}/{_BUILDKITE_PIPELINE}..."
     )
-    build = _view_build(bk_bin=bk_bin, build_number=build_number, token=token)
+    build = await _view_build(bk_bin=bk_bin, build_number=build_number, token=token)
     state = str(build.get("state", ""))
     if state not in {"passed", "failed"}:
         raise ReleaseBuildError(
@@ -846,7 +888,7 @@ def download_artifacts(
         f"Listing finished artifacts matching '{_ARTIFACTS_PREFIX}*'..."
     )
 
-    raw_list = _run_bk_json(
+    raw_list = await _run_bk_json(
         bk_bin,
         [
             "artifacts",
@@ -884,18 +926,32 @@ def download_artifacts(
     try:
         sorted_names = sorted(selected)
         total_files = len(sorted_names)
-        for index, filename in enumerate(sorted_names, start=1):
-            _download_and_verify_artifact(
-                bk_bin=bk_bin,
-                build_number=build_number,
-                token=token,
-                filename=filename,
-                artifact=selected[filename],
-                raw_dir=raw_dir,
-                flat_dir=flat_dir,
-                index=index,
-                total_files=total_files,
+        semaphore = asyncio.Semaphore(_MAX_CONCURRENT_DOWNLOADS)
+        tasks = [
+            asyncio.create_task(
+                _download_and_verify_artifact(
+                    bk_bin=bk_bin,
+                    build_number=build_number,
+                    token=token,
+                    filename=filename,
+                    artifact=selected[filename],
+                    work_dir=raw_dir / str(index),
+                    flat_dir=flat_dir,
+                    semaphore=semaphore,
+                    index=index,
+                    total_files=total_files,
+                )
             )
+            for index, filename in enumerate(sorted_names, start=1)
+        ]
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
 
         if resolved_output.exists():
             shutil.rmtree(resolved_output)
@@ -913,12 +969,12 @@ class BuildCompletedFailedError(ReleaseBuildError):
     """Raised when a Buildkite build ran to completion in state `failed`."""
 
 
-def main(argv: list[str] | None = None) -> int:
+async def _async_main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         token = _require_token()
         if args.command == "trigger":
-            number, web_url = trigger_build(
+            number, web_url = await trigger_build(
                 bk_bin=args.bk_bin,
                 commit=args.commit,
                 ref=args.ref,
@@ -929,7 +985,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "wait":
-            wait_for_build(
+            await wait_for_build(
                 bk_bin=args.bk_bin,
                 build_number=args.build_number,
                 token=token,
@@ -944,7 +1000,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "download":
-            files = download_artifacts(
+            files = await download_artifacts(
                 bk_bin=args.bk_bin,
                 build_number=args.build_number,
                 output_dir=args.output_dir,
@@ -993,6 +1049,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         print(f"::error::{single_line}", file=sys.stderr, flush=True)
         return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Synchronous CLI entry point."""
+    return asyncio.run(_async_main(argv))
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 
@@ -64,6 +65,18 @@ def main() -> int:
             sys.stderr.write(str(state.get("download_stderr", "download failed\n")))
             return int(state["download_rc"])
         artifact_id = sys.argv[3]
+        barrier_dir = state.get("download_barrier_dir")
+        barrier_count = int(state.get("download_barrier_count", 0))
+        if barrier_dir and barrier_count > 1:
+            barrier = Path(str(barrier_dir))
+            barrier.mkdir(parents=True, exist_ok=True)
+            (barrier / artifact_id).write_text("ready\n", encoding="utf-8")
+            deadline = time.monotonic() + 5.0
+            while len(list(barrier.iterdir())) < barrier_count:
+                if time.monotonic() >= deadline:
+                    sys.stderr.write("timed out waiting for concurrent download peer\n")
+                    return 1
+                time.sleep(0.02)
         rel_path = str(state["artifact_paths"][artifact_id])
         dest = Path(rel_path)
         dest.parent.mkdir(parents=True, exist_ok=True)

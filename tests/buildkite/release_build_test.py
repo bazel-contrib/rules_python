@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import sys
@@ -991,6 +992,110 @@ def test_download_rejects_failed_verify_artifacts_and_allows_passed_retry(
     assert (ok_dir / "shrubbery-x86_64-unknown-linux-musl").read_bytes() == (
         b"linux-ok-bytes"
     )
+
+
+def test_download_runs_artifacts_concurrently_and_aborts_on_partial_failure(
+    fake_bk: _FakeBk,
+    tmp_path: Path,
+) -> None:
+    barrier_dir = tmp_path / "barrier"
+    fake_bk.state["download_barrier_dir"] = str(barrier_dir)
+    fake_bk.state["download_barrier_count"] = 2
+    fake_bk.state["view_json"] = {
+        "number": 42,
+        "state": "passed",
+        "jobs": [
+            {
+                "id": _JOB_LINUX,
+                "type": "script",
+                "step_key": "build-linux",
+                "state": "passed",
+                "retried": False,
+                "soft_failed": False,
+            },
+            {
+                "id": _JOB_WIN,
+                "type": "script",
+                "step_key": "build-x86_64-pc-windows-msvc",
+                "state": "passed",
+                "retried": False,
+                "soft_failed": False,
+            },
+        ],
+    }
+    fake_bk.state["list_json"] = [
+        fake_bk.add_artifact(
+            artifact_id=_ART_LINUX,
+            job_id=_JOB_LINUX,
+            path="release-artifacts/shrubbery-x86_64-unknown-linux-musl",
+            payload=b"linux-concurrent-bytes",
+        ),
+        fake_bk.add_artifact(
+            artifact_id=_ART_WIN,
+            job_id=_JOB_WIN,
+            path="release-artifacts/shrubbery-x86_64-pc-windows-msvc.exe",
+            payload=b"win-concurrent-bytes",
+        ),
+    ]
+    fake_bk.save()
+
+    out_dir = tmp_path / "concurrent_out"
+    files = asyncio.run(
+        release_build.download_artifacts(
+            bk_bin=fake_bk.bin_path,
+            build_number=42,
+            output_dir=out_dir,
+            token="mock-buildkite-token",
+        )
+    )
+    assert files == [
+        out_dir.resolve() / "shrubbery-x86_64-pc-windows-msvc.exe",
+        out_dir.resolve() / "shrubbery-x86_64-unknown-linux-musl",
+    ]
+    # Both artifacts reached the barrier simultaneously, proving concurrency.
+    assert sorted(p.name for p in barrier_dir.iterdir()) == sorted(
+        [_ART_LINUX, _ART_WIN]
+    )
+    # Each concurrent download ran in its own isolated working directory.
+    dl_cwds = [
+        call["cwd"]
+        for call in fake_bk.calls()
+        if isinstance(call["argv"], list)
+        and call["argv"][:2] == ["artifacts", "download"]
+    ]
+    assert len(dl_cwds) == 2
+    assert len(set(dl_cwds)) == 2
+
+    # If one concurrent download fails digest verification, no output dir is written.
+    fake_bk.state["download_barrier_count"] = 0
+    fake_bk.state["list_json"] = [
+        fake_bk.add_artifact(
+            artifact_id=_ART_LINUX,
+            job_id=_JOB_LINUX,
+            path="release-artifacts/shrubbery-x86_64-unknown-linux-musl",
+            payload=b"good-bytes",
+        ),
+        fake_bk.add_artifact(
+            artifact_id=_ART_WIN,
+            job_id=_JOB_WIN,
+            path="release-artifacts/shrubbery-x86_64-pc-windows-msvc.exe",
+            payload=b"bad-bytes",
+            sha1sum="0" * 40,
+        ),
+    ]
+    fake_bk.save()
+
+    failed_dir = tmp_path / "concurrent_failed"
+    with pytest.raises(release_build.ReleaseBuildError, match="SHA-1 mismatch"):
+        asyncio.run(
+            release_build.download_artifacts(
+                bk_bin=fake_bk.bin_path,
+                build_number=42,
+                output_dir=failed_dir,
+                token="mock-buildkite-token",
+            )
+        )
+    assert not failed_dir.exists()
 
 
 class _FakeBk:
