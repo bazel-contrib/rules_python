@@ -105,7 +105,7 @@ def _build_parser() -> argparse.ArgumentParser:
     def add_common_flags(sub: argparse.ArgumentParser) -> None:
         sub.add_argument(
             "--bk-bin",
-            type=Path,
+            type=_parse_bk_bin,
             default=Path("bk"),
             help="Path or executable name for the Buildkite `bk` CLI (default: bk).",
         )
@@ -227,20 +227,28 @@ def _require_token() -> str:
     return token
 
 
+def _parse_bk_bin(value: str) -> Path:
+    """Parses `--bk-bin`, preserving explicit path intent for `./bk` and relative paths."""
+    if os.sep in value or (os.altsep and os.altsep in value):
+        return Path(os.path.abspath(value))
+    return Path(value)
+
+
 def _resolve_bk_bin(bk_bin: Path) -> Path:
     if bk_bin.is_absolute() or bk_bin.parent != Path("."):
-        if not bk_bin.is_file():
+        resolved = Path(os.path.abspath(bk_bin))
+        if not resolved.is_file():
             raise ReleaseBuildError(
                 f"Buildkite CLI binary not found: {_sanitize_single_line(bk_bin)!r}"
             )
-        return bk_bin
-    resolved = shutil.which(bk_bin)
-    if not resolved:
+        return resolved
+    resolved_str = shutil.which(bk_bin)
+    if not resolved_str:
         raise ReleaseBuildError(
             f"Buildkite CLI {_sanitize_single_line(bk_bin)!r} not found on PATH; "
             "pass --bk-bin."
         )
-    return Path(resolved)
+    return Path(os.path.abspath(resolved_str))
 
 
 def _bk_env(token: str) -> dict[str, str]:

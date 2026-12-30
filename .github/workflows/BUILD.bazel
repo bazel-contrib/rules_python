@@ -6,6 +6,7 @@ exports_files(
         "on_comment.py",
         "on_pr_closed.py",
         "presubmit_auto_run.py",
+        "validate_release_tag.py",
     ],
     visibility = ["//tests/workflows:__pkg__"],
 )

@@ -7,8 +7,11 @@ import shlex
 import subprocess
 import tarfile
 from pathlib import Path
+from unittest import mock
 
 import bazel_runfiles
+import pytest
+import validate_release_tag
 import yaml
 
 
@@ -99,13 +102,18 @@ def test_workflow_is_release_only_and_read_only():
     validated_ref = "${{ needs.validate_ref.outputs.ref }}"
     validate_job = workflow["jobs"]["validate_ref"]
     assert validate_job["permissions"] == {"contents": "read"}
-    assert len(validate_job["steps"]) == 1
-    validate_step = validate_job["steps"][0]
+    assert len(validate_job["steps"]) == 2
+    validate_checkout, validate_step = validate_job["steps"]
+    assert validate_checkout["uses"].startswith("actions/checkout")
+    assert validate_checkout["with"]["persist-credentials"] is False
+    # SECURITY: validate_ref must check out the trusted workflow revision, not inputs.ref.
+    assert "ref" not in validate_checkout["with"]
     assert "uses" not in validate_step
     assert validate_step["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+    assert validate_step["env"]["REPO"] == "${{ github.repository }}"
+    assert validate_step["run"] == ".github/workflows/validate_release_tag.py"
     assert "secrets." not in str(validate_job)
-    assert "${{ inputs.ref }}" not in validate_step["run"]
-    assert "git/ref/tags/" in validate_step["run"]
+    assert "actions/cache" not in str(validate_job)
 
     assert workflow["jobs"]["build"]["needs"] == "validate_ref"
     assert workflow["jobs"]["build_wheel"]["needs"] == "validate_ref"
@@ -331,3 +339,94 @@ def test_create_archive_and_notes_fetches_and_expands_tag(tmp_path: Path):
         assert (
             manifest_member.read().decode("utf-8") == 'ARTIFACTS_MANIFEST_JSON = ""\n'
         )
+
+
+def test_validate_release_tag_accepts_existing_tags_and_rejects_untrusted_refs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh_output = tmp_path / "gh_output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+    monkeypatch.setenv("REPO", "bazel-contrib/rules_python")
+
+    # Existing release and RC tags pass and write ref=<tag> to GITHUB_OUTPUT.
+    for tag in ("2.6.0-rc0", "2.5.2"):
+        gh_output.unlink(missing_ok=True)
+        monkeypatch.setenv("INPUT_REF", tag)
+        with mock.patch.object(
+            validate_release_tag.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                args=["gh"],
+                returncode=0,
+                stdout=f"refs/tags/{tag}\n",
+                stderr="",
+            ),
+        ) as mock_run:
+            assert validate_release_tag.main() == 0
+        mock_run.assert_called_once()
+        cmd = mock_run.call_args.args[0]
+        assert cmd == [
+            "gh",
+            "api",
+            f"repos/bazel-contrib/rules_python/git/ref/tags/{tag}",
+            "--jq",
+            '.ref // ""',
+        ]
+        assert gh_output.read_text(encoding="utf-8").splitlines() == [f"ref={tag}"]
+
+    # Pull-request refs, traversal, leading '-', and control chars fail before gh runs.
+    gh_output.unlink(missing_ok=True)
+    for bad_ref in (
+        "",
+        "refs/pull/123/head",
+        "../evil",
+        "2.6.0..2.7.0",
+        "-bad",
+        "2.6.0\n::error::forged",
+    ):
+        monkeypatch.setenv("INPUT_REF", bad_ref)
+        with mock.patch.object(validate_release_tag.subprocess, "run") as mock_run:
+            assert validate_release_tag.main() == 1
+        mock_run.assert_not_called()
+        out_lines = capsys.readouterr().out.splitlines()
+        assert len(out_lines) == 1
+        assert out_lines[0].startswith("::error::")
+        assert not gh_output.exists()
+
+    # Invalid repository slugs fail closed before gh runs.
+    monkeypatch.setenv("INPUT_REF", "2.6.0")
+    for bad_repo in ("", "no-slash", "../evil", "owner/repo..x"):
+        monkeypatch.setenv("REPO", bad_repo)
+        with mock.patch.object(validate_release_tag.subprocess, "run") as mock_run:
+            assert validate_release_tag.main() == 1
+        mock_run.assert_not_called()
+        assert "::error::" in capsys.readouterr().out
+
+    # Non-existent tag (404) or unexpected ref output fails closed.
+    monkeypatch.setenv("REPO", "bazel-contrib/rules_python")
+    monkeypatch.setenv("INPUT_REF", "9.9.9")
+    with mock.patch.object(
+        validate_release_tag.subprocess,
+        "run",
+        return_value=subprocess.CompletedProcess(
+            args=["gh"], returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)\n"
+        ),
+    ):
+        assert validate_release_tag.main() == 1
+    captured = capsys.readouterr()
+    assert "::error::" in captured.out
+    assert "STDERR BEGIN" in captured.err
+    assert not gh_output.exists()
+
+    with mock.patch.object(
+        validate_release_tag.subprocess,
+        "run",
+        return_value=subprocess.CompletedProcess(
+            args=["gh"], returncode=0, stdout="refs/heads/9.9.9\n", stderr=""
+        ),
+    ):
+        assert validate_release_tag.main() == 1
+    assert "ref mismatch" in capsys.readouterr().out
+    assert not gh_output.exists()

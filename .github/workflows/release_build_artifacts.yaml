@@ -41,18 +41,20 @@ jobs:
     outputs:
       ref: ${{ steps.validate.outputs.ref }}
     steps:
+      # Check out the trusted workflow revision (never inputs.ref) to run the
+      # validator script without exposing secrets or caches.
+      - name: Checkout trusted workflow revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Validate release tag exists
         id: validate
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_REF: ${{ inputs.ref }}
           REPO: ${{ github.repository }}
-        run: >-
-          [[ "$INPUT_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,255}$
-          && "$INPUT_REF" != *..* ]]
-          && [[ "$(gh api "repos/${REPO}/git/ref/tags/${INPUT_REF}" --jq '.ref // ""')" == "refs/tags/${INPUT_REF}" ]]
-          && printf 'ref=%s\n' "$INPUT_REF" >> "$GITHUB_OUTPUT"
-          || { printf '::error::inputs.ref must match an existing release tag\n'; exit 1; }
+        run: .github/workflows/validate_release_tag.py
 
   build:
     name: Build binaries on Buildkite

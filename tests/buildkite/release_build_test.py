@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -1096,6 +1097,126 @@ def test_download_runs_artifacts_concurrently_and_aborts_on_partial_failure(
             )
         )
     assert not failed_dir.exists()
+
+
+def test_bk_bin_resolves_relative_dot_slash_and_path_lookup(
+    fake_bk: _FakeBk,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake_bk.state["view_json"] = {
+        "number": 42,
+        "state": "passed",
+        "jobs": [
+            {
+                "id": _JOB_LINUX,
+                "type": "script",
+                "step_key": "build-linux",
+                "state": "passed",
+                "retried": False,
+                "soft_failed": False,
+            }
+        ],
+    }
+    fake_bk.state["list_json"] = [
+        fake_bk.add_artifact(
+            artifact_id=_ART_LINUX,
+            job_id=_JOB_LINUX,
+            path="release-artifacts/shrubbery-x86_64-unknown-linux-musl",
+            payload=b"rel-path-bytes",
+        )
+    ]
+    fake_bk.save()
+
+    work = tmp_path / "caller_cwd"
+    tools_dir = work / "tools"
+    tools_dir.mkdir(parents=True)
+    (tools_dir / "bk").symlink_to(fake_bk.bin_path)
+    (work / "bk").symlink_to(fake_bk.bin_path)
+    monkeypatch.chdir(work)
+
+    # 1. Explicit relative path (`tools/bk`) survives cwd change in `download`.
+    out_rel = work / "out_rel"
+    assert (
+        release_build.main(
+            [
+                "download",
+                "--bk-bin=tools/bk",
+                "--build-number=42",
+                f"--output-dir={out_rel}",
+            ]
+        )
+        == 0
+    )
+    assert (out_rel / "shrubbery-x86_64-unknown-linux-musl").read_bytes() == (
+        b"rel-path-bytes"
+    )
+
+    # 2. Direct Python API call with relative `Path("tools/bk")` also resolves before cwd.
+    out_api = work / "out_api"
+    files = asyncio.run(
+        release_build.download_artifacts(
+            bk_bin=Path("tools/bk"),
+            build_number=42,
+            output_dir=out_api,
+            token="mock-buildkite-token",
+        )
+    )
+    assert files == [out_api.resolve() / "shrubbery-x86_64-unknown-linux-musl"]
+
+    # 3. `./bk` preserves explicit local path intent instead of searching PATH.
+    path_dir = tmp_path / "path_bin"
+    path_dir.mkdir()
+    (path_dir / "missing_local_bk").symlink_to(fake_bk.bin_path)
+    monkeypatch.setenv("PATH", f"{path_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    out_dot = work / "out_dot"
+    assert (
+        release_build.main(
+            [
+                "download",
+                "--bk-bin=./bk",
+                "--build-number=42",
+                f"--output-dir={out_dot}",
+            ]
+        )
+        == 0
+    )
+    assert (out_dot / "shrubbery-x86_64-unknown-linux-musl").read_bytes() == (
+        b"rel-path-bytes"
+    )
+
+    # `./missing_local_bk` must NOT fall back to PATH even though it exists on PATH.
+    assert (
+        release_build.main(
+            [
+                "download",
+                "--bk-bin=./missing_local_bk",
+                "--build-number=42",
+                f"--output-dir={work / 'out_missing'}",
+            ]
+        )
+        == 1
+    )
+    assert "Buildkite CLI binary not found" in capsys.readouterr().err
+
+    # 4. Bare executable name still resolves via PATH.
+    out_path = work / "out_path"
+    assert (
+        release_build.main(
+            [
+                "download",
+                "--bk-bin=missing_local_bk",
+                "--build-number=42",
+                f"--output-dir={out_path}",
+            ]
+        )
+        == 0
+    )
+    assert (out_path / "shrubbery-x86_64-unknown-linux-musl").read_bytes() == (
+        b"rel-path-bytes"
+    )
 
 
 class _FakeBk:
