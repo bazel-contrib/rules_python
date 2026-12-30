@@ -63,6 +63,7 @@ _FAILED_JOB_STATES = frozenset(
         "blocked",
         "broken",
         "canceled",
+        "expired",
         "failed",
         "timed_out",
         # keep-sorted end
@@ -429,6 +430,30 @@ def _build_web_url(build_number: int) -> str:
     )
 
 
+def _verify_artifacts_failed(build: dict[str, object]) -> bool:
+    """Returns True if a non-retried `verify-artifacts` job ran and failed.
+
+    When an upstream `build-*` step fails, Buildkite moves `verify-artifacts`
+    to `waiting_failed` without running it, so artifacts from passed `build-*`
+    jobs remain eligible. When all `build-*` steps pass and `verify-artifacts`
+    executes and fails, no artifacts from the build are accepted.
+    """
+    raw_jobs = build.get("jobs")
+    jobs = raw_jobs if isinstance(raw_jobs, list) else []
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        if job.get("type") != "script":
+            continue
+        if job.get("step_key") != bk_pipeline.VERIFY_ARTIFACTS_STEP_KEY:
+            continue
+        if job.get("retried") or job.get("soft_failed"):
+            continue
+        if str(job.get("state", "")) in _FAILED_JOB_STATES:
+            return True
+    return False
+
+
 def _format_failed_jobs(build: dict[str, object]) -> str:
     failed: list[str] = []
     raw_jobs = build.get("jobs")
@@ -547,7 +572,7 @@ def wait_for_build(
             f"Buildkite build #{build_number} ended in state "
             f"{_sanitize_single_line(state)!r} ({web_url}){jobs_part}"
         )
-        if state == "failed":
+        if state == "failed" and not _verify_artifacts_failed(build):
             raise BuildCompletedFailedError(msg)
         raise ReleaseBuildError(msg)
     return build
@@ -807,6 +832,11 @@ def download_artifacts(
         raise ReleaseBuildError(
             f"Refusing to download artifacts from Buildkite build #{build_number} "
             f"in state {_sanitize_single_line(state)!r} (expected 'passed' or 'failed')"
+        )
+    if _verify_artifacts_failed(build):
+        raise ReleaseBuildError(
+            f"Refusing to download artifacts from Buildkite build #{build_number}: "
+            f"{bk_pipeline.VERIFY_ARTIFACTS_STEP_KEY!r} failed"
         )
 
     qualifying_job_ids = _qualifying_job_ids(build, build_number)

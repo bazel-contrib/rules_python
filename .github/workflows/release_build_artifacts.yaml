@@ -11,6 +11,12 @@
 name: "Release: Build Artifacts"
 
 on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "The git ref (e.g. release tag) to build"
+        required: true
+        type: string
   workflow_call:
     inputs:
       ref:

@@ -69,8 +69,9 @@ def test_workflow_is_release_only_and_read_only():
 
     # PyYAML parses unquoted `on:` as boolean True in YAML 1.1.
     triggers = workflow.get("on") or workflow.get(True, {})
-    assert set(triggers.keys()) == {"workflow_call"}
-    assert triggers["workflow_call"]["inputs"]["ref"].get("required") is True
+    assert set(triggers.keys()) == {"workflow_call", "workflow_dispatch"}
+    for trigger_name in ("workflow_call", "workflow_dispatch"):
+        assert triggers[trigger_name]["inputs"]["ref"].get("required") is True
 
     root = bazel_runfiles.CreateOrRaise().root() / "rules_python"
     workflows_dir = root / ".github/workflows"

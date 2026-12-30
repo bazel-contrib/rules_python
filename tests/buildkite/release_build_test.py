@@ -16,6 +16,7 @@ _JOB_LINUX = "11111111-1111-1111-1111-111111111111"
 _JOB_WIN = "22222222-2222-2222-2222-222222222222"
 _JOB_RETRIED = "33333333-3333-3333-3333-333333333333"
 _JOB_SOFT_FAILED = "44444444-4444-4444-4444-444444444444"
+_JOB_VERIFY = "55555555-5555-5555-5555-555555555555"
 _ART_LINUX = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _ART_WIN = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 _ART_RETRIED = "cccccccc-cccc-cccc-cccc-cccccccccccc"
@@ -335,6 +336,49 @@ def test_wait_watches_and_confirms_passed_state(
     assert gh_output.read_text(encoding="utf-8").splitlines() == [
         "passed=false",
         "completed=true",
+    ]
+
+    # Exit 13 with state=failed when verify-artifacts ran and failed sets
+    # completed=false so unverified artifacts are never downloaded.
+    gh_output.unlink()
+    fake_bk.state["watch_rc"] = 13
+    fake_bk.state["view_json"] = {
+        "number": 42,
+        "state": "failed",
+        "jobs": [
+            {
+                "id": _JOB_LINUX,
+                "type": "script",
+                "step_key": "build-linux",
+                "name": "Build linux",
+                "state": "passed",
+                "retried": False,
+                "soft_failed": False,
+            },
+            {
+                "id": _JOB_VERIFY,
+                "type": "script",
+                "step_key": "verify-artifacts",
+                "name": "Verify release artifacts",
+                "state": "failed",
+                "retried": False,
+                "soft_failed": False,
+            },
+        ],
+    }
+    fake_bk.save()
+    assert (
+        release_build.main(
+            ["wait", _bk_flag(fake_bk), "--warn-on-error", "--build-number=42"]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "::warning::" in out
+    assert "Verify release artifacts (failed)" in out
+    assert gh_output.read_text(encoding="utf-8").splitlines() == [
+        "passed=false",
+        "completed=false",
     ]
 
     # Exit 13 with state=canceled under --warn-on-error keeps completed=false.
@@ -781,6 +825,7 @@ def test_download_keeps_succeeded_artifacts_from_failed_build(
             {
                 "id": _JOB_LINUX,
                 "type": "script",
+                "step_key": "build-linux",
                 "state": "passed",
                 "retried": False,
                 "soft_failed": False,
@@ -788,7 +833,18 @@ def test_download_keeps_succeeded_artifacts_from_failed_build(
             {
                 "id": _JOB_WIN,
                 "type": "script",
+                "step_key": "build-x86_64-pc-windows-msvc",
                 "state": "failed",
+                "retried": False,
+                "soft_failed": False,
+            },
+            # Buildkite sets downstream verify-artifacts to waiting_failed when
+            # a build-* dependency fails; passed build-* jobs remain eligible.
+            {
+                "id": _JOB_VERIFY,
+                "type": "script",
+                "step_key": "verify-artifacts",
+                "state": "waiting_failed",
                 "retried": False,
                 "soft_failed": False,
             },
@@ -832,6 +888,109 @@ def test_download_keeps_succeeded_artifacts_from_failed_build(
         "downloaded=true",
         f"files={out_dir.as_posix()}/*",
     ]
+
+
+def test_download_rejects_failed_verify_artifacts_and_allows_passed_retry(
+    fake_bk: _FakeBk,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake_bk.state["list_json"] = [
+        fake_bk.add_artifact(
+            artifact_id=_ART_LINUX,
+            job_id=_JOB_LINUX,
+            path="release-artifacts/shrubbery-x86_64-unknown-linux-musl",
+            payload=b"linux-ok-bytes",
+        )
+    ]
+
+    # When verify-artifacts actually ran and failed, download refuses all artifacts.
+    fake_bk.state["view_json"] = {
+        "number": 42,
+        "state": "failed",
+        "jobs": [
+            {
+                "id": _JOB_LINUX,
+                "type": "script",
+                "step_key": "build-linux",
+                "state": "passed",
+                "retried": False,
+                "soft_failed": False,
+            },
+            {
+                "id": _JOB_VERIFY,
+                "type": "script",
+                "step_key": "verify-artifacts",
+                "state": "failed",
+                "retried": False,
+                "soft_failed": False,
+            },
+        ],
+    }
+    fake_bk.save()
+    out_dir = tmp_path / "rejected"
+    assert (
+        release_build.main(
+            [
+                "download",
+                _bk_flag(fake_bk),
+                "--build-number=42",
+                f"--output-dir={out_dir}",
+            ]
+        )
+        == 1
+    )
+    assert "'verify-artifacts' failed" in capsys.readouterr().err
+    assert not out_dir.exists()
+
+    # When verify-artifacts failed once (retried=True) and passed on retry,
+    # download succeeds.
+    fake_bk.state["view_json"] = {
+        "number": 42,
+        "state": "passed",
+        "jobs": [
+            {
+                "id": _JOB_LINUX,
+                "type": "script",
+                "step_key": "build-linux",
+                "state": "passed",
+                "retried": False,
+                "soft_failed": False,
+            },
+            {
+                "id": _JOB_RETRIED,
+                "type": "script",
+                "step_key": "verify-artifacts",
+                "state": "failed",
+                "retried": True,
+                "soft_failed": False,
+            },
+            {
+                "id": _JOB_VERIFY,
+                "type": "script",
+                "step_key": "verify-artifacts",
+                "state": "passed",
+                "retried": False,
+                "soft_failed": False,
+            },
+        ],
+    }
+    fake_bk.save()
+    ok_dir = tmp_path / "retried_ok"
+    assert (
+        release_build.main(
+            [
+                "download",
+                _bk_flag(fake_bk),
+                "--build-number=42",
+                f"--output-dir={ok_dir}",
+            ]
+        )
+        == 0
+    )
+    assert (ok_dir / "shrubbery-x86_64-unknown-linux-musl").read_bytes() == (
+        b"linux-ok-bytes"
+    )
 
 
 class _FakeBk:

@@ -24,6 +24,7 @@ import sys
 from typing import TypedDict
 
 RELEASE_REF_ENV = "RULES_PYTHON_RELEASE_REF"
+VERIFY_ARTIFACTS_STEP_KEY = "verify-artifacts"
 
 _LINUX_BUILD_QUEUE = "linux-medium"
 _LINUX_VERIFY_QUEUE = "linux-small"
@@ -144,7 +145,7 @@ def pipeline(*, embed_label: str = "") -> dict[str, list[_Step]]:
     ]
     verify_step: _Step = {
         "label": ":mag: Verify release artifacts",
-        "key": "verify-artifacts",
+        "key": VERIFY_ARTIFACTS_STEP_KEY,
         "depends_on": [step["key"] for step in build_steps],
         "agents": {"queue": _LINUX_VERIFY_QUEUE},
         "timeout_in_minutes": _BUILD_TIMEOUT_MINUTES,
