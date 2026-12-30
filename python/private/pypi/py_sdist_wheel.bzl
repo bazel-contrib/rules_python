@@ -23,8 +23,8 @@ load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
 load(":sdist_platform.bzl", "SdistPlatformInfo")
 
 BOOTSTRAP_BUILD_PACKAGES = {
+    # keep-sorted start
     "build": True,
-    "installer": True,
     "more_itertools": True,
     "packaging": True,
     "pip": True,
@@ -32,6 +32,7 @@ BOOTSTRAP_BUILD_PACKAGES = {
     "setuptools": True,
     "tomli": True,
     "wheel": True,
+    # keep-sorted end
 }
 
 _BOOTSTRAP_DEPS = [

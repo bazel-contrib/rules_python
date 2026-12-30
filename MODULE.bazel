@@ -33,7 +33,6 @@ use_repo(
     "pypi__click",
     "pypi__colorama",
     "pypi__importlib_metadata",
-    "pypi__installer",
     "pypi__more_itertools",
     "pypi__packaging",
     "pypi__pep517",

@@ -2,7 +2,6 @@ build
 click
 colorama
 importlib_metadata
-installer
 more_itertools
 packaging
 pep517
