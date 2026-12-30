@@ -481,9 +481,11 @@ def _monitor(args):
 
                 parsed_link = buildkite_web.parse_url(link)
                 if parsed_link:
+                    build_org = parsed_link[0].org
                     build_id = parsed_link[0].number
                     build_url = parsed_link[0].web_url
                 else:
+                    build_org = None
                     build_id = link.split("/")[-1].split("#")[0]
                     build_url = link
                 print(
@@ -534,6 +536,7 @@ def _monitor(args):
                                             jid,
                                         ],
                                         timeout=_BK_TIMEOUT_SECONDS,
+                                        env=buildkite_web.bk_env(build_org),
                                     )
                                     unblocked = res.returncode == 0
                                 except subprocess.TimeoutExpired:

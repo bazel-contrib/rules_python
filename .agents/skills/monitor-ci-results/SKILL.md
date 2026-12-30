@@ -47,23 +47,23 @@ or when monitoring CI after PR updates:
 2. **Blocked Jobs (`.bazelci/presubmit.yml` Approval)**: When a Buildkite build
    is blocked on a manual approval step (e.g., when `.bazelci/presubmit.yml` is
    modified), `monitor_remote_ci.py` automatically approves and unblocks it via
-   `bk job unblock <job_id> --no-input` so CI does not sit blocked. If
-   automatic unblocking fails, it notifies the conversation via
-   `agentapi send-message`; unblock Buildkite jobs using the
-   `retry-ci-job` skill (`retry_ci_jobs.py --pr <pr_number>
-   --unblock`).
+   `bk job unblock <job_id> --no-input` (setting
+   `BUILDKITE_ORGANIZATION_SLUG=<org>` from the build URL) so CI does not sit
+   blocked. If automatic unblocking fails, it notifies the conversation via
+   `agentapi send-message`; unblock Buildkite jobs using the `retry-ci-job`
+   skill (`retry_ci_jobs.py --pr <pr_number> --unblock`).
 3. **Failure Reporting**: When any GitHub check or Buildkite job completes
    with errors, `monitor_remote_ci.py` dispatches a high-priority notification
    message reporting the failed check back to your conversation.
    - Soft failures (e.g. `*rolling*` Bazel) don't block merging, but the
      monitor counts them as passed. Before reporting that everything
-     passed, list them with `bk build view <build_number> --pipeline
-     <org>/<pipeline> --json | jq '.jobs[] | select(.soft_failed) | {id,
-     name}'`, taking `<org>/<pipeline>` from the build URL
+     passed, list them with `BUILDKITE_ORGANIZATION_SLUG=<org> bk build view
+     <build_number> --pipeline <org>/<pipeline> --json | jq '.jobs[] |
+     select(.soft_failed) | {id, name}'`, taking `<org>/<pipeline>` from the
+     build URL
      (`https://buildkite.com/<org>/<pipeline>/builds/<build_number>`), and
-     compare their failing tests with the latest `main` build's. Note that
-     `bk build view` requires token access to `<org>`; otherwise inspect
-     soft-failed jobs in the Buildkite build web UI.
+     compare their failing tests with the latest `main` build's. If `bk` has
+     no token for `<org>`, inspect soft-failed jobs in the Buildkite web UI.
    - If `blocks-do-not-merge` fails while the PR intentionally carries the
      `"do not merge"` label, treat it as an expected merge gate rather than a
      code failure.
@@ -83,7 +83,8 @@ or when monitoring CI after PR updates:
    role "CI Job Retrier" and the prompt template in
    `.agents/skills/monitor-ci-results/retry-job-prompt.md`, passing
    `--buildkite-build <org>/<pipeline>/<n> --rebuild` (from the build URL)
-   for mass Buildkite failures, `--buildkite-job-id <uuid>` for isolated
+   for mass Buildkite failures, `--url "<job_url>"` (e.g.,
+   `https://buildkite.com/<org>/<pipeline>/builds/<n>#<uuid>`) for isolated
    Buildkite failures, `--github-job-id <id>` for isolated GitHub Actions
    failures, or `--pr <pr_number>` as `{retry_target}`. Do not execute the
    script directly; use the subagent and skill orchestration instead. During
@@ -111,7 +112,7 @@ each notification as one stdout line starting with `=== CI `.
      `analyze-ci-failure`, and launch an `Agent` subagent for Step 5 flake
      retries when the analyzer confirms a flake.
    - `CI Job Blocked`: unblock via `retry-ci-job` (or the Buildkite web UI
-     when the `bk` token cannot access the org).
+     when `bk` has no token for or cannot access the org).
    - `CI Check Blocked`: ask the user for confirmation via the harness
      question tool.
    - `CI Monitor`: handle status directly (stop if another monitor holds the
@@ -121,6 +122,6 @@ each notification as one stdout line starting with `=== CI `.
    - `CI Merge Queue`: PR entered or left the merge queue after poll 1. Follow
      the `merge-pr` skill.
    - `CI PR Merged`: PR merged and the monitor exited.
-<!-- LINT.ThenChange( -->
-<!--   //.agents/skills/monitor-ci-results/scripts/monitor_remote_ci.py:ci_event_titles -->
-<!-- ) -->
+<!-- One-way target of monitor_remote_ci.py:ci_event_titles so prose edits
+     here do not require modifying Python event title constants. -->
+<!-- LINT.ThenChange() -->

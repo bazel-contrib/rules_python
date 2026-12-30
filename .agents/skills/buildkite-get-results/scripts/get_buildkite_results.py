@@ -99,7 +99,11 @@ def view_with_bk(build):
         build.number,
     ]
     try:
-        res = subprocess.run(cmd, timeout=_BK_TIMEOUT_SECONDS)
+        res = subprocess.run(
+            cmd,
+            timeout=_BK_TIMEOUT_SECONDS,
+            env=buildkite_web.bk_env(build.org),
+        )
     except subprocess.TimeoutExpired:
         print(
             f"ℹ️ 'bk' timed out reading build '{build.web_url}'; reading the "

@@ -8,6 +8,7 @@ py_library(
     testonly = True,
     srcs = ["retry_ci_jobs.py"],
     imports = ["."],
+    deps = ["//.agents/scripts:buildkite_web"],
 )
 
 pytest_test(
