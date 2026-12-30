@@ -58,9 +58,7 @@ bzl_library(
         "//python/private:builders",
         "//python/private:common",
         "//python/private:py_info",
-        "//python/private:reexports",
         "//python/private:rule_builders",
         "//python/private:toolchain_types",
-        "@bazel_skylib//lib:dicts",
     ],
 )
