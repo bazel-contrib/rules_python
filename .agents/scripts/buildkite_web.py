@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Reads Buildkite build jobs and job logs with `bk` or the public web API.
 
-The `bk` token works only for the organizations it was created for, e.g.
-`bazel` but not `bazel-contrib`. Public pipelines need no token, so when `bk`
-is missing or fails, the functions here read the public endpoints instead:
+Each `bk` call sets `BUILDKITE_ORGANIZATION_SLUG=<org>` in the subprocess
+environment so multi-org `~/.config/bk.yaml` setups select the matching org
+token without mutating `selected_org`. Public pipelines need no token, so when
+`bk` is missing, lacks a token for that org, or fails, the functions here read
+the public endpoints instead:
 
   * `https://buildkite.com/<org>/<pipeline>/builds/<n>/data/jobs.json`: the
     jobs of a build as `{"records": [...]}`.
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -31,9 +34,7 @@ import sys
 import urllib.parse
 import urllib.request
 
-# LINT.IfChange(default_bk_pipeline)
 DEFAULT_PIPELINE = "bazel/rules-python-python"
-# LINT.ThenChange(//.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py:default_bk_pipeline)
 
 # Cap HTTP and `bk` CLI calls so a stalled connection cannot wedge CI monitors.
 _HTTP_TIMEOUT_SECONDS = 30
@@ -69,6 +70,38 @@ _HEADERS = {
     "User-Agent": "rules-python-agent",
     # keep-sorted end
 }
+
+
+def is_valid_slug(value: str) -> bool:
+    """Returns whether `value` is a valid Buildkite org or pipeline slug."""
+    return bool(_NAME_RE.fullmatch(value))
+
+
+def is_valid_build_number(value: str) -> bool:
+    """Returns whether `value` is an ASCII Buildkite build number."""
+    return bool(_DIGITS_RE.fullmatch(value))
+
+
+def bk_env(org: str | None) -> dict[str, str]:
+    """Returns a subprocess environment dict for invoking `bk` on `org`.
+
+    Args:
+        org: Buildkite organization slug, or None when unknown.
+
+    Returns:
+        Copy of `os.environ`, with `BUILDKITE_ORGANIZATION_SLUG` set to `org`
+        when `org` is not None.
+
+    Raises:
+        ValueError: If `org` is not None and not a valid Buildkite slug.
+    """
+    env = os.environ.copy()
+    if org is None:
+        return env
+    if not is_valid_slug(org):
+        raise ValueError(f"Invalid Buildkite org slug {org!r}.")
+    env["BUILDKITE_ORGANIZATION_SLUG"] = org
+    return env
 
 
 def is_job_id(value: str) -> bool:
@@ -230,7 +263,11 @@ def fetch_jobs(build: Build) -> list[dict[str, object]]:
         ]
         try:
             res = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=_BK_TIMEOUT_SECONDS
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=_BK_TIMEOUT_SECONDS,
+                env=bk_env(build.org),
             )
         except subprocess.TimeoutExpired:
             reason = f"timed out after {_BK_TIMEOUT_SECONDS}s"
@@ -300,7 +337,12 @@ def download_job_log(build: Build, job_id: str, output_path: str) -> None:
     if shutil.which("bk"):
         cmd = ["bk", "job", "log", "--no-timestamps", "--", job_id]
         try:
-            res = subprocess.run(cmd, capture_output=True, timeout=_BK_TIMEOUT_SECONDS)
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=_BK_TIMEOUT_SECONDS,
+                env=bk_env(build.org),
+            )
         except subprocess.TimeoutExpired:
             reason = f"timed out after {_BK_TIMEOUT_SECONDS}s"
         else:
@@ -327,7 +369,12 @@ def download_job_log(build: Build, job_id: str, output_path: str) -> None:
 
 @dataclasses.dataclass(frozen=True)
 class Build:
-    """A Buildkite build."""
+    """A Buildkite build.
+
+    Raises:
+        ValueError: If `org` or `pipeline` is not a valid Buildkite slug, or
+            `number` is not ASCII digits.
+    """
 
     # Organization slug, e.g. `bazel-contrib`.
     org: str
@@ -335,6 +382,14 @@ class Build:
     pipeline: str
     # Build number as a string, e.g. `23`.
     number: str
+
+    def __post_init__(self) -> None:
+        if not is_valid_slug(self.org):
+            raise ValueError(f"Invalid Buildkite org slug {self.org!r}.")
+        if not is_valid_slug(self.pipeline):
+            raise ValueError(f"Invalid Buildkite pipeline slug {self.pipeline!r}.")
+        if not is_valid_build_number(self.number):
+            raise ValueError(f"Invalid Buildkite build number {self.number!r}.")
 
     @property
     def slug(self) -> str:

@@ -56,8 +56,9 @@ this PR", or monitor its merge):
      `.bazelci/` or a `.yml` file outside `.github/`, Buildkite blocks the
      build until manually approved. Approve and unblock it immediately via
      `./.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py
-     --pr <pr_number> --unblock` (or `bk job unblock <job_id> --no-input`) so CI
-     does not sit blocked indefinitely.
+     --pr <pr_number> --unblock` (or
+     `BUILDKITE_ORGANIZATION_SLUG=<org> bk job unblock <job_id> --no-input`)
+     so CI does not sit blocked indefinitely.
    - **Soft-Failing Jobs**: Experimental Buildkite jobs (e.g. `*rolling*`
      Bazel) are non-blocking soft failures; do not treat them as merge blockers.
 <!-- LINT.IfChange(ci_event_titles) -->
@@ -74,14 +75,15 @@ this PR", or monitor its merge):
      `monitor_remote_ci.py` doesn't watch it. Take `<org>/<pipeline>` from
      the build URL of each Buildkite check of the PR
      (`https://buildkite.com/<org>/<pipeline>/builds/<n>` in `gh pr checks
-     <pr_number> --json name,link`). Find the queue build with `bk build list
-     --pipeline <org>/<pipeline> --branch <queue_branch> --json | jq '.[] |
-     {number, state, blocked}'`, then unblock it with
+     <pr_number> --json name,link`). Find the queue build with
+     `BUILDKITE_ORGANIZATION_SLUG=<org> bk build list --pipeline
+     <org>/<pipeline> --branch <queue_branch> --json | jq '.[] | {number,
+     state, blocked}'`, then unblock it with
      `./.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py
      --buildkite-build <org>/<pipeline>/<build_number> --unblock`.
      `--pr <pr_number>` resolves to the PR's build, not the queue build. If
-     the `bk` token cannot access `<org>`, find the queue build URL from the
-     queue branch's commit statuses (`gh api
+     `bk` has no token for `<org>`, find the queue build URL from the queue
+     branch's commit statuses (`gh api
      repos/bazel-contrib/rules_python/commits/<queue_branch>/statuses`) and
      unblock it in the Buildkite web UI.
 4. **Queue Shepherding**: The monitor reports passing runs (`CI Checks
@@ -100,9 +102,9 @@ this PR", or monitor its merge):
    builds.
 5. **Completion Notification**: Once the monitor reports `CI PR Merged`, send a
    high-priority message back to the parent conversation.
-<!-- LINT.ThenChange( -->
-<!--   //.agents/skills/monitor-ci-results/scripts/monitor_remote_ci.py:ci_event_titles -->
-<!-- ) -->
+<!-- One-way target of monitor_remote_ci.py:ci_event_titles so prose edits
+     here do not require modifying Python event title constants. -->
+<!-- LINT.ThenChange() -->
 
 ### In Claude Code
 

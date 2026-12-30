@@ -74,7 +74,10 @@ class MainTest(unittest.TestCase):
     ) -> None:
         mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
         self._main()
-        mock_run.assert_called_once_with(
+        mock_run.assert_called_once()
+        (cmd,), kwargs = mock_run.call_args
+        self.assertEqual(
+            cmd,
             [
                 "bk",
                 "build",
@@ -83,8 +86,9 @@ class MainTest(unittest.TestCase):
                 "--",
                 "23",
             ],
-            timeout=30,
         )
+        self.assertEqual(kwargs["timeout"], 30)
+        self.assertEqual(kwargs["env"]["BUILDKITE_ORGANIZATION_SLUG"], "bazel-contrib")
         mock_fetch.assert_not_called()
         mock_fetch_public.assert_not_called()
 
