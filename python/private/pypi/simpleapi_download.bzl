@@ -120,8 +120,9 @@ def simpleapi_download(
     unlocked = {}
     hashes = {}
 
-    # The skipped hashes are keyed by the configured indexes, which
-    # `_find_indexes` may reduce to the ones that list the package.
+    # The skipped hashes and the locked results use the configured indexes,
+    # which `_find_indexes` may reduce to the ones that list the package.
+    configured = {}
     skip_scopes = {}
     for pkg, versions in sources.items():
         indexes = index_urls
@@ -139,6 +140,7 @@ def simpleapi_download(
             indexes,
             fact_url = fact_url,
         )
+        configured[pkg] = indexes
         skip_scopes[pkg] = [fact_url(i) for i in indexes]
         skipped = [d for d in hashes[pkg] if d not in found]
 
@@ -202,7 +204,7 @@ def simpleapi_download(
         contents[pkg] = _locked_result(
             pkg,
             hashes[pkg],
-            locked[pkg],
+            configured[pkg],
             dists,
             skipped = [],
             skip_scope = skip_scopes[pkg],
@@ -525,7 +527,7 @@ def _locked_result(
     Args:
         pkg: {type}`str` the normalized package name.
         hashes: {type}`dict[str, str]` the version of each locked hash.
-        indexes: {type}`list[str]` the indexes of the package.
+        indexes: {type}`list[str]` the configured indexes of the package.
         found: {type}`dict[str, struct]` the found distribution of each hash,
             with the `index_url` that serves it, the `url` that may be
             relative to the package page on that index, the `filename` and
@@ -542,8 +544,10 @@ def _locked_result(
     Returns:
         {type}`struct` the same as the values of {obj}`simpleapi_download`.
         The `index_url` is the package page on the first index that serves a
-        found hash. The URLs of the files from the other indexes are made
-        absolute, or joined with their index URL template. The URLs of the
+        kept hash, or on the first configured index if no hash is kept, so
+        that a warm evaluation returns the same. The URLs of the files from
+        the other indexes are made absolute, or joined with their index URL
+        template. The URLs of the
         primary index stay relative, so that the repositories resolve an
         index URL template and its credentials when they download the files.
         The `unselectable` dict has the hashes of the left out wheels.

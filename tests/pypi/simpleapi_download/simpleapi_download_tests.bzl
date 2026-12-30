@@ -1470,6 +1470,30 @@ def _test_locked_skip_before_later_index_fact(env):
 
 _tests.append(_test_locked_skip_before_later_index_fact)
 
+def _test_locked_all_skipped_index_url(env):
+    """A package with only skipped wheels has the same index URL warm and cold.
+
+    The first configured index does not list the package.
+    """
+    pages = {
+        _EXTRA + "/": "",
+        _MAIN + "/": '<a href="/simple/baz/">baz</a>',
+        _MAIN + "/baz/": _BAZ_PAGES[_MAIN + "/baz/"],
+    }
+    sources = {"baz": {"1.0": [_BAZ_WIN_WHL]}}
+    mctx = mocks.mctx(facts = {}, mock_downloads = pages)
+    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+    cold = _download(mctx, sources, cache)
+    env.expect.that_dict(cold).contains_exactly({
+        "baz": _sources(_EXTRA + "/baz/", unselectable = [_BAZ_WIN_WHL]),
+    })
+
+    mctx = mocks.mctx(facts = cache.get_facts(), mock_downloads = {"*": _no_network})
+    cache = pypi_cache(mctx = mctx, wheel_platforms = [_LINUX])
+    env.expect.that_dict(_download(mctx, sources, cache)).contains_exactly(cold)
+
+_tests.append(_test_locked_all_skipped_index_url)
+
 def simpleapi_download_test_suite(name):
     """Create the test suite.
 
