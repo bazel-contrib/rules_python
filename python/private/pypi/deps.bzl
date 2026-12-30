@@ -40,11 +40,6 @@ _RULE_DEPS = [
         "bba5600596a7e21f3eef53281cf28d6a5195634d2f2b78ff9501a3272c6eaab0",
     ),
     (
-        "pypi__installer",
-        "https://files.pythonhosted.org/packages/d7/7a/63547a792a12148882205d79e07644091d5b7690f40c2bb9d41452a8bdc2/installer-1.1.0-py3-none-any.whl",
-        "f55f5728ff61d3dd54dbc5a397cf3f7307cb64b180c20b72afbebf01c9e2c8a0",
-    ),
-    (
         "pypi__more_itertools",
         "https://files.pythonhosted.org/packages/e8/3d/1087453384dbde46a8c7f9356eead2c58be8a7bf156bca40243377c85715/more_itertools-11.1.0-py3-none-any.whl",
         "4b65538ae22f6fed0ce4874efd317463a7489796a0939fa66824dd542125a192",
