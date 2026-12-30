@@ -1494,6 +1494,205 @@ def _test_locked_all_skipped_index_url(env):
 
 _tests.append(_test_locked_all_skipped_index_url)
 
+def _permutations(items):
+    perms = [[]]
+    for item in items:
+        perms = [p[:i] + [item] + p[i:] for p in perms for i in range(len(p) + 1)]
+    return perms
+
+def _hub(sources, *indexes):
+    return struct(sources = sources, indexes = list(indexes))
+
+def _evaluate(scenario, hubs, facts):
+    """Evaluate the hubs in order with one cache and return the results and facts."""
+    mctx = mocks.mctx(
+        facts = facts,
+        environ = {"MIRROR": _MIRROR},
+        mock_downloads = _recording([], scenario.pages),
+    )
+    cache = pypi_cache(mctx = mctx, wheel_platforms = scenario.platforms)
+    results = [
+        _download(mctx, h.sources, cache, index_url = h.indexes[-1], extra = h.indexes[:-1])
+        for h in hubs
+    ]
+    return results, cache.get_facts()
+
+def _result_diffs(label, got, want):
+    diffs = []
+    for pkg in sorted({p: True for p in list(got) + list(want)}):
+        g, w = got.get(pkg), want.get(pkg)
+        if g == w:
+            continue
+        if g == None or w == None:
+            diffs.append("{} {}: got {}, want {}".format(label, pkg, g, w))
+            continue
+        for field in ["index_url", "whls", "sdists", "hashes_by_version", "unselectable"]:
+            if getattr(g, field) != getattr(w, field):
+                diffs.append("{} {}.{}: got {}, want {}".format(
+                    label,
+                    pkg,
+                    field,
+                    getattr(g, field),
+                    getattr(w, field),
+                ))
+    return diffs
+
+def _facts_diffs(label, got, want):
+    return [
+        "{} fact {}: got {}, want {}".format(label, k, got.get(k), want.get(k))
+        for k in sorted({k: True for k in list(got) + list(want)})
+        if got.get(k) != want.get(k)
+    ]
+
+_YANKED_WIN_PAGE = '<a href="{}#{}" data-yanked="bad">{}</a>'.format(
+    _BAZ_WIN_URL,
+    _BAZ_WIN_WHL.replace(":", "="),
+    _BAZ_WIN_URL.rpartition("/")[2],
+)
+_BAZ_ROOT = '<a href="/simple/baz/">baz</a>'
+_BAZ_LINUX_WIN = {"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_WIN_WHL])}}
+
+def _with_pages(pages, more):
+    result = dict(pages)
+    result.update(more)
+    return result
+
+def _locked_scenarios():
+    win_cpu_pages = dict(_PAGES)
+    win_cpu_pages[_EXTRA + "/foo/"] = _baz_page(
+        (_BAZ_FILES + "foo-1.0-cp313-cp313-win_amd64.whl", _FOO_CPU_WHL),
+    )
+    later_yank_pages = {
+        _EXTRA + "/": _BAZ_ROOT,
+        _EXTRA + "/baz/": _baz_page((_BAZ_LINUX_URL, _BAZ_LINUX_WHL), (_BAZ_WIN_URL, _BAZ_WIN_WHL)),
+        _MAIN + "/": _BAZ_ROOT,
+        _MAIN + "/baz/": _YANKED_WIN_PAGE,
+    }
+    later_yank_only_pages = dict(later_yank_pages)
+    later_yank_only_pages[_EXTRA + "/baz/"] = _baz_page((_BAZ_LINUX_URL, _BAZ_LINUX_WHL))
+    baz_hubs = [
+        _hub(_BAZ_LINUX_WIN, _EXTRA, _MAIN),
+        _hub(_BAZ_LINUX_WIN, _MAIN),
+        _hub({"baz": {"1.0": [_BAZ_WIN_WHL]}}, _EXTRA, _MAIN),
+    ]
+    foo_hubs = [
+        _hub({
+            "bar": {"2.0": [_BAR_WHL]},
+            "foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_SDIST, _FOO_WHL])},
+        }, _EXTRA, _MAIN),
+        _hub({"foo": {"1.0": sorted([_FOO_CPU_WHL, _FOO_WHL])}}, _MIRROR, _EXTRA),
+        _hub({"foo": {"1.0": [_FOO_CPU_WHL], "1.1": [_FOO_NEW_WHL]}}, "$MIRROR", _MAIN),
+    ]
+    return [
+        struct(name = "foo", pages = _PAGES, platforms = None, hubs = foo_hubs),
+        struct(name = "foo-filter", pages = win_cpu_pages, platforms = [_LINUX], hubs = foo_hubs),
+        struct(name = "later-yank", pages = later_yank_pages, platforms = [_LINUX], hubs = baz_hubs),
+        struct(name = "later-yank-only", pages = later_yank_only_pages, platforms = [_LINUX], hubs = baz_hubs),
+        struct(
+            name = "extra-yank",
+            pages = _with_pages(_BAZ_PAGES, {
+                _EXTRA + "/": _BAZ_ROOT,
+                _EXTRA + "/baz/": _YANKED_WIN_PAGE,
+                _MAIN + "/": _BAZ_ROOT,
+            }),
+            platforms = [_LINUX],
+            hubs = [
+                _hub(_BAZ_LINUX_WIN, _MAIN),
+                _hub(_BAZ_LINUX_WIN, _EXTRA, _MAIN),
+                _hub(_BAZ_SOURCES, _EXTRA, _MAIN),
+            ],
+        ),
+        struct(
+            name = "index-without-package",
+            pages = _with_pages(_BAZ_PAGES, {_EXTRA + "/": "", _MAIN + "/": _BAZ_ROOT}),
+            platforms = [_LINUX],
+            hubs = [
+                _hub({"baz": {"1.0": [_BAZ_WIN_WHL]}}, _EXTRA, _MAIN),
+                _hub(_BAZ_SOURCES, _EXTRA, _MAIN),
+                _hub({"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_MAC_WHL])}}, _MAIN),
+            ],
+        ),
+        struct(
+            # The sdist and the Mac wheel are missing, so pip is the fallback.
+            name = "missing-hash",
+            pages = {
+                _EXTRA + "/": _BAZ_ROOT,
+                _EXTRA + "/baz/": _baz_page((_BAZ_MAC_URL, _BAZ_MAC_WHL)),
+                _MAIN + "/": _BAZ_ROOT,
+                _MAIN + "/baz/": _baz_page((_BAZ_LINUX_URL, _BAZ_LINUX_WHL), (_BAZ_WIN_URL, _BAZ_WIN_WHL)),
+            },
+            platforms = [_LINUX],
+            hubs = [
+                _hub(_BAZ_SOURCES, _MAIN),
+                _hub(_BAZ_LINUX_WIN, _MAIN),
+                _hub({"baz": {"1.0": sorted([_BAZ_LINUX_WHL, _BAZ_MAC_WHL, _BAZ_WIN_WHL])}}, _EXTRA, _MAIN),
+            ],
+        ),
+        struct(
+            name = "all-yanked",
+            pages = {
+                _EXTRA + "/": "",
+                _MAIN + "/": _BAZ_ROOT,
+                _MAIN + "/baz/": "\n".join([
+                    '<a href="{}#{}" data-yanked="bad">{}</a>'.format(
+                        url,
+                        digest.replace(":", "="),
+                        url.rpartition("/")[2],
+                    )
+                    for url, digest in [(_BAZ_LINUX_URL, _BAZ_LINUX_WHL), (_BAZ_WIN_URL, _BAZ_WIN_WHL)]
+                ]),
+            },
+            platforms = [_LINUX],
+            hubs = [_hub(_BAZ_LINUX_WIN, _MAIN), _hub(_BAZ_LINUX_WIN, _EXTRA, _MAIN)],
+        ),
+    ]
+
+def _test_locked_warm_equals_cold(env):
+    """A warm evaluation returns what a cold one returns, for every hub.
+
+    Each hub must get the result of a cold evaluation of that hub alone, in
+    any order of the hubs and of the indexes of each hub, cold and then warm
+    from the facts of the cold evaluation. The result has the index URL, the
+    kept files with their yank reasons and the skipped hashes, so it also
+    decides the pip fallback of `parse_requirements`. The warm evaluation
+    stores the same facts as the cold one.
+    """
+    diffs = []
+    for scenario in _locked_scenarios():
+        configs = [[]]
+        for h in scenario.hubs:
+            configs = [
+                c + [_hub(h.sources, *p)]
+                for c in configs
+                for p in _permutations(h.indexes)
+            ]
+
+        for hubs in configs:
+            alone = [_evaluate(scenario, [h], {})[0][0] for h in hubs]
+            for cold_order in _permutations(range(len(hubs))):
+                cold, cold_facts = _evaluate(scenario, [hubs[i] for i in cold_order], {})
+                for warm_order in _permutations(range(len(hubs))):
+                    warm, warm_facts = _evaluate(scenario, [hubs[i] for i in warm_order], cold_facts)
+                    label = "{} indexes={} cold={} warm={}".format(
+                        scenario.name,
+                        [h.indexes for h in hubs],
+                        cold_order,
+                        warm_order,
+                    )
+                    diffs.extend(_facts_diffs(label, warm_facts, cold_facts))
+                    for pos, i in enumerate(warm_order):
+                        diffs.extend(_result_diffs(label + " warm hub {}".format(i), warm[pos], alone[i]))
+                for pos, i in enumerate(cold_order):
+                    diffs.extend(_result_diffs(
+                        "{} indexes={} cold={} hub {}".format(scenario.name, [h.indexes for h in hubs], cold_order, i),
+                        cold[pos],
+                        alone[i],
+                    ))
+
+    env.expect.that_collection(diffs).contains_exactly([])
+
+_tests.append(_test_locked_warm_equals_cold)
+
 def simpleapi_download_test_suite(name):
     """Create the test suite.
 
