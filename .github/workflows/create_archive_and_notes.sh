@@ -38,18 +38,28 @@ grep -q '^TOOL_DEPS_DEV_ONLY = True$' MODULE.bazel
 # --add-file appends extra files to the archive without replacing tracked files
 # from $TAG, so pathspec ":!..." excludes the committed files to avoid duplicate
 # tar entries (where the committed ones would overwrite the modified ones on
-# extraction).
+# extraction). Omit artifacts_manifest.bzl when no prebuilt binaries were
+# packaged so the committed empty manifest stays in place.
+ARCHIVE_ARGS=(
+  --format=tar
+  "--prefix=${PREFIX}/"
+  "--add-file=MODULE.bazel"
+)
+EXCLUDE_PATHSPECS=(":!MODULE.bazel")
+if [ -f artifacts_manifest.bzl ]; then
+  ARCHIVE_ARGS+=(
+    "--prefix=${PREFIX}/python/private/"
+    "--add-file=artifacts_manifest.bzl"
+  )
+  EXCLUDE_PATHSPECS+=(":!python/private/artifacts_manifest.bzl")
+fi
 git archive \
-  --format=tar \
+  "${ARCHIVE_ARGS[@]}" \
   "--prefix=${PREFIX}/" \
-  "--add-file=MODULE.bazel" \
-  "--prefix=${PREFIX}/python/private/" \
-  "--add-file=artifacts_manifest.bzl" \
-  "--prefix=${PREFIX}/" \
+  -- \
   "$TAG" \
   . \
-  ":!MODULE.bazel" \
-  ":!python/private/artifacts_manifest.bzl" |
+  "${EXCLUDE_PATHSPECS[@]}" |
   gzip > "$ARCHIVE"
 SHA_OUTPUT=$(sha256sum -- "$ARCHIVE")
 read -r SHA _ <<< "$SHA_OUTPUT"

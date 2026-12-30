@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import shlex
 import subprocess
 import tarfile
 from pathlib import Path
+from unittest import mock
 
 import bazel_runfiles
+import pytest
+import validate_release_tag
 import yaml
 
 
@@ -19,33 +21,47 @@ def _load_workflow(filename: str = "release_build_artifacts.yaml") -> dict:
     return yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
 
 
-def test_matrix_matches_dev_platforms():
-    """Each platform in dev/platforms has one matrix job, and vice versa.
-
-    Otherwise, a platform isn't built or is built twice, or a job fails because
-    its platform is missing.
-    """
-    root = bazel_runfiles.CreateOrRaise().root() / "rules_python"
+def test_build_job_delegates_to_buildkite():
+    """Verifies the release build job triggers, waits for, and downloads from Buildkite."""
     workflow = _load_workflow()
-    triples = [
-        entry["triple"]
-        for entry in workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
-    ]
-    build_file = (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
-    platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', build_file, re.MULTILINE)
 
-    assert platforms, "No platforms found in dev/platforms/BUILD.bazel"
-    # Fail instead of missing a platform whose call doesn't start with its name,
-    # e.g. because of a comment.
-    calls = re.findall(r"^platform\(", build_file, re.MULTILINE)
-    assert len(platforms) == len(calls), "Couldn't parse every platform's name"
-    expected = {
-        "linux" if "-linux-" in platform else platform for platform in platforms
-    }
-    # Sets, so that failures list the triples that differ.
-    assert set(triples) == expected, "Matrix (left) vs. dev/platforms (right)"
-    duplicates = sorted({triple for triple in triples if triples.count(triple) > 1})
-    assert not duplicates, f"Triples with more than one job: {duplicates}"
+    build_job = workflow["jobs"]["build"]
+    assert "strategy" not in build_job, (
+        "Binary builds should run on Buildkite, not GHA matrix"
+    )
+    assert build_job["runs-on"] == "ubuntu-latest"
+    assert "if" not in build_job
+    assert "PYTHONPATH" not in build_job.get("env", {})
+
+    steps_by_id = {step["id"]: step for step in build_job["steps"] if "id" in step}
+    bk_step = steps_by_id["bk"]
+    assert bk_step["uses"] == "./.github/actions/download-tool"
+    assert bk_step["with"]["name"] == "bk"
+    assert bk_step["with"]["archive-member"].endswith("/bk")
+    assert len(bk_step["with"]["sha256"]) == 64
+
+    assert "if" not in steps_by_id["trigger"]
+    for step_id, subcmd in (
+        ("trigger", "trigger"),
+        ("wait", "wait"),
+        ("download", "download"),
+    ):
+        step = steps_by_id[step_id]
+        run_cmd = step["run"]
+        assert f"dev/buildkite/release_build.py {subcmd}" in run_cmd
+        assert '--bk-bin="$BK_BIN"' in run_cmd
+        assert "--warn-on-error" in run_cmd
+        assert "BUILDKITE_API_TOKEN" not in run_cmd
+        assert step["env"]["BK_BIN"] == "${{ steps.bk.outputs.path }}"
+        assert (
+            step["env"]["BUILDKITE_API_TOKEN"] == "${{ secrets.BUILDKITE_API_TOKEN }}"
+        )
+
+    assert steps_by_id["download"]["if"] == "steps.wait.outputs.completed == 'true'"
+    assert "--output-dir=release-artifacts" in steps_by_id["download"]["run"]
+
+    package_job = workflow["jobs"]["package"]
+    assert "if" not in package_job
 
 
 def test_workflow_is_release_only_and_read_only():
@@ -56,8 +72,9 @@ def test_workflow_is_release_only_and_read_only():
 
     # PyYAML parses unquoted `on:` as boolean True in YAML 1.1.
     triggers = workflow.get("on") or workflow.get(True, {})
-    assert set(triggers.keys()) == {"workflow_call"}
-    assert triggers["workflow_call"]["inputs"]["ref"].get("required") is True
+    assert set(triggers.keys()) == {"workflow_call", "workflow_dispatch"}
+    for trigger_name in ("workflow_call", "workflow_dispatch"):
+        assert triggers[trigger_name]["inputs"]["ref"].get("required") is True
 
     root = bazel_runfiles.CreateOrRaise().root() / "rules_python"
     workflows_dir = root / ".github/workflows"
@@ -82,14 +99,42 @@ def test_workflow_is_release_only_and_read_only():
     assert "ref" in publish_job.get("with", {})
 
     assert workflow.get("permissions") == {"contents": "read"}
-    assert workflow["jobs"]["package"]["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+    validated_ref = "${{ needs.validate_ref.outputs.ref }}"
+    validate_job = workflow["jobs"]["validate_ref"]
+    assert validate_job["permissions"] == {"contents": "read"}
+    assert len(validate_job["steps"]) == 2
+    validate_checkout, validate_step = validate_job["steps"]
+    assert validate_checkout["uses"].startswith("actions/checkout")
+    assert validate_checkout["with"]["persist-credentials"] is False
+    # SECURITY: validate_ref must check out the trusted workflow revision, not inputs.ref.
+    assert "ref" not in validate_checkout["with"]
+    assert "uses" not in validate_step
+    assert validate_step["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+    assert validate_step["env"]["REPO"] == "${{ github.repository }}"
+    assert validate_step["run"] == ".github/workflows/validate_release_tag.py"
+    assert "secrets." not in str(validate_job)
+    assert "actions/cache" not in str(validate_job)
+
+    assert workflow["jobs"]["build"]["needs"] == "validate_ref"
+    assert workflow["jobs"]["build_wheel"]["needs"] == "validate_ref"
+    assert set(workflow["jobs"]["package"]["needs"]) == {"validate_ref", "build"}
+    assert workflow["jobs"]["package"]["env"]["INPUT_REF"] == validated_ref
+
+    for job_name in ("build", "build_wheel", "package"):
+        checkout_steps = [
+            s
+            for s in workflow["jobs"][job_name]["steps"]
+            if s.get("uses", "").startswith("actions/checkout")
+        ]
+        assert len(checkout_steps) == 1
+        assert checkout_steps[0]["with"]["ref"] == f"refs/tags/{validated_ref}"
 
     wheel_steps = workflow["jobs"]["build_wheel"]["steps"]
     build_wheel_steps = [
         s for s in wheel_steps if s.get("name") == "Build runfiles wheel"
     ]
     assert len(build_wheel_steps) == 1
-    assert build_wheel_steps[0]["env"]["INPUT_REF"] == "${{ inputs.ref }}"
+    assert build_wheel_steps[0]["env"]["INPUT_REF"] == validated_ref
     wheel_cmd_tokens = shlex.split(build_wheel_steps[0]["run"])
     assert "--stamp" in wheel_cmd_tokens
     assert "--embed_label=$INPUT_REF" in wheel_cmd_tokens
@@ -113,17 +158,16 @@ def test_workflow_is_release_only_and_read_only():
 
 
 def test_build_jobs_use_buildbuddy_rbe():
-    """Verifies that release build jobs pass the read-write BuildBuddy key."""
+    """Verifies that GHA Bazel release jobs pass the read-write BuildBuddy key."""
     workflow = _load_workflow()
 
-    for job_name in ("build", "build_wheel"):
-        job = workflow["jobs"][job_name]
-        steps = job["steps"]
-        setup_steps = [s for s in steps if s.get("name") == "Setup Bazel"]
-        assert len(setup_steps) == 1, f"Missing Setup Bazel in {job_name}"
-        assert setup_steps[0]["uses"] == "./.github/actions/setup-bazel"
-        api_key = setup_steps[0]["with"]["buildbuddy_api_key"]
-        assert api_key == "${{ secrets.BUILDBUDDY_READ_WRITE_KEY }}"
+    job = workflow["jobs"]["build_wheel"]
+    steps = job["steps"]
+    setup_steps = [s for s in steps if s.get("name") == "Setup Bazel"]
+    assert len(setup_steps) == 1, "Missing Setup Bazel in build_wheel"
+    assert setup_steps[0]["uses"] == "./.github/actions/setup-bazel"
+    api_key = setup_steps[0]["with"]["buildbuddy_api_key"]
+    assert api_key == "${{ secrets.BUILDBUDDY_READ_WRITE_KEY }}"
 
 
 def test_artifacts_manifest_json_built_and_published():
@@ -276,3 +320,113 @@ def test_create_archive_and_notes_fetches_and_expands_tag(tmp_path: Path):
         assert f'_COMMIT_PRIVATE = "{release_sha}"' in features_content
         if supports_describe_tags:
             assert '_VERSION_PRIVATE = "2.5.0"' in features_content
+
+    # Release/CI run without artifacts_manifest.bzl keeps the committed empty manifest.
+    git(clone, "checkout", "--", "MODULE.bazel")
+    (clone / "artifacts_manifest.bzl").unlink()
+    archive.unlink()
+    subprocess.run([str(script), "2.5.0"], cwd=clone, check=True)
+    assert archive.is_file()
+    with tarfile.open(archive, "r:gz") as tar:
+        names = tar.getnames()
+        assert (
+            names.count("rules_python-2.5.0/python/private/artifacts_manifest.bzl") == 1
+        )
+        manifest_member = tar.extractfile(
+            "rules_python-2.5.0/python/private/artifacts_manifest.bzl"
+        )
+        assert manifest_member is not None  # type assert
+        assert (
+            manifest_member.read().decode("utf-8") == 'ARTIFACTS_MANIFEST_JSON = ""\n'
+        )
+
+
+def test_validate_release_tag_accepts_existing_tags_and_rejects_untrusted_refs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gh_output = tmp_path / "gh_output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(gh_output))
+    monkeypatch.setenv("REPO", "bazel-contrib/rules_python")
+
+    # Existing release and RC tags pass and write ref=<tag> to GITHUB_OUTPUT.
+    for tag in ("2.6.0-rc0", "2.5.2"):
+        gh_output.unlink(missing_ok=True)
+        monkeypatch.setenv("INPUT_REF", tag)
+        with mock.patch.object(
+            validate_release_tag.subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                args=["gh"],
+                returncode=0,
+                stdout=f"refs/tags/{tag}\n",
+                stderr="",
+            ),
+        ) as mock_run:
+            assert validate_release_tag.main() == 0
+        mock_run.assert_called_once()
+        cmd = mock_run.call_args.args[0]
+        assert cmd == [
+            "gh",
+            "api",
+            f"repos/bazel-contrib/rules_python/git/ref/tags/{tag}",
+            "--jq",
+            '.ref // ""',
+        ]
+        assert gh_output.read_text(encoding="utf-8").splitlines() == [f"ref={tag}"]
+
+    # Pull-request refs, traversal, leading '-', and control chars fail before gh runs.
+    gh_output.unlink(missing_ok=True)
+    for bad_ref in (
+        "",
+        "refs/pull/123/head",
+        "../evil",
+        "2.6.0..2.7.0",
+        "-bad",
+        "2.6.0\n::error::forged",
+    ):
+        monkeypatch.setenv("INPUT_REF", bad_ref)
+        with mock.patch.object(validate_release_tag.subprocess, "run") as mock_run:
+            assert validate_release_tag.main() == 1
+        mock_run.assert_not_called()
+        out_lines = capsys.readouterr().out.splitlines()
+        assert len(out_lines) == 1
+        assert out_lines[0].startswith("::error::")
+        assert not gh_output.exists()
+
+    # Invalid repository slugs fail closed before gh runs.
+    monkeypatch.setenv("INPUT_REF", "2.6.0")
+    for bad_repo in ("", "no-slash", "../evil", "owner/repo..x"):
+        monkeypatch.setenv("REPO", bad_repo)
+        with mock.patch.object(validate_release_tag.subprocess, "run") as mock_run:
+            assert validate_release_tag.main() == 1
+        mock_run.assert_not_called()
+        assert "::error::" in capsys.readouterr().out
+
+    # Non-existent tag (404) or unexpected ref output fails closed.
+    monkeypatch.setenv("REPO", "bazel-contrib/rules_python")
+    monkeypatch.setenv("INPUT_REF", "9.9.9")
+    with mock.patch.object(
+        validate_release_tag.subprocess,
+        "run",
+        return_value=subprocess.CompletedProcess(
+            args=["gh"], returncode=1, stdout="", stderr="gh: Not Found (HTTP 404)\n"
+        ),
+    ):
+        assert validate_release_tag.main() == 1
+    captured = capsys.readouterr()
+    assert "::error::" in captured.out
+    assert "STDERR BEGIN" in captured.err
+    assert not gh_output.exists()
+
+    with mock.patch.object(
+        validate_release_tag.subprocess,
+        "run",
+        return_value=subprocess.CompletedProcess(
+            args=["gh"], returncode=0, stdout="refs/heads/9.9.9\n", stderr=""
+        ),
+    ):
+        assert validate_release_tag.main() == 1
+    assert "ref mismatch" in capsys.readouterr().out
+    assert not gh_output.exists()

@@ -9,13 +9,14 @@
 # for the other Windows ones (Arm needs Visual Studio's ARM64 build tools), and
 # macOS arm64 hosts for x86_64-apple-darwin, with the Rust toolchains in
 # MODULE.bazel and rules_rust's defaults.
-# //dev/release_artifacts:cross_compiled_artifacts cross-compiles them all; the
-# release workflow builds aarch64-pc-windows-msvc and x86_64-apple-darwin on
-# hosts that match them instead.
+# //dev/release_artifacts:cross_compiled_artifacts cross-compiles them all;
+# Buildkite's dev/buildkite/pipeline.py builds aarch64-apple-darwin and
+# x86_64-pc-windows-msvc natively and cross-compiles the remaining targets on
+# its hosted Linux, macOS, and Windows queues.
 
 package(default_visibility = ["//:__subpackages__"])
 
-# For the tests that the release workflows' matrices match these platforms.
+# For the Buildkite pipeline test verifying its matrix matches these platforms.
 filegroup(
     name = "build_file",
     srcs = ["BUILD.bazel"],
