@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Downloads built platform release artifacts on Buildkite and verifies that
-# they pass Bazel's analysis phase in a downstream consumer without running
-# execution-phase builds or tests (Linux-only; relies on GNU coreutils long
-# options).
+# Downloads built platform release artifacts on Buildkite and runs the
+# Bazel verification test against them (Linux-only; relies on GNU coreutils
+# long options).
 #
 # Usage: dev/buildkite/verify_release_artifacts.sh
 set -euo pipefail
@@ -39,8 +38,14 @@ export PATH
 PATH="$(set -x; PYTHONPATH=dev dev/buildkite/setup_bazel.py)"
 export PATH
 
+# LINT.IfChange(release_artifacts_env_var)
 (
   set -x
-  PYTHONPATH=dev:dev/release_artifacts \
-    dev/buildkite/verify_release_artifacts.py -- release-artifacts
+  bazel test \
+    --repo_env="RULES_PYTHON_RELEASE_ARTIFACTS_DIR=$PWD/release-artifacts" \
+    //tests/release_artifacts:verify_artifacts
 )
+# LINT.ThenChange(
+#   //MODULE.bazel:release_artifacts_env_var,
+#   //dev/release_artifacts/verify_artifacts.py:release_artifacts_env_var,
+# )

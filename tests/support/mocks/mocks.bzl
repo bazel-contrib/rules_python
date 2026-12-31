@@ -5,16 +5,64 @@ def _path_new(path, mock_files = None):
 
     Args:
         path: {type}`string` The path string.
-        mock_files: {type}`dict[string, string]` A dict of mocked files.
+        mock_files: {type}`dict[str, str]` A dict of mocked files; paths
+            ending in `/` are treated as directories and their values are
+            ignored.
 
     Returns:
         {type}`MockPath` A struct mocking a path object.
     """
     mock_files = mock_files or {}
+    normalized_path = "/" if path == "/" else path.rstrip("/")
+    prefix = "/" if normalized_path == "/" else normalized_path + "/"
+
+    is_dir = False
+    for key in mock_files:
+        if key.startswith(prefix):
+            is_dir = True
+            break
+
+    def _readdir():
+        children = {}
+        for key in mock_files:
+            if not key.startswith(prefix):
+                continue
+            rest = key[len(prefix):]
+            if not rest:
+                continue
+            child_is_dir = "/" in rest
+            child_name = rest.split("/", 1)[0]
+            if child_is_dir or child_name not in children:
+                children[child_name] = child_is_dir
+
+        entries = []
+        for child_name in sorted(children.keys()):
+            entries.append(
+                struct(
+                    # bool: True because the entry was derived from mock_files.
+                    exists = True,
+                    # bool: True when the child entry represents a directory.
+                    is_dir = children[child_name],
+                    # str: Final path component of the child entry.
+                    basename = child_name,
+                    # str: Parent directory path without a trailing slash.
+                    dirname = normalized_path,
+                    # callable: Non-recursive readdir returning list[MockPath].
+                    readdir = lambda: [],
+                    # str: Full mocked path string for internal mock helpers.
+                    _path = prefix + child_name,
+                ),
+            )
+        return entries
+
     return struct(
-        exists = path in mock_files,
-        basename = path.split("/")[-1],
-        dirname = "/".join(path.split("/")[:-1]),
+        exists = normalized_path in mock_files or is_dir,
+        # bool: True when any key in mock_files lies under this path.
+        is_dir = is_dir,
+        basename = normalized_path.split("/")[-1],
+        dirname = "/".join(normalized_path.split("/")[:-1]),
+        # callable: Returns sorted list[MockPath] of direct child entries.
+        readdir = _readdir,
         _path = path,
     )
 
@@ -470,7 +518,10 @@ def _rctx_execute(
     )
 
 def _rctx_symlink(self, target, link_name):
-    self.mock_files[str(link_name)] = {"target": str(target), "type": "symlink"}
+    self.mock_files[_path_str(link_name)] = {
+        "target": _path_str(target),
+        "type": "symlink",
+    }
 
 def _rctx_new(
         attr = None,
@@ -487,8 +538,9 @@ def _rctx_new(
     Args:
         attr: {type}`dict` Dict of attributes.
         environ: {type}`dict[string, string]` Dict of environment variables.
-        mock_files: {type}`dict[string, string]` Dict mapping path strings
-            to content.
+        mock_files: {type}`dict[str, str]` Dict mapping path strings to
+            content; paths ending in `/` are treated as directories and their
+            values are ignored.
         mock_which: {type}`dict[string, string]` Dict mapping program
             name to path string.
         mock_downloads: {type}`dict[string, string|callable]` Dict mapping
@@ -509,6 +561,7 @@ def _rctx_new(
     mock_which = mock_which or {}
     mock_downloads = mock_downloads or {}
     mock_extracts = mock_extracts or {}
+    watch_tree_calls = []
 
     # buildifier: disable=uninitialized
     self = struct(
@@ -521,6 +574,8 @@ def _rctx_new(
         mock_execute_return_code_fn = mock_execute_return_code_fn,
         execute_calls = [],
         report_progress_calls = [],
+        # list[str]: Paths passed to rctx.watch_tree(), in call order.
+        watch_tree_calls = watch_tree_calls,
         attr = struct(**attr),
         name = attr.get("name", "mock"),
         os = struct(
@@ -545,6 +600,8 @@ def _rctx_new(
         execute = lambda *a, **k: _rctx_execute(self, *a, **k),
         symlink = lambda *a, **k: _rctx_symlink(self, *a, **k),
         watch = lambda *a, **k: None,
+        # callable: Records watched directory path strings in watch_tree_calls.
+        watch_tree = lambda p: watch_tree_calls.append(_path_str(p)),
         report_progress = lambda *a, **k: _mrctx_report_progress(self, *a, **k),
     )
 

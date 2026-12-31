@@ -6,8 +6,8 @@ Usage: dev/buildkite/pipeline.py | buildkite-agent pipeline upload
 Emits Buildkite JSON using only the Python standard library; no input files or
 credentials are required. By default runs PR-style checks on `bazel-contrib`'s
 hosted queues: builds and verifies platform release binaries (without version
-stamping to preserve remote cache hits), then runs a low-cost Bazel
-analysis-phase verification step against those binaries.
+stamping to preserve remote cache hits), then verifies the assembled release
+binaries with `bazel test`.
 
 When `RULES_PYTHON_RELEASE_REF` is set in the environment (for API-triggered
 release builds from GitHub Actions), the built binaries are stamped with that

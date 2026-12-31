@@ -141,3 +141,13 @@ py_library(
     srcs = ["verify_elf.py"],
     imports = ["."],
 )
+
+py_library(
+    name = "verify_artifacts",
+    srcs = ["verify_artifacts.py"],
+    imports = ["."],
+    deps = [
+        ":generate_artifacts_manifest",
+        ":verify_elf",
+    ],
+)

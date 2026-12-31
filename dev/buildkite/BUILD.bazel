@@ -10,7 +10,6 @@ filegroup(
         "release_build.py",
         "setup_bazel.py",
         "setup_python.py",
-        "verify_release_artifacts.py",
         "verify_release_artifacts.sh",
     ],
 )
@@ -46,15 +45,5 @@ py_library(
     imports = ["."],
     deps = [
         "//dev:verified_download",
-    ],
-)
-
-py_library(
-    name = "verify_release_artifacts",
-    srcs = ["verify_release_artifacts.py"],
-    imports = ["."],
-    deps = [
-        "//dev:verified_download",
-        "//dev/release_artifacts:generate_artifacts_manifest",
     ],
 )
