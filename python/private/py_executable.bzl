@@ -2443,21 +2443,6 @@ def _transition_executable_impl(settings, attr):
 
     return settings
 
-def create_executable_rule(*, attrs, **kwargs):
-    return create_base_executable_rule(
-        attrs = attrs,
-        fragments = ["py", "bazel_py"],
-        **kwargs
-    )
-
-def create_base_executable_rule():
-    """Create a function for defining for Python binary/test targets.
-
-    Returns:
-        A rule function
-    """
-    return create_executable_rule_builder().build()
-
 _MaybeBuiltinPyInfo = [BuiltinPyInfo] if BuiltinPyInfo != None else []
 
 # NOTE: Exported publicly

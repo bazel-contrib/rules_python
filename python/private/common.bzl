@@ -35,17 +35,6 @@ PackageSpecificationInfo = getattr(py_internal, "PackageSpecificationInfo", None
 # Extensions without the dot
 _PYTHON_SOURCE_EXTENSIONS = ["py"]
 
-# Extensions that mean a file is relevant to Python
-PYTHON_FILE_EXTENSIONS = [
-    "dll",  # Python C modules, Windows specific
-    "dylib",  # Python C modules, Mac specific
-    "py",
-    "pyc",
-    "pth",  # import 'pth' files
-    "pyi",
-    "so",  # Python C modules, usually Linux
-]
-
 BUILTIN_BUILD_PYTHON_ZIP = [] if config.bazel_10_or_later else [
     "//command_line_option:build_python_zip",
 ]
