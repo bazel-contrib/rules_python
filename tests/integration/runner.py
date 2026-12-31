@@ -375,8 +375,10 @@ class TestCase(unittest.TestCase):
             "TEST_TMPDIR": str(self.test_tmp_dir),
             "TMP": str(self.tmp_dir),
             "TEMP": str(self.tmp_dir),
-            # For some reason, this is necessary for Bazel 6.4 to work.
-            # If not present, it can't find some bash helpers in @bazel_tools
+            # rules_bazel_integration_test's `bazel.sh` wrapper
+            # (`BIT_BAZEL_BINARY`) sources
+            # `bazel_tools/tools/bash/runfiles/runfiles.bash` via
+            # `RUNFILES_DIR` to locate Bazelisk.
             "RUNFILES_DIR": os.environ["TEST_SRCDIR"],
         }
         bazelisk_cache = bazelisk_home(os.environ, sys.platform)
