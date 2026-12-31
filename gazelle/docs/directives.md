@@ -213,7 +213,19 @@ Note that the directive does not have any arguments.
 Gazelle will then add the necessary `imports` attribute to all targets that it
 generates:
 
+:::{versionchanged} VERSION_NEXT_PATCH
+Targets in the package that sets the directive get `imports = ["."]` too.
+{gh-issue}`2571`
+:::
+
 ```starlark
+# in ./src/BUILD.bazel
+py_libary(
+    ...
+    imports = ["."],  # Gazelle adds this
+    ...
+)
+
 # in ./src/foo/BUILD.bazel
 py_libary(
     ...
