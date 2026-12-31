@@ -716,32 +716,43 @@ def _find_host_interpreter(
 
     # The toolchains may be pinned to `X.Y.Z` versions that are not the default
     # one for the `X.Y` version, e.g. `3.12.3`. Use the newest one of them that
-    # runs on the host. The pre-releases, e.g. `3.15.0rc1`, are not used.
+    # runs on the host.
+    pinned = _pinned_interpreters(python_version, available_interpreters)
+    if not pinned:
+        return None
+    found_patch = max(pinned.keys())
+
+    return struct(
+        # str: repository name of the newest matching pinned host interpreter.
+        name = pinned[found_patch],
+        # str: full `X.Y.Z` version derived from the selected patch number.
+        full_python_version = "{}.{}".format(python_version, found_patch),
+    )
+
+def _pinned_interpreters(python_version, interpreters):
+    """Return the interpreters of the `X.Y.Z` toolchains of an `X.Y` version.
+
+    The pre-releases, e.g. `3.15.0rc1`, are not used.
+
+    Args:
+        python_version: {type}`str` the `X.Y` Python version.
+        interpreters: {type}`list[str]` the interpreter repository names.
+
+    Returns:
+        {type}`dict[int, str]` the interpreter names by patch number.
+    """
     base_name = _host_interpreter_name(python_version)
     prefix = base_name.removesuffix(_HOST_INTERPRETER_SUFFIX) + "_"
-    found = None
-    found_patch = -1
-    for name in available_interpreters:
+    pinned = {}
+    for name in interpreters:
         if not name.startswith(prefix):
             continue
         if not name.endswith(_HOST_INTERPRETER_SUFFIX):
             continue
         patch = name.removeprefix(prefix).removesuffix(_HOST_INTERPRETER_SUFFIX)
-        if not patch.isdigit():
-            continue
-        patch_num = int(patch)
-        if patch_num > found_patch:
-            found = name
-            found_patch = patch_num
-    if not found:
-        return None
-
-    return struct(
-        # str: repository name of the newest matching pinned host interpreter.
-        name = found,
-        # str: full `X.Y.Z` version derived from the selected patch number.
-        full_python_version = "{}.{}".format(python_version, found_patch),
-    )
+        if patch.isdigit():
+            pinned[int(patch)] = name
+    return pinned
 
 def _interpreter(*, target, path, full_python_version):
     """Build a resolved interpreter record.
@@ -816,6 +827,43 @@ def _resolve_interpreter(self, pip_attr, python_version, full_python_version):
         path = pip_attr.python_interpreter,
         full_python_version = host_interpreter.full_python_version,
     )
+
+def hub_platforms(module_ctx, *, python_version, full_python_version, config, interpreters):
+    """Return all of the target platforms in `config` for a Python version.
+
+    For an `X.Y` version, a hub can use the `X.Y.Z` toolchain of any patch
+    that runs on the host, see `_find_host_interpreter`. So the platforms of
+    all of these patches are included, which does not depend on the host.
+
+    Args:
+        module_ctx: {type}`module_ctx` the module context.
+        python_version: {type}`str` the `X.Y` or `X.Y.Z` Python version.
+        full_python_version: {type}`str` the `X.Y.Z` version that
+            `python_version` maps to.
+        config: the platform configuration.
+        interpreters: {type}`list[str]` the interpreter repository names of
+            all toolchains, also of the ones that do not run on the host.
+
+    Returns:
+        {type}`dict[str, struct]` the target platforms, keyed by the ABI and
+        the platform name.
+    """
+    versions = [full_python_version]
+    if python_version == _major_minor_version(python_version):
+        versions.extend([
+            "{}.{}".format(python_version, patch)
+            for patch in _pinned_interpreters(python_version, interpreters)
+        ])
+
+    platforms = {}
+    for version in versions:
+        platforms.update(_platforms(
+            module_ctx,
+            python_version = version,
+            config = config,
+            target_platforms = [],
+        ))
+    return platforms
 
 def _platforms(module_ctx, *, python_version, config, target_platforms):
     platforms = {}

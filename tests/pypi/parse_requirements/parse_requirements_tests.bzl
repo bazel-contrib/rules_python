@@ -100,6 +100,9 @@ foo==0.0.3 --hash=sha256:deadbaaf
         "requirements_sha512": """\
 foo==0.0.1 --hash=sha512:deadbeef
 """,
+        "requirements_wheels": """\
+foo==0.0.1 --hash=sha256:linux --hash=sha256:win --hash=sha256:sdist
+""",
         "requirements_windows": """\
 foo[extra]==0.0.2 --hash=sha256:deadbeef
 bar==0.0.1 --hash=sha256:deadb00f
@@ -1052,6 +1055,110 @@ def _test_get_index_urls_without_hashes(env):
     ])
 
 _tests.append(_test_get_index_urls_without_hashes)
+
+def _test_unselectable_wheels_do_not_fall_back_to_pip(env):
+    """Verifies that locked wheels that no platform can select are skipped.
+
+    Without the filter these wheels are found and do not fall back to pip, so
+    with the filter they do not either, also next to a missing hash. Only
+    hashes that the index does not serve still fall back to pip.
+    """
+    for requirements, unselectable, want_srcs in [
+        ("requirements_sha512", {"sha512:deadbeef": True}, []),
+        # `sha256:win` is skipped, `sha256:linux` and `sha256:sdist` are missing.
+        ("requirements_wheels", {"sha256:win": True}, []),
+        ("requirements_sha512", {}, [
+            struct(
+                distribution = "foo",
+                extra_pip_args = [],
+                filename = "",
+                requirement_line = "foo==0.0.1 --hash=sha512:deadbeef",
+                digest = "",
+                target_platforms = ["cp39_linux_x86_64"],
+                url = "",
+                yanked = None,
+            ),
+        ]),
+    ]:
+        got = parse_requirements(
+            requirements_by_platform = {
+                requirements: ["cp39_linux_x86_64"],
+            },
+            get_index_urls = lambda _, __, **kwargs: {
+                "foo": struct(
+                    index_url = "https://example.com",
+                    unselectable = unselectable,
+                    sdists = {},
+                    whls = {},
+                    hashes_by_version = {},
+                ),
+            },
+        )
+
+        env.expect.that_collection(got).contains_exactly([
+            struct(
+                name = "foo",
+                index_url = "https://example.com",
+                is_exposed = True,
+                is_multiple_versions = False,
+                srcs = want_srcs,
+            ),
+        ])
+
+_tests.append(_test_unselectable_wheels_do_not_fall_back_to_pip)
+
+def _test_filtered_wheels_select_the_same_files(env):
+    """Verifies that leaving out the unselectable wheels selects the same files."""
+
+    def dist(digest, filename):
+        return struct(
+            url = "https://example.com/" + filename,
+            digest = digest,
+            filename = filename,
+            yanked = None,
+        )
+
+    linux = dist("sha256:linux", "foo-0.0.1-cp313-cp313-manylinux_2_17_x86_64.whl")
+    win = dist("sha256:win", "foo-0.0.1-cp313-cp313-win_amd64.whl")
+    sdist = dist("sha256:sdist", "foo-0.0.1.tar.gz")
+    platforms = {
+        "cp313_linux_x86_64": struct(
+            env = pep508_env(python_version = "3.13.0", os = "linux", arch = "x86_64"),
+            whl_abi_tags = ["abi3", "cp313"],
+            whl_platform_tags = ["manylinux_*_x86_64"],
+        ),
+        # No locked wheel is for it, so the sdist is used.
+        "cp313_osx_aarch64": struct(
+            env = pep508_env(python_version = "3.13.0", os = "osx", arch = "aarch64"),
+            whl_abi_tags = ["abi3", "cp313"],
+            whl_platform_tags = ["macosx_*_arm64"],
+        ),
+    }
+    results = []
+    for whls, unselectable in [
+        ({linux.digest: linux, win.digest: win}, {}),
+        ({linux.digest: linux}, {win.digest: True}),
+    ]:
+        results.append(parse_requirements(
+            requirements_by_platform = {"requirements_wheels": platforms.keys()},
+            platforms = platforms,
+            get_index_urls = lambda _, __, **kwargs: {
+                "foo": struct(
+                    index_url = "https://example.com",
+                    unselectable = unselectable,
+                    sdists = {sdist.digest: sdist},
+                    whls = whls,
+                    hashes_by_version = {},
+                ),
+            },
+        ))
+
+    env.expect.that_collection(results[1]).contains_exactly(results[0])
+    env.expect.that_collection(
+        sorted([s.filename for s in results[0][0].srcs]),
+    ).contains_exactly([linux.filename, sdist.filename])
+
+_tests.append(_test_filtered_wheels_select_the_same_files)
 
 def _test_get_index_urls_single_py_version(env):
     """Test index URL matching when only a single Python version is used."""

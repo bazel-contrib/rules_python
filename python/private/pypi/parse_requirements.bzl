@@ -483,6 +483,7 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
 
     whls = []
     sdist = None
+    has_unselectable = False
 
     # First try to find distributions by the hashes if provided
     hashes_to_use = requirement.srcs.hashes
@@ -504,6 +505,12 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
         maybe_sdist = index_urls.sdists.get(digest)
         if maybe_sdist and maybe_sdist.yanked == None:
             sdist = maybe_sdist
+            continue
+
+        if digest in getattr(index_urls, "unselectable", {}):
+            # No configured platform can select the wheel, so it was left out
+            # of the lockfile facts on purpose.
+            has_unselectable = True
             continue
 
         logger.warn(lambda: "Could not find a whl or an sdist with hash {}; note that the index may be advertising digests calculated with a different hash algorithm".format(digest))
@@ -529,7 +536,10 @@ def _add_dists(*, requirement, index_urls, target_platform, logger = None):
         # may be a little bit more helpful when debugging? Most likely something is
         # going a bit wrong here, should we raise an error because the digests have
         # most likely mismatched? We are already printing a warning above.
-        return None, True
+        #
+        # A wheel that no configured platform can select is not in `whls`, but
+        # it was found, so do not fall back, the same as without the filter.
+        return None, not has_unselectable
 
     # Select a single wheel that can work on the target_platform
     return select_whl(

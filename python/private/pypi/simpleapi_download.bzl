@@ -119,6 +119,11 @@ def simpleapi_download(
     locked = {}
     unlocked = {}
     hashes = {}
+
+    # The skipped hashes and the locked results use the configured indexes,
+    # which `_find_indexes` may reduce to the ones that list the package.
+    configured = {}
+    skip_scopes = {}
     for pkg, versions in sources.items():
         indexes = index_urls
         if single_index:
@@ -135,7 +140,26 @@ def simpleapi_download(
             indexes,
             fact_url = fact_url,
         )
-        if len(found) < len(hashes[pkg]):
+        configured[pkg] = indexes
+        skip_scopes[pkg] = [fact_url(i) for i in indexes]
+        skipped = [d for d in hashes[pkg] if d not in found]
+
+        # Another hub can store a yanked wheel of a later index that this hub
+        # skipped on an earlier index. Only this hub's skip ids tell them apart:
+        # either all of these hashes were skipped, or the indexes are read.
+        later = [
+            d
+            for d, dist in found.items()
+            if dist.index_url != indexes[0] and dist.yanked != None and
+               not cache.is_selectable(dist.filename)
+        ]
+        if later:
+            if not cache.is_skipped(pkg, skipped + later, skip_scopes[pkg]):
+                locked[pkg] = indexes
+                continue
+            skipped += later
+            found = {d: v for d, v in found.items() if d not in later}
+        elif skipped and not cache.is_skipped(pkg, skipped, skip_scopes[pkg]):
             locked[pkg] = indexes
             continue
 
@@ -144,6 +168,8 @@ def simpleapi_download(
             hashes[pkg],
             indexes,
             found,
+            skipped = skipped,
+            skip_scope = skip_scopes[pkg],
             cache = cache,
             resolve_url = resolve_url,
             fact_url = fact_url,
@@ -178,8 +204,10 @@ def simpleapi_download(
         contents[pkg] = _locked_result(
             pkg,
             hashes[pkg],
-            locked[pkg],
+            configured[pkg],
             dists,
+            skipped = [],
+            skip_scope = skip_scopes[pkg],
             cache = cache,
             resolve_url = resolve_url,
             fact_url = fact_url,
@@ -485,19 +513,29 @@ def _locked_result(
         indexes,
         found,
         *,
+        skipped,
+        skip_scope,
         cache,
         resolve_url,
         fact_url):
     """Store the found locked hashes as facts and return the package sources.
 
+    The wheels that no configured platform can select and that are not
+    yanked are left out of the facts and of the result. Only their hashes are stored, so that the next
+    evaluation knows that they are not missing.
+
     Args:
         pkg: {type}`str` the normalized package name.
         hashes: {type}`dict[str, str]` the version of each locked hash.
-        indexes: {type}`list[str]` the indexes of the package.
+        indexes: {type}`list[str]` the configured indexes of the package.
         found: {type}`dict[str, struct]` the found distribution of each hash,
             with the `index_url` that serves it, the `url` that may be
             relative to the package page on that index, the `filename` and
             the `yanked` reason or `None`.
+        skipped: {type}`list[str]` the hashes of the unselectable wheels from
+            the facts.
+        skip_scope: {type}`list[str]` the fact URLs of the configured indexes
+            of the package, which key its skipped hashes.
         cache: {type}`struct` the `pypi_cache` instance.
         resolve_url: the function to substitute the environment variables in
             an index URL.
@@ -506,11 +544,27 @@ def _locked_result(
     Returns:
         {type}`struct` the same as the values of {obj}`simpleapi_download`.
         The `index_url` is the package page on the first index that serves a
-        found hash. The URLs of the files from the other indexes are made
-        absolute, or joined with their index URL template. The URLs of the
+        kept hash, or on the first configured index if no hash is kept, so
+        that a warm evaluation returns the same. The URLs of the files from
+        the other indexes are made absolute, or joined with their index URL
+        template. The URLs of the
         primary index stay relative, so that the repositories resolve an
         index URL template and its credentials when they download the files.
+        The `unselectable` dict has the hashes of the left out wheels.
     """
+    unselectable = {}
+    for digest in hashes:
+        if digest in found:
+            # A yanked wheel is kept, so that `parse_requirements` still
+            # falls back to pip as it does without the filter.
+            dist = found[digest]
+            if dist.yanked == None and not cache.is_selectable(dist.filename):
+                unselectable[digest] = True
+        elif digest in skipped:
+            unselectable[digest] = True
+    cache.set_skipped(pkg, unselectable.keys(), skip_scope)
+    found = {d: v for d, v in found.items() if d not in unselectable}
+
     primary = indexes[0]
     used = {dist.index_url: True for dist in found.values()}
     for index_url in indexes:
@@ -572,6 +626,9 @@ def _locked_result(
         },
         # str: package page URL on the primary index serving this package.
         index_url = _page_url(primary, pkg),
+        # dict[str, bool]: the hashes of the locked wheels that no
+        # configured platform can select.
+        unselectable = unselectable,
     )
 
 def _normalize_url(url):

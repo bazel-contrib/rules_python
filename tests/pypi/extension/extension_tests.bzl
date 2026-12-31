@@ -1167,6 +1167,163 @@ def _test_not_configured_exposes_all(env):
 
 _tests.append(_test_not_configured_exposes_all)
 
+def _test_wheel_filter(env):
+    """Verifies that the wheel filter has the platforms of the index hubs.
+
+    The filter is the same on every host and has the Python versions of all
+    hubs that read the index.
+    """
+
+    def mock_simpleapi_download(_ctx, *, attr, cache, **_kwargs):
+        # Store a skipped wheel, so that the facts have the filter.
+        cache.set_skipped("simple", ["sha256:deadbaaf"], [attr.index_url])
+        return {"simple": struct(
+            whls = {"sha256:deadbeef": struct(
+                yanked = None,
+                filename = "simple-0.0.1-py3-none-any.whl",
+                digest = "sha256:deadbeef",
+                url = "https://example.org/simple-0.0.1-py3-none-any.whl",
+            )},
+            sdists = {},
+            hashes_by_version = {"0.0.1": ["sha256:deadbeef"]},
+            index_url = attr.index_url + "/simple/",
+            unselectable = {"sha256:deadbaaf": True},
+        )}
+
+    filters = []
+    for os_name, arch_name in [("osx", "aarch64"), ("linux", "x86_64")]:
+        mods = parse_modules(
+            module_ctx = mocks.mctx(
+                _mod(
+                    name = "my_module",
+                    parse = [
+                        _parse(
+                            hub_name = "pypi_a",
+                            python_version = "3.15",
+                            requirements_lock = "requirements.txt",
+                        ),
+                        # Another hub with another Python version.
+                        _parse(
+                            hub_name = "pypi_d",
+                            python_version = "3.14",
+                            requirements_lock = "requirements.txt",
+                        ),
+                        # A hub with a `uv_lock` does not read the index.
+                        _parse(
+                            hub_name = "pypi_b",
+                            python_version = "3.13",
+                            uv_lock = "uv.lock",
+                        ),
+                        # A Python version without a toolchain is ignored.
+                        _parse(
+                            hub_name = "pypi_c",
+                            python_version = "3.99",
+                            requirements_lock = "requirements.txt",
+                        ),
+                    ],
+                ),
+                os_name = os_name,
+                arch_name = arch_name,
+                facts = {},
+                mock_files = {
+                    "requirements.txt": "simple==0.0.1 --hash=sha256:deadbeef --hash=sha256:deadbaaf",
+                    "uv.lock": """\
+[[package]]
+name = "simple"
+version = "0.0.1"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://example.org/simple-0.0.1-py3-none-any.whl", hash = "sha256:deadbeef" },
+]
+""",
+                },
+            ),
+            available_interpreters = {
+                "python_3_13_host": "unit_test_interpreter_target",
+                "python_3_14_host": "unit_test_interpreter_target",
+                "python_3_15_host": "unit_test_interpreter_target",
+            },
+            interpreter_platforms = {
+                "python_3_13_host": ["linux_x86_64", "osx_aarch64"],
+                "python_3_14_host": ["linux_x86_64", "osx_aarch64"],
+                "python_3_15_host": ["linux_x86_64", "osx_aarch64"],
+            },
+            minor_mapping = {"3.13": "3.13.2", "3.14": "3.14.1", "3.15": "3.15.19"},
+            simpleapi_download = mock_simpleapi_download,
+        )
+        filters.append(mods.facts["wheel_filter"])
+
+    wheel_filter = filters[0]
+    env.expect.that_collection(filters[1]).contains_exactly(wheel_filter).in_order()
+    env.expect.that_collection(
+        {key.split("|")[1]: None for key in wheel_filter}.keys(),
+    ).contains_exactly(["3.14", "3.15"])
+
+    # The filter has the platforms that the host does not run.
+    env.expect.that_collection(wheel_filter).contains_at_least([
+        "cpython|3.15|none,abi3,cp315|any,linux_x86_64,manylinux_*_x86_64",
+        "cpython|3.15|none,abi3,cp315|any,win_amd64",
+        "cpython|3.15|none,abi3t,cp315t|any,win_amd64",
+    ])
+
+_tests.append(_test_wheel_filter)
+
+def _test_wheel_filter_pinned_patches(env):
+    """Verifies that the wheel filter has the platforms of all pinned patches.
+
+    A hub for `3.15` uses a pinned `3.15.1` toolchain when there is no `3.15`
+    one, so a platform marker that only `3.15.1` passes must be in the filter.
+    """
+
+    def mock_simpleapi_download(_ctx, *, attr, cache, **_kwargs):
+        cache.set_skipped("simple", ["sha256:deadbaaf"], [attr.index_url])
+        return {"simple": struct(
+            whls = {},
+            sdists = {},
+            hashes_by_version = {},
+            index_url = attr.index_url + "/simple/",
+            unselectable = {"sha256:deadbaaf": True},
+        )}
+
+    mods = parse_modules(
+        module_ctx = mocks.mctx(
+            _mod(
+                name = "my_module",
+                default = _default_tags_default + [_default(
+                    platform = "old_patch",
+                    os_name = "linux",
+                    arch_name = "x86_64",
+                    config_settings = ["@platforms//os:linux"],
+                    marker = "python_full_version < '3.15.2'",
+                    whl_platform_tags = ["old_patch_tag"],
+                )],
+                parse = [_parse(
+                    hub_name = "pypi",
+                    python_version = "3.15",
+                    requirements_lock = "requirements.txt",
+                )],
+            ),
+            os_name = "linux",
+            arch_name = "x86_64",
+            facts = {},
+            mock_files = {
+                "requirements.txt": "simple==0.0.1 --hash=sha256:deadbaaf",
+            },
+        ),
+        available_interpreters = {
+            "python_3_15_1_host": "unit_test_interpreter_target",
+        },
+        interpreter_platforms = {"python_3_15_1_host": ["linux_x86_64"]},
+        minor_mapping = {"3.15": "3.15.2"},
+        simpleapi_download = mock_simpleapi_download,
+    )
+
+    env.expect.that_collection(mods.facts["wheel_filter"]).contains(
+        "cpython|3.15|none,abi3,cp315|any,old_patch_tag",
+    )
+
+_tests.append(_test_wheel_filter_pinned_patches)
+
 def _test_host_interpreters(env):
     got = host_interpreters(
         _pypi_mock_mctx(os_name = "windows", arch_name = "aarch64"),
