@@ -140,7 +140,6 @@ def test_scripts_are_safe_for_presubmit():
         "release_build.py",
         "setup_bazel.py",
         "setup_python.py",
-        "verify_release_artifacts.py",
         "verify_release_artifacts.sh",
     )
     forbidden = (

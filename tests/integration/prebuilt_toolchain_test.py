@@ -87,7 +87,6 @@ class PrebuiltToolchainTest(runner.TestCase):
             "//:zipapp_test",
         )
 
-        # LINT.IfChange(prebuilt_shrubbery_mnemonics)
         for mnemonic, target in (
             # keep-sorted start
             ("PyWheel", "//:wheel"),
@@ -96,9 +95,6 @@ class PrebuiltToolchainTest(runner.TestCase):
             ("PyZipAppCreateZip", "//:zipapp_test"),
             # keep-sorted end
         ):
-            # LINT.ThenChange(
-            #   //dev/buildkite/verify_release_artifacts.py:prebuilt_shrubbery_mnemonics
-            # )
             with self.subTest(mnemonic=mnemonic):
                 aquery_res = self.run_bazel(
                     "aquery",

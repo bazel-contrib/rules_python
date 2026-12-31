@@ -147,6 +147,22 @@ rust_crates.render_config(
 use_repo(rust_crates, crates = "rules_python_crates")
 
 # ===== DEV ONLY DEPS AND SETUP BELOW HERE =====
+external_dir_repo = use_repo_rule(
+    "//dev:external_dir_repo.bzl",
+    "external_dir_repo",
+)
+
+# LINT.IfChange(release_artifacts_env_var)
+external_dir_repo(
+    name = "prebuilt_release_artifacts",
+    dev_dependency = True,
+    env_var = "RULES_PYTHON_RELEASE_ARTIFACTS_DIR",
+)
+# LINT.ThenChange(
+#   //dev/buildkite/verify_release_artifacts.sh:release_artifacts_env_var,
+#   //dev/release_artifacts/verify_artifacts.py:release_artifacts_env_var,
+# )
+
 bazel_dep(name = "sphinxdocs", version = "0.0.0", dev_dependency = True)
 local_path_override(
     module_name = "sphinxdocs",

@@ -51,7 +51,5 @@ pytest_test(
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         ":test_helpers",
-        "//dev:verified_download",
-        "//dev/buildkite:verify_release_artifacts",
     ],
 )

@@ -8,12 +8,36 @@ _tests = []
 def _test_path(env):
     p1 = mocks.path("a/b/c", mock_files = {"a/b/c": "data"})
     env.expect.that_bool(p1.exists).equals(True)
+    env.expect.that_bool(p1.is_dir).equals(False)
     env.expect.that_str(p1.basename).equals("c")
     env.expect.that_str(p1.dirname).equals("a/b")
     env.expect.that_str(p1._path).equals("a/b/c")
 
     p2 = mocks.path("d/e/f", mock_files = {})
     env.expect.that_bool(p2.exists).equals(False)
+    env.expect.that_bool(p2.is_dir).equals(False)
+
+    # Parent components of file paths and trailing-`/` entries act as dirs.
+    mock_fs = {
+        "/dir/alpha": "",
+        "/dir/nested/beta": "",
+        "/dir/sub/": "",
+        "/empty-dir/": "",
+    }
+    empty_dir = mocks.path("/empty-dir", mock_files = mock_fs)
+    env.expect.that_bool(empty_dir.exists).equals(True)
+    env.expect.that_bool(empty_dir.is_dir).equals(True)
+    env.expect.that_collection(empty_dir.readdir()).has_size(0)
+
+    populated_dir = mocks.path("/dir", mock_files = mock_fs)
+    env.expect.that_bool(populated_dir.exists).equals(True)
+    env.expect.that_bool(populated_dir.is_dir).equals(True)
+    entries = [(e.basename, e.is_dir, e._path) for e in populated_dir.readdir()]
+    env.expect.that_collection(entries).contains_exactly([
+        ("alpha", False, "/dir/alpha"),
+        ("nested", True, "/dir/nested"),
+        ("sub", True, "/dir/sub"),
+    ]).in_order()
 
 _tests.append(_test_path)
 

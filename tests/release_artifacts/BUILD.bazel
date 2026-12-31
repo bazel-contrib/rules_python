@@ -1,0 +1,33 @@
+load("//python:pytest_test.bzl", "pytest_test")
+load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
+load("//tests/support:support.bzl", "SUPPORTS_BZLMOD")
+
+pytest_test(
+    name = "verify_artifacts_test",
+    srcs = ["verify_artifacts_test.py"],
+    data = [
+        "//dev/platforms:build_file",
+    ],
+    deps = [
+        "//dev/release_artifacts:verify_artifacts",
+        "//python/runfiles",
+    ],
+)
+
+# Manual because prebuilt binaries are supplied out-of-band via
+# `--repo_env=RULES_PYTHON_RELEASE_ARTIFACTS_DIR=/abs/path`.
+pytest_test(
+    name = "verify_artifacts",
+    srcs = ["verify_prebuilt_artifacts_test.py"],
+    data = [
+        "//dev/platforms:build_file",
+    ] + (
+        ["@prebuilt_release_artifacts//:files"] if BZLMOD_ENABLED else []
+    ),
+    tags = ["manual"],
+    target_compatible_with = SUPPORTS_BZLMOD,
+    deps = [
+        "//dev/release_artifacts:verify_artifacts",
+        "//python/runfiles",
+    ],
+)
