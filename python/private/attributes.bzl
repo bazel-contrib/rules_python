@@ -133,20 +133,6 @@ PycCollectionAttr = enum(
     is_pyc_collection_enabled = _pyc_collection_attr_is_pyc_collection_enabled,
 )
 
-def copy_common_binary_kwargs(kwargs):
-    return {
-        key: kwargs[key]
-        for key in BINARY_ATTR_NAMES
-        if key in kwargs
-    }
-
-def copy_common_test_kwargs(kwargs):
-    return {
-        key: kwargs[key]
-        for key in TEST_ATTR_NAMES
-        if key in kwargs
-    }
-
 # The common "data" attribute definition.
 DATA_ATTRS = {
     # NOTE: The "flags" attribute is deprecated, but there isn't an alternative
@@ -603,38 +589,3 @@ WINDOWS_CONSTRAINTS_ATTRS = {
         ],
     ),
 }
-
-# Attribute names common to all Python rules
-COMMON_ATTR_NAMES = [
-    "compatible_with",
-    "deprecation",
-    "distribs",  # NOTE: Currently common to all rules, but slated for removal
-    "exec_compatible_with",
-    "exec_properties",
-    "features",
-    "restricted_to",
-    "tags",
-    "target_compatible_with",
-    # NOTE: The testonly attribute requires careful handling: None/unset means
-    # to use the `package(default_testonly`) value, which isn't observable
-    # during the loading phase.
-    "testonly",
-    "toolchains",
-    "visibility",
-] + list(COMMON_ATTRS)  # Use list() instead .keys() so it's valid Python
-
-# Attribute names common to all test=True rules
-TEST_ATTR_NAMES = COMMON_ATTR_NAMES + [
-    "args",
-    "size",
-    "timeout",
-    "flaky",
-    "shard_count",
-    "local",
-] + list(AGNOSTIC_TEST_ATTRS)  # Use list() instead .keys() so it's valid Python
-
-# Attribute names common to all executable=True rules
-BINARY_ATTR_NAMES = COMMON_ATTR_NAMES + [
-    "args",
-    "output_licenses",  # NOTE: Common to all rules, but slated for removal
-] + list(AGNOSTIC_BINARY_ATTRS)  # Use list() instead .keys() so it's valid Python
