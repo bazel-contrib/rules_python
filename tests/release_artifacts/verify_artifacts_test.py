@@ -231,23 +231,16 @@ def _valid_binary_bytes(triple: str) -> bytes:
     raise AssertionError(f"Unhandled triple in test helper: {triple}")
 
 
-def _platform_build_files() -> tuple[Path, Path]:
+def _platforms_build_file() -> Path:
     rf = bazel_runfiles.CreateOrRaise()
-    return (
-        (rf.root() / "rules_python/dev/platforms/BUILD.bazel").resolve(),
-        (rf.root() / "rules_python/dev/platforms/cross/BUILD.bazel").resolve(),
-    )
+    return (rf.root() / "rules_python/dev/platforms/BUILD.bazel").resolve()
 
 
 def _write_all_platform_artifacts(
     tmp_path: Path,
     platforms_build_file: Path,
-    cross_platforms_build_file: Path,
 ) -> dict[str, Path]:
-    platforms = verify_artifacts.expected_platforms(
-        platforms_build_file,
-        cross_platforms_build_file,
-    )
+    platforms = verify_artifacts.expected_platforms(platforms_build_file)
     expected_files = verify_artifacts.expected_artifact_filenames(platforms)
     artifacts_dir = tmp_path / "artifacts"
     artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -464,13 +457,23 @@ def test_main_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "cannot read binary" in capsys.readouterr().out
 
 
-def test_prebuilt_artifacts_end_to_end(tmp_path: Path) -> None:
-    platforms_build_file, cross_platforms_build_file = _platform_build_files()
-    artifacts = _write_all_platform_artifacts(
-        tmp_path,
-        platforms_build_file,
-        cross_platforms_build_file,
+def test_expected_platforms_rejects_unexpected_duplicate(tmp_path: Path) -> None:
+    bad_build = tmp_path / "BUILD.bazel"
+    bad_build.write_text(
+        'platform(\n    name = "x86_64-unknown-linux-gnu",\n)\n'
+        'platform(\n    name = "x86_64-unknown-linux-musl",\n)\n',
+        encoding="utf-8",
     )
+    with pytest.raises(
+        verify_artifacts.ArtifactVerificationError,
+        match="Duplicate platform",
+    ):
+        verify_artifacts.expected_platforms(bad_build)
+
+
+def test_prebuilt_artifacts_end_to_end(tmp_path: Path) -> None:
+    platforms_build_file = _platforms_build_file()
+    artifacts = _write_all_platform_artifacts(tmp_path, platforms_build_file)
     assert "shrubbery-s390x-unknown-linux-gnu" in artifacts
     assert "shrubbery-x86_64-pc-windows-gnullvm.exe" in artifacts
     assert "shrubbery-aarch64-pc-windows-gnullvm.exe" in artifacts
@@ -485,7 +488,6 @@ def test_prebuilt_artifacts_end_to_end(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             artifacts,
             platforms_build_file,
-            cross_platforms_build_file,
             tmp_path / "scratch",
         )
 
@@ -500,11 +502,8 @@ def test_prebuilt_artifacts_end_to_end(tmp_path: Path) -> None:
 
 
 def test_prebuilt_artifacts_symlinked_targets_preserve_names(tmp_path: Path) -> None:
-    platforms_build_file, cross_platforms_build_file = _platform_build_files()
-    platforms = verify_artifacts.expected_platforms(
-        platforms_build_file,
-        cross_platforms_build_file,
-    )
+    platforms_build_file = _platforms_build_file()
+    platforms = verify_artifacts.expected_platforms(platforms_build_file)
     expected_files = verify_artifacts.expected_artifact_filenames(platforms)
 
     blobs_dir = tmp_path / "blobs"
@@ -523,7 +522,6 @@ def test_prebuilt_artifacts_symlinked_targets_preserve_names(tmp_path: Path) -> 
         verify_artifacts.verify_prebuilt_artifacts(
             artifacts_by_name,
             platforms_build_file,
-            cross_platforms_build_file,
             tmp_path / "scratch",
         )
 
@@ -538,7 +536,7 @@ def test_prebuilt_artifacts_symlinked_targets_preserve_names(tmp_path: Path) -> 
 
 
 def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
-    platforms_build_file, cross_platforms_build_file = _platform_build_files()
+    platforms_build_file = _platforms_build_file()
 
     with pytest.raises(
         verify_artifacts.ArtifactVerificationError,
@@ -547,15 +545,10 @@ def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             {},
             platforms_build_file,
-            cross_platforms_build_file,
             tmp_path / "empty",
         )
 
-    artifacts = _write_all_platform_artifacts(
-        tmp_path,
-        platforms_build_file,
-        cross_platforms_build_file,
-    )
+    artifacts = _write_all_platform_artifacts(tmp_path, platforms_build_file)
     missing_one = dict(artifacts)
     missing_one.pop("shrubbery-aarch64-apple-darwin")
     with pytest.raises(
@@ -565,7 +558,6 @@ def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             missing_one,
             platforms_build_file,
-            cross_platforms_build_file,
             tmp_path / "missing",
         )
 
@@ -580,7 +572,6 @@ def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             extra_one,
             platforms_build_file,
-            cross_platforms_build_file,
             tmp_path / "extra",
         )
 
@@ -592,7 +583,6 @@ def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             artifacts,
             platforms_build_file,
-            cross_platforms_build_file,
             tmp_path / "corrupt",
         )
     msg = str(exc_info.value)

@@ -63,10 +63,10 @@ cross_compiled_files(
     tags = [] if BZLMOD_ENABLED else ["manual"],
 )
 
-# artifacts_for_release for every platform in dev/platforms except
+# artifacts_for_release for every released platform except
 # i686-pc-windows-msvc, cross-built from Linux x86_64 in one build, with gnullvm
-# instead of MSVC for Windows, and also for s390x glibc; see
-# dev/platforms/cross. Needs --config=release_cross. The `cross` job of
+# instead of MSVC for 64-bit Windows, and also for s390x glibc; see
+# dev/platforms. Needs --config=release_cross. The `cross` job of
 # dev/buildkite/pipeline.py builds it via dev/release_artifacts/build.sh.
 # hermetic-llvm has no 32-bit Windows target, so the release workflow still
 # builds i686-pc-windows-msvc on Windows.

@@ -135,20 +135,15 @@ def _triple_cpu_os(triple: str) -> tuple[str, str]:
     raise ArtifactVerificationError(f"Unsupported platform triple: {triple}")
 
 
-def expected_platforms(
-    platforms_build_file: Path,
-    cross_platforms_build_file: Path,
-) -> set[str]:
-    """Returns the released Rust target triples across `dev/platforms`.
+def expected_platforms(platforms_build_file: Path) -> set[str]:
+    """Returns the released Rust target triples from `dev/platforms/BUILD.bazel`.
 
-    Starts from `dev/platforms/BUILD.bazel` and overlays cross-built platforms
-    from `dev/platforms/cross/BUILD.bazel` by `(cpu, os)` so cross-built
-    targets (such as 64-bit Windows `gnullvm` and `s390x-unknown-linux-gnu`)
-    replace or extend the base set.
+    When both `<cpu>-pc-windows-gnullvm` and `<cpu>-pc-windows-msvc` are
+    declared (the `-msvc` targets remain for native Windows CI), selects the
+    cross-built `-gnullvm` target for release verification.
 
     Args:
         platforms_build_file: Path to `dev/platforms/BUILD.bazel`.
-        cross_platforms_build_file: Path to `dev/platforms/cross/BUILD.bazel`.
 
     Returns:
         Set of expected released Rust target triples.
@@ -156,22 +151,21 @@ def expected_platforms(
     by_cpu_os: dict[tuple[str, str], str] = {}
     for triple in _parse_platform_names(platforms_build_file):
         key = _triple_cpu_os(triple)
-        if key in by_cpu_os:
-            raise ArtifactVerificationError(
-                f"Duplicate platform for {key} in {platforms_build_file}: "
-                f"{by_cpu_os[key]}, {triple}"
-            )
-        by_cpu_os[key] = triple
-    cross_seen: set[tuple[str, str]] = set()
-    for triple in _parse_platform_names(cross_platforms_build_file):
-        key = _triple_cpu_os(triple)
-        if key in cross_seen:
-            raise ArtifactVerificationError(
-                f"Duplicate platform for {key} in {cross_platforms_build_file}: "
-                f"{by_cpu_os[key]}, {triple}"
-            )
-        cross_seen.add(key)
-        by_cpu_os[key] = triple
+        existing = by_cpu_os.get(key)
+        if existing is None:
+            by_cpu_os[key] = triple
+            continue
+        cpu, os_name = key
+        if os_name == "windows" and {existing, triple} == {
+            f"{cpu}-pc-windows-gnullvm",
+            f"{cpu}-pc-windows-msvc",
+        }:
+            by_cpu_os[key] = f"{cpu}-pc-windows-gnullvm"
+            continue
+        raise ArtifactVerificationError(
+            f"Duplicate platform for {key} in {platforms_build_file}: "
+            f"{existing}, {triple}"
+        )
     return set(by_cpu_os.values())
 
 
@@ -469,7 +463,6 @@ def verify_host_binary(
 def verify_prebuilt_artifacts(
     artifacts_by_name: Mapping[str, Path],
     platforms_build_file: Path,
-    cross_platforms_build_file: Path,
     scratch_dir: Path,
 ) -> None:
     """Runs all verification checks over a set of prebuilt release binaries.
@@ -477,7 +470,6 @@ def verify_prebuilt_artifacts(
     Args:
         artifacts_by_name: Mapping from logical artifact basename to file path.
         platforms_build_file: Path to `dev/platforms/BUILD.bazel`.
-        cross_platforms_build_file: Path to `dev/platforms/cross/BUILD.bazel`.
         scratch_dir: Writable temporary directory for staging and execution.
     """
     if not artifacts_by_name:
@@ -486,7 +478,7 @@ def verify_prebuilt_artifacts(
             f"Re-run with --repo_env={_ARTIFACTS_DIR_ENV_VAR}=/abs/path/to/release-artifacts"
         )
 
-    platforms = expected_platforms(platforms_build_file, cross_platforms_build_file)
+    platforms = expected_platforms(platforms_build_file)
     expected_files = expected_artifact_filenames(platforms)
     actual_names = set(artifacts_by_name)
     expected_names = set(expected_files)

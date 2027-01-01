@@ -166,11 +166,8 @@ def _triple_cpu_os(triple: str) -> tuple[str, str]:
 def test_matrix_matches_dev_platforms():
     """Buildkite pipeline + CROSS_BUILT_PLATFORMS cover all released platforms."""
     root = test_helpers.repo_root()
-    base_platforms = _parse_platform_names(
+    declared_platforms = _parse_platform_names(
         (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
-    )
-    cross_platforms = _parse_platform_names(
-        (root / "dev/platforms/cross/BUILD.bazel").read_text(encoding="utf-8")
     )
 
     release_files_bzl = (root / "dev/release_artifacts/release_files.bzl").read_text(
@@ -182,26 +179,29 @@ def test_matrix_matches_dev_platforms():
         re.MULTILINE | re.DOTALL,
     )
     assert match, "CROSS_BUILT_PLATFORMS not found in release_files.bzl"
-    cross_labels = re.findall(r'"(//dev/platforms(?:/cross)?:[^"]+)"', match.group(1))
+    cross_labels = re.findall(r'"(//dev/platforms:[^"]+)"', match.group(1))
     assert cross_labels, "No platform labels found in CROSS_BUILT_PLATFORMS"
 
     cross_triples: list[str] = []
     for label in cross_labels:
-        pkg, name = label.split(":", 1)
-        if pkg == "//dev/platforms":
-            assert name in base_platforms, f"Unknown base platform: {label}"
-        elif pkg == "//dev/platforms/cross":
-            assert name in cross_platforms, f"Unknown cross platform: {label}"
-        else:
-            raise AssertionError(
-                f"Unexpected package in CROSS_BUILT_PLATFORMS: {label}"
-            )
+        name = label.removeprefix("//dev/platforms:")
+        assert name in declared_platforms, f"Unknown platform: {label}"
         cross_triples.append(name)
     assert len(cross_triples) == len(set(cross_triples))
 
-    expected_by_cpu_os = {_triple_cpu_os(t): t for t in base_platforms}
-    for triple in cross_platforms:
-        expected_by_cpu_os[_triple_cpu_os(triple)] = triple
+    expected_by_cpu_os: dict[tuple[str, str], str] = {}
+    for triple in sorted(declared_platforms):
+        key = _triple_cpu_os(triple)
+        existing = expected_by_cpu_os.get(key)
+        if existing is None:
+            expected_by_cpu_os[key] = triple
+            continue
+        cpu, os_name = key
+        assert os_name == "windows" and {existing, triple} == {
+            f"{cpu}-pc-windows-gnullvm",
+            f"{cpu}-pc-windows-msvc",
+        }, f"Unexpected duplicate platform for {key}: {existing}, {triple}"
+        expected_by_cpu_os[key] = f"{cpu}-pc-windows-gnullvm"
     expected_released = set(expected_by_cpu_os.values())
 
     for steps in (
@@ -219,7 +219,7 @@ def test_matrix_matches_dev_platforms():
             if triple == "cross":
                 built_triples.extend(cross_triples)
             else:
-                assert triple in base_platforms
+                assert triple in declared_platforms
                 built_triples.append(triple)
         assert len(built_triples) == len(set(built_triples))
         assert set(built_triples) == expected_released

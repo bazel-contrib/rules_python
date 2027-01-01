@@ -19,14 +19,8 @@ def test_prebuilt_release_artifacts(tmp_path: Path) -> None:
     platforms_build_file = (
         rf.root() / "rules_python/dev/platforms/BUILD.bazel"
     ).resolve()
-    cross_platforms_build_file = (
-        rf.root() / "rules_python/dev/platforms/cross/BUILD.bazel"
-    ).resolve()
     expected_files = verify_artifacts.expected_artifact_filenames(
-        verify_artifacts.expected_platforms(
-            platforms_build_file,
-            cross_platforms_build_file,
-        )
+        verify_artifacts.expected_platforms(platforms_build_file)
     )
     artifacts_by_name: dict[str, Path] = {}
     for name in expected_files:
@@ -36,6 +30,5 @@ def test_prebuilt_release_artifacts(tmp_path: Path) -> None:
     verify_artifacts.verify_prebuilt_artifacts(
         artifacts_by_name,
         platforms_build_file,
-        cross_platforms_build_file,
         tmp_path,
     )

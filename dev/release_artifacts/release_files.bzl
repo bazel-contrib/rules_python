@@ -8,16 +8,16 @@ _RUSTC_FLAGS = "@rules_rust//rust/settings:extra_rustc_flags"
 # Platforms cross-built from Linux x86_64 with --config=release_cross.
 CROSS_BUILT_PLATFORMS = [
     # keep-sorted start
-    "//dev/platforms/cross:aarch64-apple-darwin",
-    "//dev/platforms/cross:aarch64-pc-windows-gnullvm",
-    "//dev/platforms/cross:s390x-unknown-linux-gnu",
-    "//dev/platforms/cross:x86_64-apple-darwin",
-    "//dev/platforms/cross:x86_64-pc-windows-gnullvm",
+    "//dev/platforms:aarch64-apple-darwin",
+    "//dev/platforms:aarch64-pc-windows-gnullvm",
     "//dev/platforms:aarch64-unknown-linux-musl",
     "//dev/platforms:armv7-unknown-linux-musleabihf",
     "//dev/platforms:i686-unknown-linux-musl",
     "//dev/platforms:powerpc64le-unknown-linux-musl",
     "//dev/platforms:riscv64gc-unknown-linux-musl",
+    "//dev/platforms:s390x-unknown-linux-gnu",
+    "//dev/platforms:x86_64-apple-darwin",
+    "//dev/platforms:x86_64-pc-windows-gnullvm",
     "//dev/platforms:x86_64-unknown-linux-musl",
     # keep-sorted end
 ]
@@ -33,7 +33,7 @@ def _release_transition_impl(settings, attr):
 
     # For "gnu-dynamic", hermetic-llvm links glibc dynamically against an old
     # glibc's symbols so the files run on older distros too; it can't link
-    # glibc statically. See dev/platforms/cross.
+    # glibc statically. See dev/platforms.
     if attr.target_os == "linux" and attr.target_env != "gnu-dynamic":
         # Rust links glibc dynamically, so the files would require at least
         # the build machine's glibc version. Link it statically so they run on
@@ -180,8 +180,8 @@ def release_files(name, srcs, **kwargs):
         }),
         target_env = select({
             # Only cross_built_artifacts builds for these platforms.
-            Label("//dev/platforms/cross:is_linux_llvm_glibc"): "gnu-dynamic",
-            Label("//dev/platforms/cross:is_windows_gnullvm"): "gnullvm",
+            Label("//dev/platforms:is_linux_llvm_glibc"): "gnu-dynamic",
+            Label("//dev/platforms:is_windows_gnullvm"): "gnullvm",
             Label("//dev/platforms:musl"): "musl",
             "//conditions:default": "",
         }),

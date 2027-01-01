@@ -53,8 +53,8 @@ _VERNAUX_SIZE = 16
 # LINT.IfChange(linux_max_glibc_version)
 _MAX_GLIBC_VERSION = (2, 17)
 # LINT.ThenChange(
-#   //dev/platforms/cross/BUILD.bazel:linux_max_glibc_version,
-#   //dev/platforms/cross/BUILD.bazel:linux_max_glibc_version_setting,
+#   //dev/platforms/BUILD.bazel:linux_max_glibc_version,
+#   //dev/platforms/BUILD.bazel:linux_max_glibc_version_setting,
 # )
 
 _GLIBC_VERSION_RE = re.compile(r"^GLIBC_([0-9]+(?:\.[0-9]+)*)$")
