@@ -261,8 +261,12 @@ func TestParseRestoresStateOnCancellation(t *testing.T) {
 		"if TYPE_CHECKING:\n    import foo.bar",
 	} {
 		t.Run(code, func(t *testing.T) {
-			root, err := ParseCode([]byte(code), "example.py")
-			assert.NoError(t, err)
+			tree, err := ParseCode([]byte(code), "example.py")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
 			if root == nil {
 				t.Fatal("missing syntax tree")
 			}
@@ -562,9 +566,12 @@ except ValueError, OSError, OverflowError:
 if __name__ == "__main__":
     pass
 `)
-	rootNode, err := ParseCode(code, "pep758.py")
-	assert.NoError(t, err)
-	assert.False(t, rootNode.HasError(), "expected PEP 758 except clause to parse without error")
+	tree, err := ParseCode(code, "pep758.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	assert.False(t, tree.RootNode().HasError(), "expected PEP 758 except clause to parse without error")
 
 	p := NewFileParser()
 	p.SetCodeAndFile(code, "", "pep758.py")
