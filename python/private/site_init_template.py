@@ -111,7 +111,7 @@ def _find_runfiles_root():
         return runfiles_dir
 
     num_dirs_to_runfiles_root = _SELF_RUNFILES_RELATIVE_PATH.count("/") + 1
-    runfiles_root = os.path.dirname(__file__)
+    runfiles_root = __file__
     for _ in range(num_dirs_to_runfiles_root):
         runfiles_root = os.path.dirname(runfiles_root)
     return runfiles_root

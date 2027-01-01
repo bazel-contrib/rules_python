@@ -200,6 +200,12 @@ py_test(
     deps = [":bootstrap_template_loader"],
 )
 
+py_test(
+    name = "site_init_runfiles_root_test",
+    srcs = ["site_init_runfiles_root_test.py"],
+    deps = [":bootstrap_template_loader"],
+)
+
 py_reconfig_test(
     name = "relative_formatwarning_bootstrap_script_test",
     srcs = ["relative_formatwarning_test.py"],
