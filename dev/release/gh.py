@@ -25,14 +25,7 @@ SYNC_CHANGELOG_LABEL = "type: sync-changelog"
 
 # GitHub reaction types
 # See: https://docs.github.com/en/rest/reactions/reactions?apiVersion=2022-11-28#about-reactions
-GH_REACTION_THUMBS_UP = "+1"
 GH_REACTION_THUMBS_DOWN = "-1"
-GH_REACTION_LAUGH = "laugh"
-GH_REACTION_CONFUSED = "confused"
-GH_REACTION_HEART = "heart"
-GH_REACTION_HOORAY = "hooray"
-GH_REACTION_ROCKET = "rocket"
-GH_REACTION_EYES = "eyes"
 
 
 class BackportTaskStatus(str, enum.Enum):

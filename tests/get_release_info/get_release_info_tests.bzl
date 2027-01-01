@@ -15,7 +15,7 @@
 """Tests for get_release_info."""
 
 load("@rules_testing//lib:test_suite.bzl", "test_suite")
-load("//python:versions.bzl", "get_release_info")  # buildifier: disable=bzl-visibility
+load("//python:versions.bzl", "get_release_info")
 
 _tests = []
 
