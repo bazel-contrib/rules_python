@@ -12,22 +12,23 @@ import bazel_runfiles
 import pytest
 import verify_artifacts
 
-_LINUX_ELF_SPECS: dict[str, tuple[int, int]] = {
+_LINUX_ELF_SPECS: dict[str, tuple[int, int, int]] = {
     # keep-sorted start
-    "aarch64-unknown-linux-musl": (2, 183),
-    "armv7-unknown-linux-musleabihf": (1, 40),
-    "i686-unknown-linux-musl": (1, 3),
-    "powerpc64le-unknown-linux-musl": (2, 21),
-    "riscv64gc-unknown-linux-musl": (2, 243),
-    "x86_64-unknown-linux-musl": (2, 62),
+    "aarch64-unknown-linux-musl": (2, 1, 183),
+    "armv7-unknown-linux-musleabihf": (1, 1, 40),
+    "i686-unknown-linux-musl": (1, 1, 3),
+    "powerpc64le-unknown-linux-musl": (2, 1, 21),
+    "riscv64gc-unknown-linux-musl": (2, 1, 243),
+    "s390x-unknown-linux-gnu": (2, 2, 22),
+    "x86_64-unknown-linux-musl": (2, 1, 62),
     # keep-sorted end
 }
 
 _WINDOWS_PE_SPECS: dict[str, int] = {
     # keep-sorted start
-    "aarch64-pc-windows-msvc": 0xAA64,
+    "aarch64-pc-windows-gnullvm": 0xAA64,
     "i686-pc-windows-msvc": 0x014C,
-    "x86_64-pc-windows-msvc": 0x8664,
+    "x86_64-pc-windows-gnullvm": 0x8664,
     # keep-sorted end
 }
 
@@ -39,15 +40,89 @@ _MACOS_MACHO_SPECS: dict[str, int] = {
 }
 
 
-def _make_elf(ei_class: int, e_machine: int) -> bytes:
-    """Builds a minimal static ELF executable header."""
-    e_ident = bytes([0x7F, ord("E"), ord("L"), ord("F"), ei_class, 1, 1]) + (
+def _make_elf(
+    ei_class: int,
+    ei_data: int,
+    e_machine: int,
+    *,
+    glibc_version: str | None = None,
+) -> bytes:
+    """Builds a minimal static or dynamic-glibc ELF executable."""
+    endian = "<" if ei_data == 1 else ">"
+    e_ident = bytes([0x7F, ord("E"), ord("L"), ord("F"), ei_class, ei_data, 1]) + (
         b"\x00" * 9
     )
+    if glibc_version is not None:
+        ehsize, phentsize = 64, 56
+        base_vaddr = 0x1000000
+        strtab = b"\x00libc.so.6\x00" + glibc_version.encode("ascii") + b"\x00"
+        file_name_off = 1
+        ver_name_off = 1 + len(b"libc.so.6\x00")
+        verneed = struct.pack(
+            f"{endian}HHIII", 1, 1, file_name_off, 16, 0
+        ) + struct.pack(f"{endian}IHHII", 0, 0, 2, ver_name_off, 0)
+        phnum = 3  # PT_LOAD, PT_INTERP, PT_DYNAMIC
+        strtab_off = ehsize + phnum * phentsize
+        verneed_off = strtab_off + len(strtab)
+        dyn_entries = (
+            (1, file_name_off),  # DT_NEEDED
+            (5, base_vaddr + strtab_off),  # DT_STRTAB
+            (10, len(strtab)),  # DT_STRSZ
+            (0x6FFFFFFE, base_vaddr + verneed_off),  # DT_VERNEED
+            (0x6FFFFFFF, 1),  # DT_VERNEEDNUM
+            (0, 0),  # DT_NULL
+        )
+        dyn_bytes = b"".join(struct.pack(f"{endian}QQ", t, v) for t, v in dyn_entries)
+        dyn_off = verneed_off + len(verneed)
+        total_size = dyn_off + len(dyn_bytes)
+        header = e_ident + struct.pack(
+            f"{endian}HHIQQQIHHHHHH",
+            2,
+            e_machine,
+            1,
+            0,
+            ehsize,
+            0,
+            0,
+            ehsize,
+            phentsize,
+            phnum,
+            0,
+            0,
+            0,
+        )
+        phdrs = b"".join(
+            [
+                struct.pack(
+                    f"{endian}IIQQQQQQ",
+                    1,
+                    0,
+                    0,
+                    base_vaddr,
+                    base_vaddr,
+                    total_size,
+                    total_size,
+                    0,
+                ),
+                struct.pack(f"{endian}IIQQQQQQ", 3, 0, 0, 0, 0, 0, 0, 0),
+                struct.pack(
+                    f"{endian}IIQQQQQQ",
+                    2,
+                    0,
+                    dyn_off,
+                    base_vaddr + dyn_off,
+                    base_vaddr + dyn_off,
+                    len(dyn_bytes),
+                    len(dyn_bytes),
+                    0,
+                ),
+            ]
+        )
+        return header + phdrs + strtab + verneed + dyn_bytes
     if ei_class == 1:
         ehsize, phentsize = 52, 32
         header = e_ident + struct.pack(
-            "<HHIIIIIHHHHHH",
+            f"{endian}HHIIIIIHHHHHH",
             2,
             e_machine,
             1,
@@ -62,11 +137,11 @@ def _make_elf(ei_class: int, e_machine: int) -> bytes:
             0,
             0,
         )
-        phdr = struct.pack("<IIIIIIII", 1, 0, 0, 0, ehsize, ehsize, 0, 0)
+        phdr = struct.pack(f"{endian}IIIIIIII", 1, 0, 0, 0, ehsize, ehsize, 0, 0)
     else:
         ehsize, phentsize = 64, 56
         header = e_ident + struct.pack(
-            "<HHIQQQIHHHHHH",
+            f"{endian}HHIQQQIHHHHHH",
             2,
             e_machine,
             1,
@@ -81,7 +156,7 @@ def _make_elf(ei_class: int, e_machine: int) -> bytes:
             0,
             0,
         )
-        phdr = struct.pack("<IIQQQQQQ", 1, 0, 0, 0, 0, ehsize, ehsize, 0)
+        phdr = struct.pack(f"{endian}IIQQQQQQ", 1, 0, 0, 0, 0, ehsize, ehsize, 0)
     return header + phdr
 
 
@@ -144,7 +219,9 @@ def _lc_version_min_macosx(
 
 def _valid_binary_bytes(triple: str) -> bytes:
     if triple in _LINUX_ELF_SPECS:
-        return _make_elf(*_LINUX_ELF_SPECS[triple])
+        ei_class, ei_data, e_machine = _LINUX_ELF_SPECS[triple]
+        glibc_version = "GLIBC_2.16" if triple.endswith("-linux-gnu") else None
+        return _make_elf(ei_class, ei_data, e_machine, glibc_version=glibc_version)
     if triple in _WINDOWS_PE_SPECS:
         return _make_pe(_WINDOWS_PE_SPECS[triple])
     if triple in _MACOS_MACHO_SPECS:
@@ -154,11 +231,23 @@ def _valid_binary_bytes(triple: str) -> bytes:
     raise AssertionError(f"Unhandled triple in test helper: {triple}")
 
 
+def _platform_build_files() -> tuple[Path, Path]:
+    rf = bazel_runfiles.CreateOrRaise()
+    return (
+        (rf.root() / "rules_python/dev/platforms/BUILD.bazel").resolve(),
+        (rf.root() / "rules_python/dev/platforms/cross/BUILD.bazel").resolve(),
+    )
+
+
 def _write_all_platform_artifacts(
     tmp_path: Path,
     platforms_build_file: Path,
+    cross_platforms_build_file: Path,
 ) -> dict[str, Path]:
-    platforms = verify_artifacts.expected_platforms(platforms_build_file)
+    platforms = verify_artifacts.expected_platforms(
+        platforms_build_file,
+        cross_platforms_build_file,
+    )
     expected_files = verify_artifacts.expected_artifact_filenames(platforms)
     artifacts_dir = tmp_path / "artifacts"
     artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -173,8 +262,10 @@ def _write_all_platform_artifacts(
 @pytest.mark.parametrize(
     ("triple", "machine"),
     [
+        ("aarch64-pc-windows-gnullvm", 0xAA64),
         ("aarch64-pc-windows-msvc", 0xAA64),
         ("i686-pc-windows-msvc", 0x014C),
+        ("x86_64-pc-windows-gnullvm", 0x8664),
         ("x86_64-pc-windows-msvc", 0x8664),
     ],
 )
@@ -334,22 +425,57 @@ def test_host_binary_success_and_failure(tmp_path: Path) -> None:
     assert "boom" in err
 
 
-def test_host_triple_unsupported_platform() -> None:
+def test_host_triple_mapping_and_unsupported_platform() -> None:
     with mock.patch.object(platform, "system", return_value="Linux"):
         with mock.patch.object(platform, "machine", return_value="s390x"):
+            assert verify_artifacts.host_triple() == "s390x-unknown-linux-gnu"
+
+    with mock.patch.object(platform, "system", return_value="Windows"):
+        with mock.patch.object(platform, "machine", return_value="AMD64"):
+            assert verify_artifacts.host_triple() == "x86_64-pc-windows-gnullvm"
+
+    with mock.patch.object(platform, "system", return_value="Linux"):
+        with mock.patch.object(platform, "machine", return_value="mips64"):
             with pytest.raises(
                 verify_artifacts.ArtifactVerificationError,
-                match="Unsupported host platform for smoke execution: linux/s390x",
+                match="Unsupported host platform for smoke execution: linux/mips64",
             ):
                 verify_artifacts.host_triple()
 
 
+def test_main_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    macho = tmp_path / "shrubbery-aarch64-apple-darwin"
+    macho.write_bytes(_valid_binary_bytes("aarch64-apple-darwin"))
+    assert verify_artifacts.main(["--", "aarch64-apple-darwin", str(macho)]) == 0
+    assert capsys.readouterr().out == ""
+
+    pe = tmp_path / "shrubbery-x86_64-pc-windows-gnullvm.exe"
+    pe.write_bytes(_valid_binary_bytes("x86_64-pc-windows-gnullvm"))
+    assert verify_artifacts.main(["--", "x86_64-pc-windows-gnullvm", str(pe)]) == 0
+    assert capsys.readouterr().out == ""
+
+    bad = tmp_path / "bad"
+    bad.write_bytes(b"corrupt")
+    assert verify_artifacts.main(["--", "aarch64-apple-darwin", str(bad)]) == 1
+    assert "::error::" in capsys.readouterr().out
+
+    missing = tmp_path / "missing"
+    assert verify_artifacts.main(["--", "aarch64-apple-darwin", str(missing)]) == 1
+    assert "cannot read binary" in capsys.readouterr().out
+
+
 def test_prebuilt_artifacts_end_to_end(tmp_path: Path) -> None:
-    rf = bazel_runfiles.CreateOrRaise()
-    platforms_build_file = (
-        rf.root() / "rules_python/dev/platforms/BUILD.bazel"
-    ).resolve()
-    artifacts = _write_all_platform_artifacts(tmp_path, platforms_build_file)
+    platforms_build_file, cross_platforms_build_file = _platform_build_files()
+    artifacts = _write_all_platform_artifacts(
+        tmp_path,
+        platforms_build_file,
+        cross_platforms_build_file,
+    )
+    assert "shrubbery-s390x-unknown-linux-gnu" in artifacts
+    assert "shrubbery-x86_64-pc-windows-gnullvm.exe" in artifacts
+    assert "shrubbery-aarch64-pc-windows-gnullvm.exe" in artifacts
+    assert "shrubbery-i686-pc-windows-msvc.exe" in artifacts
+    assert "shrubbery-x86_64-pc-windows-msvc.exe" not in artifacts
 
     with mock.patch.object(
         verify_artifacts,
@@ -359,6 +485,7 @@ def test_prebuilt_artifacts_end_to_end(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             artifacts,
             platforms_build_file,
+            cross_platforms_build_file,
             tmp_path / "scratch",
         )
 
@@ -373,11 +500,11 @@ def test_prebuilt_artifacts_end_to_end(tmp_path: Path) -> None:
 
 
 def test_prebuilt_artifacts_symlinked_targets_preserve_names(tmp_path: Path) -> None:
-    rf = bazel_runfiles.CreateOrRaise()
-    platforms_build_file = (
-        rf.root() / "rules_python/dev/platforms/BUILD.bazel"
-    ).resolve()
-    platforms = verify_artifacts.expected_platforms(platforms_build_file)
+    platforms_build_file, cross_platforms_build_file = _platform_build_files()
+    platforms = verify_artifacts.expected_platforms(
+        platforms_build_file,
+        cross_platforms_build_file,
+    )
     expected_files = verify_artifacts.expected_artifact_filenames(platforms)
 
     blobs_dir = tmp_path / "blobs"
@@ -396,6 +523,7 @@ def test_prebuilt_artifacts_symlinked_targets_preserve_names(tmp_path: Path) -> 
         verify_artifacts.verify_prebuilt_artifacts(
             artifacts_by_name,
             platforms_build_file,
+            cross_platforms_build_file,
             tmp_path / "scratch",
         )
 
@@ -410,10 +538,7 @@ def test_prebuilt_artifacts_symlinked_targets_preserve_names(tmp_path: Path) -> 
 
 
 def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
-    rf = bazel_runfiles.CreateOrRaise()
-    platforms_build_file = (
-        rf.root() / "rules_python/dev/platforms/BUILD.bazel"
-    ).resolve()
+    platforms_build_file, cross_platforms_build_file = _platform_build_files()
 
     with pytest.raises(
         verify_artifacts.ArtifactVerificationError,
@@ -422,10 +547,15 @@ def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             {},
             platforms_build_file,
+            cross_platforms_build_file,
             tmp_path / "empty",
         )
 
-    artifacts = _write_all_platform_artifacts(tmp_path, platforms_build_file)
+    artifacts = _write_all_platform_artifacts(
+        tmp_path,
+        platforms_build_file,
+        cross_platforms_build_file,
+    )
     missing_one = dict(artifacts)
     missing_one.pop("shrubbery-aarch64-apple-darwin")
     with pytest.raises(
@@ -435,6 +565,7 @@ def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             missing_one,
             platforms_build_file,
+            cross_platforms_build_file,
             tmp_path / "missing",
         )
 
@@ -449,18 +580,22 @@ def test_prebuilt_artifacts_error_cases(tmp_path: Path) -> None:
         verify_artifacts.verify_prebuilt_artifacts(
             extra_one,
             platforms_build_file,
+            cross_platforms_build_file,
             tmp_path / "extra",
         )
 
     # Corrupt multiple binaries and confirm all failures are reported sorted.
     artifacts["shrubbery-aarch64-apple-darwin"].write_bytes(b"corrupt")
-    artifacts["shrubbery-x86_64-pc-windows-msvc.exe"].write_bytes(b"corrupt")
+    artifacts["shrubbery-s390x-unknown-linux-gnu"].write_bytes(b"corrupt")
+    artifacts["shrubbery-x86_64-pc-windows-gnullvm.exe"].write_bytes(b"corrupt")
     with pytest.raises(verify_artifacts.ArtifactVerificationError) as exc_info:
         verify_artifacts.verify_prebuilt_artifacts(
             artifacts,
             platforms_build_file,
+            cross_platforms_build_file,
             tmp_path / "corrupt",
         )
     msg = str(exc_info.value)
     assert "shrubbery-aarch64-apple-darwin" in msg
-    assert "shrubbery-x86_64-pc-windows-msvc.exe" in msg
+    assert "shrubbery-s390x-unknown-linux-gnu" in msg
+    assert "shrubbery-x86_64-pc-windows-gnullvm.exe" in msg

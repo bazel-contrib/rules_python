@@ -1,9 +1,9 @@
-# Target platforms to cross-build the macOS and Windows release artifacts from
-# Linux x86_64 with the hermetic LLVM toolchain in MODULE.bazel; see
-# //dev/release_artifacts:cross_built_artifacts and --config=release_cross in
-# .bazelrc. They're named after their Rust target triples, like dev/platforms.
-# The Linux musl artifacts use the dev/platforms ones, since they link with
-# rust-lld.
+# Target platforms to cross-build the Linux s390x glibc, macOS, and Windows
+# release artifacts from Linux x86_64 with the hermetic LLVM toolchain in
+# MODULE.bazel; see //dev/release_artifacts:cross_built_artifacts and
+# --config=release_cross in .bazelrc. They're named after their Rust target
+# triples, like dev/platforms. The Linux musl artifacts use the dev/platforms
+# ones, since they link with rust-lld.
 #
 # The Windows ones target gnullvm, Rust's MinGW ABI with LLVM's tools, instead
 # of MSVC; see rust_release_cross in MODULE.bazel. They use msvcrt.dll as the C
@@ -14,6 +14,12 @@
 # WORKSPACE builds don't have.
 
 package(default_visibility = ["//:__subpackages__"])
+
+# For Buildkite and artifact-verification tests checking released platforms.
+filegroup(
+    name = "build_file",
+    srcs = ["BUILD.bazel"],
+)
 
 platform(
     name = "aarch64-apple-darwin",
@@ -35,11 +41,13 @@ platform(
 # dynamically. hermetic-llvm links against glibc 2.17's symbols, so the file
 # runs on any distro with glibc 2.17 or newer, like python-build-standalone's
 # s390x builds. hermetic-llvm doesn't support linking glibc statically.
+# LINT.IfChange(linux_max_glibc_version)
 platform(
     name = "s390x-unknown-linux-gnu",
     parents = ["@llvm//platforms:linux_s390x_gnu.2.17"],
     tags = ["manual"],
 )
+# LINT.ThenChange(//dev/release_artifacts/verify_elf.py:linux_max_glibc_version)
 
 platform(
     name = "x86_64-apple-darwin",
@@ -58,6 +66,7 @@ platform(
 )
 
 # For release_files to link glibc dynamically; see s390x-unknown-linux-gnu.
+# LINT.IfChange(linux_max_glibc_version_setting)
 config_setting(
     name = "is_linux_llvm_glibc",
     constraint_values = [
@@ -65,6 +74,7 @@ config_setting(
         "@llvm//constraints/libc:gnu.2.17",
     ],
 )
+# LINT.ThenChange(//dev/release_artifacts/verify_elf.py:linux_max_glibc_version)
 
 # For release_files to name the files after the gnullvm triples.
 config_setting(

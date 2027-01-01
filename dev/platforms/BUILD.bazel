@@ -11,9 +11,9 @@
 # macOS arm64 hosts for x86_64-apple-darwin, with the Rust toolchains in
 # MODULE.bazel and rules_rust's defaults.
 # //dev/release_artifacts:cross_compiled_artifacts cross-compiles them all, so
-# that CI builds of //... cover them. The released files are cross-built from
-# Linux instead; see //dev/release_artifacts:cross_built_artifacts and
-# dev/buildkite/pipeline.py.
+# that CI builds of //... cover them. For releases, every target except
+# i686-pc-windows-msvc is cross-built from Linux instead; see
+# //dev/release_artifacts:cross_built_artifacts and dev/buildkite/pipeline.py.
 
 package(default_visibility = ["//:__subpackages__"])
 

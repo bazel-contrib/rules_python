@@ -31,14 +31,23 @@ class ArtifactEntry(TypedDict):
     urls: list[str]
 
 
+# LINT.IfChange(release_artifact_cpus)
 _CPU_TO_CONSTRAINT = {
+    # keep-sorted start
     "aarch64": "@platforms//cpu:aarch64",
     "armv7": "@platforms//cpu:armv7",
     "i686": "@platforms//cpu:x86_32",
     "powerpc64le": "@platforms//cpu:ppc64le",
     "riscv64gc": "@platforms//cpu:riscv64",
+    "s390x": "@platforms//cpu:s390x",
     "x86_64": "@platforms//cpu:x86_64",
+    # keep-sorted end
 }
+# LINT.ThenChange(
+#   //dev/release_artifacts/release_files.bzl:release_artifact_cpus,
+#   //dev/release_artifacts/verify.sh:release_artifact_cpus,
+#   //dev/release_artifacts/verify_elf.py:release_artifact_cpus,
+# )
 
 _FILENAME_RE = re.compile(r"^(.+)-((?:" + "|".join(_CPU_TO_CONSTRAINT) + r")-.+)$")
 

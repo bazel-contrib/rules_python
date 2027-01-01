@@ -5,6 +5,23 @@ load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-
 _FEATURES = "//command_line_option:features"
 _RUSTC_FLAGS = "@rules_rust//rust/settings:extra_rustc_flags"
 
+# Platforms cross-built from Linux x86_64 with --config=release_cross.
+CROSS_BUILT_PLATFORMS = [
+    # keep-sorted start
+    "//dev/platforms/cross:aarch64-apple-darwin",
+    "//dev/platforms/cross:aarch64-pc-windows-gnullvm",
+    "//dev/platforms/cross:s390x-unknown-linux-gnu",
+    "//dev/platforms/cross:x86_64-apple-darwin",
+    "//dev/platforms/cross:x86_64-pc-windows-gnullvm",
+    "//dev/platforms:aarch64-unknown-linux-musl",
+    "//dev/platforms:armv7-unknown-linux-musleabihf",
+    "//dev/platforms:i686-unknown-linux-musl",
+    "//dev/platforms:powerpc64le-unknown-linux-musl",
+    "//dev/platforms:riscv64gc-unknown-linux-musl",
+    "//dev/platforms:x86_64-unknown-linux-musl",
+    # keep-sorted end
+]
+
 _ReleaseFilesInfo = provider(
     doc = "Files built by _release_files, excluding the .txt manifest.",
     fields = ["files"],
@@ -14,16 +31,16 @@ def _release_transition_impl(settings, attr):
     features = []
     rustc_flags = ["-Cstrip=symbols"]
 
-    # For "gnu", hermetic-llvm links glibc dynamically, against an old glibc's
-    # symbols, so the files run on older distros too; it can't link glibc
-    # statically. See dev/platforms/cross.
-    if attr.target_os == "linux" and attr.target_libc != "gnu":
+    # For "gnu-dynamic", hermetic-llvm links glibc dynamically against an old
+    # glibc's symbols so the files run on older distros too; it can't link
+    # glibc statically. See dev/platforms/cross.
+    if attr.target_os == "linux" and attr.target_env != "gnu-dynamic":
         # Rust links glibc dynamically, so the files would require at least
         # the build machine's glibc version. Link it statically so they run on
         # older distros too. Rust links musl statically for most CPUs, but not
         # all, e.g. riscv64.
         rustc_flags.append("-Ctarget-feature=+crt-static")
-        if attr.target_libc != "musl":
+        if attr.target_env != "musl":
             # The gold linker can't link static glibc, so use bfd.
             rustc_flags.append("-Clink-arg=-fuse-ld=bfd")
     elif attr.target_os == "windows":
@@ -38,7 +55,6 @@ def _release_transition_impl(settings, attr):
         # LINT.IfChange(macos_minimum_os)
         "//command_line_option:macos_minimum_os": "11.0",
         # LINT.ThenChange(
-        #   //dev/release_artifacts/verify.sh:macos_minimum_os,
         #   //dev/release_artifacts/verify_artifacts.py:macos_minimum_os,
         # )
         _FEATURES: settings[_FEATURES] + features,
@@ -62,13 +78,13 @@ def _triple(ctx):
     if os == "macos":
         return "{}-apple-darwin".format(cpu)
     if os == "windows":
-        if ctx.attr.target_libc == "gnullvm":
+        if ctx.attr.target_env == "gnullvm":
             return "{}-pc-windows-gnullvm".format(cpu)
         return "{}-pc-windows-msvc".format(cpu)
     if os == "linux":
         if cpu == "armv7":
             return "{}-unknown-linux-musleabihf".format(cpu)
-        if ctx.attr.target_libc == "musl":
+        if ctx.attr.target_env == "musl":
             return "{}-unknown-linux-musl".format(cpu)
         return "{}-unknown-linux-gnu".format(cpu)
     fail("Unsupported target_os: {}".format(os))
@@ -115,8 +131,8 @@ _release_files = rule(
             doc = "The CPU that the files are built for. Set by the macro.",
             mandatory = True,
         ),
-        "target_libc": attr.string(
-            doc = "The libc that the files are built for. Set by the macro.",
+        "target_env": attr.string(
+            doc = "The libc/ABI environment that the files are built for. Set by the macro.",
         ),
         "target_os": attr.string(
             doc = "The OS that the files are built for. Set by the macro.",
@@ -148,6 +164,7 @@ def release_files(name, srcs, **kwargs):
         name = name,
         srcs = srcs,
         target_cpu = select({
+            # LINT.IfChange(release_artifact_cpus)
             Label("@platforms//cpu:aarch64"): "aarch64",
             Label("@platforms//cpu:armv7"): "armv7",
             Label("@platforms//cpu:ppc64le"): "powerpc64le",
@@ -155,12 +172,17 @@ def release_files(name, srcs, **kwargs):
             Label("@platforms//cpu:s390x"): "s390x",
             Label("@platforms//cpu:x86_32"): "i686",
             Label("@platforms//cpu:x86_64"): "x86_64",
+            # LINT.ThenChange(
+            #   //dev/release_artifacts/generate_artifacts_manifest.py:release_artifact_cpus,
+            #   //dev/release_artifacts/verify.sh:release_artifact_cpus,
+            #   //dev/release_artifacts/verify_elf.py:release_artifact_cpus,
+            # )
         }),
-        target_libc = select({
+        target_env = select({
             # Only cross_built_artifacts builds for these platforms.
-            "//dev/platforms/cross:is_linux_llvm_glibc": "gnu",
-            "//dev/platforms/cross:is_windows_gnullvm": "gnullvm",
-            "//dev/platforms:musl": "musl",
+            Label("//dev/platforms/cross:is_linux_llvm_glibc"): "gnu-dynamic",
+            Label("//dev/platforms/cross:is_windows_gnullvm"): "gnullvm",
+            Label("//dev/platforms:musl"): "musl",
             "//conditions:default": "",
         }),
         target_os = select({

@@ -41,9 +41,12 @@ def make_fake_repo(tmp_path: Path) -> tuple[Path, str]:
         "dev/buildkite/verify_release_artifacts.sh",
         "dev/download_bazel.py",
         "dev/platforms/BUILD.bazel",
+        "dev/platforms/cross/BUILD.bazel",
         "dev/release_artifacts/build.sh",
         "dev/release_artifacts/generate_artifacts_manifest.py",
+        "dev/release_artifacts/release_files.bzl",
         "dev/release_artifacts/verify.sh",
+        "dev/release_artifacts/verify_artifacts.py",
         "dev/release_artifacts/verify_elf.py",
         "dev/verified_download.py",
     ]

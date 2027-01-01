@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# Builds //dev/release_artifacts:artifacts_for_release for the platform with
-# the Rust target triple TRIPLE; see dev/platforms. The target applies the
-# release settings for the platform's OS and libc; see release_files.bzl.
-# Built files are staged in release-artifacts/ (relative to the workspace
-# root); in GitHub Actions, that workspace-relative glob is also written to
-# GITHUB_OUTPUT as the step's `files` output.
+# Builds release artifacts for TRIPLE:
+# - "cross": cross-builds //dev/release_artifacts:cross_built_artifacts from
+#   Linux x86_64 with --config=release_cross (Linux musl, s390x glibc, macOS,
+#   and 64-bit Windows gnullvm).
+# - "linux": cross-compiles //dev/release_artifacts:cross_compiled_artifacts
+#   (all Linux musl targets in dev/platforms).
+# - Any platform name in dev/platforms: builds
+#   //dev/release_artifacts:artifacts_for_release for that platform.
+#
+# The target applies the release settings for the platform's OS and libc; see
+# release_files.bzl. Built files are staged in release-artifacts/ (relative to
+# the workspace root); in GitHub Actions, that workspace-relative glob is also
+# written to GITHUB_OUTPUT as the step's `files` output.
 #
 # When EMBED_LABEL is non-empty (release builds), --stamp and --embed_label are
 # passed to Bazel; when empty (PR builds), stamping is omitted to preserve
@@ -53,17 +60,27 @@ triple="$2"
 # The paths below are relative to the workspace root.
 cd "$(dirname "$0")/../.."
 
-if ! grep -qF "name = \"$triple\"," dev/platforms/BUILD.bazel; then
+if [[ "$triple" == "cross" ]]; then
+  build_args=(
+    --config=release_cross
+    //dev/release_artifacts:cross_built_artifacts
+  )
+  manifest="bazel-bin/dev/release_artifacts/cross_built_artifacts.txt"
+elif [[ "$triple" == "linux" ]]; then
+  build_args=(//dev/release_artifacts:cross_compiled_artifacts)
+  manifest="bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt"
+elif ! grep -qF "name = \"$triple\"," dev/platforms/BUILD.bazel; then
   # Fail for a triple without a platform: it's the caller's mistake, unlike a
   # failed build, which only warns.
   echo "::error::dev/platforms has no $triple platform"
   exit 1
+else
+  build_args=(
+    --platforms="//dev/platforms:$triple"
+    //dev/release_artifacts:artifacts_for_release
+  )
+  manifest="bazel-bin/dev/release_artifacts/artifacts_for_release.txt"
 fi
-build_args=(
-  --platforms="//dev/platforms:$triple"
-  //dev/release_artifacts:artifacts_for_release
-)
-manifest="bazel-bin/dev/release_artifacts/artifacts_for_release.txt"
 
 # Keep Git Bash on Windows from rewriting `//foo` labels into paths.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*"

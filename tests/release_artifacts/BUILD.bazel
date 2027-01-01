@@ -7,6 +7,7 @@ pytest_test(
     srcs = ["verify_artifacts_test.py"],
     data = [
         "//dev/platforms:build_file",
+        "//dev/platforms/cross:build_file",
     ],
     deps = [
         "//dev/release_artifacts:verify_artifacts",
@@ -21,6 +22,7 @@ pytest_test(
     srcs = ["verify_prebuilt_artifacts_test.py"],
     data = [
         "//dev/platforms:build_file",
+        "//dev/platforms/cross:build_file",
     ] + (
         ["@prebuilt_release_artifacts//:files"] if BZLMOD_ENABLED else []
     ),

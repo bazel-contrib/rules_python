@@ -28,7 +28,6 @@ VERIFY_ARTIFACTS_STEP_KEY = "verify-artifacts"
 
 _LINUX_BUILD_QUEUE = "linux-medium"
 _LINUX_VERIFY_QUEUE = "linux-small"
-_MACOS_QUEUE = "macos-medium"
 _WINDOWS_QUEUE = "windows-medium"
 _WINDOWS_BASH = r'"%ProgramFiles%\Git\bin\bash.exe"'
 # Allow only safe git ref/tag characters (no whitespace, control chars, or
@@ -50,43 +49,19 @@ _BUILD_TIMEOUT_MINUTES = 30
 #   //dev/buildkite/setup_python.py:buildkite_setup_timeout_budget,
 # )
 
-# Hosted bazel-contrib queues provide Apple Silicon (macos-medium) and x86-64
-# Windows (windows-medium), so x86_64-apple-darwin, i686-pc-windows-msvc, and
-# aarch64-pc-windows-msvc cross-compile on those queues.
+# Linux x86-64 cross-builds all release targets via --config=release_cross
+# (Linux musl, s390x glibc, macOS, and 64-bit Windows gnullvm); hermetic-llvm
+# has no 32-bit Windows target, so i686-pc-windows-msvc builds on Windows.
 _ARTIFACT_BUILDS: tuple[_ArtifactBuild, ...] = (
     # keep-sorted start block=yes
     {
-        "triple": "aarch64-apple-darwin",
-        "queue": _MACOS_QUEUE,
-        "emoji": ":darwin:",
-        "windows": False,
-    },
-    {
-        "triple": "aarch64-pc-windows-msvc",
-        "queue": _WINDOWS_QUEUE,
-        "emoji": ":windows:",
-        "windows": True,
-    },
-    {
-        "triple": "i686-pc-windows-msvc",
-        "queue": _WINDOWS_QUEUE,
-        "emoji": ":windows:",
-        "windows": True,
-    },
-    {
-        "triple": "linux",
+        "triple": "cross",
         "queue": _LINUX_BUILD_QUEUE,
         "emoji": ":linux:",
         "windows": False,
     },
     {
-        "triple": "x86_64-apple-darwin",
-        "queue": _MACOS_QUEUE,
-        "emoji": ":darwin:",
-        "windows": False,
-    },
-    {
-        "triple": "x86_64-pc-windows-msvc",
+        "triple": "i686-pc-windows-msvc",
         "queue": _WINDOWS_QUEUE,
         "emoji": ":windows:",
         "windows": True,
@@ -157,8 +132,8 @@ def pipeline(*, embed_label: str = "") -> dict[str, list[_Step]]:
 class _ArtifactBuild(TypedDict):
     """Buildkite build-step configuration for a single release triple."""
 
-    # Target triple passed to build.sh and verify.sh (`linux` cross-compiles
-    # all Linux musl targets in dev/platforms).
+    # Target triple passed to build.sh and verify.sh (`cross` cross-builds
+    # //dev/release_artifacts:cross_built_artifacts with --config=release_cross).
     triple: str
     # Hosted Buildkite agent queue on bazel-contrib.
     queue: str

@@ -25,12 +25,8 @@ pytest_plugins = ["test_helpers"]
 
 def test_executable_emits_json():
     expected_build_keys = [
-        "build-aarch64-apple-darwin",
-        "build-aarch64-pc-windows-msvc",
+        "build-cross",
         "build-i686-pc-windows-msvc",
-        "build-linux",
-        "build-x86_64-apple-darwin",
-        "build-x86_64-pc-windows-msvc",
     ]
 
     result = subprocess.run(
@@ -46,26 +42,15 @@ def test_executable_emits_json():
     ]
 
     by_key = {step["key"]: step for step in steps}
-    assert by_key["build-linux"]["agents"] == {"queue": "linux-medium"}
-    assert by_key["build-aarch64-apple-darwin"]["agents"] == {"queue": "macos-medium"}
-    assert by_key["build-x86_64-apple-darwin"]["agents"] == {"queue": "macos-medium"}
-    for win_triple in (
-        "aarch64-pc-windows-msvc",
-        "i686-pc-windows-msvc",
-        "x86_64-pc-windows-msvc",
-    ):
-        win_step = by_key[f"build-{win_triple}"]
-        assert win_step["agents"] == {"queue": "windows-medium"}
-        assert win_step["command"] == (
-            r'"%ProgramFiles%\Git\bin\bash.exe"'
-            f" dev/buildkite/build_release_artifact.sh {win_triple}"
-        )
-
-    assert by_key["build-linux"]["command"] == (
-        "dev/buildkite/build_release_artifact.sh linux"
+    assert by_key["build-cross"]["agents"] == {"queue": "linux-medium"}
+    assert by_key["build-cross"]["command"] == (
+        "dev/buildkite/build_release_artifact.sh cross"
     )
-    assert by_key["build-aarch64-apple-darwin"]["command"] == (
-        "dev/buildkite/build_release_artifact.sh aarch64-apple-darwin"
+    win_step = by_key["build-i686-pc-windows-msvc"]
+    assert win_step["agents"] == {"queue": "windows-medium"}
+    assert win_step["command"] == (
+        r'"%ProgramFiles%\Git\bin\bash.exe"'
+        " dev/buildkite/build_release_artifact.sh i686-pc-windows-msvc"
     )
     verify_step = by_key["verify-artifacts"]
     assert verify_step["agents"] == {"queue": "linux-small"}
@@ -92,13 +77,13 @@ def test_release_embed_label_from_env():
     )
     steps = json.loads(env_res.stdout)["steps"]
     by_key = {step["key"]: step for step in steps}
-    assert by_key["build-linux"]["command"] == (
-        "dev/buildkite/build_release_artifact.sh --embed-label=2.6.0-rc0 -- linux"
+    assert by_key["build-cross"]["command"] == (
+        "dev/buildkite/build_release_artifact.sh --embed-label=2.6.0-rc0 -- cross"
     )
-    assert by_key["build-x86_64-pc-windows-msvc"]["command"] == (
+    assert by_key["build-i686-pc-windows-msvc"]["command"] == (
         r'"%ProgramFiles%\Git\bin\bash.exe"'
         " dev/buildkite/build_release_artifact.sh --embed-label=2.6.0-rc0"
-        " -- x86_64-pc-windows-msvc"
+        " -- i686-pc-windows-msvc"
     )
     assert by_key["verify-artifacts"]["command"] == (
         "dev/buildkite/verify_release_artifacts.sh"
@@ -157,17 +142,67 @@ def test_scripts_are_safe_for_presubmit():
             assert token not in text, f"{name} must not reference {token!r}"
 
 
-def test_matrix_matches_dev_platforms():
-    """Buildkite PR and release pipeline build triples match dev/platforms."""
-    root = test_helpers.repo_root()
-    build_file = (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
-    platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', build_file, re.MULTILINE)
-    calls = re.findall(r"^platform\(", build_file, re.MULTILINE)
-    assert platforms, "No platforms found in dev/platforms/BUILD.bazel"
+def _parse_platform_names(build_file_text: str) -> set[str]:
+    platforms = re.findall(
+        r'^platform\(\s*name = "([^"]+)",', build_file_text, re.MULTILINE
+    )
+    calls = re.findall(r"^platform\(", build_file_text, re.MULTILINE)
+    assert platforms, "No platforms found in BUILD.bazel"
     assert len(platforms) == len(calls), "Couldn't parse every platform's name"
-    expected_from_platforms = {
-        "linux" if "-linux-" in platform else platform for platform in platforms
-    }
+    return set(platforms)
+
+
+def _triple_cpu_os(triple: str) -> tuple[str, str]:
+    cpu = triple.split("-", 1)[0]
+    if triple.endswith("-apple-darwin"):
+        return (cpu, "macos")
+    if "-pc-windows-" in triple:
+        return (cpu, "windows")
+    if "-linux-" in triple:
+        return (cpu, "linux")
+    raise AssertionError(f"Unsupported platform triple: {triple}")
+
+
+def test_matrix_matches_dev_platforms():
+    """Buildkite pipeline + CROSS_BUILT_PLATFORMS cover all released platforms."""
+    root = test_helpers.repo_root()
+    base_platforms = _parse_platform_names(
+        (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
+    )
+    cross_platforms = _parse_platform_names(
+        (root / "dev/platforms/cross/BUILD.bazel").read_text(encoding="utf-8")
+    )
+
+    release_files_bzl = (root / "dev/release_artifacts/release_files.bzl").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(
+        r"^CROSS_BUILT_PLATFORMS\s*=\s*\[(.*?)\]",
+        release_files_bzl,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert match, "CROSS_BUILT_PLATFORMS not found in release_files.bzl"
+    cross_labels = re.findall(r'"(//dev/platforms(?:/cross)?:[^"]+)"', match.group(1))
+    assert cross_labels, "No platform labels found in CROSS_BUILT_PLATFORMS"
+
+    cross_triples: list[str] = []
+    for label in cross_labels:
+        pkg, name = label.split(":", 1)
+        if pkg == "//dev/platforms":
+            assert name in base_platforms, f"Unknown base platform: {label}"
+        elif pkg == "//dev/platforms/cross":
+            assert name in cross_platforms, f"Unknown cross platform: {label}"
+        else:
+            raise AssertionError(
+                f"Unexpected package in CROSS_BUILT_PLATFORMS: {label}"
+            )
+        cross_triples.append(name)
+    assert len(cross_triples) == len(set(cross_triples))
+
+    expected_by_cpu_os = {_triple_cpu_os(t): t for t in base_platforms}
+    for triple in cross_platforms:
+        expected_by_cpu_os[_triple_cpu_os(triple)] = triple
+    expected_released = set(expected_by_cpu_os.values())
 
     for steps in (
         pipeline.pipeline()["steps"],
@@ -178,8 +213,16 @@ def test_matrix_matches_dev_platforms():
             for step in steps
             if step["key"].startswith("build-")
         ]
-        assert set(bk_triples) == expected_from_platforms
         assert len(bk_triples) == len(set(bk_triples))
+        built_triples: list[str] = []
+        for triple in bk_triples:
+            if triple == "cross":
+                built_triples.extend(cross_triples)
+            else:
+                assert triple in base_platforms
+                built_triples.append(triple)
+        assert len(built_triples) == len(set(built_triples))
+        assert set(built_triples) == expected_released
 
 
 def test_setup_bazel_delegates_to_download_bazel_when_missing(
@@ -278,6 +321,9 @@ mkdir -p bazel-bin/dev/release_artifacts
 printf 'binary-payload' > bazel-bin/dev/release_artifacts/shrubbery-x86_64-unknown-linux-musl
 printf 'bazel-bin/dev/release_artifacts/shrubbery-x86_64-unknown-linux-musl\\n' \
   > bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt
+printf 'cross-payload' > bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu
+printf 'bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu\\n' \
+  > bazel-bin/dev/release_artifacts/cross_built_artifacts.txt
 """,
     )
 
@@ -357,6 +403,21 @@ printf 'bazel-bin/dev/release_artifacts/shrubbery-x86_64-unknown-linux-musl\\n' 
     assert "--stamp" in release_bazel_args
     assert "--embed_label=2.5.0" in release_bazel_args
     assert gh_output.read_text(encoding="utf-8") == "files=release-artifacts/*\n"
+
+    # "cross" mode uses --config=release_cross and stages cross_built_artifacts.
+    bazel_log.unlink()
+    subprocess.run(
+        ["dev/release_artifacts/build.sh", "--fail-on-error", "--", "", "cross"],
+        cwd=repo,
+        env=test_helpers.base_env(fake_bin, tmp_path),
+        check=True,
+    )
+    cross_bazel_args = bazel_log.read_text(encoding="utf-8")
+    assert "--config=release_cross" in cross_bazel_args
+    assert "//dev/release_artifacts:cross_built_artifacts" in cross_bazel_args
+    assert (
+        repo / "release-artifacts/shrubbery-s390x-unknown-linux-gnu"
+    ).read_text() == "cross-payload"
 
 
 def test_build_sh_validates_arg_count_and_sanitizes_unknown_option(fake_repo, tmp_path):

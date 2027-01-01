@@ -6,7 +6,12 @@ load(
     ":cc_toolchain_available_config_setting.bzl",
     "cc_toolchain_available_config_setting",
 )
-load(":release_files.bzl", "cross_compiled_files", "release_files")
+load(
+    ":release_files.bzl",
+    "CROSS_BUILT_PLATFORMS",
+    "cross_compiled_files",
+    "release_files",
+)
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -61,26 +66,14 @@ cross_compiled_files(
 # artifacts_for_release for every platform in dev/platforms except
 # i686-pc-windows-msvc, cross-built from Linux x86_64 in one build, with gnullvm
 # instead of MSVC for Windows, and also for s390x glibc; see
-# dev/platforms/cross. Needs
-# --config=release_cross. The release artifacts job of dev/buildkite/pipeline.py
-# builds it with cross_build.sh. hermetic-llvm has no 32-bit Windows target, so
-# the release workflow still builds i686-pc-windows-msvc on Windows.
+# dev/platforms/cross. Needs --config=release_cross. The `cross` job of
+# dev/buildkite/pipeline.py builds it via dev/release_artifacts/build.sh.
+# hermetic-llvm has no 32-bit Windows target, so the release workflow still
+# builds i686-pc-windows-msvc on Windows.
 cross_compiled_files(
     name = "cross_built_artifacts",
     src = ":artifacts_for_release",
-    platforms = [
-        "//dev/platforms:aarch64-unknown-linux-musl",
-        "//dev/platforms:armv7-unknown-linux-musleabihf",
-        "//dev/platforms:i686-unknown-linux-musl",
-        "//dev/platforms:powerpc64le-unknown-linux-musl",
-        "//dev/platforms:riscv64gc-unknown-linux-musl",
-        "//dev/platforms:x86_64-unknown-linux-musl",
-        "//dev/platforms/cross:aarch64-apple-darwin",
-        "//dev/platforms/cross:aarch64-pc-windows-gnullvm",
-        "//dev/platforms/cross:s390x-unknown-linux-gnu",
-        "//dev/platforms/cross:x86_64-apple-darwin",
-        "//dev/platforms/cross:x86_64-pc-windows-gnullvm",
-    ],
+    platforms = CROSS_BUILT_PLATFORMS,
     tags = ["manual"],
 )
 
@@ -151,7 +144,9 @@ filegroup(
     srcs = [
         "build.sh",
         "generate_artifacts_manifest.py",
+        "release_files.bzl",
         "verify.sh",
+        "verify_artifacts.py",
         "verify_elf.py",
     ],
 )

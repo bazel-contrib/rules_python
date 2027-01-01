@@ -10,6 +10,7 @@ py_library(
         "//dev:bazel_setup_scripts",
         "//dev/buildkite:scripts",
         "//dev/platforms:build_file",
+        "//dev/platforms/cross:build_file",
         "//dev/release_artifacts:release_scripts",
     ],
     imports = ["."],

@@ -349,7 +349,7 @@ rust.repository_set(
     # See above.
     # LINT.IfChange(rust_release_windows_version)
     versions = ["1.99.1"],
-    # LINT.ThenChange(:rules_rust_version)
+    # LINT.ThenChange(:rust_release_cross_sha256s)
 )
 
 # Another target for the same set; the first tag sets the shared attributes.
@@ -362,12 +362,12 @@ rust.repository_set(
     target_triple = "aarch64-pc-windows-msvc",
 )
 
-# Hermetic C/C++ toolchain to cross-build the release artifacts for macOS and
-# Windows from Linux x86_64 with --config=release_cross; see .bazelrc and
-# //dev/release_artifacts:cross_built_artifacts. Only that config registers its
-# toolchains, so other builds keep the host's C/C++ toolchain. The Linux musl
-# artifacts link with Rust's bundled rust-lld instead (see above), so only the
-# macOS, Windows and s390x glibc targets are declared.
+# Hermetic C/C++ toolchain to cross-build the release artifacts for Linux s390x
+# glibc, macOS, and Windows from Linux x86_64 with --config=release_cross; see
+# .bazelrc and //dev/release_artifacts:cross_built_artifacts. Only that config
+# registers its toolchains, so other builds keep the host's C/C++ toolchain.
+# The Linux musl artifacts link with Rust's bundled rust-lld instead (see
+# above), so only the macOS, Windows, and s390x glibc targets are declared.
 bazel_dep(name = "llvm", version = "0.8.27", dev_dependency = True)
 
 llvm_toolchain = use_extension(
@@ -402,10 +402,10 @@ llvm_toolchain.target(
 use_repo(llvm_toolchain, "llvm_toolchains")
 
 # Rust toolchains to cross-build the Windows and s390x release artifacts from
-# Linux x86_64; rules_rust registers them. They target gnullvm, Rust's MinGW ABI with
-# LLVM's tools, since hermetic-llvm's MSVC toolchain links through clang-cl,
-# which can't take rustc's link.exe arguments. rules_rust's default toolchains
-# already cover macOS from Linux x86_64.
+# Linux x86_64; rules_rust registers them. They target gnullvm, Rust's MinGW ABI
+# with LLVM's tools, since hermetic-llvm's MSVC toolchain links through
+# clang-cl, which can't take rustc's link.exe arguments. rules_rust's default
+# toolchains already cover macOS from Linux x86_64.
 rust.repository_set(
     # See rust_release_linux for why the name must sort after
     # rust_linux_x86_64.
@@ -413,6 +413,17 @@ rust.repository_set(
     allocator_library = "@rules_rust//rust/private/cc:empty",
     edition = "2024",
     exec_triple = "x86_64-unknown-linux-gnu",
+    # known_shas.bzl in rules_rust omits the Windows gnullvm rust-std archives;
+    # pin them here so rust_toolchain_tools_repository marks every repo in this
+    # set reproducible and shares it via Bazel's repo contents cache.
+    # LINT.IfChange(rust_release_cross_sha256s)
+    sha256s = {
+        # keep-sorted start
+        "rust-std-1.99.1-aarch64-pc-windows-gnullvm.tar.xz": "cf14a1b1fb7f32b90369d91f97fa157fe1ca43edb64235df951006baab677a95",
+        "rust-std-1.99.1-x86_64-pc-windows-gnullvm.tar.xz": "8ddc26705e13c46530c898524b0d2657b7d416a25e8d9ffe369a97b23a619bf6",
+        # keep-sorted end
+    },
+    # LINT.ThenChange(:rust_release_cross_version)
     target_compatible_with = [
         "@platforms//cpu:x86_64",
         "@platforms//os:windows",
@@ -420,7 +431,9 @@ rust.repository_set(
     ],
     target_triple = "x86_64-pc-windows-gnullvm",
     # See rust_release_linux.
-    versions = ["1.97.1"],
+    # LINT.IfChange(rust_release_cross_version)
+    versions = ["1.99.1"],
+    # LINT.ThenChange(:rules_rust_version)
 )
 rust.repository_set(
     name = "rust_release_cross",
