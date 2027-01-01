@@ -313,6 +313,7 @@ def test_pr_check_workflows_cancel_superseded_runs():
         # keep-sorted start
         "ci.yaml",
         "pr-metadata-checks.yaml",
+        "pypi_bench.yaml",
         # keep-sorted end
     }
 

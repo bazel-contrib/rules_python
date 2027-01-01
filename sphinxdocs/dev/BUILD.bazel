@@ -8,6 +8,12 @@ filegroup(
     visibility = ["//:__pkg__"],
 )
 
+# A fixture of the benchmarks of the uv.lock hub graph of rules_python.
+exports_files(
+    ["uv.lock"],
+    visibility = ["@rules_python//tests/pypi/graph_harness/bench:__pkg__"],
+)
+
 # Run bazel run //dev:uv_lock.update
 lock(
     name = "uv_lock",

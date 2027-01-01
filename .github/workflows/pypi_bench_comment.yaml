@@ -1,0 +1,55 @@
+name: PyPI hub benchmarks comment
+
+# Posts the report of a pull request run of pypi_bench.yaml as a comment.
+# It runs in the context of the base repository, so that it can comment on
+# pull requests from forks. It never checks out or runs the code of the pull
+# request; the report artifact is untrusted data, see
+# pypi_bench_comment.py.
+on:
+  workflow_run:
+    workflows:
+      - PyPI hub benchmarks
+    types:
+      - completed
+
+# One report of a branch at a time, so that the reports are posted in order.
+# A pending report is not canceled, pypi_bench_comment.py skips it if a newer
+# run has commented.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      # The default branch, not the pull request.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download the report
+        uses: actions/download-artifact@v8
+        with:
+          name: pypi-bench-report
+          path: ${{ runner.temp }}/bench-report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Post the report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_DIR: ${{ runner.temp }}/bench-report
+        run: ./.github/workflows/pypi_bench_comment.py --report-dir="$REPORT_DIR"

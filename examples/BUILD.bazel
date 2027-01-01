@@ -16,6 +16,12 @@ load("@rules_python//python/uv/private:lock.bzl", "lock")  # buildifier: disable
 
 licenses(["notice"])  # Apache 2.0
 
+# The fixture of the benchmarks of the uv.lock hub graph.
+exports_files(
+    ["bzlmod/uv.lock"],
+    visibility = ["//tests/pypi/graph_harness/bench:__pkg__"],
+)
+
 lock(
     name = "bzlmod_uv_lock",
     srcs = ["bzlmod/pyproject.toml"],
