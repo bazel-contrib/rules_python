@@ -78,14 +78,6 @@ exports_files(
 )
 
 filegroup(
-    name = "stage1_bootstrap_template",
-    srcs = ["stage1_bootstrap_template.sh"],
-    # Not actually public. Only public because it's an implicit dependency of
-    # py_runtime.
-    visibility = NOT_ACTUALLY_PUBLIC,
-)
-
-filegroup(
     name = "stage2_bootstrap_template",
     srcs = ["stage2_bootstrap_template.py"],
     # Not actually public. Only public because it's an implicit dependency of

@@ -1,8 +1,6 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("//python:py_test.bzl", "py_test")
-
-# buildifier: disable=bzl-visibility
 load("//python/cc:py_extension.bzl", "py_extension")
 load(":py_extension_build_test.bzl", "py_extension_build_test")
 

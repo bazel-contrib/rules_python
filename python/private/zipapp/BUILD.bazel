@@ -23,12 +23,6 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-filegroup(
-    name = "zipapp_stage2_bootstrap_template",
-    srcs = ["zipapp_stage2_bootstrap_template.py"],
-    visibility = ["//visibility:public"],
-)
-
 bzl_library(
     name = "py_zipapp_rule",
     srcs = ["py_zipapp_rule.bzl"],

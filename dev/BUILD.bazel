@@ -1,7 +1,7 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_multirun//:defs.bzl", "multirun")
 load("//python:py_library.bzl", "py_library")
-load("//python/uv:lock.bzl", "lock")  # buildifier: disable=bzl-visibility
+load("//python/uv:lock.bzl", "lock")
 
 licenses(["notice"])
 
