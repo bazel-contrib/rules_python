@@ -48,24 +48,3 @@ bzl_library(
     visibility = ["//:__subpackages__"],
     deps = ["//python/private:python"],
 )
-
-alias(
-    name = "config_bzl",
-    actual = ":config",
-    deprecation = "Use //python/extensions:config instead",
-    visibility = ["//:__subpackages__"],
-)
-
-alias(
-    name = "pip_bzl",
-    actual = ":pip",
-    deprecation = "Use //python/extensions:pip instead",
-    visibility = ["//:__subpackages__"],
-)
-
-alias(
-    name = "python_bzl",
-    actual = ":python",
-    deprecation = "Use //python/extensions:python instead",
-    visibility = ["//:__subpackages__"],
-)
