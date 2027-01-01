@@ -16,4 +16,9 @@ import websockets
 
 
 def websockets_is_for_python_version(sanitized_version_check):
-    return f"pypi_{sanitized_version_check}_websockets" in websockets.__file__
+    # The repository name has the Python version with WORKSPACE and the Python
+    # tag of the wheel with bzlmod.
+    return (
+        f"pypi_{sanitized_version_check}_websockets" in websockets.__file__
+        or f"websockets_cp{sanitized_version_check}_" in websockets.__file__
+    )

@@ -1,0 +1,55 @@
+load("//python:py_library.bzl", "py_library")
+load("//python:pytest_test.bzl", "pytest_test")
+load("//tests/support:support.bzl", "NOT_WINDOWS")
+
+py_library(
+    name = "test_helpers",
+    testonly = True,
+    srcs = ["test_helpers.py"],
+    data = [
+        "//dev:bazel_setup_scripts",
+        "//dev/buildkite:scripts",
+        "//dev/platforms:build_file",
+        "//dev/release_artifacts:release_scripts",
+    ],
+    imports = ["."],
+    deps = [
+        "//dev/buildkite:setup_python",
+        "//python/runfiles",
+        "@pypi//pytest",
+    ],
+)
+
+pytest_test(
+    name = "pipeline_test",
+    srcs = ["pipeline_test.py"],
+    target_compatible_with = NOT_WINDOWS,
+    deps = [
+        ":test_helpers",
+        "//dev:download_bazel",
+        "//dev:verified_download",
+        "//dev/buildkite:pipeline",
+        "//dev/buildkite:setup_bazel",
+        "//dev/buildkite:setup_python",
+    ],
+)
+
+pytest_test(
+    name = "release_build_test",
+    srcs = ["release_build_test.py"],
+    data = ["fake_bk.py"],
+    target_compatible_with = NOT_WINDOWS,
+    deps = [
+        ":test_helpers",
+        "//dev/buildkite:release_build",
+    ],
+)
+
+pytest_test(
+    name = "verify_release_artifacts_test",
+    srcs = ["verify_release_artifacts_test.py"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":test_helpers",
+    ],
+)

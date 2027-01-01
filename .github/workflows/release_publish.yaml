@@ -66,11 +66,11 @@ permissions: {}
 jobs:
   build_artifacts:
     # Builds the release archive, release notes, runfiles wheel, and platform
-    # binaries. A failed platform binary build only adds a warning to this run,
-    # since releases don't require those binaries yet. The run fails if a build
-    # hangs past the job timeout, the built files fail their checks, the wheel
-    # or archive fails to build, or the ref's dev/platforms lacks a job's
-    # platform.
+    # binaries (via Buildkite). Failed Buildkite platform builds add a warning
+    # and the release keeps whichever verified binaries succeeded, since
+    # releases don't require all prebuilt binaries yet. The run fails if the
+    # wheel or archive fails to build, the Buildkite build hangs past the job
+    # timeout, or no platform binaries are produced.
     name: Build artifacts
     uses: ./.github/workflows/release_build_artifacts.yaml
     with:

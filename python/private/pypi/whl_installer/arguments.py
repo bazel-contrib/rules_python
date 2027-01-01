@@ -39,11 +39,6 @@ def parser(**kwargs: Any) -> argparse.ArgumentParser:
         help="Extra arguments to pass down to pip.",
     )
     parser.add_argument(
-        "--pip_data_exclude",
-        action="store",
-        help="Additional data exclusion parameters to add to the pip packages BUILD file.",
-    )
-    parser.add_argument(
         "--environment",
         action="store",
         help="Extra environment variables to set on the pip environment.",
@@ -63,25 +58,10 @@ def deserialize_structured_args(args: dict[str, Any]) -> dict[str, Any]:
     Args:
         args: dict of parsed command line arguments
     """
-    structured_args = ("extra_pip_args", "pip_data_exclude", "environment")
+    structured_args = ("extra_pip_args", "environment")
     for arg_name in structured_args:
         if args.get(arg_name) is not None:
             args[arg_name] = json.loads(args[arg_name])["arg"]
         else:
             args[arg_name] = []
     return args
-
-
-def get_platforms(args: argparse.Namespace) -> set:
-    """Aggregate platforms into a single set.
-
-    Args:
-        args: dict of parsed command line arguments
-    """
-    platforms = set()
-    if args.platform is None:
-        return platforms
-
-    platforms.update(args.platform)
-
-    return platforms

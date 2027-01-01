@@ -13,7 +13,6 @@
 # limitations under the License.
 """Attributes for Python rules."""
 
-load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":attr_builders.bzl", "attrb")
@@ -134,20 +133,6 @@ PycCollectionAttr = enum(
     is_pyc_collection_enabled = _pyc_collection_attr_is_pyc_collection_enabled,
 )
 
-def copy_common_binary_kwargs(kwargs):
-    return {
-        key: kwargs[key]
-        for key in BINARY_ATTR_NAMES
-        if key in kwargs
-    }
-
-def copy_common_test_kwargs(kwargs):
-    return {
-        key: kwargs[key]
-        for key in TEST_ATTR_NAMES
-        if key in kwargs
-    }
-
 # The common "data" attribute definition.
 DATA_ATTRS = {
     # NOTE: The "flags" attribute is deprecated, but there isn't an alternative
@@ -166,8 +151,8 @@ This is because Python has a concept of runtime resources.
 }
 
 # Attributes common to all rules.
-COMMON_ATTRS = dicts.add(
-    DATA_ATTRS,
+COMMON_ATTRS = (
+    DATA_ATTRS |
     # buildifier: disable=attr-licenses
     {
         # NOTE: This attribute is deprecated and slated for removal.
@@ -178,7 +163,7 @@ COMMON_ATTRS = dicts.add(
         # so fallback to a regular string_list for that case.
         # buildifier: disable=attr-license
         "licenses": attr.license() if hasattr(attr, "license") else attr.string_list(),
-    },
+    }
 )
 
 IMPORTS_ATTRS = {
@@ -207,14 +192,13 @@ above the execution root are not allowed and will result in an error.
 _MaybeBuiltinPyInfo = [[BuiltinPyInfo]] if BuiltinPyInfo != None else []
 
 # Attributes common to rules accepting Python sources and deps.
-PY_SRCS_ATTRS = dicts.add(
-    {
-        "deps": lambda: attrb.LabelList(
-            providers = [
-                [PyInfo],
-                [CcInfo],
-            ] + _MaybeBuiltinPyInfo,
-            doc = """
+PY_SRCS_ATTRS = {
+    "deps": lambda: attrb.LabelList(
+        providers = [
+            [PyInfo],
+            [CcInfo],
+        ] + _MaybeBuiltinPyInfo,
+        doc = """
 List of additional libraries to be linked in to the target.
 See comments about
 the [`deps` attribute typically defined by
@@ -235,9 +219,9 @@ See {obj}`PyInfo` for more information about the ordering of its depsets and
 how its fields are merged.
 :::
 """,
-        ),
-        "precompile": lambda: attrb.String(
-            doc = """
+    ),
+    "precompile": lambda: attrb.String(
+        doc = """
 Whether py source files **for this target** should be precompiled.
 
 Values:
@@ -255,11 +239,11 @@ Values:
 * The [Precompiling](precompiling) docs for a guide about using precompiling.
 :::
 """,
-            default = PrecompileAttr.INHERIT,
-            values = sorted(PrecompileAttr.__members__.values()),
-        ),
-        "precompile_invalidation_mode": lambda: attrb.String(
-            doc = """
+        default = PrecompileAttr.INHERIT,
+        values = sorted(PrecompileAttr.__members__.values()),
+    ),
+    "precompile_invalidation_mode": lambda: attrb.String(
+        doc = """
 How precompiled files should be verified to be up-to-date with their associated
 source files. Possible values are:
 * `auto`: The effective value will be automatically determined by other build
@@ -273,11 +257,11 @@ source files. Possible values are:
 For more information on pyc invalidation modes, see
 <https://docs.python.org/3/library/py_compile.html#py_compile.PycInvalidationMode>
 """,
-            default = PrecompileInvalidationModeAttr.AUTO,
-            values = sorted(PrecompileInvalidationModeAttr.__members__.values()),
-        ),
-        "precompile_optimize_level": lambda: attrb.Int(
-            doc = """
+        default = PrecompileInvalidationModeAttr.AUTO,
+        values = sorted(PrecompileInvalidationModeAttr.__members__.values()),
+    ),
+    "precompile_optimize_level": lambda: attrb.Int(
+        doc = """
 The optimization level for precompiled files.
 
 For more information about optimization levels, see the `compile()` function's
@@ -287,12 +271,12 @@ NOTE: The value `-1` means "current interpreter", which will be the interpreter
 used _at build time when pycs are generated_, not the interpreter used at
 runtime when the code actually runs.
 """,
-            default = 0,
-        ),
-        "precompile_source_retention": lambda: attrb.String(
-            default = PrecompileSourceRetentionAttr.INHERIT,
-            values = sorted(PrecompileSourceRetentionAttr.__members__.values()),
-            doc = """
+        default = 0,
+    ),
+    "precompile_source_retention": lambda: attrb.String(
+        default = PrecompileSourceRetentionAttr.INHERIT,
+        values = sorted(PrecompileSourceRetentionAttr.__members__.values()),
+        doc = """
 Determines, when a source file is compiled, if the source file is kept
 in the resulting output or not. Valid values are:
 
@@ -300,9 +284,9 @@ in the resulting output or not. Valid values are:
 * `keep_source`: Include the original Python source.
 * `omit_source`: Don't include the original py source.
 """,
-        ),
-        "pyi_deps": lambda: attrb.LabelList(
-            doc = """
+    ),
+    "pyi_deps": lambda: attrb.LabelList(
+        doc = """
 Dependencies providing type definitions the library needs.
 
 These are dependencies that satisfy imports guarded by `typing.TYPE_CHECKING`.
@@ -313,13 +297,13 @@ configured using {obj}`--//python/config_settings:pyi_deps_to_runfiles`.
 :::{versionadded} 1.1.0
 :::
 """,
-            providers = [
-                [PyInfo],
-                [CcInfo],
-            ] + _MaybeBuiltinPyInfo,
-        ),
-        "pyi_srcs": lambda: attrb.LabelList(
-            doc = """
+        providers = [
+            [PyInfo],
+            [CcInfo],
+        ] + _MaybeBuiltinPyInfo,
+    ),
+    "pyi_srcs": lambda: attrb.LabelList(
+        doc = """
 Type definition files for the library.
 
 These are typically `.pyi` files, but other file types for type-checker specific
@@ -329,13 +313,13 @@ as part of a runnable program (packaging rules may include them, however).
 :::{versionadded} 1.1.0
 :::
 """,
-            allow_files = True,
-        ),
-        "srcs": lambda: attrb.LabelList(
-            allow_files = True,
-            # Necessary for --compile_one_dependency to work.
-            flags = ["DIRECT_COMPILE_TIME_INPUT"],
-            doc = """
+        allow_files = True,
+    ),
+    "srcs": lambda: attrb.LabelList(
+        allow_files = True,
+        # Necessary for --compile_one_dependency to work.
+        flags = ["DIRECT_COMPILE_TIME_INPUT"],
+        doc = """
 The list of Python source files that are processed to create the target. This
 includes all your checked-in code and may include generated source files.
 
@@ -356,29 +340,28 @@ allowed. Ordinary library dependencies should remain in `deps`.
 Allowed `.pyc` and directory inputs in `srcs`.
 :::
 """,
-        ),
-        "srcs_version": lambda: attrb.String(
-            doc = "Defunct, unused, does nothing.",
-        ),
-        "_precompile_flag": lambda: attrb.Label(
-            default = labels.PRECOMPILE,
-            providers = [BuildSettingInfo],
-        ),
-        "_precompile_source_retention_flag": lambda: attrb.Label(
-            default = labels.PRECOMPILE_SOURCE_RETENTION,
-            providers = [BuildSettingInfo],
-        ),
-        "_pyi_deps_to_runfiles_flag": lambda: attrb.Label(
-            default = labels.PYI_DEPS_TO_RUNFILES,
-            providers = [BuildSettingInfo],
-        ),
-        # Force enabling auto exec groups, see
-        # https://bazel.build/extending/auto-exec-groups#how-enable-particular-rule
-        "_use_auto_exec_groups": lambda: attrb.Bool(
-            default = True,
-        ),
-    },
-)
+    ),
+    "srcs_version": lambda: attrb.String(
+        doc = "Defunct, unused, does nothing.",
+    ),
+    "_precompile_flag": lambda: attrb.Label(
+        default = labels.PRECOMPILE,
+        providers = [BuildSettingInfo],
+    ),
+    "_precompile_source_retention_flag": lambda: attrb.Label(
+        default = labels.PRECOMPILE_SOURCE_RETENTION,
+        providers = [BuildSettingInfo],
+    ),
+    "_pyi_deps_to_runfiles_flag": lambda: attrb.Label(
+        default = labels.PYI_DEPS_TO_RUNFILES,
+        providers = [BuildSettingInfo],
+    ),
+    # Force enabling auto exec groups, see
+    # https://bazel.build/extending/auto-exec-groups#how-enable-particular-rule
+    "_use_auto_exec_groups": lambda: attrb.Bool(
+        default = True,
+    ),
+}
 
 COVERAGE_ATTRS = {
     # Magic attribute to help C++ coverage work. There's no
@@ -455,7 +438,7 @@ more information about risks and considerations.
 :::{versionadded} 1.7.0
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 The label values of settings are resolved relative to the package of the
 caller.
 :::
@@ -489,9 +472,9 @@ def apply_config_settings_attr(settings, attr):
         settings[str_key] = value
     return settings
 
-AGNOSTIC_EXECUTABLE_ATTRS = dicts.add(
-    DATA_ATTRS,
-    CONFIG_SETTINGS_ATTR,
+AGNOSTIC_EXECUTABLE_ATTRS = (
+    DATA_ATTRS |
+    CONFIG_SETTINGS_ATTR |
     {
         "env": lambda: attrb.StringDict(
             doc = """\
@@ -532,14 +515,14 @@ be avoided if possible.
 Stamping of build data output is always disabled for the exec config.
 :::
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 Changes to stable workspace status keys invalidate the runfiles of stamped
 binaries.
 :::
 """,
             default = -1,
         ),
-    },
+    }
 )
 
 def _init_agnostic_test_attrs():
@@ -551,7 +534,7 @@ def _init_agnostic_test_attrs():
         b.set_default(0)
         return b
 
-    return dicts.add(AGNOSTIC_EXECUTABLE_ATTRS, {
+    return AGNOSTIC_EXECUTABLE_ATTRS | {
         "env_inherit": lambda: attrb.StringList(
             doc = """\
 List of strings; optional
@@ -565,7 +548,7 @@ environment when the test is executed by bazel test.
         "_apple_constraints": lambda: attrb.LabelList(
             default = [
                 "@platforms//os:ios",
-                "@platforms//os:macos",
+                labels.PLATFORMS_OS_MACOS,
                 "@platforms//os:tvos",
                 "@platforms//os:visionos",
                 "@platforms//os:watchos",
@@ -579,7 +562,7 @@ environment when the test is executed by bazel test.
             default = labels.VALIDATE_TEST_MAIN,
             providers = [BuildSettingInfo],
         ),
-    })
+    }
 
 # Attributes specific to Python test-equivalent executable rules. Such rules may
 # not accept Python sources (e.g. some packaged-version of a py_test/py_binary),
@@ -589,12 +572,12 @@ AGNOSTIC_TEST_ATTRS = _init_agnostic_test_attrs()
 # Attributes specific to Python binary-equivalent executable rules. Such rules may
 # not accept Python sources (e.g. some packaged-version of a py_test/py_binary),
 # but still accept Python source-agnostic settings.
-AGNOSTIC_BINARY_ATTRS = dicts.add(AGNOSTIC_EXECUTABLE_ATTRS)
+AGNOSTIC_BINARY_ATTRS = AGNOSTIC_EXECUTABLE_ATTRS
 
 WINDOWS_CONSTRAINTS_PLAIN_ATTRS = {
     "_windows_constraints": attr.label_list(
         default = [
-            "@platforms//os:windows",
+            labels.PLATFORMS_OS_WINDOWS,
         ],
     ),
 }
@@ -602,42 +585,7 @@ WINDOWS_CONSTRAINTS_PLAIN_ATTRS = {
 WINDOWS_CONSTRAINTS_ATTRS = {
     "_windows_constraints": lambda: attrb.LabelList(
         default = [
-            "@platforms//os:windows",
+            labels.PLATFORMS_OS_WINDOWS,
         ],
     ),
 }
-
-# Attribute names common to all Python rules
-COMMON_ATTR_NAMES = [
-    "compatible_with",
-    "deprecation",
-    "distribs",  # NOTE: Currently common to all rules, but slated for removal
-    "exec_compatible_with",
-    "exec_properties",
-    "features",
-    "restricted_to",
-    "tags",
-    "target_compatible_with",
-    # NOTE: The testonly attribute requires careful handling: None/unset means
-    # to use the `package(default_testonly`) value, which isn't observable
-    # during the loading phase.
-    "testonly",
-    "toolchains",
-    "visibility",
-] + list(COMMON_ATTRS)  # Use list() instead .keys() so it's valid Python
-
-# Attribute names common to all test=True rules
-TEST_ATTR_NAMES = COMMON_ATTR_NAMES + [
-    "args",
-    "size",
-    "timeout",
-    "flaky",
-    "shard_count",
-    "local",
-] + list(AGNOSTIC_TEST_ATTRS)  # Use list() instead .keys() so it's valid Python
-
-# Attribute names common to all executable=True rules
-BINARY_ATTR_NAMES = COMMON_ATTR_NAMES + [
-    "args",
-    "output_licenses",  # NOTE: Common to all rules, but slated for removal
-] + list(AGNOSTIC_BINARY_ATTRS)  # Use list() instead .keys() so it's valid Python

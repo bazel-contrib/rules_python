@@ -9,6 +9,12 @@ on:
       - synchronize
       - reopened
 
+# Serialize runs per PR without cancelling in-progress runs so rapid opened +
+# synchronize events cannot race with actions/labeler's setLabels calls.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:
@@ -18,6 +24,38 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      - name: Checkout default branch for presubmit auto-run labeler
+        # Run before actions/labeler (which updates via setLabels) to avoid a
+        # read-modify-write race, and allowlist opened/reopened so manually
+        # removing presubmit-auto-run stays respected on subsequent pushes.
+        # NOTE: Because rules_python's Buildkite pipeline sets
+        # build_pull_request_labels_changed = false, this label applies to
+        # subsequent pushes and reopens (and may race the initial opened
+        # Buildkite webhook).
+        # SECURITY: Never pass a PR head `ref:`; pull_request_target defaults
+        # to the repository's default branch.
+        if: >-
+          (github.event.action == 'opened' ||
+          github.event.action == 'reopened') &&
+          github.event.pull_request.head.repo.full_name !=
+          github.event.pull_request.base.repo.full_name
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            /.github/workflows/presubmit_auto_run.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Apply presubmit-auto-run label for trusted authors
+        if: >-
+          (github.event.action == 'opened' ||
+          github.event.action == 'reopened') &&
+          github.event.pull_request.head.repo.full_name !=
+          github.event.pull_request.base.repo.full_name
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./.github/workflows/presubmit_auto_run.py
+
       - uses: actions/labeler@v7
         with:
           # The labels are only added, so that the manually set labels stay.

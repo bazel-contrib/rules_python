@@ -1,18 +1,49 @@
-load("//python:pytest_test.bzl", "pytest_test")
+load("//python:py_library.bzl", "py_library")
 
-pytest_test(
-    name = "pipeline_test",
+package(default_visibility = ["//tests:__subpackages__"])
+
+filegroup(
+    name = "scripts",
     srcs = [
+        "build_release_artifact.sh",
         "pipeline.py",
-        "pipeline_test.py",
+        "release_build.py",
+        "setup_bazel.py",
+        "setup_python.py",
+        "verify_release_artifacts.sh",
     ],
-    data = [
-        "//.buildkite:pipeline.py",
-        "//dev/release_artifacts:cross_build.sh",
-    ],
+)
+
+py_library(
+    name = "pipeline",
+    srcs = ["pipeline.py"],
     imports = ["."],
-    target_compatible_with = select({
-        "@platforms//os:windows": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
+)
+
+py_library(
+    name = "release_build",
+    srcs = ["release_build.py"],
+    imports = ["."],
+    deps = [
+        ":pipeline",
+    ],
+)
+
+py_library(
+    name = "setup_bazel",
+    srcs = ["setup_bazel.py"],
+    imports = ["."],
+    deps = [
+        "//dev:download_bazel",
+        "//dev:verified_download",
+    ],
+)
+
+py_library(
+    name = "setup_python",
+    srcs = ["setup_python.py"],
+    imports = ["."],
+    deps = [
+        "//dev:verified_download",
+    ],
 )

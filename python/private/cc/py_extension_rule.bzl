@@ -4,7 +4,6 @@
 :::
 """
 
-load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("//python/private:attr_builders.bzl", "attrb")
 load("//python/private:attributes.bzl", "COMMON_ATTRS", "IMPORTS_ATTRS", "WINDOWS_CONSTRAINTS_ATTRS")
 load("//python/private:builders.bzl", "builders")
@@ -61,10 +60,10 @@ def _py_extension_wrapper_impl(ctx):
         py_info_builder.build(),
     ]
 
-PY_EXTENSION_WRAPPER_ATTRS = dicts.add(
-    COMMON_ATTRS,
-    IMPORTS_ATTRS,
-    WINDOWS_CONSTRAINTS_ATTRS,
+PY_EXTENSION_WRAPPER_ATTRS = (
+    COMMON_ATTRS |
+    IMPORTS_ATTRS |
+    WINDOWS_CONSTRAINTS_ATTRS |
     {
         "module_name": lambda: attrb.String(
             doc = "Custom Python module name. If not set, defaults to name.",
@@ -77,7 +76,7 @@ PY_EXTENSION_WRAPPER_ATTRS = dicts.add(
             mandatory = True,
             doc = "The cc_shared_library target to wrap.",
         ),
-    },
+    }
 )
 
 def create_py_extension_wrapper_rule_builder():

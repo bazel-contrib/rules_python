@@ -25,7 +25,9 @@ buttons to launch manual code reviews in isolated Git worktrees.
   `.agents/skills/review-code/SKILL.md`. Optional unchecked-by-default
   checkboxes next to the button enable auto-fix mode (fixing and pushing found
   issues) and approve-and-merge mode (approving the PR and running
-  `.agents/skills/merge-pr/SKILL.md` once no open issues remain).
+  `.agents/skills/merge-pr/SKILL.md` once no open issues remain), and an
+  optional text box below the button appends custom review instructions to the
+  launched prompt.
 
 ## Requirements
 

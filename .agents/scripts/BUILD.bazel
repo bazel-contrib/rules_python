@@ -4,6 +4,36 @@ load("//python:pytest_test.bzl", "pytest_test")
 package(default_visibility = ["//visibility:private"])
 
 py_library(
+    name = "agent_notify",
+    testonly = True,
+    srcs = ["agent_notify.py"],
+    imports = ["."],
+    visibility = ["//.agents:__subpackages__"],
+)
+
+pytest_test(
+    name = "agent_notify_test",
+    size = "small",
+    srcs = ["agent_notify_test.py"],
+    deps = [":agent_notify"],
+)
+
+py_library(
+    name = "buildkite_web",
+    testonly = True,
+    srcs = ["buildkite_web.py"],
+    imports = ["."],
+    visibility = ["//.agents:__subpackages__"],
+)
+
+pytest_test(
+    name = "buildkite_web_test",
+    size = "small",
+    srcs = ["buildkite_web_test.py"],
+    deps = [":buildkite_web"],
+)
+
+py_library(
     name = "gh_pr_stack",
     testonly = True,
     srcs = ["gh_pr_stack.py"],

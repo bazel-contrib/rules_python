@@ -42,7 +42,7 @@ and py_test targets must specify either `legacy_create_init=False` or the global
 
 This option is required to support some packages which cannot handle the conversion to pkg-util style.
 
-:::{versionchanged} VERSION_NEXT_PATCH
+:::{versionchanged} 2.6.0
 Namespace conversion recognizes `__init__.pyc` as the package initializer
 when it is explicitly included in wheel data.
 :::
@@ -64,11 +64,11 @@ and `envsubst`.
         doc = """\
 A list of environment variables to substitute (e.g. `["PIP_INDEX_URL",
 "PIP_RETRIES"]`). The corresponding variables are expanded in `extra_pip_args`
-using the syntax `$VARNAME` or `${VARNAME}` (expanding to empty string if unset)
-or `${VARNAME:-default}` (expanding to default if the variable is unset or empty
-in the environment). Note: On Bazel 6 and Bazel 7.0 changes to the variables named
-here do not cause packages to be re-fetched. Don't fetch different things based
-on the value of these variables.
+and in the index URLs using the syntax `$VARNAME` or `${VARNAME}` (expanding to
+empty string if unset) or `${VARNAME:-default}` (expanding to default if the
+variable is unset or empty in the environment). Note: On Bazel 6 and Bazel 7.0
+changes to the variables named here do not cause packages to be re-fetched.
+Don't fetch different things based on the value of these variables.
 """,
     ),
     "extra_pip_args": attr.string_list(

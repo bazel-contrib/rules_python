@@ -8,11 +8,18 @@ py_library(
     testonly = True,
     srcs = ["analyze_ci_failure.py"],
     imports = ["."],
+    deps = [
+        "//.agents/scripts:agent_notify",
+        "//.agents/scripts:buildkite_web",
+    ],
 )
 
 pytest_test(
     name = "analyze_ci_failure_test",
     size = "small",
     srcs = ["analyze_ci_failure_test.py"],
-    deps = [":analyze_ci_failure"],
+    deps = [
+        ":analyze_ci_failure",
+        "//.agents/scripts:buildkite_web",
+    ],
 )

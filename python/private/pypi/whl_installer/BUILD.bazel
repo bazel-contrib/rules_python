@@ -1,4 +1,3 @@
-load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 
@@ -13,20 +12,6 @@ py_library(
     visibility = [
         "//:__subpackages__",
     ],
-    deps = [
-        "@pypi__installer//:lib",
-        "@pypi__packaging//:lib",
-        "@pypi__pip//:lib",
-        "@pypi__setuptools//:lib",
-    ],
-)
-
-py_binary(
-    name = "wheel_installer",
-    srcs = [
-        "wheel_installer.py",
-    ],
-    deps = [":lib"],
 )
 
 distribution_filegroup(

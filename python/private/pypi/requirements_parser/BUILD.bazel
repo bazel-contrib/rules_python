@@ -1,7 +1,0 @@
-load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
-
-package(default_visibility = ["//:__subpackages__"])
-
-distribution_filegroup(
-    name = "distribution",
-)

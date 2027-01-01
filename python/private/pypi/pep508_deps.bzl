@@ -60,19 +60,6 @@ _RELEASE_VARIABLES = [
     # keep-sorted end
 ]
 
-# LINT.IfChange(marker_escapes)
-# The characters whose escape sequences `pypackaging.markers.to_string` does
-# not re-encode; markers containing them are kept as they are written.
-_MARKER_ESCAPE_CHARS = [
-    # keep-sorted start
-    "\000",
-    "\\",
-    "\n",
-    "\r",
-    # keep-sorted end
-]
-# LINT.ThenChange(//python/private/pypi/pep508_evaluate.bzl:marker_escapes)
-
 _ALWAYS = struct(
     # dict[str, struct]: version variable name to its `_interval` struct.
     intervals = {},
@@ -422,12 +409,6 @@ def _parse_condition(marker):
     """
     opaque = _condition(opaque = (marker,), text = marker)
 
-    # The serializer does not encode the escape sequences of the string
-    # literals, so such markers are kept as they are written.
-    for c in _MARKER_ESCAPE_CHARS:
-        if c in marker:
-            return opaque
-
     tree = pypackaging.markers.parse(marker)
     for _ in range(len(marker)):
         if types.is_list(tree) and len(tree) == 1:
@@ -480,6 +461,7 @@ def _item_condition(item):
 
     var = lhs.value
     value = rhs.value
+
     if (
         var not in _VERSION_VARIABLES or
         op not in _VERSION_OPERATORS or
@@ -492,10 +474,10 @@ def _item_condition(item):
         return _condition(opaque = (pypackaging.markers.to_string([item]),))
 
     if op == "!=":
-        excluded = (_excluded_version(version.key, value),)
+        excluded = (_excluded_version(version.key, version.version_str),)
         return _condition(intervals = {var: _interval(excluded = excluded)})
 
-    bound = _bound(version.key, value, op in ["<=", "==", ">="])
+    bound = _bound(version.key, version.version_str, op in ["<=", "==", ">="])
     lower = None
     upper = None
     if op in [">", ">=", "=="]:

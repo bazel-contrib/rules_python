@@ -1,9 +1,6 @@
 # Configuration file for the Sphinx documentation builder.
 
 import os
-import re
-
-from docutils import nodes
 
 # -- Project information
 project = "rules_python"
@@ -34,8 +31,11 @@ extensions = [
 ]
 
 autodoc2_packages = [
-    "sphinx_bzl",
+    # keep-sorted start
+    "bazel_runfiles",
     "runfiles",
+    "sphinx_bzl",
+    # keep-sorted end
 ]
 
 autodoc2_output_dir = "api/py"
@@ -90,7 +90,6 @@ redirects = {
     "api/sphinxdocs/sphinx": "/api/sphinxdocs/sphinxdocs/sphinx.html",
     "api/sphinxdocs/sphinx_stardoc": "/api/sphinxdocs/sphinxdocs/sphinx_stardoc.html",
     "api/sphinxdocs/readthedocs": "/api/sphinxdocs/sphinxdocs/readthedocs.html",
-    "api/sphinxdocs/index": "sphinxdocs/index.html",
     "api/sphinxdocs/private/sphinx_docs_library": "/api/sphinxdocs/sphinxdocs/private/sphinx_docs_library.html",
     "api/sphinxdocs/sphinx_docs_library": "/api/sphinxdocs/sphinxdocs/sphinx_docs_library.html",
     "api/sphinxdocs/inventories/index": "/api/sphinxdocs/sphinxdocs/inventories/index.html",
@@ -128,9 +127,11 @@ nitpick_ignore_regex = [
 # --- Intersphinx configuration
 
 intersphinx_mapping = {
-    "python": ("https://docs.python.org/3", None),
-    "sphinx": ("https://www.sphinx-doc.org/en/master", None),
+    # keep-sorted start
     "bazel": ("https://bazel.build/", "bazel_inventory.inv"),
+    "python": ("https://docs.python.org/3", "python.inv"),
+    "sphinx": ("https://www.sphinx-doc.org/en/master", "sphinx.inv"),
+    # keep-sorted end
 }
 
 # --- Extlinks configuration
@@ -199,9 +200,7 @@ html_context = {
     "current_version": os.environ.get("READTHEDOCS_VERSION", ""),
 }
 
-# LINT.IfChange(permalink_icon)
 html_permalinks_icon = "¶"
-# LINT.ThenChange(//sphinxdocs/sphinxdocs/private/proto_to_markdown.py:permalink_icon)
 
 # These folders are copied to the documentation's HTML output
 html_static_path = ["_static"]
@@ -223,19 +222,9 @@ suppress_warnings = [
 ]
 
 
-def _pep_role(name, rawtext, text, lineno, inliner, options={}, content=[]):
-    match = re.search(r"\d+", text)
-    pep_num = match.group(0) if match else text
-    pep_url = f"https://peps.python.org/pep-{pep_num.zfill(4)}/"
-    display_text = text if text.startswith("PEP") else f"PEP {pep_num}"
-    node = nodes.reference(rawtext, display_text, refuri=pep_url, **options)
-    return [node], []
-
-
 def setup(app):
     # Pygments says it supports starlark, but it doesn't seem to actually
     # recognize `starlark` as a name. So just manually map it to python.
     from sphinx.highlighting import lexer_classes
 
     app.add_lexer("starlark", lexer_classes["python"])
-    app.add_role("pep", _pep_role)

@@ -80,9 +80,9 @@ def py_repositories(transition_settings = []):
     )
     http_archive(
         name = "pypackaging.bzl",
-        sha256 = "6f053beef1aa5a1e7589e4fd07885f616503b74c18c17353e2346243ca604faa",
-        strip_prefix = "pypackaging.bzl-0.4.1",
-        url = "https://github.com/jvolkman/pypackaging.bzl/releases/download/v0.4.1/pypackaging.bzl-v0.4.1.tar.gz",
+        sha256 = "9c29ef033ef513c0bcc0440af535ac6db565d6745d555ae8f31e065d0c87f5a3",
+        strip_prefix = "pypackaging.bzl-0.5.0",
+        url = "https://github.com/jvolkman/pypackaging.bzl/releases/download/v0.5.0/pypackaging.bzl-v0.5.0.tar.gz",
     )
     http_archive(
         name = "package_metadata",

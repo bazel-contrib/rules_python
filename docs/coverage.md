@@ -118,7 +118,8 @@ coverage --@rules_python//python/config_settings:coverage=//:coverage
 The `.coveragerc` files in the runfiles of the target are merged in order:
 options that are lists (e.g. `omit`, `exclude_also` or `plugins`) are combined
 and the other options are overridden. The options that Bazel needs, such as
-`relative_files`, `source` and `branch`, are always set by `rules_python`.
+`relative_files`, `source` and `branch`, are always set by `rules_python`. The
+`[paths]` section is ignored.
 
 ### Using a different `coverage` for some tests
 
@@ -141,5 +142,5 @@ py_test(
 This builds the test and its dependencies in a separate configuration.
 :::
 
-:::{versionadded} VERSION_NEXT_FEATURE
+:::{versionadded} 2.6.0
 :::

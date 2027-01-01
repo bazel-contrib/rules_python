@@ -35,7 +35,12 @@ def _release_transition_impl(settings, attr):
         "//command_line_option:compilation_mode": "opt",
         # Only affects macOS. Without it, the minimum OS version is the build
         # machine's SDK version.
+        # LINT.IfChange(macos_minimum_os)
         "//command_line_option:macos_minimum_os": "11.0",
+        # LINT.ThenChange(
+        #   //dev/release_artifacts/verify.sh:macos_minimum_os,
+        #   //dev/release_artifacts/verify_artifacts.py:macos_minimum_os,
+        # )
         _FEATURES: settings[_FEATURES] + features,
         _RUSTC_FLAGS: settings[_RUSTC_FLAGS] + rustc_flags,
     }

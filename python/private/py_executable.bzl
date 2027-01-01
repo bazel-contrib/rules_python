@@ -13,7 +13,6 @@
 # limitations under the License.
 """Common functionality between test/binary executables."""
 
-load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//lib:structs.bzl", "structs")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
@@ -104,24 +103,16 @@ _LABEL_SETTINGS = [
     # keep-sorted end
 ]
 
-# Non-Google-specific attributes for executables
-# These attributes are for rules that accept Python sources.
-EXECUTABLE_ATTRS = dicts.add(
-    COMMON_ATTRS,
-    AGNOSTIC_EXECUTABLE_ATTRS,
-    PY_SRCS_ATTRS,
-    IMPORTS_ATTRS,
-    WINDOWS_CONSTRAINTS_ATTRS,
-    # starlark flags attributes
-    {
-        "_build_python_zip_flag": attr.label(default = "//python/config_settings:build_python_zip"),
-        "_default_to_explicit_init_py_flag": attr.label(default = "//python/config_settings:incompatible_default_to_explicit_init_py"),
-        "_python_import_all_repositories_flag": attr.label(default = "//python/config_settings:experimental_python_import_all_repositories"),
-        "_python_path_flag": attr.label(default = "//python/config_settings:python_path"),
-    },
-    {
-        "interpreter_args": lambda: attrb.StringList(
-            doc = """
+def _init_executable_attrs():
+    attrs = (
+        COMMON_ATTRS |
+        AGNOSTIC_EXECUTABLE_ATTRS |
+        PY_SRCS_ATTRS |
+        IMPORTS_ATTRS |
+        WINDOWS_CONSTRAINTS_ATTRS |
+        {
+            "interpreter_args": lambda: attrb.StringList(
+                doc = """
 Arguments that are only applicable to the interpreter.
 
 The args an interpreter supports are specific to the interpreter. For
@@ -138,11 +129,11 @@ The {any}`RULES_PYTHON_ADDITIONAL_INTERPRETER_ARGS` environment variable
 :::{versionadded} 1.3.0
 :::
 """,
-        ),
-        "legacy_create_init": lambda: attrb.Int(
-            default = -1,
-            values = [-1, 0, 1],
-            doc = """
+            ),
+            "legacy_create_init": lambda: attrb.Int(
+                default = -1,
+                values = [-1, 0, 1],
+                doc = """
 Whether to implicitly create empty `__init__.py` files in the runfiles tree.
 These are created in every directory containing Python source code or shared
 libraries, and every parent directory of those directories, excluding the repo
@@ -156,14 +147,14 @@ Python targets as required.
 Now checks module-level `explicit_init_py` configuration before CLI flags.
 :::
 """,
-        ),
-        # TODO(b/203567235): In the Java impl, any file is allowed. While marked
-        # label, it is more treated as a string, and doesn't have to refer to
-        # anything that exists because it gets treated as suffix-search string
-        # over `srcs`.
-        "main": lambda: attrb.Label(
-            allow_single_file = True,
-            doc = """\
+            ),
+            # TODO(b/203567235): In the Java impl, any file is allowed. While marked
+            # label, it is more treated as a string, and doesn't have to refer to
+            # anything that exists because it gets treated as suffix-search string
+            # over `srcs`.
+            "main": lambda: attrb.Label(
+                allow_single_file = True,
+                doc = """\
 Optional; the name of the source file that is the main entry point of the
 application. This file must also be listed in `srcs`. If left unspecified,
 `name`, with `.py` appended, is used instead. If `name` does not match any
@@ -171,9 +162,9 @@ filename in `srcs`, `main` must be specified.
 
 This is mutually exclusive with {obj}`main_module`.
 """,
-        ),
-        "main_module": lambda: attrb.String(
-            doc = """
+            ),
+            "main_module": lambda: attrb.String(
+                doc = """
 Module name to execute as the main program.
 
 When set, `srcs` is not required, and it is assumed the module is
@@ -190,11 +181,11 @@ This is mutually exclusive with {obj}`main`.
 Support added for {obj}`--bootstrap_impl=system_python`.
 :::
 """,
-        ),
-        "pyc_collection": lambda: attrb.String(
-            default = PycCollectionAttr.INHERIT,
-            values = sorted(PycCollectionAttr.__members__.values()),
-            doc = """
+            ),
+            "pyc_collection": lambda: attrb.String(
+                default = PycCollectionAttr.INHERIT,
+                values = sorted(PycCollectionAttr.__members__.values()),
+                doc = """
 Determines whether pyc files from dependencies should be manually included.
 
 Valid values are:
@@ -205,11 +196,11 @@ Valid values are:
   pyc files may still come from dependencies that enable precompiling at the
   target level.
 """,
-        ),
-        "python_version": lambda: attrb.String(
-            # TODO(b/203567235): In the Java impl, the default comes from
-            # --python_version. Not clear what the Starlark equivalent is.
-            doc = """
+            ),
+            "python_version": lambda: attrb.String(
+                # TODO(b/203567235): In the Java impl, the default comes from
+                # --python_version. Not clear what the Starlark equivalent is.
+                doc = """
 The Python version this target should use.
 
 The value should be in `X.Y` or `X.Y.Z` (or compatible) format. If empty or
@@ -230,63 +221,79 @@ This attribute was changed from only accepting `PY2` and `PY3` values to
 accepting arbitrary Python versions.
 :::
 """,
-        ),
-        # Required to opt-in to the transition feature.
-        "_allowlist_function_transition": lambda: attrb.Label(
-            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
-        ),
-        "_bootstrap_impl_flag": lambda: attrb.Label(
-            default = labels.BOOTSTRAP_IMPL,
-            providers = [BuildSettingInfo],
-        ),
-        "_coverage_flag": lambda: attrb.Label(
-            default = "//python/private:coverage_if_target_config",
-            providers = [PyInfo],
-        ),
-        "_debugger_flag": lambda: attrb.Label(
-            default = "//python/private:debugger_if_target_config",
-            providers = [PyInfo],
-        ),
-        "_exe_zip_maker": lambda: attrb.Label(
-            cfg = "exec",
-            default = "//tools/zipapp:exe_zip_maker",
-        ),
-        "_launcher": lambda: attrb.Label(
-            cfg = "target",
-            # NOTE: This is an executable, but is only used for Windows. It
-            # can't have executable=True because the backing target is an
-            # empty target for other platforms.
-            default = "//tools/launcher:launcher",
-        ),
-        "_python_version_flag": lambda: attrb.Label(
-            default = labels.PYTHON_VERSION,
-        ),
-        "_stamp_flag": lambda: attrb.Label(
-            default = "//python/private:stamp",
-            providers = [StampSettingInfo],
-        ),
-        "_venvs_use_declare_symlink_flag": lambda: attrb.Label(
-            default = labels.VENVS_USE_DECLARE_SYMLINK,
-            providers = [BuildSettingInfo],
-        ),
-        "_zipapp_zipper": lambda: attrb.Label(
-            cfg = "exec",
-            default = "//tools/zipapp:zipper",
-        ),
-        "_zipper": lambda: attrb.Label(
-            cfg = "exec",
-            executable = True,
-            default = "@bazel_tools//tools/zip:zipper",
-        ),
-    },
-    {
-        "_windows_launcher_maker": lambda: attrb.Label(
+            ),
+            # Required to opt-in to the transition feature.
+            "_allowlist_function_transition": lambda: attrb.Label(
+                default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+            ),
+            "_bootstrap_impl_flag": lambda: attrb.Label(
+                default = labels.BOOTSTRAP_IMPL,
+                providers = [BuildSettingInfo],
+            ),
+            "_build_python_zip_flag": attr.label(default = labels.BUILD_PYTHON_ZIP),
+            "_coverage_flag": lambda: attrb.Label(
+                default = "//python/private:coverage_if_target_config",
+                providers = [PyInfo],
+            ),
+            "_debugger_flag": lambda: attrb.Label(
+                default = "//python/private:debugger_if_target_config",
+                providers = [PyInfo],
+            ),
+            "_default_to_explicit_init_py_flag": attr.label(
+                default = "//python/config_settings:incompatible_default_to_explicit_init_py",
+            ),
+            "_exe_zip_maker": lambda: attrb.Label(
+                cfg = "exec",
+                default = "//tools/zipapp:exe_zip_maker",
+            ),
+            "_launcher": lambda: attrb.Label(
+                cfg = "target",
+                # NOTE: This is an executable, but is only used for Windows. It
+                # can't have executable=True because the backing target is an
+                # empty target for other platforms.
+                default = "//tools/launcher:launcher",
+            ),
+            "_python_import_all_repositories_flag": attr.label(
+                default = labels.PYTHON_IMPORT_ALL_REPOSITORIES,
+            ),
+            "_python_path_flag": attr.label(
+                default = "//python/config_settings:python_path",
+            ),
+            "_python_version_flag": lambda: attrb.Label(
+                default = labels.PYTHON_VERSION,
+            ),
+            "_stamp_flag": lambda: attrb.Label(
+                default = "//python/private:stamp",
+                providers = [StampSettingInfo],
+            ),
+            "_venvs_use_declare_symlink_flag": lambda: attrb.Label(
+                default = labels.VENVS_USE_DECLARE_SYMLINK,
+                providers = [BuildSettingInfo],
+            ),
+            "_zipapp_zipper": lambda: attrb.Label(
+                cfg = "exec",
+                default = "//tools/zipapp:zipper",
+            ),
+            "_zipper": lambda: attrb.Label(
+                cfg = "exec",
+                executable = True,
+                default = "@bazel_tools//tools/zip:zipper",
+            ),
+        }
+    )
+
+    # Bazel 9+ resolves the launcher maker via LAUNCHER_MAKER_TOOLCHAIN_TYPE instead.
+    if not rp_config.bazel_9_or_later:
+        attrs["_windows_launcher_maker"] = lambda: attrb.Label(
             default = "@bazel_tools//tools/launcher:launcher_maker",
             cfg = "exec",
             executable = True,
-        ),
-    } if not rp_config.bazel_9_or_later else {},
-)
+        )
+    return attrs
+
+# Non-Google-specific attributes for executables
+# These attributes are for rules that accept Python sources.
+EXECUTABLE_ATTRS = _init_executable_attrs()
 
 def convert_legacy_create_init_to_int(kwargs):
     """Convert "legacy_create_init" key to int, in-place.
@@ -2435,21 +2442,6 @@ def _transition_executable_impl(settings, attr):
         settings[labels.PYTHON_VERSION] = attr.python_version
 
     return settings
-
-def create_executable_rule(*, attrs, **kwargs):
-    return create_base_executable_rule(
-        attrs = attrs,
-        fragments = ["py", "bazel_py"],
-        **kwargs
-    )
-
-def create_base_executable_rule():
-    """Create a function for defining for Python binary/test targets.
-
-    Returns:
-        A rule function
-    """
-    return create_executable_rule_builder().build()
 
 _MaybeBuiltinPyInfo = [BuiltinPyInfo] if BuiltinPyInfo != None else []
 

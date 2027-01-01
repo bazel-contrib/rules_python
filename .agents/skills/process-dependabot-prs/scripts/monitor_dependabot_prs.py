@@ -7,7 +7,10 @@ State file format:
 
 Usage:
   ./.agents/skills/process-dependabot-prs/scripts/monitor_dependabot_prs.py \\
-      "<conversation_id>"
+      ["<conversation_id>"] [--exit-on-notify]
+
+Without a conversation ID, each notification is one stdout line.
+With `--exit-on-notify`, the monitor exits after its first notification.
 
 Triggering an immediate poll cycle:
   kill -USR1 <PID>
@@ -27,6 +30,13 @@ import threading
 import traceback
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+
+# Skill scripts run directly from the source tree, not through Bazel, so put
+# the shared `.agents/scripts` on the import path.
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[3] / "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.append(_SCRIPTS_DIR)
+import agent_notify  # noqa: E402
 
 _POLL_TRIGGER = threading.Event()
 _REPO = "bazel-contrib/rules_python"
@@ -51,13 +61,25 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "conv_id",
-        help="Conversation ID to notify via agentapi when PRs need processing.",
+        nargs="?",
+        help=(
+            "Antigravity conversation ID to notify via agentapi when PRs need "
+            "processing. Without it, notifications go to stdout, one line each."
+        ),
     )
     parser.add_argument(
         "--interval",
         type=int,
         default=_DEFAULT_INTERVAL_SECONDS,
         help="Polling interval in seconds.",
+    )
+    parser.add_argument(
+        "--exit-on-notify",
+        action="store_true",
+        help=(
+            "Exit after the first notification, so that a harness running the "
+            "monitor as a background task wakes the agent."
+        ),
     )
     return parser.parse_args(argv)
 
@@ -155,14 +177,17 @@ def select_actionable_prs(
     return actionable, updated_seen
 
 
-def notify_conversation(conv_id: str, title: str, message: str) -> None:
-    """Sends a high-priority notification message to the target conversation."""
-    cmd = ["agentapi", "send-message", f"--title={title}", conv_id, message]
-    try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True)
-    except subprocess.CalledProcessError as e:
-        e.add_note(format_subprocess_output(e.stdout or "", e.stderr or ""))
-        raise
+def notify_conversation(conv_id: str | None, title: str, message: str) -> None:
+    """Notifies `conv_id`, or prints the message as one stdout line without it.
+
+    Refer to `agent_notify.send_message`.
+
+    Raises:
+        FileNotFoundError: If `conv_id` is set and `agentapi` is missing.
+        subprocess.CalledProcessError: If `agentapi` fails.
+        subprocess.TimeoutExpired: If `agentapi` times out.
+    """
+    agent_notify.send_message(title, message, conv_id, check=True)
 
 
 def format_notification_message(prs: Sequence[Mapping[str, object]]) -> str:
@@ -190,7 +215,7 @@ def format_notification_message(prs: Sequence[Mapping[str, object]]) -> str:
     return "\n".join(lines)
 
 
-def poll_once(conv_id: str) -> int:
+def poll_once(conv_id: str | None) -> int:
     """Executes one polling cycle and returns the count of newly notified PRs."""
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     open_prs = fetch_open_dependabot_prs()
@@ -208,9 +233,9 @@ def poll_once(conv_id: str) -> int:
     msg = format_notification_message(actionable)
     notify_conversation(conv_id, "Dependabot PRs Ready", msg)
     save_seen_state(updated_seen)
+    target = f"conversation {conv_id}" if conv_id else "stdout"
     print(
-        f"[{timestamp}] Notified conversation {conv_id} about {len(actionable)} "
-        "Dependabot PR(s).",
+        f"[{timestamp}] Notified {target} about {len(actionable)} Dependabot PR(s).",
         flush=True,
     )
     return len(actionable)
@@ -243,7 +268,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         pid = os.getpid()
         print(
             f"🚀 Starting continuous Dependabot PR monitor (PID: {pid}) for "
-            f"conversation {args.conv_id} every {args.interval}s...",
+            f"conversation {args.conv_id or '<stdout>'} every {args.interval}s...",
             flush=True,
         )
         print(f"To trigger an immediate poll: kill -USR1 {pid}", flush=True)
@@ -255,10 +280,12 @@ def main(argv: Sequence[str] | None = None) -> None:
             if woke_by_signal:
                 error_notified = False
             try:
-                poll_once(args.conv_id)
+                notified = poll_once(args.conv_id)
                 error_notified = False
+                if notified and args.exit_on_notify:
+                    return
             except (
-                subprocess.CalledProcessError,
+                subprocess.SubprocessError,
                 OSError,
                 json.JSONDecodeError,
             ) as e:
@@ -280,7 +307,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                             f"```\n{details}\n```",
                         )
                         error_notified = True
-                    except (subprocess.CalledProcessError, OSError) as notify_err:
+                        if args.exit_on_notify:
+                            sys.exit(1)
+                    except (subprocess.SubprocessError, OSError) as notify_err:
                         print(
                             f"[{timestamp}] Warning: Failed to notify "
                             f"conversation: {notify_err}",

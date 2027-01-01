@@ -17,6 +17,7 @@
 load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
 load("//python:py_binary.bzl", "py_binary")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")
+load("//python/private:common_labels.bzl", "labels")
 load("//python/private:py_package.bzl", "py_package_lib")
 load("//python/private:py_wheel.bzl", _PyWheelInfo = "PyWheelInfo", _py_wheel = "py_wheel")
 load("//python/private:toolchain_types.bzl", "SHRUBBERY_TOOLCHAIN_TYPE")
@@ -102,7 +103,7 @@ def py_wheel(
         **kwargs):
     """Builds a Python Wheel.
 
-    Wheels are Python distribution format defined in {pep}`PEP 427`.
+    Wheels are Python distribution format defined in {pep}`427`.
 
     This macro packages a set of targets into a single wheel.
     It wraps the [py_wheel rule](#py_wheel_rule). See
@@ -215,7 +216,9 @@ def py_wheel(
             name = "{}.publish".format(name),
             src = twine_binary,
             out = select({
-                "@platforms//os:windows": "{}.publish_script.exe".format(name),
+                labels.PLATFORMS_OS_WINDOWS: (
+                    "{}.publish_script.exe".format(name)
+                ),
                 "//conditions:default": "{}.publish_script".format(name),
             }),
             args = twine_args,

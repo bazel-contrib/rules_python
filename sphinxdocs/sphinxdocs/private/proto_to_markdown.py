@@ -30,54 +30,8 @@ _AttributeType = stardoc_output_pb2.AttributeType
 _T = TypeVar("_T")
 
 
-def _anchor_id(text: str) -> str:
-    # MyST/Sphinx's markdown processing doesn't like dots in anchor ids.
-    return "#" + text.replace(".", "_").lower()
-
-
-# Create block attribute line.
-# See https://myst-parser.readthedocs.io/en/latest/syntax/optional.html#block-attributes
-def _block_attrs(*attrs: str) -> str:
-    return "{" + " ".join(attrs) + "}\n"
-
-
-def _link(display: str, link: str = "", *, ref: str = "", classes: str = "") -> str:
-    if ref:
-        ref = f"[{ref}]"
-    if link:
-        link = f"({link})"
-    if classes:
-        classes = "{" + classes + "}"
-    return f"[{display}]{ref}{link}{classes}"
-
-
-def _span(display: str, classes: str = ".span") -> str:
-    return f"[{display}]{{" + classes + "}"
-
-
-def _link_here_icon(anchor: str) -> str:
-    # The headerlink class activates some special logic to show/hide
-    # text upon mouse-over; it's how headings show a clickable link.
-    # LINT.IfChange(permalink_icon)
-    return _link("¶", anchor, classes=".headerlink")
-    # LINT.ThenChange(//docs/conf.py:permalink_icon)
-
-
-def _inline_anchor(anchor: str) -> str:
-    return _span("", anchor)
-
-
 def _indent_block_text(text: str) -> str:
     return text.strip().replace("\n", "\n  ")
-
-
-def _join_csv_and(values: list[str]) -> str:
-    if len(values) == 1:
-        return values[0]
-
-    values = list(values)
-    values[-1] = "and " + values[-1]
-    return ", ".join(values)
 
 
 def _position_iter(values: Sequence[_T]) -> Iterator[tuple[bool, bool, _T]]:
@@ -185,13 +139,11 @@ class _MySTRenderer:
         self._write(mod_ext.doc_string.strip(), "\n\n")
 
         for tag in mod_ext.tag_class:
-            tag_name = f"{mod_ext.extension_name}.{tag.tag_name}"
-            tag_name = f"{tag.tag_name}"
             self._write(":::::{bzl:tag-class} ")
 
             _sort_attributes_inplace(tag.attribute)
             self._render_signature(
-                tag_name,
+                tag.tag_name,
                 tag.attribute,
                 get_name=lambda a: a.name,
                 get_default=lambda a: a.default_value,

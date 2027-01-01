@@ -45,18 +45,24 @@ _PR_LIST_JSON_FIELDS = (
 )
 PR_JSON_FIELDS = f"{_PR_LIST_JSON_FIELDS},statusCheckRollup"
 
-# Allow enough time for large PR lists over slower networks.
 # LINT.IfChange(queue_retry_budget)
+# Base timeout for PR lists; retries escalate linearly from 0.5x to 1.5x
+# (e.g. 15s, 22s, 30s, 38s, 45s across 5 attempts = 150s total).
 _GH_LIST_TIMEOUT_SECONDS = 30
 # Identity lookups are tiny single-endpoint API calls.
 _GH_USER_TIMEOUT_SECONDS = 15
+# Scale per-attempt `gh` timeouts linearly from 0.5x to 1.5x around the base
+# timeout so hung calls fail fast while slow links get headroom within the same
+# total timeout sum (`max_attempts * base`).
+_RETRY_TIMEOUT_MIN_SCALE = 0.5
+_RETRY_TIMEOUT_MAX_SCALE = 1.5
 # Queue list and viewer fetches retry transient errors with 5 attempts and
 # capped exponential backoff (2s, 4s, 8s, 16s with equal jitter; 15-30s total
-# backoff, up to 5x30s + 30s = 180s). The prior 3-attempt / 0.5-1.0s budget
-# exhausted too quickly during brief GitHub stalls; viewer resolution shares
-# this budget inside `fetch_pr_queue_async` so it does not abort a refresh
-# while `gh pr list` is still retrying (standalone `get_current_gh_user_async`
-# stays on the 3-attempt default).
+# backoff, up to 150s escalated timeouts + 30s = 180s). The prior 3-attempt /
+# 0.5-1.0s budget exhausted too quickly during brief GitHub stalls; viewer
+# resolution shares this budget inside `fetch_pr_queue_async` so it does not
+# abort a refresh while `gh pr list` is still retrying (standalone
+# `get_current_gh_user_async` stays on the 3-attempt default).
 GH_LIST_RETRY_MAX_ATTEMPTS = 5
 _GH_LIST_RETRY_BASE_DELAY_SECONDS = 2.0
 _GH_LIST_RETRY_MAX_DELAY_SECONDS = 16.0
@@ -69,6 +75,13 @@ _RETRY_MAX_ATTEMPTS = 3
 _RETRY_BASE_DELAY_SECONDS = 0.5
 # Cap backoff at 1.0s (reached on attempt 2) to avoid multi-second UI stalls.
 _RETRY_MAX_DELAY_SECONDS = 1.0
+_PR_LIST_LABEL_FLAG_PREFIXES = (
+    # keep-sorted start
+    "--limit=",
+    "--repo=",
+    "--state=",
+    # keep-sorted end
+)
 # Shared fence prefix for `format_subprocess_error` output blocks.
 SUBPROCESS_ERROR_BANNER = "===================="
 # LINT.IfChange(retry_event_phases)
@@ -759,8 +772,21 @@ def compute_age_days(timestamp: str, now: datetime.datetime) -> int:
     return int(delta_seconds // _SECONDS_PER_DAY)
 
 
+def _format_gh_command_label(args: Sequence[str]) -> str:
+    """Builds a concise `gh` label for logs/errors without dumping large payloads."""
+    if len(args) < 2 or args[0] != "pr" or args[1] != "list":
+        return f"gh {' '.join(args[:3])}"
+    parts = ["gh", "pr", "list"]
+    for arg in args[2:]:
+        if arg.startswith(_PR_LIST_LABEL_FLAG_PREFIXES):
+            parts.append(arg)
+        elif arg.startswith("--search="):
+            parts.append("--search=...")
+    return " ".join(parts)
+
+
 async def _run_gh_once_async(args: Sequence[str], timeout_seconds: int) -> str:
-    label = f"gh {' '.join(args[:3])}"
+    label = _format_gh_command_label(args)
     returncode, stdout, stderr = await run_subprocess_async(
         ["gh", *args],
         label=label,
@@ -775,6 +801,20 @@ async def _run_gh_once_async(args: Sequence[str], timeout_seconds: int) -> str:
     return stdout
 
 
+def _attempt_timeout_seconds(
+    base_timeout_seconds: int, attempt_index: int, max_attempts: int
+) -> int:
+    if max_attempts <= 1:
+        return max(1, base_timeout_seconds)
+    clamped_index = min(max(attempt_index, 0), max_attempts - 1)
+    fraction = clamped_index / (max_attempts - 1)
+    multiplier = (
+        _RETRY_TIMEOUT_MIN_SCALE
+        + (_RETRY_TIMEOUT_MAX_SCALE - _RETRY_TIMEOUT_MIN_SCALE) * fraction
+    )
+    return max(1, round(base_timeout_seconds * multiplier))
+
+
 async def run_gh_command_async(
     args: Sequence[str],
     timeout_seconds: int,
@@ -786,9 +826,14 @@ async def run_gh_command_async(
 ) -> str:
     """Runs a `gh` subprocess under asyncio with bounded transient retries.
 
+    Per-attempt timeouts escalate linearly from 0.5x to 1.5x around
+    `timeout_seconds` across `max_attempts` (e.g. 15s, 30s, 45s for 3 attempts
+    or 15s, 22s, 30s, 38s, 45s for 5 attempts with a 30s base) so hung calls
+    fail fast while slow links get headroom within the same total budget.
+
     Args:
       args: Argument vector passed after `gh`.
-      timeout_seconds: Per-attempt subprocess timeout in seconds.
+      timeout_seconds: Base subprocess timeout in seconds.
       max_attempts: Total attempts including the initial try (must be >= 1).
       base_delay_seconds: Initial exponential backoff delay in seconds.
       max_delay_seconds: Maximum exponential backoff delay in seconds.
@@ -797,9 +842,19 @@ async def run_gh_command_async(
     Returns:
       Decoded UTF-8 stdout from the successful `gh` invocation.
     """
-    label = f"gh {' '.join(args[:3])}"
+    label = _format_gh_command_label(args)
+    attempt = 0
+
+    async def _attempt() -> str:
+        nonlocal attempt
+        per_attempt_timeout = _attempt_timeout_seconds(
+            timeout_seconds, attempt, max_attempts
+        )
+        attempt += 1
+        return await _run_gh_once_async(args, per_attempt_timeout)
+
     return await retry_async(
-        lambda: _run_gh_once_async(args, timeout_seconds),
+        _attempt,
         is_retryable=lambda exc: (
             isinstance(exc, FetchError) and is_transient_error(str(exc))
         ),
@@ -1635,10 +1690,8 @@ def _build_pr_list_args(repo: str, clean_query: str, limit: int) -> list[str]:
         "pr",
         "list",
         f"--repo={repo}",
-        "--state",
-        "open",
-        "--limit",
-        str(max(1, limit)),
+        "--state=open",
+        f"--limit={max(1, limit)}",
         "--json",
         _PR_LIST_JSON_FIELDS,
     ]

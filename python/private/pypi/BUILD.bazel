@@ -18,6 +18,8 @@ load("//python:py_library.bzl", "py_library")
 load("//python/private:cc_common_deps.bzl", "cc_common_deps")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 load("//python/private:py_interpreter_program.bzl", "py_interpreter_program")
+load(":optional_py_cc_headers.bzl", "optional_py_cc_headers")
+load(":sdist_platform.bzl", "sdist_platform")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -31,6 +33,16 @@ exports_files(
 filegroup(
     name = "sdist_wheel_builder_helpers",
     srcs = ["sdist_wheel_helpers.py"],
+)
+
+optional_py_cc_headers(
+    name = "current_optional_py_cc_headers",
+    visibility = ["//visibility:public"],
+)
+
+sdist_platform(
+    name = "current_sdist_platform",
+    visibility = ["//visibility:public"],
 )
 
 py_interpreter_program(
@@ -134,7 +146,10 @@ filegroup(
 bzl_library(
     name = "config_settings",
     srcs = ["config_settings.bzl"],
-    deps = ["@bazel_skylib//lib:selects"],
+    deps = [
+        "//python/private:common_labels",
+        "@bazel_skylib//lib:selects",
+    ],
 )
 
 bzl_library(
@@ -147,21 +162,9 @@ bzl_library(
     name = "env_marker_setting",
     srcs = ["env_marker_setting.bzl"],
     deps = [
-        ":env_marker_info",
-        ":pep508_env",
         ":pep508_evaluate",
+        ":prepared_env_marker_info",
         "//python/private:common_labels",
-        "//python/private:toolchain_types",
-        "@bazel_skylib//rules:common_settings",
-    ],
-)
-
-bzl_library(
-    name = "evaluate_markers",
-    srcs = ["evaluate_markers.bzl"],
-    deps = [
-        ":pep508_evaluate",
-        ":pep508_requirement",
     ],
 )
 
@@ -200,6 +203,7 @@ bzl_library(
     deps = [
         ":env_marker_info",
         ":pep508_env",
+        ":prepared_env_marker",
         "//python/private:common_labels",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -274,6 +278,15 @@ bzl_library(
 )
 
 bzl_library(
+    name = "lock_model",
+    srcs = ["lock_model.bzl"],
+    deps = [
+        ":select_whl",
+        "//python/private:normalize_name",
+    ],
+)
+
+bzl_library(
     name = "namespace_pkgs",
     srcs = ["namespace_pkgs.bzl"],
     deps = ["@bazel_skylib//rules:expand_template"],
@@ -286,13 +299,14 @@ bzl_library(
         ":argparse",
         ":hash",
         ":index_sources",
+        ":lock_model",
         ":parse_requirements_txt",
         ":pep508_evaluate",
         ":pep508_requirement",
         ":select_whl",
+        ":uv_lock",
         "//python/private:normalize_name",
         "//python/private:repo_utils",
-        "//python/uv/private:uv_lock_to_requirements",
     ],
 )
 
@@ -411,6 +425,7 @@ bzl_library(
     name = "pypi_cache",
     srcs = ["pypi_cache.bzl"],
     deps = [
+        ":urllib",
         ":version_from_filename",
         "@bazel_skylib//lib:types",
     ],
@@ -491,8 +506,21 @@ bzl_library(
     name = "unified_hub_setup",
     srcs = ["unified_hub_setup.bzl"],
     deps = [
+        "@rules_python//python/private:common_labels",
         "@rules_python//python/private/pypi:labels",
         "@rules_python//python/private/pypi:missing_package",
+    ],
+)
+
+bzl_library(
+    name = "uv_lock",
+    srcs = ["uv_lock.bzl"],
+    deps = [
+        ":hash",
+        ":lock_model",
+        ":pep508_evaluate",
+        "//python/private:normalize_name",
+        "@bazel_skylib//lib:types",
     ],
 )
 
@@ -665,8 +693,10 @@ bzl_library(
         ":patch_whl",
         ":pep508_requirement",
         ":pypi_repo_utils",
+        ":urllib",
         ":whl_extract",
         ":whl_metadata",
+        "//python/private:envsubst",
         "//python/private:normalize_name",
         "//python/private:repo_utils",
     ],
@@ -694,6 +724,7 @@ bzl_library(
         ":venv_entry_point",
         ":venv_rewrite_shebang",
         "//python:py_library",
+        "//python/private:common_labels",
         "@bazel_skylib//rules:copy_file",
     ],
 )
@@ -763,6 +794,7 @@ bzl_library(
     srcs = ["py_sdist_wheel.bzl"],
     deps = [
         ":py_built_wheel_info",
+        ":sdist_platform",
         "//python/private:attr_builders",
         "//python/private:attributes",
         "//python/private:builders",
@@ -775,7 +807,33 @@ bzl_library(
         "//python/private:rules_cc_srcs",
         "//python/private:toolchain_types",
         "@pypackaging.bzl//:pypackaging",
-    ] + cc_common_deps("cc_common"),
+    ] + cc_common_deps("cc_common", "cc_info"),
+)
+
+bzl_library(
+    name = "optional_py_cc_headers",
+    srcs = ["optional_py_cc_headers.bzl"],
+    deps = ["//python/private:toolchain_types"],
+)
+
+bzl_library(
+    name = "prepared_env_marker",
+    srcs = ["prepared_env_marker.bzl"],
+    deps = [
+        ":env_marker_info",
+        ":pep508_env",
+        ":pep508_evaluate",
+        ":prepared_env_marker_info",
+        "//python/private:common_labels",
+        "//python/private:toolchain_types",
+        "@pypackaging.bzl//:pypackaging",
+    ],
+)
+
+bzl_library(
+    name = "sdist_platform",
+    srcs = ["sdist_platform.bzl"],
+    deps = ["//python/private:common_labels"],
 )
 
 bzl_library(
@@ -816,6 +874,11 @@ bzl_library(
 bzl_library(
     name = "platform",
     srcs = ["platform.bzl"],
+)
+
+bzl_library(
+    name = "prepared_env_marker_info",
+    srcs = ["prepared_env_marker_info.bzl"],
 )
 
 bzl_library(

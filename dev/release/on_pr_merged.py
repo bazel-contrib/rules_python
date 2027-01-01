@@ -8,6 +8,13 @@ from dev.release.git import Git
 from dev.release.process_backports import ProcessBackports
 from dev.release.release_issue import parse_backports
 
+# LINT.IfChange(backport_command_re)
+_BACKPORT_COMMAND_RE = re.compile(
+    r"^[ \t]*/backport(?:[ \t]|\r?$)",
+    re.MULTILINE | re.IGNORECASE,
+)
+# LINT.ThenChange(//.github/workflows/on_pr_closed.py:backport_command_re)
+
 
 class OnPrMerged:
     """Class to handle PR merge event."""
@@ -27,11 +34,7 @@ class OnPrMerged:
         try:
             comments = self.gh.get_pr_comments(pr_num)
             has_comment = any(
-                re.match(
-                    r"^\s*/backport(\s|$)",
-                    comment.get("body") or "",
-                    re.IGNORECASE,
-                )
+                _BACKPORT_COMMAND_RE.search(comment.get("body") or "")
                 for comment in comments
             )
             if not has_comment:

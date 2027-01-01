@@ -65,6 +65,23 @@ def _test_index(env):
 
 _tests.append(_test_index)
 
+def _test_env_vars_in_links(env):
+    """The `$` is encoded, so that no env var is substituted in the URLs."""
+    html = _generate_html(struct(
+        attrs = [
+            'href="https://example.org/$FOO/${BAR}/foo-1.0.tar.gz#sha256=ab"',
+            'data-yanked="costs $5"',
+        ],
+        filename = "foo-1.0.tar.gz",
+    ))
+    got = parse_simpleapi_html(content = html).sdists["sha256:ab"]
+    env.expect.that_str(got.url).equals(
+        "https://example.org/%24FOO/%24{BAR}/foo-1.0.tar.gz",
+    )
+    env.expect.that_str(got.yanked).equals("costs $5")
+
+_tests.append(_test_env_vars_in_links)
+
 def _test_sdist(env):
     # buildifier: disable=unsorted-dict-items
     tests = [

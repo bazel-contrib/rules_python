@@ -28,6 +28,7 @@ load(
 )  # buildifier: disable=bzl-visibility
 load("//python/private/pypi:py_sdist_wheel.bzl", "py_sdist_wheel")  # buildifier: disable=bzl-visibility
 load("//tests/support:support.bzl", "CC_TOOLCHAIN")
+load("//tests/support/platforms:platforms.bzl", "platform_targets")
 
 _tests = []
 
@@ -161,7 +162,14 @@ def _test_unrecognized_target_cpu_fails_impl(env, target):
 
 _tests.append(_test_unrecognized_target_cpu_fails)
 
-def _test_cc_and_py_cc_toolchain_wiring(name):
+def _cc_wiring_test(*, name, impl, target_platform):
+    """Defines an analysis test of a build on linux x86_64 with a fake CC toolchain.
+
+    Args:
+        name: Name of the test.
+        impl: Implementation of the test.
+        target_platform: Label of the target platform of the wheel.
+    """
     native.filegroup(
         name = name + "_cc_files",
         srcs = ["pre_build.patch"],
@@ -190,13 +198,6 @@ def _test_cc_and_py_cc_toolchain_wiring(name):
         toolchain_type = CC_TOOLCHAIN_TYPE,
         tags = ["manual"],
     )
-    native.platform(
-        name = name + "_linux_x86_64_platform",
-        constraint_values = [
-            "@platforms//os:linux",
-            "@platforms//cpu:x86_64",
-        ],
-    )
     py_sdist_wheel(
         name = name + "_subject",
         sdist = ":gen_demo_sdist",
@@ -206,20 +207,24 @@ def _test_cc_and_py_cc_toolchain_wiring(name):
     analysis_test(
         name = name,
         config_settings = {
+            "//command_line_option:extra_execution_platforms": [
+                platform_targets.LINUX_X86_64,
+            ],
             "//command_line_option:extra_toolchains": [
                 str(native.package_relative_label(name + "_cc_toolchain")),
                 "//tests/support/cc_toolchains:fake_py_cc_toolchain",
             ],
-            "//command_line_option:platforms": [
-                str(
-                    native.package_relative_label(
-                        name + "_linux_x86_64_platform",
-                    ),
-                ),
-            ],
+            "//command_line_option:platforms": [target_platform],
         },
-        impl = _test_cc_and_py_cc_toolchain_wiring_impl,
+        impl = impl,
         target = name + "_subject",
+    )
+
+def _test_cc_and_py_cc_toolchain_wiring(name):
+    _cc_wiring_test(
+        name = name,
+        impl = _test_cc_and_py_cc_toolchain_wiring_impl,
+        target_platform = platform_targets.LINUX_X86_64,
     )
 
 def _test_cc_and_py_cc_toolchain_wiring_impl(env, target):
@@ -251,6 +256,37 @@ def _test_cc_and_py_cc_toolchain_wiring_impl(env, target):
     })
 
 _tests.append(_test_cc_and_py_cc_toolchain_wiring)
+
+def _test_cross_platform_has_no_cc_toolchain(name):
+    _cc_wiring_test(
+        name = name,
+        impl = _test_cross_platform_has_no_cc_toolchain_impl,
+        target_platform = platform_targets.LINUX_AARCH64,
+    )
+
+def _test_cross_platform_has_no_cc_toolchain_impl(env, target):
+    action = env.expect.that_target(target).action_named("PySdistWheelBuild")
+    action.argv().contains_at_least(["--target-cpu", "aarch64"])
+    action.argv().not_contains_predicate(matching.contains("FAKE_SDIST"))
+    action.argv().not_contains_predicate(matching.contains("--cc="))
+    action.argv().not_contains_predicate(
+        matching.contains("--target-python-include="),
+    )
+    input_paths = env.expect.that_collection(
+        [f.short_path for f in action.actual.inputs.to_list()],
+    )
+    input_paths.not_contains_predicate(
+        matching.str_endswith("tests/pypi/py_sdist_wheel/pre_build.patch"),
+    )
+    input_paths.not_contains_predicate(
+        matching.str_endswith("tests/support/cc_toolchains/py_header.h"),
+    )
+    env.expect.that_collection(action.actual.env.keys()).contains_none_of([
+        "FAKE_CC_ENV",
+        "FAKE_LINK_ENV",
+    ])
+
+_tests.append(_test_cross_platform_has_no_cc_toolchain)
 
 def py_sdist_wheel_bzl_test_suite(name):
     test_suite(

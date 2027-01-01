@@ -12,14 +12,15 @@
 # MODULE.bazel and rules_rust's defaults.
 # //dev/release_artifacts:cross_compiled_artifacts cross-compiles them all, so
 # that CI builds of //... cover them. The released files are cross-built from
-# Linux instead; see //dev/release_artifacts:cross_built_artifacts.
+# Linux instead; see //dev/release_artifacts:cross_built_artifacts and
+# dev/buildkite/pipeline.py.
 
 package(default_visibility = ["//:__subpackages__"])
 
-# For the test that the release workflow builds each of these platforms.
-exports_files(
-    ["BUILD.bazel"],
-    visibility = ["//tests/workflows:__pkg__"],
+# For the Buildkite pipeline test verifying its matrix matches these platforms.
+filegroup(
+    name = "build_file",
+    srcs = ["BUILD.bazel"],
 )
 
 platform(

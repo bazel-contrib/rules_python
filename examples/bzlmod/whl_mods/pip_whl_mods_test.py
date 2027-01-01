@@ -22,7 +22,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 
 class PipWhlModsTest(unittest.TestCase):
@@ -46,7 +46,7 @@ class PipWhlModsTest(unittest.TestCase):
         return self._wheel_pkg
 
     def test_build_content_and_data(self):
-        r = runfiles.Create()
+        r = bazel_runfiles.CreateOrRaise()
         rpath = r.Rlocation(
             "{}/generated_file.txt".format(
                 self._wheel_pkg_dir,
@@ -59,7 +59,7 @@ class PipWhlModsTest(unittest.TestCase):
         self.assertEqual(content, "Hello world from build content file")
 
     def test_copy_files(self):
-        r = runfiles.Create()
+        r = bazel_runfiles.CreateOrRaise()
         rpath = r.Rlocation(
             "{}/copied_content/file.txt".format(
                 self._wheel_pkg_dir,
@@ -76,7 +76,7 @@ class PipWhlModsTest(unittest.TestCase):
             "executable.exe" if platform.system() == "windows" else "executable.py"
         )
 
-        r = runfiles.Create()
+        r = bazel_runfiles.CreateOrRaise()
         rpath = r.Rlocation(
             "{}/copied_content/{}".format(
                 self._wheel_pkg_dir,
@@ -98,7 +98,7 @@ class PipWhlModsTest(unittest.TestCase):
     def test_data_exclude_glob(self):
         current_wheel_version = "0.48.0"
 
-        r = runfiles.Create()
+        r = bazel_runfiles.CreateOrRaise()
         dist_info_dir = "{}/site-packages/wheel-{}.dist-info".format(
             self._wheel_pkg_dir,
             current_wheel_version,
@@ -119,7 +119,7 @@ class PipWhlModsTest(unittest.TestCase):
     def test_extra(self):
         # This test verifies that annotations work correctly for pip packages with extras
         # specified, in this case requests[security].
-        r = runfiles.Create()
+        r = bazel_runfiles.CreateOrRaise()
         rpath = r.Rlocation(
             "{}/generated_file.txt".format(
                 self._requests_pkg_dir,
@@ -135,7 +135,7 @@ class PipWhlModsTest(unittest.TestCase):
         current_wheel_version = "2.34.2"
 
         # This test verifies that the patches are applied to the wheel.
-        r = runfiles.Create()
+        r = bazel_runfiles.CreateOrRaise()
         metadata_path = "{}/site-packages/requests-{}.dist-info/METADATA".format(
             self._requests_pkg_dir,
             current_wheel_version,

@@ -1,0 +1,16 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+
+package(default_visibility = ["//:__subpackages__"])
+
+filegroup(
+    name = "distribution",
+    srcs = glob(["**/*"]),
+    visibility = ["//sphinxdocs:__pkg__"],
+)
+
+bzl_library(
+    name = "inventories",
+    srcs = ["inventories.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["//sphinxdocs/private:inventories_extension"],
+)
