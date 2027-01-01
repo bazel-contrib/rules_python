@@ -41,7 +41,8 @@ def _provide_py_info_impl(ctx):
     providers = []
     providers.append(PyInfo(**kwargs))
 
-    # Handle Bazel 6 or if Bazel autoloading is enabled
+    # Also emit Bazel's built-in PyInfo when it differs from rules_python's
+    # PyInfo (e.g., Bazel 7 without autoloading).
     if BuiltinPyInfo and PyInfo != BuiltinPyInfo:
         providers.append(BuiltinPyInfo(**{
             k: kwargs[k]

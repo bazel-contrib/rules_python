@@ -691,14 +691,13 @@ false on macOS, the same as in Python.
     ),
     "envsubst": attr.string_list(
         mandatory = False,
-        doc = """\
+        doc = """
 A list of environment variables to substitute (e.g. `["PIP_INDEX_URL",
 "PIP_RETRIES"]`). The corresponding variables are expanded in `index_url`
 using the syntax `$VARNAME` or `${VARNAME}` (expanding to empty string if unset)
 or `${VARNAME:-default}` (expanding to default if the variable is unset or empty
-in the environment). Note: On Bazel 7 changes to the variables named here do
-not cause packages to be re-fetched. Don't fetch different things based on the
-value of these variables.
+in the environment). Don't fetch different things based on the value of these
+variables.
 
 :::{versionadded} 2.5.0
 :::
