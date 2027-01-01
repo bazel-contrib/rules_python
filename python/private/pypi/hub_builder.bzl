@@ -19,6 +19,7 @@ load(":whl_config_setting.bzl", "whl_config_setting")
 load(":whl_repo_name.bzl", "pypi_repo_name", "whl_repo_name")
 
 _HOST_INTERPRETER_SUFFIX = "_host"
+_PUBLIC_INDEX_URL = "https://pypi.org/simple"
 
 def _major_minor_version(version_str):
     ver = pypackaging.version.parse(version_str)
@@ -88,6 +89,14 @@ def hub_builder(
         # Supplemental index of `_group_map`
         # dict[str whl_name, str group_name]
         _group_name_by_whl = {},
+        # The args of the repos by their name with the Python version, to
+        # find duplicates.
+        # dict[str versioned_name, dict[str, object] args]
+        _args_by_versioned_name = {},  # modified by _add_whl_library
+        # The repos of wheels that Bazel downloads, see `_shared_repo_name`.
+        # dict[str base_name, dict[str repo_name, dict[str, object] args]]
+        # where `base_name` is the `repo_name` from `_whl_repo()`
+        _shared_repos = {},  # modified by _shared_repo_name
         # Functions to download according to the config
         # dict[str python_version, callable]
         _get_index_urls = {},
@@ -228,7 +237,18 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
 
     full_python_version = interpreter.full_python_version
 
-    _set_get_index_urls(self, module_ctx, pip_attr, default_envsubst, python_version)
+    # Combine default_envsubst and pip_attr.envsubst without duplications.
+    combined_envsubst = {
+        k: True
+        for k in default_envsubst + pip_attr.envsubst
+    }.keys()
+    _set_get_index_urls(
+        self,
+        module_ctx,
+        pip_attr,
+        combined_envsubst,
+        python_version,
+    )
     self._platforms[python_version] = _platforms(
         module_ctx,
         python_version = full_python_version,
@@ -244,6 +264,7 @@ def _pip_parse(self, module_ctx, pip_attr, default_envsubst = [], python_version
         python_version = python_version,
         full_python_version = full_python_version,
         interpreter = interpreter,
+        combined_envsubst = combined_envsubst,
         enable_pipstar_extract = bool(
             self._config.enable_pipstar_extract or
             self._get_index_urls.get(python_version),
@@ -404,6 +425,99 @@ def _describe_conflicting_whl_libraries(
 
     return first_repo, second_repo
 
+def _is_shareable(repo):
+    """Return whether the Python versions of a hub can share a repo.
+
+    The repos of the sdists use the interpreter of their Python version, so
+    they always have the version in their name. Repos whose base name contains
+    `__` also stay versioned so shared names cannot collide with the `__`
+    separator used between hub names, base names, and Python version suffixes.
+
+    Args:
+        repo: struct from `_whl_repo`.
+
+    Returns:
+        {type}`bool` `True` if Bazel downloads the file, no interpreter is
+        needed to extract it, and `repo.repo_name` has no `__`.
+    """
+    if "urls" not in repo.args:
+        return False
+    if "python_interpreter" in repo.args:
+        return False
+    if "python_interpreter_target" in repo.args:
+        return False
+    if "__" in repo.repo_name:
+        return False
+    return True
+
+def _has_conflicting_whl_library_args(
+        self,
+        *,
+        existing_args,
+        new_args,
+        repo_name,
+        whl_name):
+    """Check whether a duplicate wheel repository has different arguments.
+
+    Logs a failure through `self._logger` when the two argument dicts differ.
+
+    Args:
+        self: the hub builder state.
+        existing_args: {type}`dict[str, object]` already recorded kwargs.
+        new_args: {type}`dict[str, object]` incoming kwargs.
+        repo_name: {type}`str` repository name for the error message.
+        whl_name: {type}`str` normalized package name for the error message.
+
+    Returns:
+        {type}`bool` `True` if `existing_args` and `new_args` differ.
+    """
+    diff = _diff_dict(existing_args, new_args)
+    if not diff:
+        return False
+
+    self._logger.fail(lambda: (
+        "Attempting to create a duplicate library {repo_name} for {whl_name} with different arguments. Already existing declaration has:\n".format(
+            repo_name = repo_name,
+            whl_name = whl_name,
+        ) + "\n".join([
+            "    {}: {}".format(key, render.indent(render.dict(value)).lstrip())
+            for key, value in diff.items()
+            if value
+        ])
+    ))
+    return True
+
+def _shared_repo_name(self, *, python_version, repo):
+    """Return the name of the repo of a wheel that Bazel downloads.
+
+    The contents of such a repo depend only on its args, so the Python
+    versions with the same args share it. The first repo has no Python version
+    in its name, e.g. `pip__foo`. One with other args ends with the first
+    version that uses it, e.g. `pip__foo__312`. Callers only pass repos whose
+    `repo.repo_name` has no `__` (enforced by `_is_shareable`), so these names
+    stay distinct within a hub and from other hubs such as `pip_312` or
+    `pip__312`.
+
+    Args:
+        self: implicitly added
+        python_version: {type}`str` the python version to assume
+        repo: struct from `_whl_repo`
+
+    Returns:
+        {type}`str` the repo name.
+    """
+
+    repos = self._shared_repos.setdefault(repo.repo_name, {})
+    for name, args in repos.items():
+        if args == repo.args:
+            return name
+
+    name = "{}__{}".format(self.name, repo.repo_name)
+    if repos:
+        name = "{}__{}".format(name, version_label(python_version))
+    repos[name] = repo.args
+    return name
+
 def _add_whl_library(self, *, python_version, whl, repo):
     """Add a whl_library and kwargs to call it with for the hub.
 
@@ -419,27 +533,38 @@ def _add_whl_library(self, *, python_version, whl, repo):
         # disallow building from sdist.
         return
 
-    # TODO @aignas 2025-06-29: we should not need the version in the repo_name if
-    # we are using pipstar and we are downloading the wheel using the downloader
-    #
-    # However, for that we should first have a different way to reference closures with
-    # extras. For example, if some package depends on `foo[extra]` and another depends on
-    # `foo`, we should have 2 py_library targets.
-    repo_name = "{}_{}_{}".format(self.name, version_label(python_version), repo.repo_name)
+    versioned_name = "{}_{}_{}".format(
+        self.name,
+        version_label(python_version),
+        repo.repo_name,
+    )
+    if versioned_name in self._args_by_versioned_name:
+        if _has_conflicting_whl_library_args(
+            self,
+            existing_args = self._args_by_versioned_name[versioned_name],
+            new_args = repo.args,
+            repo_name = versioned_name,
+            whl_name = whl.name,
+        ):
+            return
+    self._args_by_versioned_name[versioned_name] = repo.args
 
+    if _is_shareable(repo):
+        repo_name = _shared_repo_name(
+            self,
+            python_version = python_version,
+            repo = repo,
+        )
+    else:
+        repo_name = versioned_name
     if repo_name in self._whl_libraries:
-        diff = _diff_dict(self._whl_libraries[repo_name], repo.args)
-        if diff:
-            self._logger.fail(lambda: (
-                "Attempting to create a duplicate library {repo_name} for {whl_name} with different arguments. Already existing declaration has:\n".format(
-                    repo_name = repo_name,
-                    whl_name = whl.name,
-                ) + "\n".join([
-                    "    {}: {}".format(key, render.indent(render.dict(value)).lstrip())
-                    for key, value in diff.items()
-                    if value
-                ])
-            ))
+        if _has_conflicting_whl_library_args(
+            self,
+            existing_args = self._whl_libraries[repo_name],
+            new_args = repo.args,
+            repo_name = repo_name,
+            whl_name = whl.name,
+        ):
             return
     self._whl_libraries[repo_name] = repo.args
 
@@ -475,24 +600,37 @@ def _add_whl_library(self, *, python_version, whl, repo):
 
 ### end of setters, below we have various functions to implement the public methods
 
-def _set_get_index_urls(self, mctx, pip_attr, default_envsubst, python_version):
+def _set_get_index_urls(
+        self,
+        mctx,
+        pip_attr,
+        combined_envsubst,
+        python_version):
     if "*" in pip_attr.simpleapi_skip:
         # The SimpleAPI is not used for any of the packages.
         return
-
-    # Combine default_envsubst and pip_attr.envsubst without duplications.
-    combined_envsubst = {k: True for k in default_envsubst + pip_attr.envsubst}.keys()
 
     # Resolve the index URL through envsubst so the ``$VAR`` / ``${VAR:-default}``
     # form is honored when deciding whether the experimental index-url mode is
     # active. Without this, an unsubstituted template like ``$RULES_PYTHON_PIP_INDEX_URL``
     # is treated as truthy and the mode is forced on, even when the env var
     # would expand to the empty string.
-    default_index_url = envsubst(
-        pip_attr.experimental_index_url,
+    #
+    # Only the resolved value is used for these decisions. The unresolved
+    # template is passed on, so that the credentials that the env vars may
+    # contain do not leak into the whl_library args.
+    default_index_url = pip_attr.experimental_index_url
+    resolved_index_url = envsubst(
+        default_index_url,
         combined_envsubst,
         mctx.getenv,
-    ) or self._config.index_url
+    )
+    if not resolved_index_url:
+        # Not resolved, because a template of `pip.default` overrides the index
+        # of the requirements files, also if it resolves to the public index.
+        default_index_url = self._config.index_url
+        resolved_index_url = default_index_url
+    is_default_public = resolved_index_url.rstrip("/") == _PUBLIC_INDEX_URL
     default_extra_index_urls = pip_attr.experimental_extra_index_urls or []
 
     self._use_downloader.setdefault(python_version, {}).update({
@@ -502,10 +640,10 @@ def _set_get_index_urls(self, mctx, pip_attr, default_envsubst, python_version):
     self._get_index_urls[python_version] = lambda ctx, distributions, *, index_url = None, extra_index_urls = None: self._simpleapi_download_fn(
         ctx,
         attr = struct(
-            index_url = envsubst(
-                _select_default_index(index_url, default_index_url).rstrip("/"),
-                combined_envsubst,
-                mctx.getenv,
+            index_url = _select_default_index(
+                index_url,
+                default_index_url,
+                is_default_public = is_default_public,
             ),
             extra_index_urls = [
                 x.rstrip("/")
@@ -526,13 +664,13 @@ def _set_get_index_urls(self, mctx, pip_attr, default_envsubst, python_version):
         parallel_download = pip_attr.parallel_download,
     )
 
-def _select_default_index(index, default):
+def _select_default_index(index, default, *, is_default_public):
     # We will use the value from the requirements file by default
     index = (index or default).rstrip("/")
     default = default.rstrip("/")
 
     # If the default is set to something else than the public mirror, use that
-    return index if default == "https://pypi.org/simple" else default
+    return index if is_default_public else default
 
 def _host_interpreter_name(python_version):
     return "python_{}{}".format(
@@ -743,6 +881,7 @@ def _create_whl_repos(
         python_version,
         full_python_version,
         interpreter,
+        combined_envsubst,
         enable_pipstar_extract = False):
     """create all of the whl repositories
 
@@ -754,10 +893,19 @@ def _create_whl_repos(
         full_python_version: {type}`str` - the full X.Y.Z python version.
         interpreter: {type}`struct` - resolved interpreter from
             `_resolve_interpreter`.
+        combined_envsubst: {type}`list[str]` - the env vars of `pip.default`
+            and `pip.parse`, which are needed to resolve the index URL.
         enable_pipstar_extract: {type}`bool` - enable the pipstar extraction or not.
     """
     logger = self._logger
     platforms = self._platforms[python_version]
+
+    # dict[str url, True], the URLs from the SimpleAPI.
+    index_file_urls = {}
+    get_index_urls = self._get_index_urls.get(python_version)
+    if get_index_urls:
+        get_index_urls = _recording_urls(get_index_urls, index_file_urls)
+
     requirements_by_platform = parse_requirements(
         module_ctx,
         requirements_by_platform = requirements_files_by_platform(
@@ -775,7 +923,7 @@ def _create_whl_repos(
         uv_lock = pip_attr.uv_lock,
         platforms = platforms,
         extra_pip_args = pip_attr.extra_pip_args,
-        get_index_urls = self._get_index_urls.get(python_version),
+        get_index_urls = get_index_urls,
         toml_decode = getattr(self._config, "toml_decode", None),
         logger = logger,
     )
@@ -804,10 +952,22 @@ def _create_whl_repos(
             whl_modifications = whl_modifications,
         )
         for src in whl.srcs:
+            is_index_file = src.url in index_file_urls
+            index_args = {}
+            if is_index_file and combined_envsubst != pip_attr.envsubst:
+                # The index URL is passed to the repositories unresolved, so
+                # they need all of the env vars that are used to resolve it,
+                # in the same order.
+                # The other files must not use them, because a direct URL in a
+                # requirements file could send them to any host.
+                index_args["index_envsubst"] = combined_envsubst
+
             repo = _whl_repo(
                 src = src,
-                index_url = whl.index_url,
-                whl_library_args = whl_library_args,
+                index_url = (
+                    whl.index_url if is_index_file or pip_attr.uv_lock else ""
+                ),
+                whl_library_args = whl_library_args | index_args,
                 download_only = pip_attr.download_only,
                 netrc = self._config.netrc or pip_attr.netrc,
                 use_downloader = src.url and _use_downloader(self, python_version, whl.name),
@@ -823,6 +983,18 @@ def _create_whl_repos(
                 whl = whl,
                 repo = repo,
             )
+
+def _recording_urls(get_index_urls, urls):
+    """Wrap `get_index_urls` to add the URLs of the found files to a dict."""
+
+    def _get_index_urls(*args, **kwargs):
+        packages = get_index_urls(*args, **kwargs)
+        for package in packages.values():
+            for dist in package.whls.values() + package.sdists.values():
+                urls[dist.url] = True
+        return packages
+
+    return _get_index_urls
 
 def _common_args(self, module_ctx, *, pip_attr):
     # Construct args separately so that the lock file can be smaller and does not include unused

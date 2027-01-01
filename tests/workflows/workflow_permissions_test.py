@@ -334,3 +334,89 @@ def test_pr_check_workflows_cancel_superseded_runs():
                 )
 
     assert actual_pr_check_workflows == expected_pr_check_workflows
+
+
+def test_on_pr_closed_dispatches_release_workflows():
+    """Validates on_pr_closed.yaml uses pull_request_target safely with dispatch."""
+    rf = bazel_runfiles.CreateOrRaise()
+    workflows_dir = rf.root() / "rules_python/.github/workflows"
+
+    on_pr_closed = yaml.safe_load(
+        (workflows_dir / "on_pr_closed.yaml").read_text(encoding="utf-8")
+    )
+    triggers = on_pr_closed.get("on") or on_pr_closed.get(True, {})
+    assert triggers == {
+        "pull_request_target": {
+            "types": ["closed"],
+            "branches": ["main"],
+        }
+    }
+    assert on_pr_closed.get("permissions") == {}
+
+    parse_job = on_pr_closed["jobs"]["parse_pr"]
+    assert parse_job.get("if") == "github.event.pull_request.merged == true"
+    assert parse_job.get("permissions") == {
+        "contents": "read",
+        "issues": "read",
+        "pull-requests": "read",
+    }
+    checkout_with = parse_job["steps"][0]["with"]
+    assert checkout_with["persist-credentials"] is False
+    # SECURITY: pull_request_target must never check out the PR head ref.
+    assert "ref" not in checkout_with
+
+    expected_pr_dispatches = {
+        # keep-sorted start block=yes
+        "dispatch_complete_prepare": (
+            "release_complete_prepare.yaml",
+            "complete-prepare",
+        ),
+        "dispatch_complete_sync_changelog": (
+            "release_sync_changelog_complete.yaml",
+            "complete-sync-changelog",
+        ),
+        "dispatch_process_backports": (
+            "release_on_pr_merged.yaml",
+            "process-backports",
+        ),
+        # keep-sorted end
+    }
+    for job_name, (wf_name, command) in expected_pr_dispatches.items():
+        job = on_pr_closed["jobs"][job_name]
+        assert job.get("permissions") == {"actions": "write"}
+        assert job.get("if") == f"needs.parse_pr.outputs.command == '{command}'"
+        steps = job["steps"]
+        assert len(steps) == 1
+        assert f"gh workflow run {wf_name}" in steps[0]["run"]
+        assert '--repo "$REPO"' in steps[0]["run"]
+        assert "--ref main" in steps[0]["run"]
+        assert '--raw-field "pr=$PR_NUMBER"' in steps[0]["run"]
+        assert steps[0]["env"]["REPO"] == "${{ github.repository }}"
+        assert steps[0]["env"]["PR_NUMBER"] == "${{ needs.parse_pr.outputs.pr_number }}"
+
+    on_pr_merged = yaml.safe_load(
+        (workflows_dir / "release_on_pr_merged.yaml").read_text(encoding="utf-8")
+    )
+    on_pr_merged_triggers = on_pr_merged.get("on") or on_pr_merged.get(True, {})
+    assert set(on_pr_merged_triggers.keys()) == {"workflow_dispatch", "workflow_call"}
+    assert on_pr_merged.get("permissions") == {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "read",
+    }
+
+    # No workflow should trigger on pull_request closed, because fork PRs
+    # receive read-only GITHUB_TOKEN even when merged.
+    for wf_file in sorted(
+        [*workflows_dir.glob("*.yaml"), *workflows_dir.glob("*.yml")]
+    ):
+        wf = yaml.safe_load(wf_file.read_text(encoding="utf-8"))
+        wf_triggers = wf.get("on") or wf.get(True, {})
+        if isinstance(wf_triggers, dict) and isinstance(
+            wf_triggers.get("pull_request"), dict
+        ):
+            types = wf_triggers["pull_request"].get("types") or []
+            assert "closed" not in types, (
+                f"{wf_file.name} must not trigger on pull_request closed "
+                "(fork PRs get a read-only token); dispatch from on_pr_closed.yaml"
+            )

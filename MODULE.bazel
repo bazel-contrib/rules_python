@@ -33,7 +33,6 @@ use_repo(
     "pypi__click",
     "pypi__colorama",
     "pypi__importlib_metadata",
-    "pypi__installer",
     "pypi__more_itertools",
     "pypi__packaging",
     "pypi__pep517",
@@ -148,10 +147,50 @@ rust_crates.render_config(
 use_repo(rust_crates, crates = "rules_python_crates")
 
 # ===== DEV ONLY DEPS AND SETUP BELOW HERE =====
+external_dir_repo = use_repo_rule(
+    "//dev:external_dir_repo.bzl",
+    "external_dir_repo",
+)
+
+# LINT.IfChange(release_artifacts_env_var)
+external_dir_repo(
+    name = "prebuilt_release_artifacts",
+    dev_dependency = True,
+    env_var = "RULES_PYTHON_RELEASE_ARTIFACTS_DIR",
+)
+# LINT.ThenChange(
+#   //dev/buildkite/verify_release_artifacts.sh:release_artifacts_env_var,
+#   //dev/release_artifacts/verify_artifacts.py:release_artifacts_env_var,
+# )
+
 bazel_dep(name = "sphinxdocs", version = "0.0.0", dev_dependency = True)
 local_path_override(
     module_name = "sphinxdocs",
     path = "sphinxdocs",
+)
+
+sphinx_inventories = use_extension(
+    "@sphinxdocs//sphinxdocs/extensions:inventories.bzl",
+    "inventories",
+    dev_dependency = True,
+)
+
+# LINT.IfChange(inventory_cache_key)
+sphinx_inventories.download(
+    name = "python",
+    cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
+    urls = ["https://docs.python.org/3/objects.inv"],
+)
+sphinx_inventories.download(
+    name = "sphinx",
+    cache_key_env = "SPHINXDOCS_INVENTORY_CACHE_KEY",
+    urls = ["https://www.sphinx-doc.org/en/master/objects.inv"],
+)
+
+# LINT.ThenChange(//docs/readthedocs_build.sh:inventory_cache_key)
+use_repo(
+    sphinx_inventories,
+    "sphinx_inventories",
 )
 
 bazel_dep(
@@ -362,7 +401,6 @@ use_repo(
     "rules_python_runtime_env_tc_info",
     "somepkg_with_build_files",
     "whl_library_extras_direct_dep",
-    "whl_with_build_files",
     "whl_with_data1",
     "whl_with_data2",
 )

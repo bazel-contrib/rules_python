@@ -130,12 +130,14 @@ class _Command(enum.StrEnum):
     PR_BACKPORT = "pr-backport"
 
 
+# LINT.IfChange(backport_comment_auth)
 _ALLOWED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 _BACKPORT_ALLOWED_USERS: frozenset[str] = frozenset(
     [
         "gholms",
     ]
 )
+# LINT.ThenChange(//.github/workflows/on_pr_closed.py:backport_comment_auth)
 _BRANCH_DISPATCHED_COMMANDS = frozenset(
     {
         _Command.CREATE_RC,

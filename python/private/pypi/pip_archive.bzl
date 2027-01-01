@@ -147,12 +147,6 @@ def _parse_optional_attrs(rctx, args, extra_pip_args = None):
     if rctx.attr.download_only:
         args.append("--download_only")
 
-    if rctx.attr.pip_data_exclude != None:
-        args += [
-            "--pip_data_exclude",
-            json.encode(struct(arg = rctx.attr.pip_data_exclude)),
-        ]
-
     env = {}
     if rctx.attr.environment != None:
         for key, value in rctx.attr.environment.items():
@@ -258,7 +252,7 @@ def _pip_archive_impl(rctx):
             urllib.absolute_url(
                 rctx.attr.index_url,
                 url,
-                envsubst = rctx.attr.envsubst,
+                envsubst = rctx.attr.index_envsubst or rctx.attr.envsubst,
                 getenv = rctx.getenv,
             )
             for url in urls

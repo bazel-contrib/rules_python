@@ -39,11 +39,7 @@ def _dist_info(pkg):
     else:
         label = pkg
 
-    if hasattr(label, "same_package_label"):
-        return label.same_package_label("dist_info")
-    else:
-        # NOTE @aignas 2024-03-25: this is deprecated but kept for compatibility
-        return label.relative("dist_info")
+    return label.same_package_label("dist_info")
 
 def py_console_script_binary(
         *,

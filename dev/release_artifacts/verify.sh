@@ -33,32 +33,7 @@ while IFS= read -r bin; do
   fi
   case "$triple" in
     *-linux-*)
-      info="$(file -L -b "$bin")"
-      if [[ "$info" != *"statically linked"* && "$info" != *"static-pie linked"* ]]; then
-        echo "::error::$bin isn't statically linked: $info"
-        exit 1
-      fi
-      # Most Linux files are cross-compiled, so check that they're for the
-      # right CPU, as `file` describes it. `cpu` is a glob because file 5.46
-      # renamed "Intel 80386" to "Intel i386".
-      case "$triple" in
-        aarch64-*) cpu="ARM aarch64" ;;
-        armv7-*) cpu="ARM" ;;
-        i686-*) cpu="Intel *386" ;;
-        powerpc64le-*) cpu="64-bit PowerPC or cisco 7500" ;;
-        riscv64gc-*) cpu="UCB RISC-V" ;;
-        x86_64-*) cpu="x86-64" ;;
-        *)
-          echo "::error::$bin: no CPU check for $triple"
-          exit 1
-          ;;
-      esac
-      pattern="*, $cpu,*"
-      # shellcheck disable=SC2053 # The pattern is a glob.
-      if [[ "$info" != $pattern ]]; then
-        echo "::error::$bin isn't for $cpu: $info"
-        exit 1
-      fi
+      dev/release_artifacts/verify_elf.py -- "$triple" "$bin"
       ;;
     *-apple-darwin)
       minos="$(otool -l "$bin" | awk '
@@ -66,10 +41,15 @@ while IFS= read -r bin; do
         found && minos == "" && ($1 == "minos" || $1 == "version") { minos = $2 }
         END { print minos }
       ')"
+      # LINT.IfChange(macos_minimum_os)
       if [[ -z "$minos" || "${minos%%.*}" -gt 11 ]]; then
         echo "::error::$bin requires macOS ${minos:-<unknown>}; expected 11 or lower"
         exit 1
       fi
+      # LINT.ThenChange(
+      #   //dev/release_artifacts/release_files.bzl:macos_minimum_os,
+      #   //dev/release_artifacts/verify_artifacts.py:macos_minimum_os,
+      # )
       ;;
     *-windows-*)
       # The i686 files are cross-compiled, so check that they're for the right
@@ -82,6 +62,7 @@ while IFS= read -r bin; do
       fi
       pe="$(od -An -tu4 -j60 -N4 "$bin" | tr -d ' ')"
       machine="$(od -An -tx2 -j"$((pe + 4))" -N2 "$bin" | tr -d ' ')"
+      # LINT.IfChange(verify_pe_machine_types)
       case "$triple" in
         aarch64-*) want="aa64" ;;
         i686-*) want="014c" ;;
@@ -91,6 +72,9 @@ while IFS= read -r bin; do
           exit 1
           ;;
       esac
+      # LINT.ThenChange(
+      #   //dev/release_artifacts/verify_artifacts.py:verify_pe_machine_types
+      # )
       if [[ "$machine" != "$want" ]]; then
         echo "::error::$bin's PE machine type is 0x$machine, not 0x$want"
         exit 1

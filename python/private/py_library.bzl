@@ -13,7 +13,6 @@
 # limitations under the License.
 """Common code for implementing py_library rules."""
 
-load("@bazel_skylib//lib:dicts.bzl", "dicts")
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load(":attr_builders.bzl", "attrb")
@@ -53,10 +52,10 @@ load(
 )
 load(":venv_runfiles.bzl", "get_venv_symlinks")
 
-LIBRARY_ATTRS = dicts.add(
-    COMMON_ATTRS,
-    PY_SRCS_ATTRS,
-    IMPORTS_ATTRS,
+LIBRARY_ATTRS = (
+    COMMON_ATTRS |
+    PY_SRCS_ATTRS |
+    IMPORTS_ATTRS |
     {
         "experimental_venvs_site_packages": lambda: attrb.Label(
             doc = """
@@ -116,7 +115,7 @@ This allows optimizing the generation of symlinks to be cheaper at analysis time
         "_add_srcs_to_runfiles_flag": lambda: attrb.Label(
             default = labels.ADD_SRCS_TO_RUNFILES,
         ),
-    },
+    }
 )
 
 def _validate_srcs(ctx):

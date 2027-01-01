@@ -18,6 +18,7 @@ load("//python:py_runtime.bzl", "py_runtime")
 load("//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("//python/cc:py_cc_toolchain.bzl", "py_cc_toolchain")
 load("//python/private:config_settings.bzl", "is_python_version_at_least")
+load(":common_labels.bzl", "labels")
 load(":py_exec_tools_toolchain.bzl", "py_exec_tools_toolchain")
 load(":toolchain_types.bzl", "EXEC_TOOLS_TOOLCHAIN_TYPE", "PY_CC_TOOLCHAIN_TYPE", "TARGET_TOOLCHAIN_TYPE")
 
@@ -75,7 +76,7 @@ def define_runtime_env_toolchain(name):
             # that we attempted to use the runtime_env toolchain and need to
             # switch back to legacy behavior.
             # TODO(#7844): Remove this hack.
-            "@platforms//os:windows": ":_magic_sentinel_runtime",
+            labels.PLATFORMS_OS_WINDOWS: ":_magic_sentinel_runtime",
             "//conditions:default": ":_runtime_env_py3_runtime",
         }),
         visibility = ["//visibility:public"],

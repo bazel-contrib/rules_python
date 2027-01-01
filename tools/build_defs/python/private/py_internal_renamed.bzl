@@ -13,9 +13,7 @@
 # limitations under the License.
 """PYTHON RULE IMPLEMENTATION ONLY: Do not use outside of the rule implementations and their tests.
 
-NOTE: This file is only loaded by @rules_python_internal//:py_internal.bzl. This
-is because the `py_internal` global symbol is only present in Bazel 7+, so
-a repo rule has to conditionally load this depending on the Bazel version.
+NOTE: This file is only loaded by //python/private:py_internal.bzl.
 
 Re-exports the restricted-use py_internal helper under another name. This is
 necessary because `py_internal = py_internal` results in an error (trying

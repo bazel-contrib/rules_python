@@ -3,7 +3,7 @@ import runpy
 import sys
 from pathlib import Path
 
-from python.runfiles import runfiles
+import bazel_runfiles
 
 # runfiles.py will reject paths which aren't normalized, which can happen when the REPL rules are
 # used from a remote module.
@@ -35,8 +35,8 @@ def start_repl():
             compiled_code = compile(source_code, filename=startup_file, mode="exec")
             eval(compiled_code, new_globals)
 
-    bazel_runfiles = runfiles.CreateOrRaise()
-    stub_path = bazel_runfiles.root() / STUB_PATH
+    rf = bazel_runfiles.CreateOrRaise()
+    stub_path = rf.root() / STUB_PATH
     runpy.run_path(
         str(stub_path),
         init_globals=new_globals,

@@ -724,7 +724,7 @@ def lock(
 
     uv_kwargs = {
         "is_windows": select({
-            "@platforms//os:windows": True,
+            labels.PLATFORMS_OS_WINDOWS: True,
             "//conditions:default": False,
         }),
         "output": out,

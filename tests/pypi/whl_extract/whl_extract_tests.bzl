@@ -14,7 +14,7 @@ load(
 )
 load("//tests/support:support.bzl", "CC_TOOLCHAIN")
 load(
-    "//tests/support/platforms:platforms.bzl",  # buildifier: disable=bzl-visibility
+    "//tests/support/platforms:platforms.bzl",
     "platform_targets",
 )
 

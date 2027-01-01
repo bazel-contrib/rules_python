@@ -3,6 +3,7 @@
 load("@pypackaging.bzl", "pypackaging")
 load("@rules_cc//cc:action_names.bzl", "ACTION_NAMES")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//python/private:attr_builders.bzl", "attrb")
 load("//python/private:attributes.bzl", "REQUIRED_EXEC_GROUP_BUILDERS")
 load("//python/private:builders.bzl", "builders")
@@ -16,14 +17,14 @@ load(
     "//python/private:toolchain_types.bzl",
     "CC_TOOLCHAIN_TYPE",
     "EXEC_TOOLS_TOOLCHAIN_TYPE",
-    "PY_CC_TOOLCHAIN_TYPE",
     "TARGET_TOOLCHAIN_TYPE",
 )
 load(":py_built_wheel_info.bzl", "PyBuiltWheelInfo")
+load(":sdist_platform.bzl", "SdistPlatformInfo")
 
 BOOTSTRAP_BUILD_PACKAGES = {
+    # keep-sorted start
     "build": True,
-    "installer": True,
     "more_itertools": True,
     "packaging": True,
     "pip": True,
@@ -31,6 +32,7 @@ BOOTSTRAP_BUILD_PACKAGES = {
     "setuptools": True,
     "tomli": True,
     "wheel": True,
+    # keep-sorted end
 }
 
 _BOOTSTRAP_DEPS = [
@@ -41,23 +43,6 @@ _BOOTSTRAP_DEPS = [
 _BOOTSTRAP_REPO_NAMES = {
     dep_label.repo_name: True
     for dep_label in _BOOTSTRAP_DEPS
-}
-
-_PLATFORM_CONSTRAINTS = {
-    Label("@platforms//cpu:aarch32"): "cpu=arm",
-    Label("@platforms//cpu:aarch64"): "cpu=aarch64",
-    Label("@platforms//cpu:arm64e"): "cpu=aarch64",
-    Label("@platforms//cpu:armv7"): "cpu=arm",
-    Label("@platforms//cpu:i386"): "cpu=x86_32",
-    Label("@platforms//cpu:ppc"): "cpu=ppc",
-    Label("@platforms//cpu:ppc64le"): "cpu=ppc",
-    Label("@platforms//cpu:riscv64"): "cpu=riscv64",
-    Label("@platforms//cpu:s390x"): "cpu=s390x",
-    Label("@platforms//cpu:x86_32"): "cpu=x86_32",
-    Label("@platforms//cpu:x86_64"): "cpu=x86_64",
-    Label("@platforms//os:linux"): "os=linux",
-    Label("@platforms//os:macos"): "os=macos",
-    Label("@platforms//os:windows"): "os=windows",
 }
 
 PY_SDIST_WHEEL_ATTRS = {
@@ -113,9 +98,9 @@ flags to the wheel build.
         doc = """
 Environment variables to set during the PEP 517 wheel build action. When a
 Bazel C++ toolchain is resolved, `CC`, `CXX`, `AR`, `CFLAGS`, `CXXFLAGS`, and
-`LDFLAGS` are populated from it (and `CPPFLAGS` is populated from
-`py_cc_toolchain`); set `use_default_shell_env = False` to drop the inherited
-host shell environment for fully hermetic / RBE builds.
+`LDFLAGS` are populated from it (and `CPPFLAGS` is populated from the exec
+`py_cc_toolchain` headers when registered); set `use_default_shell_env = False`
+to drop the inherited host shell environment for fully hermetic / RBE builds.
 """,
     ),
     "pre_build_patch_strips": lambda: attrb.IntList(
@@ -157,12 +142,22 @@ set to `""` so build backends do not query host `pkg-config` files.
         cfg = "exec",
         default = _BOOTSTRAP_DEPS,
     ),
-    "_platform_constraints": lambda: attrb.LabelKeyedStringDict(
-        default = _PLATFORM_CONSTRAINTS,
+    "_exec_platform": lambda: attrb.Label(
+        cfg = "exec",
+        default = Label("//python/private/pypi:current_sdist_platform"),
+        providers = [SdistPlatformInfo],
+    ),
+    "_py_cc_headers": lambda: attrb.Label(
+        cfg = "exec",
+        default = Label("//python/private/pypi:current_optional_py_cc_headers"),
     ),
     "_sdist_wheel_builder_helpers": lambda: attrb.Label(
         allow_files = True,
         default = Label("//python/private/pypi:sdist_wheel_builder_helpers"),
+    ),
+    "_target_platform": lambda: attrb.Label(
+        default = Label("//python/private/pypi:current_sdist_platform"),
+        providers = [SdistPlatformInfo],
     ),
 }
 
@@ -234,6 +229,23 @@ def _validate_sdist_toolchains(exec_runtime, target_runtime):
                 tvi.minor,
             ),
         )
+
+def _is_cross_platform(exec_platform, target_platform):
+    """Tells if the known OS or CPU of the platforms differ.
+
+    An execution platform without a known OS or CPU constraint is not treated
+    as different; the builder compares the target with the actual host.
+
+    Args:
+        exec_platform: {type}`SdistPlatformInfo` of the execution platform.
+        target_platform: {type}`SdistPlatformInfo` of the target platform.
+
+    Returns:
+        {type}`bool`
+    """
+    if exec_platform.os and exec_platform.os != target_platform.os:
+        return True
+    return bool(exec_platform.cpu) and exec_platform.cpu != target_platform.cpu
 
 def _resolve_sdist_output_names(name):
     if name.endswith(".whldir"):
@@ -340,20 +352,19 @@ def _cc_toolchain_args(ctx, cc_toolchain, args):
         transitive_inputs = [cc_toolchain.all_files, static_rt_libs],
     )
 
-def _py_cc_header_args(py_cc_toolchain, args):
-    """Populates builder args for Python C headers from `py_cc_toolchain`.
+def _py_cc_header_args(headers_cc_info, args):
+    """Populates builder args for host Python C headers.
 
     Collects `includes`, `system_includes` (populated by
     `cc_library(includes=...)` on Bazel 8), and `external_includes`.
 
     Args:
-        py_cc_toolchain: Resolved `PyCcToolchainInfo`.
+        headers_cc_info: `CcInfo` providing Python C headers.
         args: `ctx.actions.args()` builder to append include flags to.
 
     Returns:
         `depset[File]` of Python header files.
     """
-    headers_cc_info = py_cc_toolchain.headers.providers_map["CcInfo"]
     comp_ctx = headers_cc_info.compilation_context
     include_depsets = [
         comp_ctx.includes,
@@ -385,8 +396,6 @@ def _py_sdist_wheel_impl(ctx):
 
     cc_tc_info = ctx.toolchains[CC_TOOLCHAIN_TYPE]
     cc_toolchain = cc_tc_info.cc if cc_tc_info else None
-    py_cc_tc_info = ctx.toolchains[PY_CC_TOOLCHAIN_TYPE]
-    py_cc_toolchain = py_cc_tc_info.py_cc_toolchain if py_cc_tc_info else None
 
     if not ctx.attr.distribution or not ctx.attr.version:
         parsed = pypackaging.utils.parse_sdist_filename(ctx.file.sdist.basename)
@@ -446,15 +455,9 @@ def _py_sdist_wheel_impl(ctx):
         if tvi.major and tvi.minor != None:
             args.add("--target-python-version", "{}.{}".format(tvi.major, tvi.minor))
 
-    target_os = ""
-    target_cpu = ""
-    for constraint_target, spec in ctx.attr._platform_constraints.items():
-        if ctx.target_platform_has_constraint(constraint_target[platform_common.ConstraintValueInfo]):
-            kind, _, val = spec.partition("=")
-            if kind == "os":
-                target_os = val
-            elif kind == "cpu":
-                target_cpu = val
+    target_platform = ctx.attr._target_platform[SdistPlatformInfo]
+    target_os = target_platform.os
+    target_cpu = target_platform.cpu
     if not target_os or not target_cpu:
         docs_url = "https://rules-python.readthedocs.io/en/latest/support.html#supported-platforms"
         fail(
@@ -482,14 +485,28 @@ def _py_sdist_wheel_impl(ctx):
 
     transitive_inputs = [build_deps.files, bootstrap_deps.files]
 
+    # Skip Bazel C/C++ and Python header wiring on Windows: MSVC uses
+    # different flags/env vars (INCLUDE/LIB, no -isystem) and its PATH
+    # entry would override the inherited shell PATH. Cross-platform builds
+    # skip it too: only pure-Python wheels are allowed, so the environment
+    # and files of the target toolchain must not affect the action.
+    use_cc = target_os != "windows" and not _is_cross_platform(
+        ctx.attr._exec_platform[SdistPlatformInfo],
+        target_platform,
+    )
     cc_env = {}
-    if cc_toolchain and target_os != "windows":
+    if cc_toolchain and use_cc:
         cc_result = _cc_toolchain_args(ctx, cc_toolchain, args)
         cc_env = cc_result.env
         transitive_inputs.extend(cc_result.transitive_inputs)
 
-    if py_cc_toolchain and target_os != "windows":
-        transitive_inputs.append(_py_cc_header_args(py_cc_toolchain, args))
+    # Host Python C headers (include/python3.x/Python.h, pyconfig.h).
+    # Resolved in the exec configuration so cross-platform pure-Python builds
+    # do not require a target-platform C++ toolchain just to analyze py_cc_toolchain.
+    if CcInfo in ctx.attr._py_cc_headers and use_cc:
+        transitive_inputs.append(
+            _py_cc_header_args(ctx.attr._py_cc_headers[CcInfo], args),
+        )
 
     helper_files = (
         ctx.files._sdist_wheel_builder_helpers if PyInterpreterProgramInfo in ctx.attr.builder else []
@@ -547,14 +564,15 @@ Produces both:
   canonical PEP 427 filename.
 
 :::{note}
-On Linux and macOS, when Bazel C++ (`cc_toolchain`) and Python C
+On Linux and macOS, when Bazel C++ (`cc_toolchain`) and exec Python C
 (`py_cc_toolchain`) toolchains are resolved, the default builder uses them for
 compiling C/C++ extensions. Bazel C/C++ toolchain integration is not yet
 supported on Windows (Windows builds continue to use the host compiler). Set
 `use_default_shell_env = False` to disable inheriting the host shell
 environment for fully hermetic builds (note that coreutils are not provided on
-`PATH` in this mode). The default builder only supports building wheels
-compatible with the host platform.
+`PATH` in this mode). Cross-platform builds (`exec != target`) are supported
+for platform-independent pure-Python wheels (`*-none-any.whl`);
+platform-specific wheels require building on a matching host platform.
 :::
 
 :::{warning}
@@ -578,6 +596,5 @@ toolchain (e.g. `--remote_instance_name`) or
         ruleb.ToolchainType(TARGET_TOOLCHAIN_TYPE, mandatory = False),
         ruleb.ToolchainType(EXEC_TOOLS_TOOLCHAIN_TYPE, mandatory = True),
         ruleb.ToolchainType(CC_TOOLCHAIN_TYPE, mandatory = False),
-        ruleb.ToolchainType(PY_CC_TOOLCHAIN_TYPE, mandatory = False),
     ],
 ).build()

@@ -3,7 +3,7 @@
 Extracts an input `.tar.gz` (PEP 625, "Filename of a Source Distribution") or
 legacy `.zip` sdist archive, applies optional
 unified-diff patches, stages `build_deps` and PEP 517 bootstrap wheels onto
-`PYTHONPATH`, builds the wheel in `--out-wheel-dir`, and copies it to
+`PYTHONPATH`, builds the wheel in `--wheel-dir`, and copies it to
 `--out-wheel-file`.
 
 PEP 517 builds require a Python interpreter to import the `[build-backend]`
@@ -16,7 +16,7 @@ the exec Python interpreter to run the build backend anyway.
 
 Usage:
     python3 -B sdist_wheel_builder.py --sdist path/to/pkg-1.0.tar.gz \\
-        --out-wheel-dir path/to/pkg.whldir \\
+        --wheel-dir path/to/pkg.whldir \\
         --out-wheel-file path/to/pkg.sdist_build.whl
 """
 
@@ -74,6 +74,7 @@ def _detect_host_cpu() -> str:
         return "x86_32"
     if machine.startswith("arm"):
         return "arm"
+    # python/versions.bzl maps ppc64le-unknown-linux-gnu to @platforms//cpu:ppc.
     if machine in ("ppc64le", "ppc64", "ppc"):
         return "ppc"
     return machine
@@ -348,6 +349,17 @@ def _absolutize_flags(prefix: Path, flags: list[str]) -> list[str]:
     return out
 
 
+def _is_pure_python_wheel(wheel_path: Path) -> bool:
+    """Return True if wheel_path has PEP 427 platform-independent tags (*-none-any.whl)."""
+    if wheel_path.suffix != ".whl":
+        return False
+    parts = wheel_path.stem.split("-")
+    # PEP 427: {distribution}-{version}(-{build tag})?-{python tag}-{abi tag}-{platform tag}.whl
+    if len(parts) < 5:
+        return False
+    return parts[-2] == "none" and parts[-1] == "any"
+
+
 def _use_link_resource_dir(flags: list[str], ldflags: list[str]) -> list[str]:
     """Replace compile -resource-dir with the link action's value when present.
 
@@ -439,14 +451,10 @@ def main() -> None:
 
     host_os = _detect_host_os()
     host_cpu = _detect_host_cpu()
-    if (args.target_os and args.target_os != host_os) or (
-        args.target_cpu and args.target_cpu != host_cpu
-    ):
-        raise RuntimeError(
-            f"Target platform (os={args.target_os or 'any'}, cpu={args.target_cpu or 'any'}) "
-            f"differs from host (os={host_os}, cpu={host_cpu}); "
-            "the default sdist builder only builds for the host."
-        )
+    is_cross = bool(
+        (args.target_os and args.target_os != host_os)
+        or (args.target_cpu and args.target_cpu != host_cpu)
+    )
     host_py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
     if args.target_python_version and args.target_python_version != host_py_ver:
         raise RuntimeError(
@@ -541,60 +549,66 @@ def main() -> None:
             else rust_remap_flag
         )
 
-        cc_bin = _resolve_tool(prefix, args.cc)
-        cxx_bin = _resolve_tool(prefix, args.cxx)
-        ar_bin = _resolve_tool(prefix, args.ar)
-        if cc_bin:
-            env["CC"] = cc_bin
-        if cxx_bin:
-            env["CXX"] = cxx_bin
-        if ar_bin:
-            env["AR"] = ar_bin
-        if args.sysroot:
-            sysroot_abs = _resolve_tool(prefix, args.sysroot)
-            quoted_sysroot = shlex.quote(f"--sysroot={sysroot_abs}")
-            for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
-                env[var] = (
-                    f"{env[var]} {quoted_sysroot}" if env.get(var) else quoted_sysroot
-                )
+        cc_bin = ""
+        cxx_bin = ""
+        ar_bin = ""
+        if not is_cross:
+            cc_bin = _resolve_tool(prefix, args.cc)
+            cxx_bin = _resolve_tool(prefix, args.cxx)
+            ar_bin = _resolve_tool(prefix, args.ar)
+            if cc_bin:
+                env["CC"] = cc_bin
+            if cxx_bin:
+                env["CXX"] = cxx_bin
+            if ar_bin:
+                env["AR"] = ar_bin
+            if args.sysroot:
+                sysroot_abs = _resolve_tool(prefix, args.sysroot)
+                quoted_sysroot = shlex.quote(f"--sysroot={sysroot_abs}")
+                for var in ("CFLAGS", "CXXFLAGS", "LDFLAGS"):
+                    env[var] = (
+                        f"{env[var]} {quoted_sysroot}"
+                        if env.get(var)
+                        else quoted_sysroot
+                    )
 
-        # Because pip wheel runs with cwd=sdist_root (`scratch_dir/src/...`)
-        # rather than the Bazel execroot, any execroot-relative paths
-        # (`external/...`) in those flags need to be turned into absolute
-        # paths (`prefix / ...`).
-        for var, raw_flags in (
-            ("CFLAGS", _use_link_resource_dir(args.cflags, args.ldflags)),
-            ("CXXFLAGS", _use_link_resource_dir(args.cxxflags, args.ldflags)),
-            ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
-        ):
-            if raw_flags:
-                resolved = " ".join(
-                    shlex.quote(f) for f in _absolutize_flags(prefix, raw_flags)
-                )
-                env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
+            # Because pip wheel runs with cwd=sdist_root (`scratch_dir/src/...`)
+            # rather than the Bazel execroot, any execroot-relative paths
+            # (`external/...`) in those flags need to be turned into absolute
+            # paths (`prefix / ...`).
+            for var, raw_flags in (
+                ("CFLAGS", _use_link_resource_dir(args.cflags, args.ldflags)),
+                ("CXXFLAGS", _use_link_resource_dir(args.cxxflags, args.ldflags)),
+                ("LDFLAGS", [f for f in args.ldflags if f != "-shared"]),
+            ):
+                if raw_flags:
+                    resolved = " ".join(
+                        shlex.quote(f) for f in _absolutize_flags(prefix, raw_flags)
+                    )
+                    env[var] = f"{env[var]} {resolved}" if env.get(var) else resolved
 
-        cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
-        if args.target_python_includes:
-            # Use -isystem so warnings inside Python.h don't fail -Werror builds.
-            # Note: GCC/Clang search -I before -isystem, so backends (e.g.
-            # setuptools) that pass -I for the exec interpreter's headers take
-            # precedence if a custom py_cc_toolchain provides different headers.
-            for inc in args.target_python_includes:
-                inc_abs = str((prefix / inc).absolute())
-                cppflags.append(f"-isystem {shlex.quote(inc_abs)}")
-        else:
-            include_dir = sysconfig.get_path("include") or ""
-            if include_dir and os.path.isdir(include_dir):
-                cppflags.append(f"-isystem {shlex.quote(include_dir)}")
-        sysroot_flag = _get_macos_sysroot_cflag()
-        if (
-            sysroot_flag
-            and "-isysroot" not in env.get("CPPFLAGS", "")
-            and "-isysroot" not in env.get("CFLAGS", "")
-        ):
-            cppflags.append(sysroot_flag)
-        if cppflags:
-            env["CPPFLAGS"] = " ".join(cppflags)
+            cppflags: list[str] = [env["CPPFLAGS"]] if env.get("CPPFLAGS") else []
+            if args.target_python_includes:
+                # Use -isystem so warnings inside Python.h don't fail -Werror builds.
+                # Note: GCC/Clang search -I before -isystem, so backends (e.g.
+                # setuptools) that pass -I for the exec interpreter's headers take
+                # precedence if a custom py_cc_toolchain provides different headers.
+                for inc in args.target_python_includes:
+                    inc_abs = str((prefix / inc).absolute())
+                    cppflags.append(f"-isystem {shlex.quote(inc_abs)}")
+            else:
+                include_dir = sysconfig.get_path("include") or ""
+                if include_dir and os.path.isdir(include_dir):
+                    cppflags.append(f"-isystem {shlex.quote(include_dir)}")
+            sysroot_flag = _get_macos_sysroot_cflag()
+            if (
+                sysroot_flag
+                and "-isysroot" not in env.get("CPPFLAGS", "")
+                and "-isysroot" not in env.get("CFLAGS", "")
+            ):
+                cppflags.append(sysroot_flag)
+            if cppflags:
+                env["CPPFLAGS"] = " ".join(cppflags)
 
         env["PYTHONPATH"] = os.pathsep.join(resolved_python_paths)
         path_entries = [str(scratch_bin_dir)]
@@ -668,6 +682,14 @@ def main() -> None:
         shutil.rmtree(scratch_dir, ignore_errors=True)
 
     built_whl = single_wheel_in(wheel_dir_abs)
+    if is_cross and not _is_pure_python_wheel(built_whl):
+        raise RuntimeError(
+            f"Target platform (os={args.target_os or 'any'}, "
+            f"cpu={args.target_cpu or 'any'}) differs from host "
+            f"(os={host_os}, cpu={host_cpu}); the default sdist builder only "
+            "supports cross-platform builds for pure-Python (*-none-any.whl) "
+            f"wheels, but built '{built_whl.name}'."
+        )
     if args.out_wheel_file is not None:
         out_whl_abs = (prefix / args.out_wheel_file).absolute()
         if out_whl_abs.exists() or out_whl_abs.is_symlink():

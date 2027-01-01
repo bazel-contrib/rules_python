@@ -15,7 +15,7 @@ it generates requires some additional Sphinx plugins and config settings.
 When defining the `sphinx_build_binary` target, also depend on:
 * `//sphinxdocs/src/sphinx_bzl:sphinx_bzl`
 * `myst_parser` (e.g. `@pypi//myst_parser`)
-* `typing_extensions` (e.g. `@pypi//myst_parser`)
+* `typing_extensions` (e.g. `@pypi//typing_extensions`)
 
 ```
 sphinx_build_binary(

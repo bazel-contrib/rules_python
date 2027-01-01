@@ -92,6 +92,9 @@ ctx.actions.run(
             doc = "Environment variables that should set prior to running.",
         ),
         "execution_requirements": attr.label(
+            # Keep relative to this repo (not `labels.NONE`): in WORKSPACE mode
+            # `labels.NONE` resolves to the main repo's sentinel, mismatching
+            # `@@rules_python`'s `SentinelInfo` provider identity.
             default = "//python:none",
             doc = "Execution requirements to set when running it as an action",
             providers = [[BuildSettingInfo], [SentinelInfo]],

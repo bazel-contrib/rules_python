@@ -75,13 +75,9 @@ bzl_library(
     deps = [
         ":sphinx_docs_library_info",
         ":util",
-        "@bazel_skylib//:bzl_library",
         "@bazel_skylib//lib:paths",
-        "@bazel_skylib//lib:types",
-        "@bazel_skylib//rules:build_test",
         "@bazel_skylib//rules:common_settings",
-        "@io_bazel_stardoc//stardoc:stardoc_lib",
-        "@rules_python//python:py_binary_bzl",
+        "@rules_python//python:py_binary",
     ],
 )
 
@@ -91,7 +87,6 @@ bzl_library(
     deps = [
         ":sphinx_docs_library_macro",
         ":util",
-        "//sphinxdocs:sphinx",
         "@bazel_skylib//:bzl_library",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//lib:types",
@@ -105,7 +100,36 @@ bzl_library(
     srcs = ["readthedocs.bzl"],
     deps = [
         ":util",
-        "@rules_python//python:py_binary_bzl",
+        "@rules_python//python:py_binary",
+    ],
+)
+
+bzl_library(
+    name = "bazel_tools",
+    srcs = [
+        # Only public target available across Bazel versions covering
+        # @bazel_tools//tools/build_defs/repo:cache.bzl.
+        "@bazel_tools//tools:bzl_srcs",
+    ],
+)
+
+bzl_library(
+    name = "sphinx_inventories_hub_repo",
+    srcs = ["sphinx_inventories_hub_repo.bzl"],
+)
+
+bzl_library(
+    name = "sphinx_inventory_repo",
+    srcs = ["sphinx_inventory_repo.bzl"],
+    deps = [":bazel_tools"],
+)
+
+bzl_library(
+    name = "inventories_extension",
+    srcs = ["inventories_extension.bzl"],
+    deps = [
+        ":sphinx_inventories_hub_repo",
+        ":sphinx_inventory_repo",
     ],
 )
 

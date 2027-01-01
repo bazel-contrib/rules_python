@@ -198,6 +198,7 @@ bzl_library(
     deps = [
         ":py_binary",
         "//python/private:bzlmod_enabled",
+        "//python/private:common_labels",
         "//python/private:py_package",
         "//python/private:py_wheel",
         "//python/private:toolchain_types",
@@ -425,6 +426,7 @@ bzl_library(
     name = "versions",
     srcs = ["versions.bzl"],
     deps = [
+        "//python/private:common_labels",
         "//python/private:pbs_manifest",
         "//python/private:platform_info",
         "//python/private:runtimes_manifest",

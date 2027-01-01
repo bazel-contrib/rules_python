@@ -14,7 +14,6 @@
 
 ""
 
-load("@bazel_skylib//lib:sets.bzl", "sets")
 load("@pypackaging.bzl", "pypackaging")
 load("@toml.bzl", "toml")
 load("//python/private:envvars.bzl", "envvars")
@@ -199,10 +198,9 @@ def _pip_repository_impl(rctx):
     bzl_packages = sorted(selected_requirements.keys())
 
     # Normalize cycles first
-    requirement_cycles = {
-        name: sorted(sets.to_list(sets.make(deps)))
-        for name, deps in rctx.attr.experimental_requirement_cycles.items()
-    }
+    requirement_cycles = {}
+    for name, deps in rctx.attr.experimental_requirement_cycles.items():
+        requirement_cycles[name] = sorted({d: None for d in deps})
 
     # Check for conflicts between cycles _before_ we normalize package names so
     # that reported errors use the names the user specified

@@ -388,7 +388,7 @@ Whether the output should be an executable zip file.
     ),
     "_windows_constraints": attr.label_list(
         default = [
-            "@platforms//os:windows",
+            labels.PLATFORMS_OS_WINDOWS,
         ],
     ),
     "_zip_main_maker": attr.label(

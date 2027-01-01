@@ -56,14 +56,6 @@ def _dep_snippet(deps: list[Dep]) -> str:
     return textwrap.indent("".join(lines), " " * 4)
 
 
-def _module_snippet(deps: list[Dep]) -> str:
-    lines = []
-    for dep in deps:
-        lines.append(f'"{dep.name}",\n')
-
-    return textwrap.indent("".join(lines), " " * 4)
-
-
 def _generate_report(requirements_txt: pathlib.Path) -> dict:
     with tempfile.NamedTemporaryFile() as tmp:
         tmp_path = pathlib.Path(tmp.name)

@@ -127,9 +127,11 @@ nitpick_ignore_regex = [
 # --- Intersphinx configuration
 
 intersphinx_mapping = {
-    "python": ("https://docs.python.org/3", None),
-    "sphinx": ("https://www.sphinx-doc.org/en/master", None),
+    # keep-sorted start
     "bazel": ("https://bazel.build/", "bazel_inventory.inv"),
+    "python": ("https://docs.python.org/3", "python.inv"),
+    "sphinx": ("https://www.sphinx-doc.org/en/master", "sphinx.inv"),
+    # keep-sorted end
 }
 
 # --- Extlinks configuration
@@ -198,9 +200,7 @@ html_context = {
     "current_version": os.environ.get("READTHEDOCS_VERSION", ""),
 }
 
-# LINT.IfChange(permalink_icon)
 html_permalinks_icon = "¶"
-# LINT.ThenChange(//sphinxdocs/sphinxdocs/private/proto_to_markdown.py:permalink_icon)
 
 # These folders are copied to the documentation's HTML output
 html_static_path = ["_static"]

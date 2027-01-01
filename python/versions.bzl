@@ -15,6 +15,7 @@
 """The Python versions we use for the toolchains.
 """
 
+load("//python/private:common_labels.bzl", "labels")
 load(
     "//python/private:pbs_manifest.bzl",
     "ARCHIVE_FLAVORS",
@@ -25,8 +26,6 @@ load(
     "split_pbs_distribution",
 )
 load("//python/private:platform_info.bzl", "platform_info")
-
-##load("@rules_python_internal//:manifest_tool_versions.bzl", "MANIFEST_ENTRIES")
 load("//python/private:runtimes_manifest.bzl", "MANIFEST_TEXT")
 
 # Values present in the @platforms//os package
@@ -65,9 +64,10 @@ def _generate_platforms():
     is_libc_musl = str(Label("//python/config_settings:_is_py_linux_libc_musl"))
 
     platforms = {
+        # keep-sorted start block=yes
         "aarch64-apple-darwin": platform_info(
             compatible_with = [
-                "@platforms//os:macos",
+                labels.PLATFORMS_OS_MACOS,
                 "@platforms//cpu:aarch64",
             ],
             os_name = MACOS_NAME,
@@ -75,7 +75,7 @@ def _generate_platforms():
         ),
         "aarch64-pc-windows-msvc": platform_info(
             compatible_with = [
-                "@platforms//os:windows",
+                labels.PLATFORMS_OS_WINDOWS,
                 "@platforms//cpu:aarch64",
             ],
             os_name = WINDOWS_NAME,
@@ -94,7 +94,7 @@ def _generate_platforms():
         ),
         "arm64e-apple-darwin": platform_info(
             compatible_with = [
-                "@platforms//os:macos",
+                labels.PLATFORMS_OS_MACOS,
                 "@platforms//cpu:arm64e",
             ],
             os_name = MACOS_NAME,
@@ -124,7 +124,7 @@ def _generate_platforms():
         ),
         "i686-pc-windows-msvc": platform_info(
             compatible_with = [
-                "@platforms//os:windows",
+                labels.PLATFORMS_OS_WINDOWS,
                 "@platforms//cpu:x86_32",
             ],
             os_name = WINDOWS_NAME,
@@ -165,7 +165,7 @@ def _generate_platforms():
         ),
         "x86_64-apple-darwin": platform_info(
             compatible_with = [
-                "@platforms//os:macos",
+                labels.PLATFORMS_OS_MACOS,
                 "@platforms//cpu:x86_64",
             ],
             os_name = MACOS_NAME,
@@ -173,7 +173,7 @@ def _generate_platforms():
         ),
         "x86_64-pc-windows-msvc": platform_info(
             compatible_with = [
-                "@platforms//os:windows",
+                labels.PLATFORMS_OS_WINDOWS,
                 "@platforms//cpu:x86_64",
             ],
             os_name = WINDOWS_NAME,
@@ -201,6 +201,7 @@ def _generate_platforms():
             os_name = LINUX_NAME,
             arch = "x86_64",
         ),
+        # keep-sorted end
     }
 
     is_freethreaded_yes = str(Label("//python/config_settings:_is_py_freethreaded_yes"))

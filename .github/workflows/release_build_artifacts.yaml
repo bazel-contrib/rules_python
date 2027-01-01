@@ -1,9 +1,8 @@
 # Builds all deliverables for a release without publishing them:
-# - `//dev/release_artifacts:artifacts_for_release` for the platforms in
-#   dev/platforms, which cover python-build-standalone's platforms except s390x;
-#   see dev/release_artifacts/build.sh. Linux x86_64 runners cross-compile the
-#   files for other Linux CPUs. macOS and Windows files need those OSes' SDKs,
-#   so they're built on those OSes.
+# - Triggers the `bazel-contrib/rules-python` Buildkite pipeline to build and
+#   verify `//dev/release_artifacts:artifacts_for_release` across all platforms
+#   in dev/platforms (via `dev/buildkite/pipeline.py`), waits for it to
+#   finish, and downloads the verified binaries.
 # - `SHA256SUMS`, `artifacts_manifest.json`, and `artifacts_manifest.bzl` for
 #   the built platform binaries.
 # - The release source archive (`rules_python-<ref>.tar.gz`) and
@@ -12,11 +11,17 @@
 name: "Release: Build Artifacts"
 
 on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "The existing git tag (e.g. release tag) to build"
+        required: true
+        type: string
   workflow_call:
     inputs:
       ref:
-        description: "The git ref (e.g. release tag) to build. Defaults to the selected ref."
-        required: false
+        description: "The existing git tag (e.g. release tag) to build"
+        required: true
         type: string
 
 permissions:
@@ -27,80 +32,120 @@ defaults:
     shell: bash
 
 jobs:
-  build:
-    name: Build ${{ matrix.triple }}
-    runs-on: ${{ matrix.runner }}
+  validate_ref:
+    name: Validate release tag
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    # Builds take a few minutes; cancel hung ones instead of holding a runner
-    # for the default 6 hours.
-    timeout-minutes: 30
-    strategy:
-      # Report the result of every platform instead of stopping at the first
-      # failure.
-      fail-fast: false
-      matrix:
-        include:
-          - triple: aarch64-apple-darwin
-            runner: macos-15
-          - triple: aarch64-pc-windows-msvc
-            runner: windows-11-arm
-          - triple: x86_64-apple-darwin
-            runner: macos-15-intel
-          - triple: x86_64-pc-windows-msvc
-            runner: windows-2022
-          # Cross-compiled; see dev/platforms/BUILD.bazel and
-          # dev/release_artifacts/BUILD.bazel.
-          - triple: i686-pc-windows-msvc
-            runner: windows-2022
-          - triple: linux
-            runner: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.validate.outputs.ref }}
+    steps:
+      # Check out the trusted workflow revision (never inputs.ref) to run the
+      # validator script without exposing secrets or caches.
+      - name: Checkout trusted workflow revision
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag exists
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.ref }}
+          REPO: ${{ github.repository }}
+        run: .github/workflows/validate_release_tag.py
+
+  build:
+    name: Build binaries on Buildkite
+    needs: validate_ref
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # LINT.IfChange(release_build_timeout_budget)
+    # Worst-case inner step sum: 10.5m verified_download.py (`bk` CLI cache
+    # miss) + 1m trigger + 72m wait (70m Buildkite watch covering 30m build +
+    # 30m verify-artifacts + 10m queue wait, plus 1m grace and 1m view) + 4m
+    # download (1m view + 1m list + 11 artifacts across 2 concurrent waves of
+    # up to 6 x 1m) = 87.5m; 100m leaves headroom above the sum.
+    timeout-minutes: 100
+    # LINT.ThenChange(
+    #   //dev/buildkite/pipeline.py:buildkite_setup_timeout_budget,
+    #   //dev/buildkite/release_build.py:release_build_timeout_budget,
+    # )
     env:
-      REF: ${{ inputs.ref || github.sha }}
-      TRIPLE: ${{ matrix.triple }}
+      INPUT_REF: ${{ needs.validate_ref.outputs.ref }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: refs/tags/${{ needs.validate_ref.outputs.ref }}
           persist-credentials: false
 
-      - name: Setup Bazel
-        uses: ./.github/actions/setup-bazel
+      - name: Download bk CLI
+        id: bk
+        uses: ./.github/actions/download-tool
         with:
-          buildbuddy_api_key: >-
-            ${{ github.event_name == 'pull_request'
-            && secrets.BUILDBUDDY_CAS_ONLY_KEY
-            || (github.event_name != 'pull_request' && secrets.BUILDBUDDY_READ_WRITE_KEY)
-            || '' }}
+          name: bk
+          archive-member: bk_3.78.0_linux_amd64/bk
+          urls: |
+            https://github.com/buildkite/cli/releases/download/v3.78.0/bk_3.78.0_linux_amd64.tar.gz
+          sha256: 3bdcb0795cd0141d3cb0e4dd2d7edbc17918213365552e308988a692b99580f6
 
-      # Release commands run main's workflows, even for patch releases of older
-      # release branches. Skip refs without dev/platforms, since their scripts
-      # don't build for the job's platform, or don't exist. If a ref's
-      # dev/platforms lacks the job's platform, build.sh fails.
-      - name: Build artifacts
-        id: build
-        if: hashFiles('dev/platforms/BUILD.bazel') != ''
-        run: dev/release_artifacts/build.sh "$REF" "$TRIPLE"
+      - name: Trigger Buildkite release build
+        id: trigger
+        env:
+          BK_BIN: ${{ steps.bk.outputs.path }}
+          BUILDKITE_API_TOKEN: ${{ secrets.BUILDKITE_API_TOKEN }}
+        # --warn-on-error keeps Buildkite failures non-fatal while releases
+        # don't require prebuilt binaries yet.
+        run: >-
+          dev/buildkite/release_build.py trigger
+          --bk-bin="$BK_BIN"
+          --warn-on-error
+          --ref="$INPUT_REF"
+          --commit="$(git rev-parse HEAD)"
 
-      # build.sh only sets `files` if the build succeeded. If the build failed,
-      # it only adds a warning, since releases don't use the files yet.
-      - name: Verify artifacts
-        if: steps.build.outputs.files != ''
-        run: dev/release_artifacts/verify.sh "$TRIPLE"
+      - name: Wait for Buildkite build
+        id: wait
+        if: steps.trigger.outputs.build_number != ''
+        env:
+          BK_BIN: ${{ steps.bk.outputs.path }}
+          BUILDKITE_API_TOKEN: ${{ secrets.BUILDKITE_API_TOKEN }}
+          BUILD_NUMBER: ${{ steps.trigger.outputs.build_number }}
+        run: >-
+          dev/buildkite/release_build.py wait
+          --bk-bin="$BK_BIN"
+          --warn-on-error
+          --build-number="$BUILD_NUMBER"
+
+      - name: Download artifacts from Buildkite
+        id: download
+        if: steps.wait.outputs.completed == 'true'
+        env:
+          BK_BIN: ${{ steps.bk.outputs.path }}
+          BUILDKITE_API_TOKEN: ${{ secrets.BUILDKITE_API_TOKEN }}
+          BUILD_NUMBER: ${{ steps.trigger.outputs.build_number }}
+        run: >-
+          dev/buildkite/release_build.py download
+          --bk-bin="$BK_BIN"
+          --warn-on-error
+          --build-number="$BUILD_NUMBER"
+          --output-dir=release-artifacts
 
       # Stores the files with this workflow run so the package job, caller
       # workflow, and users viewing the run can download them.
       - name: Upload artifacts
-        if: steps.build.outputs.files != ''
+        if: steps.download.outputs.files != ''
         uses: actions/upload-artifact@v7
         with:
-          name: release-artifacts-${{ matrix.triple }}
-          path: ${{ steps.build.outputs.files }}
+          name: release-artifacts-buildkite
+          path: ${{ steps.download.outputs.files }}
           if-no-files-found: error
 
   build_wheel:
     name: Build wheel
+    needs: validate_ref
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -109,26 +154,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: refs/tags/${{ needs.validate_ref.outputs.ref }}
           persist-credentials: false
 
       - name: Setup Bazel
         uses: ./.github/actions/setup-bazel
         with:
-          buildbuddy_api_key: >-
-            ${{ github.event_name == 'pull_request'
-            && secrets.BUILDBUDDY_CAS_ONLY_KEY
-            || (github.event_name != 'pull_request' && secrets.BUILDBUDDY_READ_WRITE_KEY)
-            || '' }}
+          buildbuddy_api_key: ${{ secrets.BUILDBUDDY_READ_WRITE_KEY }}
 
       - name: Build runfiles wheel
         env:
-          INPUT_REF: ${{ inputs.ref }}
-        # ${INPUT_REF:+...} expands to the --stamp and --embed_label flags only
-        # when INPUT_REF is non-empty (release builds, not CI builds).
+          INPUT_REF: ${{ needs.validate_ref.outputs.ref }}
         run: >-
           bazel build
-          ${INPUT_REF:+--stamp "--embed_label=$INPUT_REF"}
+          --stamp "--embed_label=$INPUT_REF"
           //python/runfiles:wheel.dist
           //python/runfiles:wheel.publish
           //tools/publish:twine
@@ -145,18 +184,20 @@ jobs:
 
   package:
     name: Package release
-    needs: build
+    needs:
+      - validate_ref
+      - build
     runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
     env:
-      REF: ${{ inputs.ref || github.sha }}
+      INPUT_REF: ${{ needs.validate_ref.outputs.ref }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
+          ref: refs/tags/${{ needs.validate_ref.outputs.ref }}
           persist-credentials: false
 
       - name: Download built artifacts
@@ -166,24 +207,20 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
-      # The hashFiles(...) checks below are for backwards compatibility with
-      # patch releases of older release branches that predate these scripts and
-      # artifacts (and while artifact build failures are non-fatal). They can be
-      # removed once older release branches are no longer supported.
+      # Skip checksum and manifest generation when no platform binaries were
+      # built (warn-only Buildkite fallback).
       - name: Generate SHA256SUMS
         if: hashFiles('release-artifacts/*') != ''
         working-directory: release-artifacts
         run: sha256sum * > ../SHA256SUMS
 
       - name: Generate artifacts manifest
-        if: >-
-          hashFiles('dev/release_artifacts/generate_artifacts_manifest.py') != '' &&
-          hashFiles('release-artifacts/*') != ''
+        if: hashFiles('release-artifacts/*') != ''
         run: >-
           dev/release_artifacts/generate_artifacts_manifest.py
           --bzl-output=artifacts_manifest.bzl
           --json-output=artifacts_manifest.json
-          -- "$REF" release-artifacts
+          -- "$INPUT_REF" release-artifacts
 
       - name: Upload artifacts manifest
         if: hashFiles('artifacts_manifest.json') != ''
@@ -194,8 +231,6 @@ jobs:
           if-no-files-found: error
 
       - name: Create release archive and notes
-        env:
-          INPUT_REF: ${{ inputs.ref }}
         run: .github/workflows/create_archive_and_notes.sh "$INPUT_REF"
 
       - name: Upload release archive and notes

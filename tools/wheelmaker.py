@@ -42,25 +42,6 @@ _ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 _SUBCOMMAND = "wheelmaker"
 
 
-def commonpath(path1, path2):
-    ret = []
-    for a, b in zip(path1.split(os.path.sep), path2.split(os.path.sep)):
-        if a != b:
-            break
-        ret.append(a)
-    return os.path.sep.join(ret)
-
-
-def escape_filename_segment(segment):
-    """Escapes a filename segment per https://www.python.org/dev/peps/pep-0427/#escaping-and-unicode
-
-    This is a legacy function, kept for backwards compatibility,
-    and may be removed in the future. See `escape_filename_distribution_name`
-    and `normalize_pep440` for the modern alternatives.
-    """
-    return re.sub(r"[^\w\d.]+", "_", segment, re.UNICODE)
-
-
 def normalize_package_name(name):
     """Normalize a package name according to the Python Packaging User Guide.
 

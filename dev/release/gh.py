@@ -18,19 +18,14 @@ from dev.release.shell import run_cmd
 # GitHub label types
 RELEASE_LABEL = "type: release"
 BACKPORT_LABEL = "type: backport-pr"
+# LINT.IfChange(pr_closed_labels)
 RELEASE_PREPARED_LABEL = "release-prepared"
 SYNC_CHANGELOG_LABEL = "type: sync-changelog"
+# LINT.ThenChange(//.github/workflows/on_pr_closed.py:pr_closed_labels)
 
 # GitHub reaction types
 # See: https://docs.github.com/en/rest/reactions/reactions?apiVersion=2022-11-28#about-reactions
-GH_REACTION_THUMBS_UP = "+1"
 GH_REACTION_THUMBS_DOWN = "-1"
-GH_REACTION_LAUGH = "laugh"
-GH_REACTION_CONFUSED = "confused"
-GH_REACTION_HEART = "heart"
-GH_REACTION_HOORAY = "hooray"
-GH_REACTION_ROCKET = "rocket"
-GH_REACTION_EYES = "eyes"
 
 
 class BackportTaskStatus(str, enum.Enum):

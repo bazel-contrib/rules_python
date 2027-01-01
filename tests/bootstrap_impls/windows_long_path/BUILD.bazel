@@ -1,7 +1,5 @@
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("//python:py_test.bzl", "py_test")
-
-# buildifier: disable=bzl-visibility
 load("//python/cc:py_extension.bzl", "py_extension")
 
 _LONG_IMPORT_PATH = "/".join([

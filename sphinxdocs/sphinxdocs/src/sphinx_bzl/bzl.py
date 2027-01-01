@@ -55,8 +55,6 @@ _logger = logging.getLogger(__name__)
 _LOG_PREFIX = f"[{_logger.name}] "
 
 _INDEX_SUBTYPE_NORMAL = 0
-_INDEX_SUBTYPE_ENTRY_WITH_SUB_ENTRIES = 1
-_INDEX_SUBTYPE_SUB_ENTRY = 2
 
 _T = TypeVar("_T")
 

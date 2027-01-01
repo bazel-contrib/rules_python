@@ -74,6 +74,7 @@ def test_pr_uses_cas_only_and_presubmit(tmp_path: Path):
     assert "HOSTNAME" not in run_call
     assert "READTHEDOCS_OUTPUT" not in run_call
     assert "--@sphinxdocs//sphinxdocs:extra_env=READTHEDOCS=True" in run_call
+    assert "--repo_env=SPHINXDOCS_INVENTORY_CACHE_KEY=" in run_call
     assert "READTHEDOCS_GIT_COMMIT_HASH" not in run_call
     assert "READTHEDOCS_GIT_IDENTIFIER" not in run_call
     assert "--@sphinxdocs//sphinxdocs:extra_env=READTHEDOCS_VERSION=" not in run_call

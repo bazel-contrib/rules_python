@@ -15,10 +15,16 @@ rejects rerun requests until the parent workflow run completes. The script
 automatically waits for an in-progress workflow run to finish before triggering
 `gh run rerun`.
 
-Retrying needs a `bk` token for the org of the build. When `bk` fails with
-`401`, `403` or `404 No organization found`, e.g. for `bazel-contrib`, the
-script reports that the token cannot access the org, for job retries, unblocks
-and rebuilds alike; retry in the Buildkite web UI instead.
+The script sets `BUILDKITE_ORGANIZATION_SLUG=<org>` per `bk` call when the
+target identifies an org (PR check URL, `--url`, or `--buildkite-build`), so
+multi-org `~/.config/bk.yaml` setups pick the matching token automatically.
+Prefer `--url "https://buildkite.com/<org>/<pipeline>/builds/<n>#<job_uuid>"`
+over bare `--buildkite-job-id <uuid>` when retrying a single job across orgs;
+bare job IDs carry no org and use the active `bk` org (or ambient
+`BUILDKITE_ORGANIZATION_SLUG`). When `bk` lacks a token for that org (`you
+are not authenticated`, `401`, `403`, or `404 No organization found`), the
+script reports the access error for retries, unblocks, and rebuilds; configure
+a token for that org or retry in the Buildkite web UI.
 
 ### Retrying & Unblocking Modes
 
@@ -52,6 +58,8 @@ and rebuilds alike; retry in the Buildkite web UI instead.
      --pr <pr_number> --jobs "compile_pip_requirements"
    ./.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py \
      --pr <pr_number> --jobs "Build linux"
+   ./.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py \
+     --url "https://buildkite.com/<org>/<pipeline>/builds/<number>#<job_uuid>"
    ./.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py \
      --buildkite-job-id <job_uuid>
    ./.agents/skills/retry-ci-job/scripts/retry_ci_jobs.py \

@@ -371,10 +371,11 @@ class MainTest(unittest.TestCase):
         ]
         mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0)
         self._main("--max-iterations=1")
-        mock_run.assert_called_once_with(
-            ["bk", "job", "unblock", "--no-input", "--", _JOB_ID],
-            timeout=30,
-        )
+        mock_run.assert_called_once()
+        (cmd,), kwargs = mock_run.call_args
+        self.assertEqual(cmd, ["bk", "job", "unblock", "--no-input", "--", _JOB_ID])
+        self.assertEqual(kwargs["timeout"], 30)
+        self.assertEqual(kwargs["env"]["BUILDKITE_ORGANIZATION_SLUG"], "bazel-contrib")
 
 
 if __name__ == "__main__":

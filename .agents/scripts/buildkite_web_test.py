@@ -3,6 +3,7 @@
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -127,6 +128,61 @@ class ParseTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     buildkite_web.parse_spec(spec)
 
+    def test_bk_env_sets_validated_org_without_mutating_environ(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {"BUILDKITE_ORGANIZATION_SLUG": "bazel", "KEEP": "1"},
+            clear=True,
+        ):
+            env = buildkite_web.bk_env("bazel-contrib")
+            self.assertEqual(env["BUILDKITE_ORGANIZATION_SLUG"], "bazel-contrib")
+            self.assertEqual(env["KEEP"], "1")
+            self.assertEqual(os.environ["BUILDKITE_ORGANIZATION_SLUG"], "bazel")
+
+            inherited = buildkite_web.bk_env(None)
+            self.assertEqual(inherited["BUILDKITE_ORGANIZATION_SLUG"], "bazel")
+
+        with mock.patch.dict(os.environ, {"KEEP": "1"}, clear=True):
+            inherited = buildkite_web.bk_env(None)
+            self.assertNotIn("BUILDKITE_ORGANIZATION_SLUG", inherited)
+            self.assertEqual(inherited["KEEP"], "1")
+
+    def test_bk_env_rejects_invalid_org_slugs(self) -> None:
+        for bad_org in (
+            "",
+            "-org",
+            "../etc",
+            "org/sub",
+            "org name",
+            "org\nbad",
+            "org=1",
+        ):
+            with self.subTest(bad_org=bad_org):
+                self.assertFalse(buildkite_web.is_valid_slug(bad_org))
+                with self.assertRaises(ValueError) as ctx:
+                    buildkite_web.bk_env(bad_org)
+                self.assertNotIn("\n", str(ctx.exception))
+                self.assertIn(repr(bad_org), str(ctx.exception))
+
+    def test_build_rejects_invalid_fields(self) -> None:
+        invalid_cases = (
+            ("", "rules-python", "23"),
+            ("../evil", "rules-python", "23"),
+            ("org\nbad", "rules-python", "23"),
+            ("bazel-contrib", "", "23"),
+            ("bazel-contrib", "-pipe", "23"),
+            ("bazel-contrib", "a/b", "23"),
+            ("bazel-contrib", "rules-python", ""),
+            ("bazel-contrib", "rules-python", "abc"),
+            ("bazel-contrib", "rules-python", "²"),
+            ("bazel-contrib", "rules-python", "23\n"),
+        )
+        for org, pipeline, number in invalid_cases:
+            with self.subTest(org=org, pipeline=pipeline, number=number):
+                with self.assertRaises(ValueError) as ctx:
+                    buildkite_web.Build(org, pipeline, number)
+                self.assertNotIn("\n", str(ctx.exception))
+
     def test_urls(self) -> None:
         self.assertEqual(_BUILD.slug, "bazel-contrib/rules-python")
         self.assertEqual(
@@ -159,7 +215,10 @@ class FetchJobsTest(unittest.TestCase):
     def test_uses_bk(self, unused_which, mock_run, mock_urlopen) -> None:
         mock_run.return_value = _completed(0, stdout='{"jobs": [{"id": "x"}]}')
         self.assertEqual(buildkite_web.fetch_jobs(_BUILD), [{"id": "x"}])
-        mock_run.assert_called_once_with(
+        mock_run.assert_called_once()
+        (cmd,), kwargs = mock_run.call_args
+        self.assertEqual(
+            cmd,
             [
                 "bk",
                 "build",
@@ -169,10 +228,11 @@ class FetchJobsTest(unittest.TestCase):
                 "--",
                 "23",
             ],
-            capture_output=True,
-            text=True,
-            timeout=30,
         )
+        self.assertEqual(kwargs["capture_output"], True)
+        self.assertEqual(kwargs["text"], True)
+        self.assertEqual(kwargs["timeout"], 30)
+        self.assertEqual(kwargs["env"]["BUILDKITE_ORGANIZATION_SLUG"], "bazel-contrib")
         mock_urlopen.assert_not_called()
 
     @mock.patch.object(shutil, "which", autospec=True, return_value="/bin/bk")
@@ -283,11 +343,12 @@ class DownloadJobLogTest(unittest.TestCase):
         mock_run.return_value = _completed(0, stdout=b"bk log\n", stderr=b"")
         buildkite_web.download_job_log(_BUILD, _JOB_ID, str(self.log_path))
         self.assertEqual(self.log_path.read_bytes(), b"bk log\n")
-        mock_run.assert_called_once_with(
-            ["bk", "job", "log", "--no-timestamps", "--", _JOB_ID],
-            capture_output=True,
-            timeout=30,
-        )
+        mock_run.assert_called_once()
+        (cmd,), kwargs = mock_run.call_args
+        self.assertEqual(cmd, ["bk", "job", "log", "--no-timestamps", "--", _JOB_ID])
+        self.assertEqual(kwargs["capture_output"], True)
+        self.assertEqual(kwargs["timeout"], 30)
+        self.assertEqual(kwargs["env"]["BUILDKITE_ORGANIZATION_SLUG"], "bazel-contrib")
         mock_urlopen.assert_not_called()
 
     @mock.patch.object(shutil, "which", autospec=True, return_value="/bin/bk")
