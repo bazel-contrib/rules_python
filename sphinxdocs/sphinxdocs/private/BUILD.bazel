@@ -75,13 +75,9 @@ bzl_library(
     deps = [
         ":sphinx_docs_library_info",
         ":util",
-        "@bazel_skylib//:bzl_library",
         "@bazel_skylib//lib:paths",
-        "@bazel_skylib//lib:types",
-        "@bazel_skylib//rules:build_test",
         "@bazel_skylib//rules:common_settings",
-        "@io_bazel_stardoc//stardoc:stardoc_lib",
-        "@rules_python//python:py_binary_bzl",
+        "@rules_python//python:py_binary",
     ],
 )
 
@@ -91,7 +87,6 @@ bzl_library(
     deps = [
         ":sphinx_docs_library_macro",
         ":util",
-        "//sphinxdocs:sphinx",
         "@bazel_skylib//:bzl_library",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//lib:types",
@@ -105,7 +100,7 @@ bzl_library(
     srcs = ["readthedocs.bzl"],
     deps = [
         ":util",
-        "@rules_python//python:py_binary_bzl",
+        "@rules_python//python:py_binary",
     ],
 )
 
