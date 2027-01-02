@@ -137,20 +137,22 @@ _TARGETS = {
 
 _LOADABLE_SYMBOLS = {
     "//python/cc:py_extension.bzl": [
-        # keep sorted
+        # keep-sorted start
         "py_extension",
+        # keep-sorted end
     ],
     "//python:py_info.bzl": [
-        # keep sorted
+        # keep-sorted start
         "PyInfo",
         "VenvSymlinkEntry",
         "VenvSymlinkKind",
+        # keep-sorted end
     ],
 }
 
 features = struct(
     TYPEDEF = _features_typedef,
-    # keep sorted
+    # keep-sorted start
     headers_abi3 = True,
     loadable_symbols = _LOADABLE_SYMBOLS,
     precompile = True,
@@ -159,4 +161,5 @@ features = struct(
     uses_builtin_rules = False,
     version = _VERSION_PRIVATE if "$Format" not in _VERSION_PRIVATE else "",
     zipapp_rules = True,
+    # keep-sorted end
 )
