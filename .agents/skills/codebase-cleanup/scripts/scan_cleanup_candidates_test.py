@@ -2,38 +2,72 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
+import stat
 import subprocess
 import sys
+from collections.abc import Callable, Iterator
 
 import pytest
 import scan_cleanup_candidates as scanner
 
 
-def _init_git_repo(tmp_path: pathlib.Path, files: dict[str, str]) -> pathlib.Path:
-    """Writes files under `tmp_path` and stages them in a Git repository.
+def _make_tree_writable(root: pathlib.Path) -> None:
+    """Clears read-only bits under `root` so Windows teardown can delete it.
+
+    `git add` writes read-only loose objects under `.git/objects/`; on Bazel
+    7.x Windows, leftover read-only files in `tmp_path`
+    (`TEST_UNDECLARED_OUTPUTS_DIR`) cause `test-wrapper.exe` cleanup to fail.
 
     Args:
-        tmp_path: Temporary directory serving as the repository root.
-        files: Mapping of repo-root-relative POSIX path to file text content.
-
-    Returns:
-        Path to the initialized repository root.
+        root: Directory tree to mark writable.
     """
-    subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
-    for rel_path, content in files.items():
-        target = tmp_path / rel_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-    subprocess.run(["git", "add", "--", "."], cwd=tmp_path, check=True)
-    return tmp_path
+    for dirpath, _, filenames in os.walk(root):
+        dir_path = pathlib.Path(dirpath)
+        dir_path.chmod(dir_path.stat().st_mode | stat.S_IWRITE | stat.S_IREAD)
+        for filename in filenames:
+            file_path = dir_path / filename
+            file_path.chmod(file_path.stat().st_mode | stat.S_IWRITE | stat.S_IREAD)
+
+
+@pytest.fixture(name="init_git_repo")
+def fixture_init_git_repo(
+    tmp_path: pathlib.Path,
+) -> Iterator[Callable[[dict[str, str]], pathlib.Path]]:
+    """Provides a factory that initializes a Git repo under `tmp_path`.
+
+    Clears read-only bits under `.git/` during teardown for Windows cleanup.
+
+    Args:
+        tmp_path: Pytest temporary directory serving as the repository root.
+
+    Yields:
+        Callable mapping repo-root-relative file paths to text content and
+        returning the initialized repository root.
+    """
+    created_git_dirs: list[pathlib.Path] = []
+
+    def _create(files: dict[str, str]) -> pathlib.Path:
+        subprocess.run(["git", "init", "--quiet"], cwd=tmp_path, check=True)
+        created_git_dirs.append(tmp_path / ".git")
+        for rel_path, content in files.items():
+            target = tmp_path / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        subprocess.run(["git", "add", "--", "."], cwd=tmp_path, check=True)
+        return tmp_path
+
+    yield _create
+
+    for git_dir in created_git_dirs:
+        _make_tree_writable(git_dir)
 
 
 def test_stale_pragmas_handles_multiline_and_parent_package_visibility(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
 ) -> None:
-    repo = _init_git_repo(
-        tmp_path,
+    repo = init_git_repo(
         {
             "tests/BUILD.bazel": (
                 'load("//python:defs.bzl", "py_test")  '
@@ -60,7 +94,7 @@ def test_stale_pragmas_handles_multiline_and_parent_package_visibility(
                 'load("//sphinxdocs/private:util.bzl", "util")  '
                 "# buildifier: disable=bzl-visibility\n"
             ),
-        },
+        }
     )
 
     findings = scanner.scan_repository(repo, ["stale-pragmas"])
@@ -100,10 +134,9 @@ def test_stale_pragmas_handles_multiline_and_parent_package_visibility(
 
 
 def test_deprecated_callers_handles_submodules_and_boundaries(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
 ) -> None:
-    repo = _init_git_repo(
-        tmp_path,
+    repo = init_git_repo(
         {
             "python/BUILD.bazel": (
                 "alias(\n"
@@ -133,7 +166,7 @@ def test_deprecated_callers_handles_submodules_and_boundaries(
             "sphinxdocs/tests/BUILD.bazel": ('deps = ["//sphinxdocs:old_docs"]\n'),
             "docs/migration.md": "Migrate off `//python:defs_bzl`.\n",
             "CHANGELOG.md": "* `//python:defs_bzl` was added.\n",
-        },
+        }
     )
 
     findings = scanner.scan_repository(repo, ["deprecated-callers"])
@@ -161,10 +194,9 @@ def test_deprecated_callers_handles_submodules_and_boundaries(
 
 
 def test_unused_targets_detects_same_package_and_bare_references(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
 ) -> None:
-    repo = _init_git_repo(
-        tmp_path,
+    repo = init_git_repo(
         {
             "python/private/BUILD.bazel": (
                 "filegroup(\n"
@@ -198,7 +230,7 @@ def test_unused_targets_detects_same_package_and_bare_references(
                 '"//python/private:consumer", '
                 '"//python/private:dead_group_extra"]\n'
             ),
-        },
+        }
     )
 
     findings = scanner.scan_repository(repo, ["unused-targets"])
@@ -214,10 +246,9 @@ def test_unused_targets_detects_same_package_and_bare_references(
 
 
 def test_dead_starlark_symbols_strips_docstrings(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
 ) -> None:
-    repo = _init_git_repo(
-        tmp_path,
+    repo = init_git_repo(
         {
             "python/private/helpers.bzl": (
                 '"""Docs mentioning _dead_fn and DEAD_CONST."""\n'
@@ -228,7 +259,7 @@ def test_dead_starlark_symbols_strips_docstrings(
                 "def _dead_fn():\n"
                 "    return USED_CONST\n"
             ),
-        },
+        }
     )
 
     findings = scanner.scan_repository(repo, ["dead-starlark-symbols"])
@@ -250,10 +281,9 @@ def test_dead_starlark_symbols_strips_docstrings(
 
 
 def test_dead_python_constants_detects_single_occurrence(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
 ) -> None:
-    repo = _init_git_repo(
-        tmp_path,
+    repo = init_git_repo(
         {
             "dev/tool.py": (
                 "__all__ = ['USED']\n"
@@ -263,7 +293,7 @@ def test_dead_python_constants_detects_single_occurrence(
                 "    return USED\n"
             ),
             "dev/tool_test.py": "TEST_ONLY_CONST = 99\n",
-        },
+        }
     )
 
     findings = scanner.scan_repository(repo, ["dead-python-constants"])
@@ -279,14 +309,9 @@ def test_dead_python_constants_detects_single_occurrence(
 
 
 def test_dead_python_constants_propagates_syntax_error(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
 ) -> None:
-    repo = _init_git_repo(
-        tmp_path,
-        {
-            "dev/broken.py": "def broken(:\n",
-        },
-    )
+    repo = init_git_repo({"dev/broken.py": "def broken(:\n"})
 
     with pytest.raises(SyntaxError) as exc_info:
         scanner.scan_repository(repo, ["dead-python-constants"])
@@ -295,10 +320,9 @@ def test_dead_python_constants_propagates_syntax_error(
 
 
 def test_stale_bazel_comments_uses_minimum_supported_version(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
 ) -> None:
-    repo = _init_git_repo(
-        tmp_path,
+    repo = init_git_repo(
         {
             ".bazelci/presubmit.yml": (
                 ".minimum_supported_version: &minimum_supported_version\n  bazel: 7.x\n"
@@ -309,7 +333,7 @@ def test_stale_bazel_comments_uses_minimum_supported_version(
             "tests/run.sh": "bazel 2>/dev/null build //...\n",
             "CHANGELOG.md": "* Fixed Bazel 6 build\n",
             "docs/history.md": "Migrated from Bazel 5.\n",
-        },
+        }
     )
 
     findings = scanner.scan_repository(repo, ["stale-bazel-comments"])
@@ -328,9 +352,9 @@ def test_stale_bazel_comments_uses_minimum_supported_version(
 
 
 def test_stale_bazel_comments_errors_when_presubmit_missing(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
 ) -> None:
-    repo = _init_git_repo(tmp_path, {"python/private/foo.bzl": "# Bazel 6\n"})
+    repo = init_git_repo({"python/private/foo.bzl": "# Bazel 6\n"})
 
     with pytest.raises(ValueError, match="presubmit.yml"):
         scanner.scan_repository(repo, ["stale-bazel-comments"])
@@ -352,17 +376,16 @@ def test_non_git_root_attaches_stderr_banner(
 
 
 def test_outputs_grouped_report(
-    tmp_path: pathlib.Path,
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    repo = _init_git_repo(
-        tmp_path,
+    repo = init_git_repo(
         {
             "tests/BUILD.bazel": (
                 'load("//python:defs.bzl", "py_test")  '
                 "# buildifier: disable=bzl-visibility\n"
             ),
-        },
+        }
     )
 
     exit_code = scanner.main(
