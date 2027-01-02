@@ -14,7 +14,7 @@
 """Starlark rules for integrating Sphinx and Readthedocs."""
 
 load("@rules_python//python:py_binary.bzl", "py_binary")
-load("//sphinxdocs/private:util.bzl", "add_tag")  # buildifier: disable=bzl-visibility
+load("//sphinxdocs/private:util.bzl", "add_tag")
 
 _INSTALL_MAIN_SRC = Label("//sphinxdocs/private:readthedocs_install.py")
 

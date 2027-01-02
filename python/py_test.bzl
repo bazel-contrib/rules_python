@@ -36,5 +36,4 @@ def py_test(**attrs):
     if attrs.get("srcs_version") in ("PY2", "PY2ONLY"):
         fail("Python 2 is no longer supported: https://github.com/bazel-contrib/rules_python/issues/886")
 
-    # buildifier: disable=native-python
     _py_test(**attrs)
