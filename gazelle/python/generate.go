@@ -657,22 +657,6 @@ func isBazelPackage(dir string) bool {
 	return false
 }
 
-// hasEntrypointFile determines if the directory has any of the established
-// entrypoint filenames.
-func hasEntrypointFile(dir string) bool {
-	for _, entrypointFilename := range []string{
-		pyLibraryEntrypointFilename,
-		pyBinaryEntrypointFilename,
-		pyTestEntrypointFilename,
-	} {
-		path := filepath.Join(dir, entrypointFilename)
-		if _, err := os.Stat(path); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
 // hasLibraryEntrypointFile returns if the given directory has the library
 // entrypoint file, and if it is non-empty.
 func hasLibraryEntrypointFile(dir string) (bool, bool) {

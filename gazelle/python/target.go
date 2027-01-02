@@ -75,12 +75,6 @@ func (t *targetBuilder) addSrcs(srcs *treeset.Set) *targetBuilder {
 	return t
 }
 
-// addPyiSrc adds a single pyi_src to the target.
-func (t *targetBuilder) addPyiSrc(pyiSrc string) *targetBuilder {
-	t.pyiSrcs.Add(pyiSrc)
-	return t
-}
-
 // addPyiSrcs adds multiple pyi_srcs to the target.
 func (t *targetBuilder) addPyiSrcs(pyiSrcs *treeset.Set) *targetBuilder {
 	it := pyiSrcs.Iterator()
