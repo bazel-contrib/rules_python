@@ -85,6 +85,16 @@ _PYTHON_SCAN_PREFIXES = (
 # Regular-file Git index modes; excludes symlinks (120000) and gitlinks (160000).
 _REGULAR_GIT_MODES = frozenset({"100644", "100755"})
 
+# Repo-root-relative POSIX paths of scanner self-test files whose synthetic
+# fixtures mimic real cleanup leads.
+_SELF_TEST_PATHS = frozenset(
+    {
+        # keep-sorted start
+        ".agents/skills/codebase-cleanup/scripts/scan_cleanup_candidates_test.py",
+        # keep-sorted end
+    }
+)
+
 _SKIPPED_TARGET_NAMES = frozenset(
     {
         # keep-sorted start
@@ -322,6 +332,8 @@ def _should_skip_file(rel_path: str) -> bool:
     Returns:
         True if the file should not be loaded into the text corpus.
     """
+    if rel_path in _SELF_TEST_PATHS:
+        return True
     path = pathlib.PurePosixPath(rel_path)
     return path.name not in _TEXT_FILENAMES and path.suffix not in _TEXT_SUFFIXES
 

@@ -402,6 +402,34 @@ def test_outputs_grouped_report(
     )
 
 
+def test_skips_scanner_self_test_fixtures(
+    init_git_repo: Callable[[dict[str, str]], pathlib.Path],
+) -> None:
+    repo = init_git_repo(
+        {
+            ".bazelci/presubmit.yml": (
+                ".minimum_supported_version: &minimum_supported_version\n  bazel: 7.x\n"
+            ),
+            "python/BUILD.bazel": (
+                "alias(\n"
+                '    name = "defs_bzl",\n'
+                '    actual = ":defs",\n'
+                '    deprecation = "Use //python:defs instead",\n'
+                ")\n"
+            ),
+            ".agents/skills/codebase-cleanup/scripts/scan_cleanup_candidates_test.py": (
+                'SAMPLE = "//python:defs_bzl"\n# Workaround for Bazel 6\n'
+            ),
+        }
+    )
+
+    findings = scanner.scan_repository(
+        repo, ["deprecated-callers", "stale-bazel-comments"]
+    )
+
+    assert findings == []
+
+
 def test_rejects_unknown_category(tmp_path: pathlib.Path) -> None:
     with pytest.raises(ValueError, match="Unknown category"):
         scanner.main(["--root", str(tmp_path), "--categories", "bogus"])
