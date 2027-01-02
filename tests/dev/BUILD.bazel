@@ -1,4 +1,5 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_python_internal//:rules_python_config.bzl", "config")
 load("//python:pytest_test.bzl", "pytest_test")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load(":external_dir_repo_tests.bzl", "external_dir_repo_test_suite")
@@ -10,9 +11,9 @@ external_dir_repo_test_suite(name = "external_dir_repo_tests")
 # while full CI runs still cover it.
 build_test(
     name = "cross_compiled_artifacts_build_test",
-    # Under WORKSPACE, rules_rust is a stub, so the target can't build; see
-    # //dev/release_artifacts:artifacts_for_release.
-    tags = ["large"] if BZLMOD_ENABLED else [
+    # Release artifacts require bzlmod (WORKSPACE stubs rules_rust) and
+    # Bazel 8+ (@llvm calls rctx.repo_metadata, which Bazel 7 lacks).
+    tags = ["large"] if (BZLMOD_ENABLED and config.bazel_8_or_later) else [
         "large",
         "manual",
     ],

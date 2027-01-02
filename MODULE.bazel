@@ -401,19 +401,21 @@ llvm_toolchain.target(
 use_repo(llvm_toolchain, "llvm_toolchains")
 
 # Register only the 5 explicit cross-compilation C++ toolchains (omitting
-# @llvm_toolchains//:cc_runtimes_*) so normal Linux, macOS, and Windows C++
-# builds keep their host toolchains untouched and never fetch @llvm unless a
-# cross target is built.
+# @llvm_toolchains//:cc_runtimes_*) via local wrappers so normal Linux, macOS,
+# and Windows C++ builds keep their host toolchains untouched, and Bazel 7
+# never loads @llvm_toolchains (which calls rctx.repo_metadata, Bazel 8.3+).
+# LINT.IfChange(llvm_cross_toolchains)
 register_toolchains(
     # keep-sorted start
-    "@llvm_toolchains//:linux_x86_64_to_linux_s390x",
-    "@llvm_toolchains//:linux_x86_64_to_macos_aarch64",
-    "@llvm_toolchains//:linux_x86_64_to_macos_x86_64",
-    "@llvm_toolchains//:linux_x86_64_to_windows_aarch64",
-    "@llvm_toolchains//:linux_x86_64_to_windows_x86_64",
+    "//dev/release_artifacts/llvm_toolchains:linux_x86_64_to_linux_s390x",
+    "//dev/release_artifacts/llvm_toolchains:linux_x86_64_to_macos_aarch64",
+    "//dev/release_artifacts/llvm_toolchains:linux_x86_64_to_macos_x86_64",
+    "//dev/release_artifacts/llvm_toolchains:linux_x86_64_to_windows_aarch64",
+    "//dev/release_artifacts/llvm_toolchains:linux_x86_64_to_windows_x86_64",
     # keep-sorted end
     dev_dependency = True,
 )
+# LINT.ThenChange(//dev/release_artifacts/llvm_toolchains/BUILD.bazel:llvm_cross_toolchains)
 
 # Rust toolchains to cross-build the Windows and s390x release artifacts from
 # Linux x86_64; rules_rust registers them. They target gnullvm, Rust's MinGW ABI

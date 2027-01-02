@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@rules_python_internal//:rules_python_config.bzl", "config")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load(
@@ -15,6 +16,10 @@ load(
 
 package(default_visibility = ["//:__subpackages__"])
 
+# Release artifacts require bzlmod (WORKSPACE stubs rules_rust) and Bazel 8+
+# (@llvm calls rctx.repo_metadata, which Bazel 7 lacks).
+_RELEASE_ARTIFACTS_SUPPORTED = BZLMOD_ENABLED and config.bazel_8_or_later
+
 # Files that are released for a single platform in dev/platforms; see
 # cross_compiled_artifacts and build.sh.
 release_files(
@@ -22,9 +27,7 @@ release_files(
     srcs = [
         "//crates/shrubbery",
     ],
-    # Under WORKSPACE, rules_rust is a stub without the rustc flags setting
-    # that release_files sets, so building this would fail.
-    tags = [] if BZLMOD_ENABLED else ["manual"],
+    tags = [] if _RELEASE_ARTIFACTS_SUPPORTED else ["manual"],
 )
 
 # artifacts_for_release for as many platforms in dev/platforms as the current
@@ -58,8 +61,8 @@ cross_compiled_files(
         ],
         "//conditions:default": [],
     }),
-    # See artifacts_for_release for WORKSPACE; "large" excludes from fast-tests.
-    tags = ["large"] if BZLMOD_ENABLED else [
+    # See _RELEASE_ARTIFACTS_SUPPORTED; "large" excludes from fast-tests.
+    tags = ["large"] if _RELEASE_ARTIFACTS_SUPPORTED else [
         "large",
         "manual",
     ],
