@@ -89,6 +89,10 @@ Order definitions within a file as:
 ## Sorting
 * Add `keep-sorted` `start` and `end` markers on list and dict config or
   registry tables, even when they have a single entry.
+* When sorting consecutive top-level calls in `BUILD` files (which `buildifier`
+  separates with blank lines), set `newline_separated=yes` on the `keep-sorted`
+  `start` marker—plus `block=yes` for multi-line calls—so `keep-sorted` and
+  `buildifier` do not conflict.
 
 ## Synchronized Sections (`ifttt-lint`)
 * Use `LINT.IfChange(<name>)` and `LINT.ThenChange(<target>)` directives instead

@@ -9,11 +9,16 @@ this PR", or monitor its merge):
 
 1. **Check Mergeability & Enqueue for Merge**:
    - First check `gh pr view <pr_number> --repo bazel-contrib/rules_python
-     --json isDraft,mergeable,mergeStateStatus`. `gh pr merge --auto` exits `0`
-     even when `mergeable` is `"CONFLICTING"` (`mergeStateStatus: "DIRTY"`),
-     which prevents the PR from ever entering the merge queue. If conflicting,
-     either merge `upstream/main` and push (if authorized) or report the
-     conflict immediately.
+     --json isDraft,mergeable,mergeStateStatus,title,body`. `gh pr merge
+     --auto` exits `0` even when `mergeable` is `"CONFLICTING"`
+     (`mergeStateStatus: "DIRTY"`), which prevents the PR from ever entering
+     the merge queue. If conflicting, either merge `upstream/main` and push
+     (if authorized) or report the conflict immediately.
+   - Verify `title` and `body` still accurately reflect the final diff (no
+     stale flags, targets, or architecture from earlier commits), since GitHub
+     squash-merges using them. If stale, notify the user and ask for
+     confirmation (unless already authorized) before updating metadata per
+     `.agents/rules/pr.md` and enqueueing.
    - Run `gh pr merge <pr_number> --repo bazel-contrib/rules_python --auto
      --squash`.
    - **Draft PRs**: If the PR is a draft (`isDraft: true`), mark it ready for
