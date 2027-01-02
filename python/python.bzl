@@ -24,7 +24,7 @@ def py_library(*args, **kwargs):
     https://docs.bazel.build/versions/master/be/python.html#py_library)
     documentation.
 
-    Deprecated: This symbol will become unusuable when
+    Deprecated: This symbol will become unusable when
     `--incompatible_load_python_rules_from_bzl` is enabled. Please use the
     symbols in `@rules_python//python:defs.bzl` instead.
     """
@@ -39,7 +39,7 @@ def py_binary(*args, **kwargs):
     https://docs.bazel.build/versions/master/be/python.html#py_binary)
     documentation.
 
-    Deprecated: This symbol will become unusuable when
+    Deprecated: This symbol will become unusable when
     `--incompatible_load_python_rules_from_bzl` is enabled. Please use the
     symbols in `@rules_python//python:defs.bzl` instead.
     """
@@ -54,7 +54,7 @@ def py_test(*args, **kwargs):
     https://docs.bazel.build/versions/master/be/python.html#py_test)
     documentation.
 
-    Deprecated: This symbol will become unusuable when
+    Deprecated: This symbol will become unusable when
     `--incompatible_load_python_rules_from_bzl` is enabled. Please use the
     symbols in `@rules_python//python:defs.bzl` instead.
     """

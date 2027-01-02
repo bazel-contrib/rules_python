@@ -34,11 +34,9 @@ class ExampleTest(unittest.TestCase):
         entry_point = bazel_runfiles.CreateOrRaise().root() / rlocation_path
         self.assertTrue(entry_point.exists(), f"'{entry_point}' does not exist")
 
-        # Let's run the entrypoint and check the tool version.
-        #
-        # NOTE @aignas 2023-08-24: the Windows python launcher with Python 3.10 and bazel 6 is not happy if we start
-        # passing extra files via `subprocess.run` and it starts to fail with an error that the file which is the
-        # entry_point cannot be found. However, just calling `--version` seems to be fine.
+        # Run the entry point with `--version` to verify the launcher works
+        # across platforms (passing extra file arguments via `subprocess.run`
+        # historically failed under the Windows Python launcher).
         proc = subprocess.run(
             [str(entry_point), "--version"],
             check=True,
