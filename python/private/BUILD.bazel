@@ -861,36 +861,6 @@ bzl_library(
     ],
 )
 
-# Keep this target because Gazelle does not automatically generate or
-# maintain composite bzl_library targets. We need this to group external
-# dependency sources.
-# keep
-bzl_library(
-    name = "rules_cc_srcs",
-    srcs = [
-        # rules_cc 0.0.13 and earlier load cc_proto_libary (and thus protobuf@),
-        # but their bzl srcs targets don't transitively refer to protobuf.
-        "@com_google_protobuf//:bzl_srcs",
-        # NOTE: As of rules_cc 0.10, cc:bzl_srcs no longer contains
-        # everything and sub-targets must be used instead
-        "@rules_cc//cc:bzl_srcs",
-        "@rules_cc//cc/toolchains:toolchain_rules",
-    ] + cc_common_deps(
-        "cc_common",
-        "cc_info",
-        "cc_shared_library_hint_info",
-        "cc_shared_library_info",
-    ),
-    deps = [
-        ":bazel_tools",
-    ] + cc_common_deps(
-        "cc_common",
-        "cc_info",
-        "cc_shared_library_hint_info",
-        "cc_shared_library_info",
-    ),
-)
-
 bzl_library(
     name = "runtime_env_repo",
     srcs = ["runtime_env_repo.bzl"],
