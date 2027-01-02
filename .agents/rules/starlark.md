@@ -125,6 +125,11 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
     by tools like `buildifier` and `buildozer`.
 * When exposing data files across packages, define a named `filegroup` in the
   owning package rather than referencing raw source files in caller `data`.
+* **`register_toolchains` with `alias()` Targets**: Bazel ignores `alias()`
+  targets when expanding `:all` wildcards in `register_toolchains()`. Register
+  aliased toolchains by explicit label (never `:all`), and tag wrapper aliases
+  and stub toolchains `tags = ["manual"]` so `bazel build //...` does not
+  materialize the aliased toolchain.
 
 ## Code Style & Conventions
 * Forward unused wrapper macro arguments via `**kwargs` instead of duplicating
