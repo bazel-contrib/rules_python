@@ -24,11 +24,23 @@ from pathlib import Path
 from typing import TypedDict
 
 
-class ArtifactEntry(TypedDict):
+class ArtifactEntry(TypedDict, total=False):
     exec_compatible_with: list[str]
     name: str
     sha256: str
+    target_compatible_with: list[str]
     urls: list[str]
+
+
+# Target-platform release binaries use `target_compatible_with` in toolchain()
+# declarations; exec-platform tools (such as `shrubbery`) use
+# `exec_compatible_with`.
+# LINT.IfChange(release_artifacts_list)
+_TARGET_PLATFORM_ARTIFACTS = frozenset({"stage1_native_bootstrap_template"})
+# LINT.ThenChange(
+#   //dev/release_artifacts/BUILD.bazel:release_artifacts_list,
+#   //dev/release_artifacts/verify_artifacts.py:release_artifacts_list,
+# )
 
 
 _CPU_TO_CONSTRAINT = {
@@ -89,14 +101,18 @@ def generate_manifest(
         sha256 = hashlib.sha256(file_path.read_bytes()).hexdigest()
         url = f"{url_prefix}/{filename}"
 
-        artifacts.setdefault(artifact, []).append(
-            {
-                "exec_compatible_with": [cpu, os_constraint],
-                "name": name,
-                "sha256": sha256,
-                "urls": [url],
-            }
+        constraint_key = (
+            "target_compatible_with"
+            if artifact in _TARGET_PLATFORM_ARTIFACTS
+            else "exec_compatible_with"
         )
+        entry: ArtifactEntry = {
+            "name": name,
+            "sha256": sha256,
+            "urls": [url],
+        }
+        entry[constraint_key] = [cpu, os_constraint]
+        artifacts.setdefault(artifact, []).append(entry)
 
     for entries in artifacts.values():
         entries.sort(key=lambda entry: entry["name"])

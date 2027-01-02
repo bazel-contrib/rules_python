@@ -94,17 +94,32 @@ _DEMARC_STDERR_BEGIN = "=" * 20 + " STDERR BEGIN " + "=" * 20
 _DEMARC_STDERR_END = "=" * 20 + " STDERR END " + "=" * 20
 
 
-def artifact_filename(triple: str) -> str:
-    """Returns the release artifact basename for `triple`.
+# Release artifact stems and the constraint key each emits in the manifest.
+# LINT.IfChange(release_artifacts_list)
+_RELEASE_ARTIFACTS: dict[str, str] = {
+    # keep-sorted start
+    "shrubbery": "exec_compatible_with",
+    "stage1_native_bootstrap_template": "target_compatible_with",
+    # keep-sorted end
+}
+# LINT.ThenChange(
+#   //dev/release_artifacts/BUILD.bazel:release_artifacts_list,
+#   //dev/release_artifacts/generate_artifacts_manifest.py:release_artifacts_list,
+# )
+
+
+def artifact_filename(triple: str, artifact: str = "shrubbery") -> str:
+    """Returns the release artifact basename for `artifact` and `triple`.
 
     Args:
         triple: Rust target triple (e.g. `x86_64-unknown-linux-musl`).
+        artifact: Release artifact stem (defaults to `shrubbery`).
 
     Returns:
-        Basename of the form `shrubbery-<triple>[.exe]`.
+        Basename of the form `<artifact>-<triple>[.exe]`.
     """
     suffix = ".exe" if "-windows-" in triple else ""
-    return f"shrubbery-{triple}{suffix}"
+    return f"{artifact}-{triple}{suffix}"
 
 
 def expected_platforms(platforms_build_file: Path) -> set[str]:
@@ -127,7 +142,7 @@ def expected_platforms(platforms_build_file: Path) -> set[str]:
 
 
 def expected_artifact_filenames(platforms: set[str]) -> dict[str, str]:
-    """Returns a mapping from expected `shrubbery` filename to Rust triple.
+    """Returns a mapping from expected release artifact filename to Rust triple.
 
     Args:
         platforms: Set of expected Rust target triples.
@@ -135,7 +150,11 @@ def expected_artifact_filenames(platforms: set[str]) -> dict[str, str]:
     Returns:
         Dict mapping `<artifact>-<triple>[.exe]` to its `<triple>`.
     """
-    return {artifact_filename(triple): triple for triple in sorted(platforms)}
+    expected: dict[str, str] = {}
+    for artifact in sorted(_RELEASE_ARTIFACTS):
+        for triple in sorted(platforms):
+            expected[artifact_filename(triple, artifact)] = triple
+    return expected
 
 
 def verify_pe(triple: str, path: Path) -> None:
@@ -335,33 +354,35 @@ def verify_manifest_generation(
             "Rendered artifacts_manifest.bzl JSON does not match generated manifest"
         )
 
-    entries = manifest.get("artifacts", {}).get("shrubbery", [])
-    expected_names = {
-        generate_artifacts_manifest.entry_name(f"shrubbery-{triple}")
-        for triple in expected_triples
-    }
-    actual_names = {entry["name"] for entry in entries}
-    if actual_names != expected_names:
-        missing = sorted(expected_names - actual_names)
-        extra = sorted(actual_names - expected_names)
-        raise ArtifactVerificationError(
-            f"Manifest shrubbery entries mismatch (missing={missing}, extra={extra})"
-        )
+    for artifact, constraint_key in _RELEASE_ARTIFACTS.items():
+        entries = manifest.get("artifacts", {}).get(artifact, [])
+        expected_names = {
+            generate_artifacts_manifest.entry_name(f"{artifact}-{triple}")
+            for triple in expected_triples
+        }
+        actual_names = {entry["name"] for entry in entries}
+        if actual_names != expected_names:
+            missing = sorted(expected_names - actual_names)
+            extra = sorted(actual_names - expected_names)
+            raise ArtifactVerificationError(
+                f"Manifest {artifact} entries mismatch "
+                f"(missing={missing}, extra={extra})"
+            )
 
-    for entry in entries:
-        if not _SHA256_RE.fullmatch(entry["sha256"]):
-            raise ArtifactVerificationError(
-                f"Invalid sha256 for {entry['name']}: {entry['sha256']!r}"
-            )
-        if not entry["urls"]:
-            raise ArtifactVerificationError(f"Empty urls for {entry['name']}")
-        constraints = entry["exec_compatible_with"]
-        if len(constraints) != 2 or not all(
-            c.startswith("@platforms//") for c in constraints
-        ):
-            raise ArtifactVerificationError(
-                f"Unexpected exec_compatible_with for {entry['name']}: {constraints!r}"
-            )
+        for entry in entries:
+            if not _SHA256_RE.fullmatch(entry["sha256"]):
+                raise ArtifactVerificationError(
+                    f"Invalid sha256 for {entry['name']}: {entry['sha256']!r}"
+                )
+            if not entry["urls"]:
+                raise ArtifactVerificationError(f"Empty urls for {entry['name']}")
+            constraints = entry.get(constraint_key, [])
+            if len(constraints) != 2 or not all(
+                c.startswith("@platforms//") for c in constraints
+            ):
+                raise ArtifactVerificationError(
+                    f"Unexpected {constraint_key} for {entry['name']}: {constraints!r}"
+                )
 
     return manifest
 

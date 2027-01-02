@@ -57,6 +57,14 @@ selects.config_setting_group(
 )
 
 bzl_library(
+    name = "native_bootstrap_template_toolchain",
+    srcs = ["native_bootstrap_template_toolchain.bzl"],
+    deps = [
+        "//python/private:toolchain_types",
+    ],
+)
+
+bzl_library(
     name = "repo",
     srcs = ["repo.bzl"],
     deps = [

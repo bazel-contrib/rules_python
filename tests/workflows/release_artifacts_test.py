@@ -41,6 +41,18 @@ def test_generate_artifacts_manifest(tmp_path: Path):
     mac_bin.write_bytes(b"mac-binary-contents")
     mac_sha = hashlib.sha256(b"mac-binary-contents").hexdigest()
 
+    tpl_linux_bin = (
+        artifacts_dir / "stage1_native_bootstrap_template-x86_64-unknown-linux-musl"
+    )
+    tpl_linux_bin.write_bytes(b"tpl-linux-contents")
+    tpl_linux_sha = hashlib.sha256(b"tpl-linux-contents").hexdigest()
+
+    tpl_win_bin = (
+        artifacts_dir / "stage1_native_bootstrap_template-x86_64-pc-windows-msvc.exe"
+    )
+    tpl_win_bin.write_bytes(b"tpl-win-contents")
+    tpl_win_sha = hashlib.sha256(b"tpl-win-contents").hexdigest()
+
     subprocess.run(
         [
             str(generate_script),
@@ -90,7 +102,31 @@ def test_generate_artifacts_manifest(tmp_path: Path):
                     "sha256": linux_sha,
                     "urls": [f"{base_url}/shrubbery-x86_64-unknown-linux-musl"],
                 },
-            ]
+            ],
+            "stage1_native_bootstrap_template": [
+                {
+                    "name": "stage1_native_bootstrap_template_x86_64_pc_windows_msvc",
+                    "sha256": tpl_win_sha,
+                    "target_compatible_with": [
+                        "@platforms//cpu:x86_64",
+                        "@platforms//os:windows",
+                    ],
+                    "urls": [
+                        f"{base_url}/stage1_native_bootstrap_template-x86_64-pc-windows-msvc.exe"
+                    ],
+                },
+                {
+                    "name": "stage1_native_bootstrap_template_x86_64_unknown_linux_musl",
+                    "sha256": tpl_linux_sha,
+                    "target_compatible_with": [
+                        "@platforms//cpu:x86_64",
+                        "@platforms//os:linux",
+                    ],
+                    "urls": [
+                        f"{base_url}/stage1_native_bootstrap_template-x86_64-unknown-linux-musl"
+                    ],
+                },
+            ],
         }
     }
     assert json_manifest == expected_manifest

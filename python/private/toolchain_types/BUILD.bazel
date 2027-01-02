@@ -21,3 +21,10 @@ toolchain_type(
     name = "shrubbery",
     visibility = NOT_ACTUALLY_PUBLIC,
 )
+
+# Toolchain providing the target-platform stage-1 native bootstrap template
+# binary for `--bootstrap_impl=native`.
+toolchain_type(
+    name = "native_bootstrap_template",
+    visibility = NOT_ACTUALLY_PUBLIC,
+)

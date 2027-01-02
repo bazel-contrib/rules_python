@@ -7,6 +7,10 @@
 
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
 load("//python/private:visibility.bzl", "NOT_ACTUALLY_PUBLIC")
+load(
+    "//python/private/toolchains:native_bootstrap_template_toolchain.bzl",
+    "native_bootstrap_template_toolchain",
+)
 load("//python/private/toolchains:shrubbery_toolchain.bzl", "shrubbery_toolchain")
 
 package(default_visibility = ["//:__subpackages__"])
@@ -22,5 +26,13 @@ distribution_filegroup(
 shrubbery_toolchain(
     name = "shrubbery",
     shrubbery = "//crates/shrubbery",
+    visibility = NOT_ACTUALLY_PUBLIC,
+)
+
+# Stage-1 native bootstrap template binary compiled from Rust source for the
+# target platform.
+native_bootstrap_template_toolchain(
+    name = "native_bootstrap_template",
+    template = "//crates/stage1_native_bootstrap:stage1_native_bootstrap_template",
     visibility = NOT_ACTUALLY_PUBLIC,
 )

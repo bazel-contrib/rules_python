@@ -13,15 +13,21 @@ package(default_visibility = ["//:__subpackages__"])
 
 # Files that the release workflow builds for each platform in dev/platforms;
 # see build.sh.
+# LINT.IfChange(release_artifacts_list)
 release_files(
     name = "artifacts_for_release",
     srcs = [
         "//crates/shrubbery",
+        "//crates/stage1_native_bootstrap:stage1_native_bootstrap_template",
     ],
     # Under WORKSPACE, rules_rust is a stub without the rustc flags setting
     # that release_files sets, so building this would fail.
     tags = [] if BZLMOD_ENABLED else ["manual"],
 )
+# LINT.ThenChange(
+#   //dev/release_artifacts/generate_artifacts_manifest.py:release_artifacts_list,
+#   //dev/release_artifacts/verify_artifacts.py:release_artifacts_list,
+# )
 
 # artifacts_for_release for the other platforms in dev/platforms that the host
 # can cross-compile for, so that builds of //... on each host cover them. The
