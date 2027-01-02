@@ -22,7 +22,7 @@ load("//python/private:text_util.bzl", "render")
 load(
     ":generate_group_library_build_bazel.bzl",
     "generate_group_library_build_bazel",
-)  # buildifier: disable=bzl-visibility
+)
 
 NO_MATCH_ERROR_MESSAGE_TEMPLATE = """\
 No matching wheel for current configuration's Python version.
