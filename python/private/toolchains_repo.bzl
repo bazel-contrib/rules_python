@@ -74,6 +74,8 @@ PLATFORMS = [
 toolchain_aliases(
     name = "{py_repository}",
     platforms = PLATFORMS,
+    custom_compatible_with = {custom_compatible_with},
+    custom_target_settings = {custom_target_settings},
 )
 """.lstrip()
 
@@ -328,6 +330,8 @@ def _toolchain_aliases_impl(rctx):
     build_contents = _TOOLCHAIN_ALIASES_BUILD_TEMPLATE.format(
         py_repository = rctx.attr.user_repository_name,
         loaded_platforms = "\n".join(["    \"{}\",".format(p) for p in rctx.attr.platforms]),
+        custom_compatible_with = render.indent(render.string_list_dict(rctx.attr.custom_compatible_with)).lstrip(),
+        custom_target_settings = render.indent(render.string_list_dict(rctx.attr.custom_target_settings)).lstrip(),
     )
     rctx.file("BUILD.bazel", build_contents)
 
@@ -347,6 +351,12 @@ it contains a BUILD.bazel file declaring aliases to the host platform's targets
 and is a great fit for any usage related to setting up toolchains for build
 actions.""",
     attrs = {
+        "custom_compatible_with": attr.string_list_dict(
+            doc = "The constraints of each platform that isn't in `//python:versions.bzl`.",
+        ),
+        "custom_target_settings": attr.string_list_dict(
+            doc = "The config settings of each platform that isn't in `//python:versions.bzl`.",
+        ),
         "platforms": attr.string_list(
             doc = "List of platforms for which aliases shall be created",
         ),

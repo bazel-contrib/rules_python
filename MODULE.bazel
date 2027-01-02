@@ -573,9 +573,8 @@ dev_python.single_version_platform_override(
 )
 
 # For testing a debug (`Py_DEBUG`) runtime.
-# See //tests/toolchains:debug_runtime_test
-#
-# NOTE: 3.14.10, the newest 3.14, would break //tests/toolchains:build_test.
+# See //tests/toolchains:debug_runtime_test and
+# //tests/toolchains:toolchain_aliases_tests
 dev_python.single_version_platform_override(
     platform = "linux-x86-debug",
     python_version = "3.14.4",
@@ -590,6 +589,7 @@ dev_python.single_version_platform_override(
     ],
     urls = ["https://github.com/astral-sh/python-build-standalone/releases/download/20260414/cpython-3.14.4+20260414-x86_64-unknown-linux-gnu-debug-full.tar.zst"],
 )
+use_repo(dev_python, "python_3_14_4")
 
 dev_pip = use_extension(
     "//python/extensions:pip.bzl",
