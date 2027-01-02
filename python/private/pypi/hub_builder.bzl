@@ -58,9 +58,11 @@ def hub_builder(
         name = name,
         module_name = module_name,
 
-        # public methods, keep sorted and to minimum
+        # public methods, keep to minimum
+        # keep-sorted start
         build = lambda: _build(self),
         pip_parse = lambda *a, **k: _pip_parse(self, *a, **k),
+        # keep-sorted end
 
         # Build output related
 
