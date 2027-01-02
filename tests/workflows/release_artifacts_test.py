@@ -562,7 +562,7 @@ def test_verify_elf_main_cli(tmp_path: Path, capsys):
     assert exc_info.value.code != 0
 
 
-def test_verify_sh_linux_works_without_file_command(tmp_path: Path):
+def test_verify_sh_cross_works_without_file_command(tmp_path: Path):
     rf_root = bazel_runfiles.CreateOrRaise().root()
     repo = tmp_path / "repo"
     scripts_dir = repo / "dev/release_artifacts"
@@ -593,14 +593,16 @@ def test_verify_sh_linux_works_without_file_command(tmp_path: Path):
     env = dict(os.environ)
     env["PATH"] = str(minimal_bin)
     subprocess.run(
-        [str(scripts_dir / "verify.sh"), "linux"],
+        [str(scripts_dir / "verify.sh"), "cross"],
         cwd=repo,
         env=env,
         check=True,
     )
 
 
-def test_verify_sh_cross_verifies_elf_macho_and_pe_without_native_tools(tmp_path: Path):
+def test_verify_sh_cross_verifies_elf_macho_and_pe_without_native_tools(
+    tmp_path: Path,
+):
     rf_root = bazel_runfiles.CreateOrRaise().root()
     repo = tmp_path / "repo"
     scripts_dir = repo / "dev/release_artifacts"
@@ -647,7 +649,7 @@ def test_verify_sh_cross_verifies_elf_macho_and_pe_without_native_tools(tmp_path
         "bazel-bin/dev/release_artifacts/shrubbery-aarch64-apple-darwin",
         "bazel-bin/dev/release_artifacts/shrubbery-x86_64-pc-windows-gnullvm.exe",
     ]
-    (out_dir / "cross_built_artifacts.txt").write_text(
+    (out_dir / "cross_compiled_artifacts.txt").write_text(
         "\n".join(manifest_lines) + "\n",
         encoding="utf-8",
     )

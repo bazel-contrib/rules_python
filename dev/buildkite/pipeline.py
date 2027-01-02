@@ -49,9 +49,9 @@ _BUILD_TIMEOUT_MINUTES = 30
 #   //dev/buildkite/setup_python.py:buildkite_setup_timeout_budget,
 # )
 
-# Linux x86-64 cross-builds all release targets via --config=release_cross
-# (Linux musl, s390x glibc, macOS, and 64-bit Windows gnullvm); hermetic-llvm
-# has no 32-bit Windows target, so i686-pc-windows-msvc builds on Windows.
+# Linux x86-64 cross-compiles 11 of the 12 release targets (Linux musl, s390x
+# glibc, macOS, and 64-bit Windows gnullvm); hermetic-llvm has no 32-bit
+# Windows target, so i686-pc-windows-msvc builds on Windows.
 _ARTIFACT_BUILDS: tuple[_ArtifactBuild, ...] = (
     # keep-sorted start block=yes
     {
@@ -132,8 +132,9 @@ def pipeline(*, embed_label: str = "") -> dict[str, list[_Step]]:
 class _ArtifactBuild(TypedDict):
     """Buildkite build-step configuration for a single release triple."""
 
-    # Target triple passed to build.sh and verify.sh (`cross` cross-builds
-    # //dev/release_artifacts:cross_built_artifacts with --config=release_cross).
+    # Target triple passed to build.sh and verify.sh (`cross` cross-compiles
+    # //dev/release_artifacts:cross_compiled_artifacts for all targets the host
+    # supports).
     triple: str
     # Hosted Buildkite agent queue on bazel-contrib.
     queue: str

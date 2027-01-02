@@ -1,24 +1,15 @@
 # Platforms that rules_python's release artifacts are built for, named after
-# their Rust target triples; see dev/release_artifacts/build.sh. They cover the
-# platforms that python-build-standalone supports: the Linux musl files are
-# static, so they also run on Linux platforms with other libcs, and arm64e Macs
-# run the aarch64 macOS file.
+# their Rust target triples. See //dev/release_artifacts:cross_compiled_artifacts
+# and dev/buildkite/pipeline.py for which host builds which platforms.
 #
-# Linux x86_64 hosts can cross-compile for the musl ones, Windows x86_64 hosts
-# for the MSVC Windows ones (Arm needs Visual Studio's ARM64 build tools), and
-# macOS arm64 hosts for x86_64-apple-darwin, with the Rust toolchains in
-# MODULE.bazel and rules_rust's defaults.
-# //dev/release_artifacts:cross_compiled_artifacts cross-compiles them so that
-# CI builds of //... cover them.
-#
-# For releases, every target except i686-pc-windows-msvc is cross-built from
-# Linux x86_64 with --config=release_cross and the hermetic LLVM toolchain in
-# MODULE.bazel; see //dev/release_artifacts:cross_built_artifacts and
-# dev/buildkite/pipeline.py. The 64-bit Windows cross platforms target gnullvm
-# (Rust's MinGW ABI with LLVM's tools) with msvcrt.dll instead of MSVC (Rust's
-# std links -lmsvcrt, which hermetic-llvm's UCRT setup resolves to msvcrt.dll,
-# so UCRT would import both). Targets referencing @llvm are tagged "manual"
-# because @llvm is a bzlmod dev dependency unavailable under WORKSPACE.
+# They cover the platforms that python-build-standalone supports: the Linux
+# musl files are static, so they also run on Linux platforms with other libcs,
+# and arm64e Macs run the aarch64 macOS file. The 64-bit Windows cross
+# platforms target gnullvm (Rust's MinGW ABI with LLVM's tools) with msvcrt.dll
+# instead of MSVC (Rust's std links -lmsvcrt, which hermetic-llvm's UCRT setup
+# resolves to msvcrt.dll, so UCRT would import both). Targets referencing @llvm
+# are tagged "manual" because @llvm is a bzlmod dev dependency unavailable
+# under WORKSPACE.
 
 package(default_visibility = ["//:__subpackages__"])
 

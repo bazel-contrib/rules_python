@@ -8,15 +8,15 @@ load(
 )
 load(
     ":release_files.bzl",
-    "CROSS_BUILT_PLATFORMS",
+    "TARGET_PLATFORMS_FOR_LINUX_HOST",
     "cross_compiled_files",
     "release_files",
 )
 
 package(default_visibility = ["//:__subpackages__"])
 
-# Files that are released for each platform in dev/platforms; see
-# cross_built_artifacts and build.sh.
+# Files that are released for a single platform in dev/platforms; see
+# cross_compiled_artifacts and build.sh.
 release_files(
     name = "artifacts_for_release",
     srcs = [
@@ -27,29 +27,28 @@ release_files(
     tags = [] if BZLMOD_ENABLED else ["manual"],
 )
 
-# artifacts_for_release for the other platforms in dev/platforms that the host
-# can cross-compile for, so that builds of //... on each host cover them. The
-# select()s match the target platform, which is the host's unless --platforms
-# is set. Arm Windows needs its own select(): Windows x86_64 hosts can match
-# both is_windows_x86_64 and is_windows_x86_64_with_msvc_arm64, and in a single
-# select() that ambiguous match would be an error.
+# artifacts_for_release for as many platforms in dev/platforms as the current
+# host can cross-compile:
+# * Linux x86_64: all 11 cross-compiled targets (6 static musl, s390x glibc,
+#   2 macOS, and 2 Windows gnullvm).
+# * macOS arm64: x86_64-apple-darwin.
+# * Windows x86_64: i686-pc-windows-msvc (and aarch64-pc-windows-msvc when
+#   MSVC ARM64 tools are installed).
+#
+# The select()s match the target platform, which is the host's unless
+# --platforms is set. Arm Windows needs its own select(): Windows x86_64 hosts
+# can match both is_windows_x86_64 and is_windows_x86_64_with_msvc_arm64, and
+# in a single select() that ambiguous match would be an error.
 #
 # To reproduce a failure, build artifacts_for_release with
-# --platforms=//dev/platforms:<triple>; see build.sh. If a platform's build
-# breaks presubmit without a related change, tag this target "manual" until
-# it's fixed.
+# --platforms=//dev/platforms:<triple>; see build.sh. Tagged "large" so
+# --config=fast-tests skips downloading @llvm and cross-building locally while
+# full CI runs still cover it.
 cross_compiled_files(
     name = "cross_compiled_artifacts",
     src = ":artifacts_for_release",
     platforms = select({
-        ":is_linux_x86_64": [
-            "//dev/platforms:aarch64-unknown-linux-musl",
-            "//dev/platforms:armv7-unknown-linux-musleabihf",
-            "//dev/platforms:i686-unknown-linux-musl",
-            "//dev/platforms:powerpc64le-unknown-linux-musl",
-            "//dev/platforms:riscv64gc-unknown-linux-musl",
-            "//dev/platforms:x86_64-unknown-linux-musl",
-        ],
+        ":is_linux_x86_64": TARGET_PLATFORMS_FOR_LINUX_HOST,
         ":is_macos_aarch64": ["//dev/platforms:x86_64-apple-darwin"],
         ":is_windows_x86_64": ["//dev/platforms:i686-pc-windows-msvc"],
         "//conditions:default": [],
@@ -59,22 +58,11 @@ cross_compiled_files(
         ],
         "//conditions:default": [],
     }),
-    # See artifacts_for_release.
-    tags = [] if BZLMOD_ENABLED else ["manual"],
-)
-
-# artifacts_for_release for every released platform except
-# i686-pc-windows-msvc, cross-built from Linux x86_64 in one build, with gnullvm
-# instead of MSVC for 64-bit Windows, and also for s390x glibc; see
-# dev/platforms. Needs --config=release_cross. The `cross` job of
-# dev/buildkite/pipeline.py builds it via dev/release_artifacts/build.sh.
-# hermetic-llvm has no 32-bit Windows target, so the release workflow still
-# builds i686-pc-windows-msvc on Windows.
-cross_compiled_files(
-    name = "cross_built_artifacts",
-    src = ":artifacts_for_release",
-    platforms = CROSS_BUILT_PLATFORMS,
-    tags = ["manual"],
+    # See artifacts_for_release for WORKSPACE; "large" excludes from fast-tests.
+    tags = ["large"] if BZLMOD_ENABLED else [
+        "large",
+        "manual",
+    ],
 )
 
 # Matches on Windows x86_64 if Visual Studio's optional ARM64 build tools

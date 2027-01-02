@@ -164,7 +164,7 @@ def _triple_cpu_os(triple: str) -> tuple[str, str]:
 
 
 def test_matrix_matches_dev_platforms():
-    """Buildkite pipeline + CROSS_BUILT_PLATFORMS cover all released platforms."""
+    """Buildkite pipeline + TARGET_PLATFORMS_FOR_LINUX_HOST cover all released platforms."""
     root = test_helpers.repo_root()
     declared_platforms = _parse_platform_names(
         (root / "dev/platforms/BUILD.bazel").read_text(encoding="utf-8")
@@ -174,13 +174,13 @@ def test_matrix_matches_dev_platforms():
         encoding="utf-8"
     )
     match = re.search(
-        r"^CROSS_BUILT_PLATFORMS\s*=\s*\[(.*?)\]",
+        r"^TARGET_PLATFORMS_FOR_LINUX_HOST\s*=\s*\[(.*?)\]",
         release_files_bzl,
         re.MULTILINE | re.DOTALL,
     )
-    assert match, "CROSS_BUILT_PLATFORMS not found in release_files.bzl"
+    assert match, "TARGET_PLATFORMS_FOR_LINUX_HOST not found in release_files.bzl"
     cross_labels = re.findall(r'"(//dev/platforms:[^"]+)"', match.group(1))
-    assert cross_labels, "No platform labels found in CROSS_BUILT_PLATFORMS"
+    assert cross_labels, "No platform labels found in TARGET_PLATFORMS_FOR_LINUX_HOST"
 
     cross_triples: list[str] = []
     for label in cross_labels:
@@ -321,16 +321,13 @@ mkdir -p bazel-bin/dev/release_artifacts
 printf 'binary-payload' > bazel-bin/dev/release_artifacts/shrubbery-x86_64-unknown-linux-musl
 printf 'bazel-bin/dev/release_artifacts/shrubbery-x86_64-unknown-linux-musl\\n' \
   > bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt
-printf 'cross-payload' > bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu
-printf 'bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu\\n' \
-  > bazel-bin/dev/release_artifacts/cross_built_artifacts.txt
 """,
     )
 
     # Default (GHA) mode warns and exits 0 on build failure without staging.
     gh_output = tmp_path / "github_output.txt"
     warn_res = subprocess.run(
-        ["dev/release_artifacts/build.sh", "--", "abc123", "linux"],
+        ["dev/release_artifacts/build.sh", "--", "abc123", "cross"],
         cwd=repo,
         env=test_helpers.base_env(
             fake_bin,
@@ -355,7 +352,7 @@ printf 'bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu\\n' \
                 "--fail-on-error",
                 "--",
                 "abc123",
-                "linux",
+                "cross",
             ],
             cwd=repo,
             env=test_helpers.base_env(fake_bin, tmp_path, FAKE_BAZEL_EXIT=str(code)),
@@ -375,7 +372,7 @@ printf 'bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu\\n' \
             "--fail-on-error",
             "--",
             "",
-            "linux",
+            "cross",
         ],
         cwd=repo,
         env=test_helpers.base_env(fake_bin, tmp_path),
@@ -394,7 +391,7 @@ printf 'bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu\\n' \
     # Non-empty embed_label with GITHUB_OUTPUT stamps and writes `files=...`.
     bazel_log.unlink()
     subprocess.run(
-        ["dev/release_artifacts/build.sh", "--", "2.5.0", "linux"],
+        ["dev/release_artifacts/build.sh", "--", "2.5.0", "cross"],
         cwd=repo,
         env=test_helpers.base_env(fake_bin, tmp_path, GITHUB_OUTPUT=str(gh_output)),
         check=True,
@@ -403,21 +400,6 @@ printf 'bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu\\n' \
     assert "--stamp" in release_bazel_args
     assert "--embed_label=2.5.0" in release_bazel_args
     assert gh_output.read_text(encoding="utf-8") == "files=release-artifacts/*\n"
-
-    # "cross" mode uses --config=release_cross and stages cross_built_artifacts.
-    bazel_log.unlink()
-    subprocess.run(
-        ["dev/release_artifacts/build.sh", "--fail-on-error", "--", "", "cross"],
-        cwd=repo,
-        env=test_helpers.base_env(fake_bin, tmp_path),
-        check=True,
-    )
-    cross_bazel_args = bazel_log.read_text(encoding="utf-8")
-    assert "--config=release_cross" in cross_bazel_args
-    assert "//dev/release_artifacts:cross_built_artifacts" in cross_bazel_args
-    assert (
-        repo / "release-artifacts/shrubbery-s390x-unknown-linux-gnu"
-    ).read_text() == "cross-payload"
 
 
 def test_build_sh_validates_arg_count_and_sanitizes_unknown_option(fake_repo, tmp_path):
@@ -428,7 +410,7 @@ def test_build_sh_validates_arg_count_and_sanitizes_unknown_option(fake_repo, tm
     for bad_args in (
         [],
         ["abc123"],
-        ["abc123", "linux", "--fail-on-error"],
+        ["abc123", "cross", "--fail-on-error"],
     ):
         res = subprocess.run(
             ["dev/release_artifacts/build.sh", *bad_args],
@@ -445,7 +427,7 @@ def test_build_sh_validates_arg_count_and_sanitizes_unknown_option(fake_repo, tm
     # command line is forged.
     bad_opt = "--bogus\n::error::forged"
     opt_res = subprocess.run(
-        ["dev/release_artifacts/build.sh", bad_opt, "abc123", "linux"],
+        ["dev/release_artifacts/build.sh", bad_opt, "abc123", "cross"],
         cwd=repo,
         env=test_helpers.base_env(fake_bin, tmp_path),
         capture_output=True,
@@ -622,7 +604,7 @@ exit {exit_code}
     )
 
     result = subprocess.run(
-        ["dev/buildkite/build_release_artifact.sh", "linux"],
+        ["dev/buildkite/build_release_artifact.sh", "cross"],
         cwd=repo,
         env=test_helpers.base_env(fake_bin, tmp_path),
         capture_output=True,
@@ -665,7 +647,7 @@ printf 'bazel-bin/dev/release_artifacts/shrubbery-x86_64-unknown-linux-musl\\n' 
     )
 
     result = subprocess.run(
-        ["dev/buildkite/build_release_artifact.sh", "linux"],
+        ["dev/buildkite/build_release_artifact.sh", "cross"],
         cwd=repo,
         env=test_helpers.base_env(fake_bin, tmp_path),
         capture_output=True,

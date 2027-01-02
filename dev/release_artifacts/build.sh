@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Builds release artifacts for TRIPLE:
-# - "cross": cross-builds //dev/release_artifacts:cross_built_artifacts from
-#   Linux x86_64 with --config=release_cross (Linux musl, s390x glibc, macOS,
-#   and 64-bit Windows gnullvm).
-# - "linux": cross-compiles //dev/release_artifacts:cross_compiled_artifacts
-#   (all Linux musl targets in dev/platforms).
+# - "cross": builds //dev/release_artifacts:cross_compiled_artifacts for all
+#   targets the current host can cross-compile (on Linux x86_64: Linux musl,
+#   s390x glibc, macOS, and 64-bit Windows gnullvm).
 # - Any platform name in dev/platforms: builds
 #   //dev/release_artifacts:artifacts_for_release for that platform.
 #
@@ -61,12 +59,6 @@ triple="$2"
 cd "$(dirname "$0")/../.."
 
 if [[ "$triple" == "cross" ]]; then
-  build_args=(
-    --config=release_cross
-    //dev/release_artifacts:cross_built_artifacts
-  )
-  manifest="bazel-bin/dev/release_artifacts/cross_built_artifacts.txt"
-elif [[ "$triple" == "linux" ]]; then
   build_args=(//dev/release_artifacts:cross_compiled_artifacts)
   manifest="bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt"
 elif ! grep -qF "name = \"$triple\"," dev/platforms/BUILD.bazel; then

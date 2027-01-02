@@ -5,8 +5,10 @@ load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-
 _FEATURES = "//command_line_option:features"
 _RUSTC_FLAGS = "@rules_rust//rust/settings:extra_rustc_flags"
 
-# Platforms cross-built from Linux x86_64 with --config=release_cross.
-CROSS_BUILT_PLATFORMS = [
+# Target platforms cross-compiled from a Linux x86_64 host (6 static musl
+# targets via rust-lld plus s390x glibc, macOS, and 64-bit Windows gnullvm via
+# @llvm).
+TARGET_PLATFORMS_FOR_LINUX_HOST = [
     # keep-sorted start
     "//dev/platforms:aarch64-apple-darwin",
     "//dev/platforms:aarch64-pc-windows-gnullvm",
@@ -179,7 +181,7 @@ def release_files(name, srcs, **kwargs):
             # )
         }),
         target_env = select({
-            # Only cross_built_artifacts builds for these platforms.
+            # Only Linux cross-compilation builds for these @llvm platforms.
             Label("//dev/platforms:is_linux_llvm_glibc"): "gnu-dynamic",
             Label("//dev/platforms:is_windows_gnullvm"): "gnullvm",
             Label("//dev/platforms:musl"): "musl",

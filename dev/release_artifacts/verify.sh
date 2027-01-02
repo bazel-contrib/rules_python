@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Checks the files built by build.sh for TRIPLE ("cross", "linux", or a Rust
-# target triple in dev/platforms): that Linux musl files are statically linked,
-# that Linux glibc files target glibc 2.17 or older, that Linux and Windows
-# files are for the right CPU, and that macOS files target the right CPU and
-# don't require a newer macOS than users may have.
+# Checks the files built by build.sh for TRIPLE ("cross" or a Rust target
+# triple in dev/platforms): that Linux musl files are statically linked, that
+# Linux glibc files target glibc 2.17 or older, that Linux and Windows files
+# are for the right CPU, and that macOS files target the right CPU and don't
+# require a newer macOS than users may have.
 #
 # Usage: dev/release_artifacts/verify.sh TRIPLE
 set -euo pipefail
@@ -13,17 +13,11 @@ triple_arg="$1"
 # The paths below are relative to the workspace root.
 cd "$(dirname "$0")/../.."
 
-case "$triple_arg" in
-  cross)
-    manifest="bazel-bin/dev/release_artifacts/cross_built_artifacts.txt"
-    ;;
-  linux)
-    manifest="bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt"
-    ;;
-  *)
-    manifest="bazel-bin/dev/release_artifacts/artifacts_for_release.txt"
-    ;;
-esac
+if [[ "$triple_arg" == "cross" ]]; then
+  manifest="bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt"
+else
+  manifest="bazel-bin/dev/release_artifacts/artifacts_for_release.txt"
+fi
 
 # LINT.IfChange(release_artifact_cpus)
 cpu_pattern='aarch64|armv7|i686|powerpc64le|riscv64gc|s390x|x86_64'
@@ -35,7 +29,7 @@ cpu_pattern='aarch64|armv7|i686|powerpc64le|riscv64gc|s390x|x86_64'
 
 # The target lists the paths of its files in a manifest; see release_files.bzl.
 while IFS= read -r bin; do
-  if [[ "$triple_arg" == "cross" || "$triple_arg" == "linux" ]]; then
+  if [[ "$triple_arg" == "cross" ]]; then
     name="${bin##*/}"
     name="${name%.exe}"
     if [[ "$name" =~ ^.+-($cpu_pattern)-(.+)$ ]]; then
