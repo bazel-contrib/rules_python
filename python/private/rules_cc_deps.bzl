@@ -2,6 +2,21 @@
 
 load(":bzlmod_enabled.bzl", "BZLMOD_ENABLED")
 
+def cc_action_names_deps():
+    """Returns the rules_cc `action_names` target to depend on.
+
+    Bzlmod uses rules_cc 0.2.28 or newer, where
+    `@rules_cc//cc:action_names_bzl` is deprecated in favor of
+    `@rules_cc//cc:action_names`. WORKSPACE builds stay pinned at
+    rules_cc 0.1.5, which only has `action_names_bzl`.
+
+    Returns:
+        A list of labels.
+    """
+    if BZLMOD_ENABLED:
+        return ["@rules_cc//cc:action_names"]
+    return ["@rules_cc//cc:action_names_bzl"]
+
 def cc_common_deps(*names):
     """Returns the rules_cc `cc/common` targets to depend on.
 
