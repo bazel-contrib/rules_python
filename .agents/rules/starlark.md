@@ -178,7 +178,9 @@ globs: "*.bzl,BUILD,BUILD.bazel,*.bazel"
   (`NamesLikeThis`, e.g., `PrecompileFlag`, `PrecompileAttr`) with
   `# buildifier: disable=name-conventions` above the declaration.
 * **`config_setting` Naming**: Prefix `config_setting` names with `is_` (e.g.
-  `is_linux_x86_64`), so that `select()` keys read as conditions.
+  `is_linux_x86_64`), and name flag-value `config_setting`s `is_<flag>_<value>`
+  (e.g. `is_bootstrap_impl_native`, `is_need_shrubbery_yes`), so that `select()`
+  keys read as conditions.
 * **Injectable `_fail = fail` Callbacks**: When a Starlark function accepts an
   injectable `_fail = fail` callback for testing, return immediately after
   every `_fail(...)` call using the function's return convention (bare `return`
