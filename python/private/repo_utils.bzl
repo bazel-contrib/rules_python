@@ -105,7 +105,7 @@ def _logger(mrctx = None, name = None, verbosity_level = None, printer = None, m
         printer("\nrules_python:{} {}:".format(
             name,
             level.upper(),
-        ), message)  # buildifier: disable=print
+        ), message)
 
     return struct(
         trace = lambda message_cb: _log(3, "TRACE", message_cb, printer or print),

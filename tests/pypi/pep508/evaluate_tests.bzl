@@ -424,7 +424,7 @@ def _evaluate_partial_set_values(env):
 
 _tests.append(_evaluate_partial_set_values)
 
-def evaluate_test_suite(name):  # buildifier: disable=function-docstring
+def evaluate_test_suite(name):
     test_suite(
         name = name,
         basic_tests = _tests,

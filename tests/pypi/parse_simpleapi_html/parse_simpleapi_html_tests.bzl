@@ -43,7 +43,6 @@ def _generate_html(*items):
     )
 
 def _test_index(env):
-    # buildifier: disable=unsorted-dict-items
     tests = [
         (
             [
@@ -83,7 +82,6 @@ def _test_env_vars_in_links(env):
 _tests.append(_test_env_vars_in_links)
 
 def _test_sdist(env):
-    # buildifier: disable=unsorted-dict-items
     tests = [
         (
             struct(
@@ -183,7 +181,6 @@ def _test_sdist(env):
 _tests.append(_test_sdist)
 
 def _test_whls(env):
-    # buildifier: disable=unsorted-dict-items
     tests = [
         (
             struct(

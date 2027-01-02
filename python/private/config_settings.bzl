@@ -37,7 +37,7 @@ def construct_config_settings(
         versions,
         minor_mapping,
         compat_lowest_version = "3.8",
-        documented_flags):  # buildifier: disable=function-docstring
+        documented_flags):
     """Create a 'python_version' config flag and construct all config settings used in rules_python.
 
     This mainly includes the targets that are used in the toolchain and pip hub

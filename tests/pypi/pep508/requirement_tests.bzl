@@ -223,7 +223,7 @@ def _test_strip_extras(env):
 
 _tests.append(_test_strip_extras)
 
-def requirement_test_suite(name):  # buildifier: disable=function-docstring
+def requirement_test_suite(name):
     test_suite(
         name = name,
         basic_tests = _tests,
