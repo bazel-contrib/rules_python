@@ -22,6 +22,8 @@ load("@rules_testing//lib:util.bzl", rt_util = "util")
 load("//python:py_executable_info.bzl", "PyExecutableInfo")
 load("//python:py_info.bzl", "PyInfo")
 load("//python:py_library.bzl", "py_library")
+load("//python:py_runtime.bzl", "py_runtime")
+load("//python:py_runtime_pair.bzl", "py_runtime_pair")
 load("//python/private:common.bzl", "maybe_builtin_build_python_zip")  # buildifier: disable=bzl-visibility
 load("//python/private:common_labels.bzl", "labels")  # buildifier: disable=bzl-visibility
 load("//python/private:reexports.bzl", "BuiltinPyRuntimeInfo")  # buildifier: disable=bzl-visibility
@@ -29,7 +31,7 @@ load("//python/private:toolchain_types.bzl", "CC_TOOLCHAIN_TYPE")  # buildifier:
 load("//tests/base_rules:base_tests.bzl", "create_base_tests")
 load("//tests/base_rules:util.bzl", "WINDOWS_ATTR", pt_util = "util")
 load("//tests/support:py_executable_info_subject.bzl", "PyExecutableInfoSubject")
-load("//tests/support:support.bzl", "CC_TOOLCHAIN", "CROSSTOOL_TOP")
+load("//tests/support:support.bzl", "CC_TOOLCHAIN", "CROSSTOOL_TOP", "SUPPORTS_BZLMOD")
 load("//tests/support/platforms:platforms.bzl", "platform_targets")
 
 def _failing_cc_toolchain_impl(_ctx):
@@ -117,6 +119,147 @@ def _test_basic_zip_impl(env, target):
     ))
 
 _tests.append(_test_basic_zip)
+
+def _test_bootstrap_native(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+        interpreter_args = ["-Xutf8"],
+    )
+    analysis_test(
+        name = name,
+        impl = _test_bootstrap_native_impl,
+        target = name + "_subject",
+        attr_values = {"target_compatible_with": SUPPORTS_BZLMOD},
+        config_settings = {
+            labels.BOOTSTRAP_IMPL: "native",
+            labels.BUILD_PYTHON_ZIP: False,
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+        } | maybe_builtin_build_python_zip("false"),
+    )
+
+def _test_bootstrap_native_impl(env, target):
+    subject = env.expect.that_target(target)
+    subject.default_outputs().contains("{package}/{test_name}_subject")
+    subject.runfiles().contains_predicate(matching.str_endswith(
+        "_{}_subject_stage2_bootstrap.py".format(env.ctx.attr.name),
+    ))
+    embed_action = subject.action_generating("{package}/{test_name}_subject")
+    embed_action.mnemonic().equals("PyEmbedNativeBootstrap")
+    embed_action.argv().contains_at_least([
+        "--is-zipfile",
+        "0",
+        "--interpreter-arg",
+        "-Xutf8",
+    ])
+
+_tests.append(_test_bootstrap_native)
+
+def _test_bootstrap_native_custom_template(name, config):
+    custom_tpl = rt_util.empty_file(name + "_prebuilt_bootstrap.bin")
+    rt_util.helper_target(
+        py_runtime,
+        name = name + "_runtime",
+        bootstrap_template = custom_tpl,
+        implementation_name = "fakepy",
+        interpreter_path = "/fake/python3.12",
+        interpreter_version_info = {
+            "major": "3",
+            "minor": "12",
+        },
+    )
+    rt_util.helper_target(
+        py_runtime_pair,
+        name = name + "_runtime_pair",
+        py3_runtime = name + "_runtime",
+    )
+    native.toolchain(
+        name = name + "_toolchain",
+        toolchain = name + "_runtime_pair",
+        toolchain_type = "//python:toolchain_type",
+    )
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_bootstrap_native_custom_template_impl,
+        target = name + "_subject",
+        attr_values = {"target_compatible_with": SUPPORTS_BZLMOD},
+        config_settings = {
+            labels.BOOTSTRAP_IMPL: "native",
+            labels.BUILD_PYTHON_ZIP: False,
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:extra_toolchains": [
+                str(Label("//{}:{}_toolchain".format(
+                    native.package_name(),
+                    name,
+                ))),
+            ],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+        } | maybe_builtin_build_python_zip("false"),
+    )
+
+def _test_bootstrap_native_custom_template_impl(env, target):
+    subject = env.expect.that_target(target)
+    embed_action = subject.action_generating("{package}/{test_name}_subject")
+    embed_action.mnemonic().equals("PyEmbedNativeBootstrap")
+    embed_action.inputs().contains(
+        "{package}/{test_name}_prebuilt_bootstrap.bin",
+    )
+
+_tests.append(_test_bootstrap_native_custom_template)
+
+def _test_bootstrap_native_zip(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_bootstrap_native_zip_impl,
+        target = name + "_subject",
+        attr_values = {"target_compatible_with": SUPPORTS_BZLMOD},
+        config_settings = {
+            labels.BOOTSTRAP_IMPL: "native",
+            labels.BUILD_PYTHON_ZIP: True,
+            "//command_line_option:cpu": "linux_x86_64",
+            "//command_line_option:crosstool_top": CROSSTOOL_TOP,
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:extra_toolchains": [CC_TOOLCHAIN],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+        } | maybe_builtin_build_python_zip("true"),
+    )
+
+def _test_bootstrap_native_zip_impl(env, target):
+    subject = env.expect.that_target(target)
+    prelude_action = subject.action_generating(
+        "{package}/{test_name}_subject_zip_prelude.sh",
+    )
+    prelude_action.mnemonic().equals("PyEmbedNativeBootstrap")
+    prelude_action.argv().contains_at_least([
+        "--is-zipfile",
+        "1",
+    ])
+
+_tests.append(_test_bootstrap_native_zip)
 
 def _test_config_settings_extra_toolchains(name, config):
     rt_util.helper_target(
@@ -722,6 +865,33 @@ def _test_name_cannot_end_in_py_impl(env, target):
     env.expect.that_target(target).failures().contains_predicate(
         matching.str_matches("name must not end in*.py"),
     )
+
+def _test_main_module_bootstrap_native(name, config):
+    rt_util.helper_target(
+        config.rule,
+        name = name + "_subject",
+        main_module = "dummy",
+    )
+    analysis_test(
+        name = name,
+        impl = _test_main_module_bootstrap_native_impl,
+        target = name + "_subject",
+        config_settings = {
+            labels.BOOTSTRAP_IMPL: "native",
+            "//command_line_option:extra_execution_platforms": [
+                "@bazel_tools//tools:host_platform",
+                platform_targets.LINUX_X86_64,
+            ],
+            "//command_line_option:platforms": [platform_targets.LINUX_X86_64],
+        },
+    )
+
+def _test_main_module_bootstrap_native_impl(env, target):
+    env.expect.that_target(target).default_outputs().contains(
+        "{package}/{test_name}_subject",
+    )
+
+_tests.append(_test_main_module_bootstrap_native)
 
 def _test_main_module_bootstrap_system_python(name, config):
     rt_util.helper_target(

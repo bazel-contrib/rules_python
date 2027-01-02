@@ -16,6 +16,10 @@ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "bool_setting")
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
+load(
+    "//python/private/toolchains:native_bootstrap_template_toolchain.bzl",
+    "current_native_bootstrap_template",
+)
 load(":bazel_config_mode.bzl", "bazel_config_mode")
 load(":distribution_filegroup.bzl", "distribution_filegroup")
 load(":py_exec_tools_toolchain.bzl", "current_interpreter_executable")
@@ -77,6 +81,13 @@ exports_files(
     visibility = NOT_ACTUALLY_PUBLIC,
 )
 
+current_native_bootstrap_template(
+    name = "current_native_bootstrap_template",
+    # Not actually public. Only public because it's an implicit dependency of
+    # py_runtime.
+    visibility = NOT_ACTUALLY_PUBLIC,
+)
+
 filegroup(
     name = "stage2_bootstrap_template",
     srcs = ["stage2_bootstrap_template.py"],
@@ -107,6 +118,7 @@ filegroup(
 alias(
     name = "bootstrap_template",
     actual = select({
+        ":is_bootstrap_impl_native": ":current_native_bootstrap_template",
         ":is_script_bootstrap_enabled": "stage1_bootstrap_template.sh",
         "//conditions:default": "python_bootstrap_template.txt",
     }),
@@ -117,6 +129,13 @@ alias(
 
 # Used to determine the use of `--stamp` in Starlark rules
 stamp_build_setting(name = "stamp")
+
+config_setting(
+    name = "is_bootstrap_impl_native",
+    flag_values = {
+        "//python/config_settings:bootstrap_impl": "native",
+    },
+)
 
 config_setting(
     name = "is_script_bootstrap_enabled",

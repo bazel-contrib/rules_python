@@ -207,6 +207,97 @@ def _test_py_wheel_flag_disabled_uses_python_wheelmaker_impl(env, target):
 
 _tests.append(_test_py_wheel_flag_disabled_uses_python_wheelmaker)
 
+def _define_native_bootstrap_subject(name):
+    rt_util.helper_target(
+        py_binary,
+        name = name + "_subject",
+        srcs = ["main.py"],
+        main = "main.py",
+    )
+
+def _test_native_bootstrap_uses_toolchain_shrubbery(name):
+    _define_native_bootstrap_subject(name)
+    analysis_test(
+        name = name,
+        impl = _test_native_bootstrap_uses_toolchain_shrubbery_impl,
+        target = name + "_subject",
+        config_settings = {
+            labels.BOOTSTRAP_IMPL: "native",
+            labels.BUILD_PYTHON_ZIP: False,
+            labels.NEED_SHRUBBERY: "yes",
+        },
+        attr_values = {"target_compatible_with": _ZIPAPP_COMPATIBLE_WITH},
+    )
+
+def _test_native_bootstrap_uses_toolchain_shrubbery_impl(env, target):
+    action = env.expect.that_target(target).action_named(
+        "PyEmbedNativeBootstrap",
+    )
+    action.argv().contains_predicate(_endswith_exe(_SHRUBBERY_SUFFIX))
+    action.argv().contains("native_bootstrap_embedder")
+
+_tests.append(_test_native_bootstrap_uses_toolchain_shrubbery)
+
+def _test_native_bootstrap_flag_disabled_fails(name):
+    _define_native_bootstrap_subject(name)
+    analysis_test(
+        name = name,
+        impl = _test_native_bootstrap_flag_disabled_fails_impl,
+        target = name + "_subject",
+        expect_failure = True,
+        config_settings = {
+            labels.BOOTSTRAP_IMPL: "native",
+            labels.BUILD_PYTHON_ZIP: False,
+            labels.NEED_SHRUBBERY: "no",
+        },
+        attr_values = {"target_compatible_with": _ZIPAPP_COMPATIBLE_WITH},
+    )
+
+def _test_native_bootstrap_flag_disabled_fails_impl(env, target):
+    env.expect.that_target(target).failures().contains_predicate(
+        matching.str_matches("*requires the shrubbery toolchain*"),
+    )
+
+_tests.append(_test_native_bootstrap_flag_disabled_fails)
+
+def _test_native_bootstrap_template_toolchain_override(name):
+    custom_tpl = rt_util.empty_file(name + "_custom_template.bin")
+    rt_util.helper_target(
+        native_bootstrap_template_toolchain,
+        name = name + "_tc_impl",
+        template = custom_tpl,
+    )
+    native.toolchain(
+        name = name + "_tc",
+        toolchain = name + "_tc_impl",
+        toolchain_type = NATIVE_BOOTSTRAP_TEMPLATE_TOOLCHAIN_TYPE,
+    )
+    _define_native_bootstrap_subject(name)
+    analysis_test(
+        name = name,
+        impl = _test_native_bootstrap_template_toolchain_override_impl,
+        target = name + "_subject",
+        config_settings = {
+            labels.BOOTSTRAP_IMPL: "native",
+            labels.BUILD_PYTHON_ZIP: False,
+            labels.EXTRA_TOOLCHAINS: [
+                str(Label("//{}:{}_tc".format(native.package_name(), name))),
+            ],
+            labels.NEED_SHRUBBERY: "yes",
+        },
+        attr_values = {"target_compatible_with": _ZIPAPP_COMPATIBLE_WITH},
+    )
+
+def _test_native_bootstrap_template_toolchain_override_impl(env, target):
+    action = env.expect.that_target(target).action_named(
+        "PyEmbedNativeBootstrap",
+    )
+    action.inputs().contains(
+        "{package}/{test_name}_custom_template.bin",
+    )
+
+_tests.append(_test_native_bootstrap_template_toolchain_override)
+
 def _test_prebuilt_file_toolchain_target(name):
     rt_util.helper_target(
         shrubbery_toolchain,

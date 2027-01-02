@@ -21,6 +21,25 @@ load("//tests/support:sh_py_run_test.bzl", "sh_py_run_test")
 load("//tests/support:support.bzl", "NOT_WINDOWS", "SUPPORTS_BOOTSTRAP_SCRIPT")
 load(":venv_relative_path_tests.bzl", "relative_path_test_suite")
 
+exports_files(
+    [
+        "bin.py",
+        "bootstrap_script_zipapp_test.sh",
+        "call_sys_exe.py",
+        "inherit_pythonsafepath_env_test.sh",
+        "interpreter_args_test.py",
+        "main_module.py",
+        "run_binary_find_runfiles_test.sh",
+        "run_binary_venvs_use_declare_symlink_no_test.sh",
+        "run_binary_zip_no_test.sh",
+        "run_binary_zip_yes_test.sh",
+        "stdlib_symlink_syspath_test.py",
+        "sys_executable_inherits_sys_path_test.sh",
+        "sys_path_order_test.py",
+    ],
+    visibility = ["//tests/bootstrap_impls:__subpackages__"],
+)
+
 py_reconfig_binary(
     name = "bootstrap_script_zipapp_bin",
     srcs = ["bin.py"],

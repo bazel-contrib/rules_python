@@ -119,7 +119,8 @@ The args an interpreter supports are specific to the interpreter. For
 CPython, see <https://docs.python.org/3/using/cmdline.html>.
 
 :::{note}
-Only supported for {obj}`--bootstrap_impl=script`. Ignored otherwise.
+Only supported for {obj}`--bootstrap_impl=script` and
+{obj}`--bootstrap_impl=native`. Ignored otherwise.
 :::
 
 :::{seealso}
@@ -127,6 +128,9 @@ The {any}`RULES_PYTHON_ADDITIONAL_INTERPRETER_ARGS` environment variable
 :::
 
 :::{versionadded} 1.3.0
+:::
+:::{versionchanged} VERSION_NEXT_FEATURE
+Also supported for {obj}`--bootstrap_impl=native`.
 :::
 """,
             ),
@@ -707,7 +711,10 @@ def _create_venv(
 
 def _create_venv_unixy(ctx, *, venv_ctx_rel_root, runtime, interpreter_actual_path):
     interpreter_runfiles = builders.RunfilesBuilder()
-    is_bootstrap_script = BootstrapImplFlag.get_value(ctx) == BootstrapImplFlag.SCRIPT
+    is_bootstrap_script = BootstrapImplFlag.get_value(ctx) in (
+        BootstrapImplFlag.SCRIPT,
+        BootstrapImplFlag.NATIVE,
+    )
     create_full_venv = True
 
     # The legacy build_python_zip codepath (enabled by default on windows) isn't
@@ -1112,6 +1119,7 @@ def _create_stage1_bootstrap(
         "%workspace_name%": ctx.workspace_name,
     }
     computed_subs = ctx.actions.template_dict()
+    runtime_venv_symlinks = None
     if venv:
         runtime_venv_symlinks = depset(
             transitive = [venv.interpreter_symlinks, venv.lib_symlinks],
@@ -1127,6 +1135,23 @@ def _create_stage1_bootstrap(
         subs["%stage2_bootstrap%"] = runfiles_root_path(ctx, stage2_bootstrap.short_path)
         template = runtime.bootstrap_template
         subs["%shebang%"] = runtime.stub_shebang
+        if BootstrapImplFlag.get_value(ctx) == BootstrapImplFlag.NATIVE:
+            _create_native_stage1_bootstrap(
+                ctx,
+                output = output,
+                template = template,
+                stage2_bootstrap_path = subs["%stage2_bootstrap%"],
+                python_binary_path = python_binary_path,
+                python_binary_actual = python_binary_actual,
+                is_zipfile = subs["%is_zipfile%"],
+                recreate_venv_at_runtime = subs["%recreate_venv_at_runtime%"],
+                resolve_python_binary_at_runtime = (
+                    resolve_python_binary_at_runtime
+                ),
+                venv_rel_site_packages = subs["%venv_rel_site_packages%"],
+                runtime_venv_symlinks = runtime_venv_symlinks,
+            )
+            return
     elif not ctx.files.srcs:
         fail("mandatory 'srcs' files have not been provided")
     else:
@@ -1155,6 +1180,71 @@ def _create_stage1_bootstrap(
         substitutions = subs,
         computed_substitutions = computed_subs,
         is_executable = True,
+    )
+
+def _create_native_stage1_bootstrap(
+        ctx,
+        *,
+        output,
+        template,
+        stage2_bootstrap_path,
+        python_binary_path,
+        python_binary_actual,
+        is_zipfile,
+        recreate_venv_at_runtime,
+        resolve_python_binary_at_runtime,
+        venv_rel_site_packages,
+        runtime_venv_symlinks):
+    """Embeds target bootstrap metadata into a native stage-1 launcher binary."""
+    args = ctx.actions.args()
+    args.use_param_file("@%s")
+    args.set_param_file_format("multiline")
+    args.add("--template", template)
+    args.add("--output", output)
+    args.add("--stage2-bootstrap-path", stage2_bootstrap_path)
+    args.add("--python-binary", python_binary_path)
+    args.add("--python-binary-actual", python_binary_actual)
+    args.add("--is-zipfile", is_zipfile)
+    args.add("--recreate-venv-at-runtime", recreate_venv_at_runtime)
+    args.add(
+        "--resolve-python-binary-at-runtime",
+        resolve_python_binary_at_runtime,
+    )
+    args.add("--venv-rel-site-packages", venv_rel_site_packages)
+    args.add("--workspace-name", ctx.workspace_name)
+    args.add("--target", str(ctx.label))
+    args.add_all(
+        ctx.attr.interpreter_args,
+        before_each = "--interpreter-arg",
+    )
+    if runtime_venv_symlinks:
+        args.add_all(
+            runtime_venv_symlinks,
+            map_each = _map_runtime_venv_symlink,
+            before_each = "--runtime-venv-symlink",
+        )
+    embedder_tool = get_shrubbery_tool(
+        ctx,
+        "native_bootstrap_embedder",
+        None,
+    )
+    if not embedder_tool.from_shrubbery_toolchain:
+        fail((
+            "Using --bootstrap_impl=native requires the shrubbery " +
+            "toolchain ({}), but none was found. Register a " +
+            "shrubbery toolchain or enable " +
+            "--@rules_python//python/private/toolchains:need_shrubbery=yes."
+        ).format(
+            SHRUBBERY_TOOLCHAIN_TYPE,
+        ))
+    ctx.actions.run(
+        executable = embedder_tool.executable[DefaultInfo].files_to_run,
+        arguments = embedder_tool.prefix_args + [args],
+        inputs = [template],
+        outputs = [output],
+        mnemonic = "PyEmbedNativeBootstrap",
+        progress_message = "Embedding native bootstrap config for %{label}",
+        toolchain = embedder_tool.toolchain,
     )
 
 def _map_runtime_venv_symlink(entry):

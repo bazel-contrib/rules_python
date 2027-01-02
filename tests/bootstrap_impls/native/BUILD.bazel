@@ -1,0 +1,173 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//python:pytest_test.bzl", "pytest_test")
+load(
+    "//python/private/toolchains:native_bootstrap_template_toolchain.bzl",
+    "native_bootstrap_template_toolchain",
+)  # buildifier: disable=bzl-visibility
+load("//tests/support:py_reconfig.bzl", "py_reconfig_binary", "py_reconfig_test")
+load("//tests/support:sh_py_run_test.bzl", "sh_py_run_test")
+load(
+    "//tests/support:support.bzl",
+    "SUPPORTS_BOOTSTRAP_SCRIPT",
+    "SUPPORTS_BZLMOD",
+)
+
+_COMPATIBLE_WITH = SUPPORTS_BOOTSTRAP_SCRIPT + SUPPORTS_BZLMOD
+
+py_reconfig_binary(
+    name = "bootstrap_native_zipapp_bin",
+    srcs = ["//tests/bootstrap_impls:bin.py"],
+    bootstrap_impl = "native",
+    # Force it to not be self-executable.
+    build_python_zip = False,
+    main = "//tests/bootstrap_impls:bin.py",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+filegroup(
+    name = "bootstrap_native_zipapp_zip",
+    testonly = 1,
+    srcs = [":bootstrap_native_zipapp_bin"],
+    output_group = "python_zip_file",
+)
+
+sh_test(
+    name = "bootstrap_native_zipapp_test",
+    srcs = ["//tests/bootstrap_impls:bootstrap_script_zipapp_test.sh"],
+    data = [":bootstrap_native_zipapp_zip"],
+    env = {
+        "ZIP_RLOCATION": "$(rlocationpaths :bootstrap_native_zipapp_zip)",
+    },
+    target_compatible_with = _COMPATIBLE_WITH,
+    deps = [
+        "@bazel_tools//tools/bash/runfiles",
+    ],
+)
+
+sh_py_run_test(
+    name = "run_binary_venvs_use_declare_symlink_no_test",
+    bootstrap_impl = "native",
+    py_src = "//tests/bootstrap_impls:bin.py",
+    sh_src = "//tests/bootstrap_impls:run_binary_venvs_use_declare_symlink_no_test.sh",
+    target_compatible_with = _COMPATIBLE_WITH,
+    venvs_use_declare_symlink = "no",
+)
+
+sh_py_run_test(
+    name = "run_binary_zip_yes_test",
+    bootstrap_impl = "native",
+    build_python_zip = True,
+    py_src = "//tests/bootstrap_impls:bin.py",
+    sh_src = "//tests/bootstrap_impls:run_binary_zip_yes_test.sh",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+sh_py_run_test(
+    name = "run_binary_zip_no_test",
+    bootstrap_impl = "native",
+    build_python_zip = False,
+    py_src = "//tests/bootstrap_impls:bin.py",
+    sh_src = "//tests/bootstrap_impls:run_binary_zip_no_test.sh",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+sh_py_run_test(
+    name = "run_binary_find_runfiles_test",
+    bootstrap_impl = "native",
+    py_src = "//tests/bootstrap_impls:bin.py",
+    sh_src = "//tests/bootstrap_impls:run_binary_find_runfiles_test.sh",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+# Copy the compiled template binary to an opaque file (no Rust providers) to
+# verify that a standalone prebuilt template works when registered via
+# native_bootstrap_template_toolchain.
+genrule(
+    name = "prebuilt_native_bootstrap_bin",
+    srcs = ["//crates/stage1_native_bootstrap:stage1_native_bootstrap_template"],
+    outs = ["prebuilt_stage1_bootstrap.bin"],
+    cmd = "cp $< $@",
+    tags = ["manual"],
+)
+
+native_bootstrap_template_toolchain(
+    name = "prebuilt_native_bootstrap_template_impl",
+    tags = ["manual"],
+    template = ":prebuilt_native_bootstrap_bin",
+)
+
+toolchain(
+    name = "prebuilt_native_bootstrap_template_toolchain",
+    tags = ["manual"],
+    toolchain = ":prebuilt_native_bootstrap_template_impl",
+    toolchain_type = "//python/private/toolchain_types:native_bootstrap_template",
+)
+
+sh_py_run_test(
+    name = "run_binary_prebuilt_native_bootstrap_test",
+    bootstrap_impl = "native",
+    build_python_zip = False,
+    config_settings = {
+        "//command_line_option:extra_toolchains": "//tests/bootstrap_impls/native:prebuilt_native_bootstrap_template_toolchain",
+    },
+    py_src = "//tests/bootstrap_impls:bin.py",
+    sh_src = "//tests/bootstrap_impls:run_binary_zip_no_test.sh",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+py_reconfig_test(
+    name = "sys_path_order_test",
+    srcs = ["//tests/bootstrap_impls:sys_path_order_test.py"],
+    bootstrap_impl = "native",
+    env = {"BOOTSTRAP": "native"},
+    imports = ["./USER_IMPORT/site-packages"],
+    main = "//tests/bootstrap_impls:sys_path_order_test.py",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+pytest_test(
+    name = "stdlib_symlink_syspath_test",
+    srcs = ["//tests/bootstrap_impls:stdlib_symlink_syspath_test.py"],
+    config_settings = {
+        "//python/config_settings:bootstrap_impl": "native",
+    },
+    target_compatible_with = _COMPATIBLE_WITH,
+    deps = [
+        "//python/runfiles",
+    ],
+)
+
+py_reconfig_test(
+    name = "main_module_test",
+    srcs = ["//tests/bootstrap_impls:main_module.py"],
+    bootstrap_impl = "native",
+    imports = ["."],
+    main_module = "tests.bootstrap_impls.main_module",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+sh_py_run_test(
+    name = "inherit_pythonsafepath_env_test",
+    bootstrap_impl = "native",
+    py_src = "//tests/bootstrap_impls:bin.py",
+    sh_src = "//tests/bootstrap_impls:inherit_pythonsafepath_env_test.sh",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+sh_py_run_test(
+    name = "sys_executable_inherits_sys_path_test",
+    bootstrap_impl = "native",
+    imports = ["./MARKER"],
+    py_src = "//tests/bootstrap_impls:call_sys_exe.py",
+    sh_src = "//tests/bootstrap_impls:sys_executable_inherits_sys_path_test.sh",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
+
+py_reconfig_test(
+    name = "interpreter_args_test",
+    srcs = ["//tests/bootstrap_impls:interpreter_args_test.py"],
+    bootstrap_impl = "native",
+    interpreter_args = ["-XSPECIAL=1"],
+    main = "//tests/bootstrap_impls:interpreter_args_test.py",
+    target_compatible_with = _COMPATIBLE_WITH,
+)
