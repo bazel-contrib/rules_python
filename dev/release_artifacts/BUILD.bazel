@@ -2,6 +2,7 @@ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
+load("//python/private:rules_cc_deps.bzl", "cc_find_cc_toolchain_deps")  # buildifier: disable=bzl-visibility
 load(
     ":cc_toolchain_available_config_setting.bzl",
     "cc_toolchain_available_config_setting",
@@ -116,8 +117,7 @@ bzl_library(
     srcs = ["cc_toolchain_available_config_setting.bzl"],
     deps = [
         "@bazel_skylib//rules:common_settings",
-        "@rules_cc//cc:find_cc_toolchain_bzl",
-    ],
+    ] + cc_find_cc_toolchain_deps(),
 )
 
 filegroup(

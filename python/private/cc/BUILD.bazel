@@ -1,6 +1,7 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("//python/private:distribution_filegroup.bzl", "distribution_filegroup")
+load("//python/private:rules_cc_deps.bzl", "cc_core_rules_deps")
 load("//python/private:visibility.bzl", "NOT_ACTUALLY_PUBLIC")
 
 package(
@@ -45,8 +46,7 @@ bzl_library(
         ":py_extension_rule",
         "//python/private:common_labels",
         "//python/private:util",
-        "@rules_cc//cc:core_rules",
-    ],
+    ] + cc_core_rules_deps("cc_library", "cc_shared_library"),
 )
 
 bzl_library(

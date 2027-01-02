@@ -17,10 +17,10 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "bool_setting")
 load("//python:py_binary.bzl", "py_binary")
 load("//python:py_library.bzl", "py_library")
 load(":bazel_config_mode.bzl", "bazel_config_mode")
-load(":cc_common_deps.bzl", "cc_common_deps")
 load(":distribution_filegroup.bzl", "distribution_filegroup")
 load(":py_exec_tools_toolchain.bzl", "current_interpreter_executable")
 load(":py_interpreter_program.bzl", "py_interpreter_program")
+load(":rules_cc_deps.bzl", "cc_common_deps", "cc_core_rules_deps")
 load(":sentinel_impl.bzl", "sentinel")
 load(":stamp_impl.bzl", "stamp_build_setting")
 load(":visibility.bzl", "NOT_ACTUALLY_PUBLIC")
@@ -424,8 +424,7 @@ bzl_library(
         "//python:py_runtime_pair",
         "//python/cc:py_cc_toolchain",
         "@pypackaging.bzl//:pypackaging",
-        "@rules_cc//cc:core_rules",
-    ],
+    ] + cc_core_rules_deps("cc_import", "cc_library"),
 )
 
 bzl_library(
@@ -471,13 +470,12 @@ bzl_library(
     srcs = ["local_runtime_repo_setup.bzl"],
     deps = [
         "@bazel_skylib//lib:selects",
-        "@rules_cc//cc:core_rules",
         "@rules_python//python:py_runtime",
         "@rules_python//python:py_runtime_pair",
         "@rules_python//python/cc:py_cc_toolchain",
         "@rules_python//python/private:common_labels",
         "@rules_python//python/private:py_exec_tools_toolchain",
-    ],
+    ] + cc_core_rules_deps("cc_import", "cc_library"),
 )
 
 bzl_library(
@@ -910,8 +908,7 @@ bzl_library(
         "//python:py_runtime",
         "//python:py_runtime_pair",
         "//python/cc:py_cc_toolchain",
-        "@rules_cc//cc:core_rules",
-    ],
+    ] + cc_core_rules_deps("cc_library"),
 )
 
 bzl_library(
@@ -995,8 +992,8 @@ bzl_library(
 )
 
 bzl_library(
-    name = "cc_common_deps",
-    srcs = ["cc_common_deps.bzl"],
+    name = "rules_cc_deps",
+    srcs = ["rules_cc_deps.bzl"],
     deps = [":bzlmod_enabled"],
 )
 
