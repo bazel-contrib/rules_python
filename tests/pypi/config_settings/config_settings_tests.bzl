@@ -90,7 +90,7 @@ def _test_legacy_with_constraint_values(name):
 
 _tests.append(_test_legacy_with_constraint_values)
 
-def config_settings_test_suite(name):  # buildifier: disable=function-docstring
+def config_settings_test_suite(name):
     test_suite(
         name = name,
         tests = _tests,

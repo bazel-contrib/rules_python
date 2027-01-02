@@ -20,7 +20,6 @@ def _PyCcLinkParamsInfo_init(cc_info):
         "cc_info": CcInfo(linking_context = cc_info.linking_context),
     }
 
-# buildifier: disable=name-conventions
 PyCcLinkParamsInfo, _unused_raw_py_cc_link_params_provider_ctor = provider(
     doc = ("Python-wrapper to forward {obj}`CcInfo.linking_context`. This is to " +
            "allow Python targets to propagate C++ linking information, but " +

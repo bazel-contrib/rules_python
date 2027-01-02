@@ -155,7 +155,7 @@ def _test_platform_env(env):
 
 _tests.append(_test_platform_env)
 
-def env_test_suite(name):  # buildifier: disable=function-docstring
+def env_test_suite(name):
     test_suite(
         name = name,
         basic_tests = _tests,

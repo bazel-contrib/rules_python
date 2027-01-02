@@ -33,9 +33,7 @@ different name. Then we can load it from elsewhere.
 load("@rules_python_internal//:rules_python_config.bzl", "config")
 
 # NOTE: May be None (Bazel 8 autoloading rules_python)
-# buildifier: disable=name-conventions
 BuiltinPyInfo = config.BuiltinPyInfo
 
 # NOTE: May be None (Bazel 8 autoloading rules_python)
-# buildifier: disable=name-conventions
 BuiltinPyRuntimeInfo = config.BuiltinPyRuntimeInfo

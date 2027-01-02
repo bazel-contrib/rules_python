@@ -81,7 +81,6 @@ def _test_config_setting_aliases(env):
         select = mock_select,
     )
 
-    # buildifier: disable=unsorted-dict-items
     want = {
         "pkg": {
             "//:my_config_setting": "@bar_baz_repo//:pkg",
@@ -299,7 +298,6 @@ def _test_config_setting_aliases_many(env):
         select = mock_select,
     )
 
-    # buildifier: disable=unsorted-dict-items
     want = {
         "my_special": {
             (
@@ -350,7 +348,6 @@ def _test_multiplatform_whl_aliases(env):
         select = mock_select,
     )
 
-    # buildifier: disable=unsorted-dict-items
     want = {
         "pkg": {
             "//:my_config_setting": "@bzlmod_repo//:pkg",

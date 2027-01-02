@@ -339,7 +339,7 @@ def _test_parse_metadata_crlf(env):
 
 _tests.append(_test_parse_metadata_crlf)
 
-def whl_metadata_test_suite(name):  # buildifier: disable=function-docstring
+def whl_metadata_test_suite(name):
     test_suite(
         name = name,
         basic_tests = _tests,

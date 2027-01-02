@@ -1184,7 +1184,7 @@ def test_self_extras_are_resolved_before_self_edges_are_dropped(env):
 
 _tests.append(test_self_extras_are_resolved_before_self_edges_are_dropped)
 
-def deps_test_suite(name):  # buildifier: disable=function-docstring
+def deps_test_suite(name):
     test_suite(
         name = name,
         basic_tests = _tests,

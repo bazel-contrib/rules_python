@@ -1,6 +1,5 @@
 """Stub implementation of rules_pyrefly for WORKSPACE mode."""
 
-# buildifier: disable=unused-variable
 def _noop_aspect_impl(_target, _ctx):
     return []
 
