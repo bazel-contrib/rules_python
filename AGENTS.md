@@ -27,6 +27,8 @@ and use it. Read the skill's `SKILL.md` before running its scripts.
   the errors.
 * `.agents/skills/buildkite-get-results`: get Buildkite build results and job
   logs.
+* `.agents/skills/codebase-cleanup`: audit the codebase for verified cleanup
+  candidates, track them in `cleanup_candidates.md`, and land focused PRs.
 * `.agents/skills/conversation-done`: clean up the worktree, branches, and
   Bazel output base when the work is done.
 * `.agents/skills/create-news`: create or update a news entry in `news/`.
