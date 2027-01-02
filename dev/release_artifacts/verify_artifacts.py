@@ -1,7 +1,12 @@
-"""Verification helpers for pre-built cross-platform release artifacts."""
+#!/usr/bin/env python3
+"""Verification helpers and CLI for pre-built cross-platform release artifacts.
+
+Usage: dev/release_artifacts/verify_artifacts.py -- TRIPLE PATH
+"""
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import platform
@@ -9,6 +14,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -27,7 +33,6 @@ _PE_SIGNATURE = b"PE\x00\x00"
 _PE_OFFSET_POS = 0x3C
 
 # Maps Windows Rust triple CPU prefixes to COFF Machine values.
-# LINT.IfChange(verify_pe_machine_types)
 _EXPECTED_PE_MACHINE: dict[str, int] = {
     # keep-sorted start
     "aarch64": 0xAA64,
@@ -35,7 +40,6 @@ _EXPECTED_PE_MACHINE: dict[str, int] = {
     "x86_64": 0x8664,
     # keep-sorted end
 }
-# LINT.ThenChange(//dev/release_artifacts/verify.sh:verify_pe_machine_types)
 
 # Both macOS release targets (aarch64-apple-darwin, x86_64-apple-darwin) are
 # 64-bit little-endian Mach-O executables.
@@ -52,7 +56,6 @@ _MACHO_PLATFORM_MACOS = 1
 _MAX_MACOS_MAJOR_VERSION = 11
 # LINT.ThenChange(
 #   //dev/release_artifacts/release_files.bzl:macos_minimum_os,
-#   //dev/release_artifacts/verify.sh:macos_minimum_os,
 # )
 
 # Maps macOS Rust triple CPU prefixes to Mach-O cputype values.
@@ -74,11 +77,12 @@ _HOST_TRIPLE: dict[tuple[str, str], str] = {
     ("linux", "aarch64"): "aarch64-unknown-linux-musl",
     ("linux", "amd64"): "x86_64-unknown-linux-musl",
     ("linux", "arm64"): "aarch64-unknown-linux-musl",
+    ("linux", "s390x"): "s390x-unknown-linux-gnu",
     ("linux", "x86_64"): "x86_64-unknown-linux-musl",
-    ("windows", "aarch64"): "aarch64-pc-windows-msvc",
-    ("windows", "amd64"): "x86_64-pc-windows-msvc",
-    ("windows", "arm64"): "aarch64-pc-windows-msvc",
-    ("windows", "x86_64"): "x86_64-pc-windows-msvc",
+    ("windows", "aarch64"): "aarch64-pc-windows-gnullvm",
+    ("windows", "amd64"): "x86_64-pc-windows-gnullvm",
+    ("windows", "arm64"): "aarch64-pc-windows-gnullvm",
+    ("windows", "x86_64"): "x86_64-pc-windows-gnullvm",
     # keep-sorted end
 }
 
@@ -107,23 +111,62 @@ def artifact_filename(triple: str) -> str:
     return f"shrubbery-{triple}{suffix}"
 
 
+def _parse_platform_names(build_file: Path) -> list[str]:
+    """Parses all `platform(name = ...)` names declared in `build_file`."""
+    content = build_file.read_text(encoding="utf-8")
+    platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', content, re.MULTILINE)
+    calls = re.findall(r"^platform\(", content, re.MULTILINE)
+    if not platforms or len(platforms) != len(calls):
+        raise ArtifactVerificationError(
+            f"Failed to parse platform names from {build_file}"
+        )
+    return platforms
+
+
+def _triple_cpu_os(triple: str) -> tuple[str, str]:
+    """Returns `(cpu, os)` key used to match base and cross-built platforms."""
+    cpu = triple.split("-", 1)[0]
+    if triple.endswith("-apple-darwin"):
+        return (cpu, "macos")
+    if "-pc-windows-" in triple:
+        return (cpu, "windows")
+    if "-linux-" in triple:
+        return (cpu, "linux")
+    raise ArtifactVerificationError(f"Unsupported platform triple: {triple}")
+
+
 def expected_platforms(platforms_build_file: Path) -> set[str]:
-    """Parses all platform names declared in `dev/platforms/BUILD.bazel`.
+    """Returns the released Rust target triples from `dev/platforms/BUILD.bazel`.
+
+    When both `<cpu>-pc-windows-gnullvm` and `<cpu>-pc-windows-msvc` are
+    declared (the `-msvc` targets remain for native Windows CI), selects the
+    cross-built `-gnullvm` target for release verification.
 
     Args:
         platforms_build_file: Path to `dev/platforms/BUILD.bazel`.
 
     Returns:
-        Set of Rust target triples declared as `platform()` targets.
+        Set of expected released Rust target triples.
     """
-    content = platforms_build_file.read_text(encoding="utf-8")
-    platforms = re.findall(r'^platform\(\s*name = "([^"]+)",', content, re.MULTILINE)
-    calls = re.findall(r"^platform\(", content, re.MULTILINE)
-    if not platforms or len(platforms) != len(calls):
+    by_cpu_os: dict[tuple[str, str], str] = {}
+    for triple in _parse_platform_names(platforms_build_file):
+        key = _triple_cpu_os(triple)
+        existing = by_cpu_os.get(key)
+        if existing is None:
+            by_cpu_os[key] = triple
+            continue
+        cpu, os_name = key
+        if os_name == "windows" and {existing, triple} == {
+            f"{cpu}-pc-windows-gnullvm",
+            f"{cpu}-pc-windows-msvc",
+        }:
+            by_cpu_os[key] = f"{cpu}-pc-windows-gnullvm"
+            continue
         raise ArtifactVerificationError(
-            f"Failed to parse platform names from {platforms_build_file}"
+            f"Duplicate platform for {key} in {platforms_build_file}: "
+            f"{existing}, {triple}"
         )
-    return set(platforms)
+    return set(by_cpu_os.values())
 
 
 def expected_artifact_filenames(platforms: set[str]) -> dict[str, str]:
@@ -476,3 +519,27 @@ def verify_prebuilt_artifacts(
 
 class ArtifactVerificationError(Exception):
     """Raised when prebuilt release artifacts fail verification checks."""
+
+
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("triple", help="Rust target triple to check against.")
+    parser.add_argument("path", type=Path, help="Path to the binary to verify.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str]) -> int:
+    args = _parse_args(argv)
+    try:
+        verify_binary(args.triple, args.path)
+    except (ArtifactVerificationError, verify_elf.ElfVerificationError) as exc:
+        print(f"::error::{exc}")
+        return 1
+    except OSError as exc:
+        print(f"::error::{args.path}: cannot read binary: {exc}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

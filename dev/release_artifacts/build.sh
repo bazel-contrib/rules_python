@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Builds //dev/release_artifacts:artifacts_for_release for the platform with
-# the Rust target triple TRIPLE; see dev/platforms. The target applies the
-# release settings for the platform's OS and libc; see release_files.bzl.
-# Built files are staged in release-artifacts/ (relative to the workspace
-# root); in GitHub Actions, that workspace-relative glob is also written to
-# GITHUB_OUTPUT as the step's `files` output.
+# Builds release artifacts for TRIPLE:
+# - "cross": builds //dev/release_artifacts:cross_compiled_artifacts for all
+#   targets the current host can cross-compile (on Linux x86_64: Linux musl,
+#   s390x glibc, macOS, and 64-bit Windows gnullvm).
+# - Any platform name in dev/platforms: builds
+#   //dev/release_artifacts:artifacts_for_release for that platform.
+#
+# The target applies the release settings for the platform's OS and libc; see
+# release_files.bzl. Built files are staged in release-artifacts/ (relative to
+# the workspace root); in GitHub Actions, that workspace-relative glob is also
+# written to GITHUB_OUTPUT as the step's `files` output.
 #
 # When EMBED_LABEL is non-empty (release builds), --stamp and --embed_label are
 # passed to Bazel; when empty (PR builds), stamping is omitted to preserve
@@ -53,7 +58,7 @@ triple="$2"
 # The paths below are relative to the workspace root.
 cd "$(dirname "$0")/../.."
 
-if [[ "$triple" == "linux" ]]; then
+if [[ "$triple" == "cross" ]]; then
   build_args=(//dev/release_artifacts:cross_compiled_artifacts)
   manifest="bazel-bin/dev/release_artifacts/cross_compiled_artifacts.txt"
 elif ! grep -qF "name = \"$triple\"," dev/platforms/BUILD.bazel; then

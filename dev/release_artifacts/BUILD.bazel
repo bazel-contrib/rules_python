@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@rules_python_internal//:rules_python_config.bzl", "config")
 load("//python:py_library.bzl", "py_library")
 load("//python/private:bzlmod_enabled.bzl", "BZLMOD_ENABLED")  # buildifier: disable=bzl-visibility
 load("//python/private:rules_cc_deps.bzl", "cc_find_cc_toolchain_deps")  # buildifier: disable=bzl-visibility
@@ -7,45 +8,51 @@ load(
     ":cc_toolchain_available_config_setting.bzl",
     "cc_toolchain_available_config_setting",
 )
-load(":release_files.bzl", "cross_compiled_files", "release_files")
+load(
+    ":release_files.bzl",
+    "TARGET_PLATFORMS_FOR_LINUX_HOST",
+    "cross_compiled_files",
+    "release_files",
+)
 
 package(default_visibility = ["//:__subpackages__"])
 
-# Files that the release workflow builds for each platform in dev/platforms;
-# see build.sh.
+# Release artifacts require bzlmod (WORKSPACE stubs rules_rust) and Bazel 8+
+# (@llvm calls rctx.repo_metadata, which Bazel 7 lacks).
+_RELEASE_ARTIFACTS_SUPPORTED = BZLMOD_ENABLED and config.bazel_8_or_later
+
+# Files that are released for a single platform in dev/platforms; see
+# cross_compiled_artifacts and build.sh.
 release_files(
     name = "artifacts_for_release",
     srcs = [
         "//crates/shrubbery",
     ],
-    # Under WORKSPACE, rules_rust is a stub without the rustc flags setting
-    # that release_files sets, so building this would fail.
-    tags = [] if BZLMOD_ENABLED else ["manual"],
+    tags = [] if _RELEASE_ARTIFACTS_SUPPORTED else ["manual"],
 )
 
-# artifacts_for_release for the other platforms in dev/platforms that the host
-# can cross-compile for, so that builds of //... on each host cover them. The
-# select()s match the target platform, which is the host's unless --platforms
-# is set. Arm Windows needs its own select(): Windows x86_64 hosts can match
-# both is_windows_x86_64 and is_windows_x86_64_with_msvc_arm64, and in a single
-# select() that ambiguous match would be an error.
+# artifacts_for_release for as many platforms in dev/platforms as the current
+# host can cross-compile:
+# * Linux x86_64: all 11 cross-compiled targets (6 static musl, s390x glibc,
+#   2 macOS, and 2 Windows gnullvm).
+# * macOS arm64: x86_64-apple-darwin.
+# * Windows x86_64: i686-pc-windows-msvc (and aarch64-pc-windows-msvc when
+#   MSVC ARM64 tools are installed).
+#
+# The select()s match the target platform, which is the host's unless
+# --platforms is set. Arm Windows needs its own select(): Windows x86_64 hosts
+# can match both is_windows_x86_64 and is_windows_x86_64_with_msvc_arm64, and
+# in a single select() that ambiguous match would be an error.
 #
 # To reproduce a failure, build artifacts_for_release with
-# --platforms=//dev/platforms:<triple>; see build.sh. If a platform's build
-# breaks presubmit without a related change, tag this target "manual" until
-# it's fixed.
+# --platforms=//dev/platforms:<triple>; see build.sh. Tagged "large" so
+# --config=fast-tests skips downloading @llvm and cross-building locally while
+# full CI runs still cover it.
 cross_compiled_files(
     name = "cross_compiled_artifacts",
     src = ":artifacts_for_release",
     platforms = select({
-        ":is_linux_x86_64": [
-            "//dev/platforms:aarch64-unknown-linux-musl",
-            "//dev/platforms:armv7-unknown-linux-musleabihf",
-            "//dev/platforms:i686-unknown-linux-musl",
-            "//dev/platforms:powerpc64le-unknown-linux-musl",
-            "//dev/platforms:riscv64gc-unknown-linux-musl",
-            "//dev/platforms:x86_64-unknown-linux-musl",
-        ],
+        ":is_linux_x86_64": TARGET_PLATFORMS_FOR_LINUX_HOST,
         ":is_macos_aarch64": ["//dev/platforms:x86_64-apple-darwin"],
         ":is_windows_x86_64": ["//dev/platforms:i686-pc-windows-msvc"],
         "//conditions:default": [],
@@ -55,8 +62,11 @@ cross_compiled_files(
         ],
         "//conditions:default": [],
     }),
-    # See artifacts_for_release.
-    tags = [] if BZLMOD_ENABLED else ["manual"],
+    # See _RELEASE_ARTIFACTS_SUPPORTED; "large" excludes from fast-tests.
+    tags = ["large"] if _RELEASE_ARTIFACTS_SUPPORTED else [
+        "large",
+        "manual",
+    ],
 )
 
 # Matches on Windows x86_64 if Visual Studio's optional ARM64 build tools
@@ -125,7 +135,9 @@ filegroup(
     srcs = [
         "build.sh",
         "generate_artifacts_manifest.py",
+        "release_files.bzl",
         "verify.sh",
+        "verify_artifacts.py",
         "verify_elf.py",
     ],
 )

@@ -33,7 +33,11 @@ def test_generate_artifacts_manifest(tmp_path: Path):
     linux_bin.write_bytes(b"linux-binary-contents")
     linux_sha = hashlib.sha256(b"linux-binary-contents").hexdigest()
 
-    win_bin = artifacts_dir / "shrubbery-x86_64-pc-windows-msvc.exe"
+    s390x_bin = artifacts_dir / "shrubbery-s390x-unknown-linux-gnu"
+    s390x_bin.write_bytes(b"s390x-binary-contents")
+    s390x_sha = hashlib.sha256(b"s390x-binary-contents").hexdigest()
+
+    win_bin = artifacts_dir / "shrubbery-x86_64-pc-windows-gnullvm.exe"
     win_bin.write_bytes(b"windows-binary-contents")
     win_sha = hashlib.sha256(b"windows-binary-contents").hexdigest()
 
@@ -74,12 +78,21 @@ def test_generate_artifacts_manifest(tmp_path: Path):
                 },
                 {
                     "exec_compatible_with": [
+                        "@platforms//cpu:s390x",
+                        "@platforms//os:linux",
+                    ],
+                    "name": "shrubbery_s390x_unknown_linux_gnu",
+                    "sha256": s390x_sha,
+                    "urls": [f"{base_url}/shrubbery-s390x-unknown-linux-gnu"],
+                },
+                {
+                    "exec_compatible_with": [
                         "@platforms//cpu:x86_64",
                         "@platforms//os:windows",
                     ],
-                    "name": "shrubbery_x86_64_pc_windows_msvc",
+                    "name": "shrubbery_x86_64_pc_windows_gnullvm",
                     "sha256": win_sha,
-                    "urls": [f"{base_url}/shrubbery-x86_64-pc-windows-msvc.exe"],
+                    "urls": [f"{base_url}/shrubbery-x86_64-pc-windows-gnullvm.exe"],
                 },
                 {
                     "exec_compatible_with": [
@@ -304,6 +317,122 @@ def test_verify_elf_accepts_static_and_static_pie(
     verify_elf.verify_elf(triple, static_pie_bin)
 
 
+def _make_dynamic_glibc_elf(
+    *,
+    e_machine: int = 22,
+    ei_data: int = 2,
+    e_type: int = 2,
+    ver_names: tuple[str, ...] = ("GLIBC_2.2", "GLIBC_2.16"),
+    include_verneed: bool = True,
+) -> bytes:
+    """Builds a minimal 64-bit dynamic ELF binary with DT_VERNEED entries."""
+    endian = "<" if ei_data == 1 else ">"
+    ehsize, phentsize = 64, 56
+    base_vaddr = 0x1000000
+    e_ident = bytes([0x7F, ord("E"), ord("L"), ord("F"), 2, ei_data, 1]) + (b"\x00" * 9)
+
+    strtab = bytearray(b"\x00libc.so.6\x00")
+    file_name_off = 1
+    ver_offsets: list[int] = []
+    for name in ver_names:
+        ver_offsets.append(len(strtab))
+        strtab.extend(name.encode("ascii") + b"\x00")
+
+    verneed_bytes = b""
+    if include_verneed and ver_offsets:
+        verneed_bytes = struct.pack(
+            f"{endian}HHIII", 1, len(ver_offsets), file_name_off, 16, 0
+        )
+        for idx, off in enumerate(ver_offsets):
+            vna_next = 16 if idx + 1 < len(ver_offsets) else 0
+            verneed_bytes += struct.pack(f"{endian}IHHII", 0, 0, idx + 2, off, vna_next)
+
+    phnum = 3  # PT_LOAD, PT_INTERP, PT_DYNAMIC
+    strtab_off = ehsize + phnum * phentsize
+    verneed_off = strtab_off + len(strtab)
+    dyn_entries: list[tuple[int, int]] = [
+        (1, file_name_off),  # DT_NEEDED
+        (5, base_vaddr + strtab_off),  # DT_STRTAB
+        (10, len(strtab)),  # DT_STRSZ
+    ]
+    if include_verneed and ver_offsets:
+        dyn_entries.extend(
+            [
+                (0x6FFFFFFE, base_vaddr + verneed_off),  # DT_VERNEED
+                (0x6FFFFFFF, 1),  # DT_VERNEEDNUM
+            ]
+        )
+    dyn_entries.append((0, 0))
+    dyn_bytes = b"".join(
+        struct.pack(f"{endian}QQ", tag, val) for tag, val in dyn_entries
+    )
+    dyn_off = verneed_off + len(verneed_bytes)
+    total_size = dyn_off + len(dyn_bytes)
+
+    header = e_ident + struct.pack(
+        f"{endian}HHIQQQIHHHHHH",
+        e_type,
+        e_machine,
+        1,
+        0,
+        ehsize,
+        0,
+        0,
+        ehsize,
+        phentsize,
+        phnum,
+        0,
+        0,
+        0,
+    )
+    phdrs = b"".join(
+        [
+            struct.pack(
+                f"{endian}IIQQQQQQ",
+                1,
+                0,
+                0,
+                base_vaddr,
+                base_vaddr,
+                total_size,
+                total_size,
+                0,
+            ),
+            struct.pack(f"{endian}IIQQQQQQ", 3, 0, 0, 0, 0, 0, 0, 0),
+            struct.pack(
+                f"{endian}IIQQQQQQ",
+                2,
+                0,
+                dyn_off,
+                base_vaddr + dyn_off,
+                base_vaddr + dyn_off,
+                len(dyn_bytes),
+                len(dyn_bytes),
+                0,
+            ),
+        ]
+    )
+    return header + phdrs + bytes(strtab) + verneed_bytes + dyn_bytes
+
+
+def test_verify_elf_accepts_s390x_glibc_within_limit(tmp_path: Path):
+    for name, payload in (
+        (
+            "s390x_exec",
+            _make_dynamic_glibc_elf(
+                ver_names=("GLIBC_2.2", "GLIBC_2.16", "GLIBC_2.17")
+            ),
+        ),
+        (
+            "s390x_pie",
+            _make_dynamic_glibc_elf(e_type=3, ver_names=("GLIBC_2.17.0",)),
+        ),
+    ):
+        candidate = tmp_path / name
+        candidate.write_bytes(payload)
+        verify_elf.verify_elf("s390x-unknown-linux-gnu", candidate)
+
+
 @pytest.mark.parametrize(
     ("name", "triple", "payload", "match"),
     [
@@ -343,16 +472,64 @@ def test_verify_elf_accepts_static_and_static_pie(
             "PowerPC",
         ),
         (
+            "s390x_little_endian",
+            "s390x-unknown-linux-gnu",
+            _make_dynamic_glibc_elf(ei_data=1),
+            "IBM S/390",
+        ),
+        (
+            "s390x_glibc_too_new",
+            "s390x-unknown-linux-gnu",
+            _make_dynamic_glibc_elf(ver_names=("GLIBC_2.2", "GLIBC_2.18")),
+            "requires GLIBC_2.18; expected GLIBC_2.17 or older",
+        ),
+        (
+            "s390x_glibc_patch_too_new",
+            "s390x-unknown-linux-gnu",
+            _make_dynamic_glibc_elf(ver_names=("GLIBC_2.17.1",)),
+            "requires GLIBC_2.17.1; expected GLIBC_2.17 or older",
+        ),
+        (
+            "s390x_glibc_private",
+            "s390x-unknown-linux-gnu",
+            _make_dynamic_glibc_elf(ver_names=("GLIBC_PRIVATE",)),
+            "unsupported glibc symbol version",
+        ),
+        (
+            "s390x_missing_verneed",
+            "s390x-unknown-linux-gnu",
+            _make_dynamic_glibc_elf(include_verneed=False),
+            "missing DT_VERNEED or DT_STRTAB",
+        ),
+        (
+            "s390x_no_glibc_versions",
+            "s390x-unknown-linux-gnu",
+            _make_dynamic_glibc_elf(ver_names=("OTHER_1.0",)),
+            "no GLIBC_\\* version entries",
+        ),
+        (
+            "s390x_shared_lib.so",
+            "s390x-unknown-linux-gnu",
+            _make_elf(ei_class=2, ei_data=2, e_machine=22, e_type=3),
+            "ET_DYN without PT_INTERP or DF_1_PIE",
+        ),
+        (
             "plain.txt",
             "x86_64-unknown-linux-musl",
             b"not an elf\n",
             "not an ELF file",
         ),
         (
-            "unsupported_triple",
-            "s390x-unknown-linux-musl",
-            _make_elf(ei_class=2, e_machine=22),
-            "no CPU check for s390x-unknown-linux-musl",
+            "unsupported_cpu",
+            "mips64-unknown-linux-musl",
+            _make_elf(ei_class=2, e_machine=8),
+            "no CPU check for mips64-unknown-linux-musl",
+        ),
+        (
+            "unsupported_abi",
+            "x86_64-unknown-linux-uclibc",
+            _make_elf(ei_class=2, e_machine=62),
+            "unsupported Linux ABI for x86_64-unknown-linux-uclibc",
         ),
     ],
 )
@@ -385,7 +562,7 @@ def test_verify_elf_main_cli(tmp_path: Path, capsys):
     assert exc_info.value.code != 0
 
 
-def test_verify_sh_linux_works_without_file_command(tmp_path: Path):
+def test_verify_sh_cross_works_without_file_command(tmp_path: Path):
     rf_root = bazel_runfiles.CreateOrRaise().root()
     repo = tmp_path / "repo"
     scripts_dir = repo / "dev/release_artifacts"
@@ -416,7 +593,80 @@ def test_verify_sh_linux_works_without_file_command(tmp_path: Path):
     env = dict(os.environ)
     env["PATH"] = str(minimal_bin)
     subprocess.run(
-        [str(scripts_dir / "verify.sh"), "linux"],
+        [str(scripts_dir / "verify.sh"), "cross"],
+        cwd=repo,
+        env=env,
+        check=True,
+    )
+
+
+def test_verify_sh_cross_verifies_elf_macho_and_pe_without_native_tools(
+    tmp_path: Path,
+):
+    rf_root = bazel_runfiles.CreateOrRaise().root()
+    repo = tmp_path / "repo"
+    scripts_dir = repo / "dev/release_artifacts"
+    scripts_dir.mkdir(parents=True)
+    for name in (
+        "generate_artifacts_manifest.py",
+        "verify.sh",
+        "verify_artifacts.py",
+        "verify_elf.py",
+    ):
+        shutil.copy2(
+            rf_root / "rules_python/dev/release_artifacts" / name, scripts_dir / name
+        )
+
+    out_dir = repo / "bazel-bin/dev/release_artifacts"
+    out_dir.mkdir(parents=True)
+
+    # 1. Linux static musl ELF.
+    (out_dir / "shrubbery-x86_64-unknown-linux-musl").write_bytes(
+        _make_elf(ei_class=2, e_machine=62, e_type=2)
+    )
+    # 2. Linux big-endian s390x dynamic glibc 2.16 ELF.
+    (out_dir / "shrubbery-s390x-unknown-linux-gnu").write_bytes(
+        _make_dynamic_glibc_elf(ver_names=("GLIBC_2.2", "GLIBC_2.16"))
+    )
+    # 3. macOS aarch64 Mach-O with LC_BUILD_VERSION minos 11.0.
+    lc_build_version = struct.pack("<6I", 0x32, 24, 1, 11 << 16, 11 << 16, 0)
+    macho_bytes = (
+        b"\xcf\xfa\xed\xfe"
+        + struct.pack("<7I", 0x0100000C, 0, 2, 1, len(lc_build_version), 0, 0)
+        + lc_build_version
+    )
+    (out_dir / "shrubbery-aarch64-apple-darwin").write_bytes(macho_bytes)
+    # 4. Windows x86_64 gnullvm PE.
+    dos_header = bytearray(0x80)
+    dos_header[0:2] = b"MZ"
+    struct.pack_into("<I", dos_header, 0x3C, 0x80)
+    pe_bytes = bytes(dos_header) + b"PE\x00\x00" + struct.pack("<H", 0x8664)
+    (out_dir / "shrubbery-x86_64-pc-windows-gnullvm.exe").write_bytes(pe_bytes)
+
+    manifest_lines = [
+        "bazel-bin/dev/release_artifacts/shrubbery-x86_64-unknown-linux-musl",
+        "bazel-bin/dev/release_artifacts/shrubbery-s390x-unknown-linux-gnu",
+        "bazel-bin/dev/release_artifacts/shrubbery-aarch64-apple-darwin",
+        "bazel-bin/dev/release_artifacts/shrubbery-x86_64-pc-windows-gnullvm.exe",
+    ]
+    (out_dir / "cross_compiled_artifacts.txt").write_text(
+        "\n".join(manifest_lines) + "\n",
+        encoding="utf-8",
+    )
+
+    # Explicitly exclude `file`, `otool`, and `od` from PATH.
+    minimal_bin = tmp_path / "minimal_cross_bin"
+    minimal_bin.mkdir()
+    for tool in ("bash", "dirname", "env"):
+        tool_path = shutil.which(tool)
+        assert tool_path is not None, f"Required tool missing: {tool}"  # type assert
+        (minimal_bin / tool).symlink_to(tool_path)
+    (minimal_bin / "python3").symlink_to(sys.executable)
+
+    env = dict(os.environ)
+    env["PATH"] = str(minimal_bin)
+    subprocess.run(
+        [str(scripts_dir / "verify.sh"), "cross"],
         cwd=repo,
         env=env,
         check=True,

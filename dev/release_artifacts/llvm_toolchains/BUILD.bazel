@@ -1,0 +1,37 @@
+load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load(":llvm_toolchains.bzl", "llvm_cross_toolchain")
+
+package(default_visibility = ["//:__subpackages__"])
+
+# Stub target for Bazel 7 / WORKSPACE incompatible toolchain placeholders.
+filegroup(
+    name = "_empty",
+    tags = ["manual"],
+)
+
+# Only the 5 explicit cross-compilation C++ toolchains are exposed (omitting
+# @llvm_toolchains//:cc_runtimes_*) so normal Linux, macOS, and Windows C++
+# builds keep their host toolchains untouched and never fetch @llvm unless a
+# cross target is built.
+# LINT.IfChange(llvm_cross_toolchains)
+# keep-sorted start newline_separated=yes
+llvm_cross_toolchain(name = "linux_x86_64_to_linux_s390x")
+
+llvm_cross_toolchain(name = "linux_x86_64_to_macos_aarch64")
+
+llvm_cross_toolchain(name = "linux_x86_64_to_macos_x86_64")
+
+llvm_cross_toolchain(name = "linux_x86_64_to_windows_aarch64")
+
+llvm_cross_toolchain(name = "linux_x86_64_to_windows_x86_64")
+# keep-sorted end
+# LINT.ThenChange(//MODULE.bazel:llvm_cross_toolchains)
+
+bzl_library(
+    name = "llvm_toolchains",
+    srcs = ["llvm_toolchains.bzl"],
+    deps = [
+        "//python/private:bzlmod_enabled",
+        "@rules_python_internal//:rules_python_config",
+    ],
+)
