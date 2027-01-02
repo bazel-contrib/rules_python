@@ -5,9 +5,10 @@ use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use native_bootstrap_embedder_lib::{
-    Cli, Options, RuntimeVenvSymlink, embed_bootstrap_file, embed_config_into_binary, parse_args,
-    run_cli, serialize_cfg_payload,
+    Cli, Options, RuntimeVenvSymlink, embed_bootstrap_file, embed_config_into_binary,
+    macho_codesign::update_macho_adhoc_signature, parse_args, run_cli, serialize_cfg_payload,
 };
+use sha2::{Digest, Sha256};
 use stage1_native_bootstrap_lib::{
     BootstrapConfig, CFG_BUFFER_SIZE, CFG_HEADER_LEN, CFG_MAGIC, CFG_MAGIC_LEN, find_magic_offset,
     load_eof_trailer_config, parse_cfg_payload, parse_eof_trailer_from_bytes,
@@ -347,6 +348,194 @@ fn test_shrubbery_cli_subprocess_in_cwd() {
     );
     assert_eq!(cfg.stage2_bootstrap, "_main/pkg/stage2.py");
     assert_eq!(cfg.target, "@@//pkg:app");
+}
+
+fn make_synthetic_macho(
+    cputype: u32,
+    cfg_offset: usize,
+    page_size_shift: u8,
+    cd_flags: u32,
+    include_signature: bool,
+    include_alt_cd: bool,
+) -> (Vec<u8>, usize, usize) {
+    // Place the 4 KiB config buffer at `cfg_offset` (which may span a page boundary).
+    let code_limit = (cfg_offset + CFG_BUFFER_SIZE + 512 + 15) & !15;
+    let page_size = 1usize << page_size_shift;
+    let n_code_slots = code_limit.div_ceil(page_size);
+
+    let mut bin = vec![0u8; code_limit];
+    // mach_header_64 (little-endian, 32 bytes)
+    bin[0..4].copy_from_slice(&0xFEED_FACFu32.to_le_bytes());
+    bin[4..8].copy_from_slice(&cputype.to_le_bytes());
+    bin[12..16].copy_from_slice(&2u32.to_le_bytes()); // MH_EXECUTE
+
+    // Embed CFG_MAGIC at cfg_offset inside the 4 KiB zeroed buffer.
+    bin[cfg_offset..cfg_offset + CFG_MAGIC_LEN].copy_from_slice(&CFG_MAGIC);
+
+    if !include_signature {
+        return (bin, 0, 0);
+    }
+
+    let make_cd = |hash_type: u8, hash_size: u8| -> Vec<u8> {
+        let hash_offset = 44u32;
+        let cd_len = hash_offset as usize + n_code_slots * (hash_size as usize);
+        let mut cd = vec![0u8; cd_len];
+        cd[0..4].copy_from_slice(&0xFADE_0C02u32.to_be_bytes());
+        cd[4..8].copy_from_slice(&(cd_len as u32).to_be_bytes());
+        cd[8..12].copy_from_slice(&0x20400u32.to_be_bytes());
+        cd[12..16].copy_from_slice(&cd_flags.to_be_bytes());
+        cd[16..20].copy_from_slice(&hash_offset.to_be_bytes());
+        cd[28..32].copy_from_slice(&(n_code_slots as u32).to_be_bytes());
+        cd[32..36].copy_from_slice(&(code_limit as u32).to_be_bytes());
+        cd[36] = hash_size;
+        cd[37] = hash_type;
+        cd[39] = page_size_shift;
+        // Fill initial hashes with stale sentinel bytes so tests confirm every slot is rewritten.
+        cd[hash_offset as usize..].fill(0xAB);
+        cd
+    };
+
+    let primary_cd = make_cd(2, 32); // SHA-256
+    let alt_cd = include_alt_cd.then(|| make_cd(3, 20)); // SHA-256 truncated
+    let blob_count: u32 = if alt_cd.is_some() { 2 } else { 1 };
+    let primary_offset = 12 + (blob_count as usize) * 8;
+    let alt_offset = primary_offset + primary_cd.len();
+    let super_len = alt_offset + alt_cd.as_ref().map_or(0, Vec::len);
+
+    let mut super_blob = vec![0u8; super_len];
+    super_blob[0..4].copy_from_slice(&0xFADE_0CC0u32.to_be_bytes());
+    super_blob[4..8].copy_from_slice(&(super_len as u32).to_be_bytes());
+    super_blob[8..12].copy_from_slice(&blob_count.to_be_bytes());
+    // Index 0: CSSLOT_CODEDIRECTORY (0)
+    super_blob[12..16].copy_from_slice(&0u32.to_be_bytes());
+    super_blob[16..20].copy_from_slice(&(primary_offset as u32).to_be_bytes());
+    if let Some(ref alt) = alt_cd {
+        // Index 1: CSSLOT_ALTERNATE_CODEDIRECTORIES (0x1000)
+        super_blob[20..24].copy_from_slice(&0x1000u32.to_be_bytes());
+        super_blob[24..28].copy_from_slice(&(alt_offset as u32).to_be_bytes());
+        super_blob[alt_offset..alt_offset + alt.len()].copy_from_slice(alt);
+    }
+    super_blob[primary_offset..primary_offset + primary_cd.len()].copy_from_slice(&primary_cd);
+
+    let dataoff = bin.len();
+    let datasize = super_blob.len();
+    // Write ncmds=1, sizeofcmds=16 and LC_CODE_SIGNATURE (cmd=0x1D, cmdsize=16).
+    bin[16..20].copy_from_slice(&1u32.to_le_bytes());
+    bin[20..24].copy_from_slice(&16u32.to_le_bytes());
+    bin[32..36].copy_from_slice(&0x1Du32.to_le_bytes());
+    bin[36..40].copy_from_slice(&16u32.to_le_bytes());
+    bin[40..44].copy_from_slice(&(dataoff as u32).to_le_bytes());
+    bin[44..48].copy_from_slice(&(datasize as u32).to_le_bytes());
+    bin.extend_from_slice(&super_blob);
+
+    (
+        bin,
+        dataoff + primary_offset + 44,
+        dataoff + alt_offset + 44,
+    )
+}
+
+#[test]
+fn test_embed_updates_macho_arm64_adhoc_signature_across_page_boundary() {
+    // 4 KiB pages (shift=12); cfg_offset=2048 forces the 4 KiB buffer across pages 0 and 1.
+    let (tpl, primary_hashes_off, alt_hashes_off) = make_synthetic_macho(
+        0x0100_000C, // CPU_TYPE_ARM64
+        2048,
+        12,
+        0x0002_0002, // CS_ADHOC | CS_LINKER_SIGNED
+        true,
+        true,
+    );
+    let opts = Options {
+        stage2_bootstrap_path: "_main/pkg/s2.py".to_string(),
+        python_binary: "_main/pkg/_venv/bin/python3".to_string(),
+        target: "@@//pkg:app".to_string(),
+        ..Options::default()
+    };
+
+    let out = embed_config_into_binary(&tpl, &opts).expect("Mach-O arm64 embedding should succeed");
+    assert_eq!(out.len(), tpl.len());
+
+    // Verify every primary (SHA-256) and alternate (SHA-256 truncated) page slot matches.
+    let code_limit = (2048 + CFG_BUFFER_SIZE + 512 + 15) & !15;
+    let page_size = 4096usize;
+    let n_slots = code_limit.div_ceil(page_size);
+    for slot in 0..n_slots {
+        let start = slot * page_size;
+        let end = (start + page_size).min(code_limit);
+        let expected = Sha256::digest(&out[start..end]);
+        assert_eq!(
+            &out[primary_hashes_off + slot * 32..primary_hashes_off + (slot + 1) * 32],
+            expected.as_slice(),
+            "primary SHA-256 mismatch on page {slot}"
+        );
+        assert_eq!(
+            &out[alt_hashes_off + slot * 20..alt_hashes_off + (slot + 1) * 20],
+            &expected[..20],
+            "alternate truncated SHA-256 mismatch on page {slot}"
+        );
+    }
+}
+
+#[test]
+fn test_macho_resign_rejects_unsigned_arm64_and_non_adhoc_and_fat() {
+    let opts = Options {
+        stage2_bootstrap_path: "_main/s2.py".to_string(),
+        ..Options::default()
+    };
+
+    // Unsigned arm64 Mach-O must fail explicitly.
+    let (unsigned_arm64, _, _) = make_synthetic_macho(0x0100_000C, 256, 12, 0x0002, false, false);
+    let err = embed_config_into_binary(&unsigned_arm64, &opts)
+        .expect_err("unsigned arm64 Mach-O should fail");
+    assert!(err.to_string().contains("lacks LC_CODE_SIGNATURE"));
+
+    // Unsigned x86_64 Mach-O is allowed as a no-op.
+    let (unsigned_x64, _, _) = make_synthetic_macho(0x0100_0007, 256, 12, 0x0002, false, false);
+    embed_config_into_binary(&unsigned_x64, &opts).expect("unsigned x86_64 Mach-O should succeed");
+
+    // Non-adhoc (certificate-signed) Mach-O must fail rather than emit a corrupt signature.
+    let (cert_signed, _, _) = make_synthetic_macho(0x0100_000C, 256, 12, 0x0000, true, false);
+    let err =
+        embed_config_into_binary(&cert_signed, &opts).expect_err("non-adhoc Mach-O should fail");
+    assert!(err.to_string().contains("not ad-hoc signed"));
+
+    // Universal/fat Mach-O binary must be rejected clearly.
+    let mut fat = vec![0u8; 64];
+    fat[0..4].copy_from_slice(&0xCAFE_BABEu32.to_le_bytes());
+    let err = update_macho_adhoc_signature(&mut fat).expect_err("fat Mach-O should fail");
+    assert!(err.to_string().contains("universal/fat Mach-O"));
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn test_real_macos_template_passes_codesign_verify_after_embed() {
+    let tpl_path =
+        env::var("STAGE1_TEMPLATE_BIN").expect("STAGE1_TEMPLATE_BIN env var should be set");
+    let tmp = TempDir::new("macos_codesign_verify");
+    let out_path = tmp.path().join("embedded_launcher");
+
+    let opts = Options {
+        template: PathBuf::from(tpl_path),
+        output: out_path.clone(),
+        stage2_bootstrap_path: "_main/pkg/stage2.py".to_string(),
+        python_binary: "_main/pkg/_venv/bin/python3".to_string(),
+        target: "@@//pkg:app".to_string(),
+        ..Options::default()
+    };
+    embed_bootstrap_file(&opts).expect("embedding real macOS template should succeed");
+
+    let verify = Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "--verbose=2"])
+        .arg(&out_path)
+        .output()
+        .expect("codesign --verify should execute");
+    assert!(
+        verify.status.success(),
+        "codesign --verify failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&verify.stdout),
+        String::from_utf8_lossy(&verify.stderr)
+    );
 }
 
 struct TempDir {

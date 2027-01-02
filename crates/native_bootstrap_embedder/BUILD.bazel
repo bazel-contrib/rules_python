@@ -7,13 +7,17 @@ licenses(["notice"])
 
 rust_library(
     name = "native_bootstrap_embedder_lib",
-    srcs = ["src/lib.rs"],
+    srcs = [
+        "src/lib.rs",
+        "src/macho_codesign.rs",
+    ],
     edition = "2024",
     deps = [
         "//crates/stage1_native_bootstrap:stage1_native_bootstrap_lib",
         "@crates//:anyhow",
         "@crates//:argfile",
         "@crates//:lexopt",
+        "@crates//:sha2",
     ],
 )
 

@@ -4,6 +4,8 @@
 // Errors must be returned, not panicked; see the `rust-lint` config in .bazelrc.
 #![deny(clippy::expect_used, clippy::unwrap_used)]
 
+pub mod macho_codesign;
+
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Write;
@@ -150,15 +152,18 @@ pub fn serialize_cfg_payload(options: &Options) -> Vec<u8> {
 
 /// Embeds `options` into the raw template binary bytes `tpl_buf`.
 ///
-/// * On Unix templates (ELF/Mach-O), patches the 4 KiB `.data` sentinel buffer in-place.
+/// * On Unix templates (ELF/Mach-O), patches the 4 KiB `.data` sentinel buffer in-place, and for
+///   Mach-O binaries with an ad-hoc `LC_CODE_SIGNATURE`, recomputes `CS_CodeDirectory` page
+///   hashes so macOS `amfi` accepts the modified executable.
 /// * On Windows PE (`MZ`) templates, appends the variable-sized EOF trailer
 ///   (`[payload][payload_len: u64_le][EOF_TRAILER_MAGIC]`) so arbitrarily large runtime venv
 ///   symlink lists fit without resizing PE sections.
 ///
 /// # Errors
 ///
-/// Returns an error if `tpl_buf` does not contain the `CFG_MAGIC` sentinel or if the serialized
-/// payload exceeds the 4 KiB in-place buffer capacity (`4,044` bytes) on non-PE templates.
+/// Returns an error if `tpl_buf` does not contain the `CFG_MAGIC` sentinel, if the serialized
+/// payload exceeds the 4 KiB in-place buffer capacity (`4,044` bytes) on non-PE templates, or if
+/// updating a Mach-O ad-hoc code signature fails.
 pub fn embed_config_into_binary(tpl_buf: &[u8], options: &Options) -> Result<Vec<u8>> {
     let payload = serialize_cfg_payload(options);
     if tpl_buf.starts_with(b"MZ") {
@@ -201,6 +206,7 @@ pub fn embed_config_into_binary(tpl_buf: &[u8], options: &Options) -> Result<Vec
     cfg_region[CFG_MAGIC_LEN..].fill(0);
     cfg_region[32..36].copy_from_slice(&payload_len.to_le_bytes());
     cfg_region[CFG_HEADER_LEN..CFG_HEADER_LEN + payload.len()].copy_from_slice(&payload);
+    macho_codesign::update_macho_adhoc_signature(&mut out)?;
     Ok(out)
 }
 
